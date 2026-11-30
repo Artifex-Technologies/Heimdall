@@ -74,9 +74,28 @@ class Layout(unittest.TestCase):
             ("usr/lib/NetworkManager/dispatcher.d/50-heimdall-wifi-guard", "/usr/bin/heimdall-wifi-guard"),
             ("usr/lib/NetworkManager/dispatcher.d/pre-up.d/50-heimdall-wifi-guard", "/usr/bin/heimdall-wifi-guard pre-up"),
             ("usr/lib/systemd/user/heimdall-wifi-notify.service", "ExecStart=/usr/bin/heimdall-wifi-notify"),
+            ("usr/lib/systemd/system/heimdall-net-gate-boot.service", "ExecStart=/usr/bin/heimdall-net-gate boot"),
+            ("usr/lib/systemd/system/heimdall-net-gate.service", "ExecStart=/usr/bin/heimdall-net-gate sync"),
         ]:
             with open(os.path.join(d, f)) as fh:
                 self.assertIn(want, fh.read(), f)
+
+    def test_the_network_gate_is_on_with_the_package(self):
+        """An upgrade must get the gate's units too (the first-install hook runs once), and the gate is heimdalld."""
+        d, r = install(True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        link = os.path.join(d, "usr/bin/heimdall-net-gate")
+        self.assertEqual(os.readlink(link), "heimdalld")
+        self.assertEqual(subprocess.run([link], capture_output=True, text=True).stdout, "rust heimdall-net-gate\n")
+        wants = os.path.join(d, "usr/lib/systemd/system/multi-user.target.wants")
+        for unit in ("heimdall-net-gate-boot.service", "heimdall-net-gate.path"):
+            self.assertEqual(os.readlink(os.path.join(wants, unit)), "../" + unit)
+            self.assertTrue(os.path.isfile(os.path.join(wants, unit)), unit)
+        # the boot unit runs before NetworkManager reads its state file
+        with open(os.path.join(d, "usr/lib/systemd/system/heimdall-net-gate-boot.service")) as fh:
+            self.assertRegex(fh.read(), r"(?m)^Before=NetworkManager\.service\b")
+        # no default file from this package: the operating system's recipe adds one where the answer is no
+        self.assertFalse(os.path.lexists(os.path.join(d, "usr/share/heimdall/net-before-signin")))
 
 
 if __name__ == "__main__":

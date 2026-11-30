@@ -1,0 +1,12 @@
+[Unit]
+Description=Heimdall -- networking on when someone is signed in, off when nobody is and that is the setting
+Documentation=file:///usr/share/doc/heimdall/NET_GATE.md
+After=NetworkManager.service dbus.service
+
+[Service]
+# started by heimdall-net-gate.path; with "Connect before sign-in" on (the default) it switches nothing
+Type=oneshot
+ExecStart=/usr/bin/heimdall-net-gate sync
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=full

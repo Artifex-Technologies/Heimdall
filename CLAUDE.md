@@ -78,9 +78,9 @@ updates that file in the same commit.
 - Provided here: the API on 127.0.0.1:8930 and its callers; alerts (`/v1/alerts`, `/var/lib/heimdall/alerts.jsonl`, ATT&CK
   fields); `/v1/review`; the grant gate; the advisory and the held-file analysis Heimdall asks of Sarina; containment
   (`/etc/heimdall/contained`); trust, origin, maintenance, scan-files; held-file release and confirm; the device list;
-  wifi-health; Wi-Fi trust (`heimdall-wifi-guard`, `wifi-trusted.json`, `state.json`); heimdall-multilink; heimdall-fileguard
-  and heimdall-strip; the private microphone and heimdall-scrub; `defaults-off` and `security-tools`; the macvendor crate;
-  the mesh; ports 8930 and 8931.
+  wifi-health; Wi-Fi trust (`heimdall-wifi-guard`, `wifi-trusted.json`, `state.json`); heimdall-multilink;
+  heimdall-net-gate; heimdall-fileguard and heimdall-strip; the private microphone and heimdall-scrub; `defaults-off` and
+  `security-tools`; the macvendor crate; the mesh; ports 8930 and 8931.
 - Used from others: Sarina's session files and service API (Sarina `docs/ECOSYSTEM.md` §4); Limbo's `events.jsonl` and
   `control.sock` (Limbo docs/CONTRACTS.md, docs/EVENTS.md, docs/QUARANTINE.md); Yggdrasil's `yggdrasil-gametime status`.
 
@@ -95,7 +95,7 @@ rust/heimdall/            the daemon and every command (heimdalld; the Wi-Fi hel
   src/sources/            agent sessions, vault, Limbo log, FIM, telemetry, /proc/net, journal, rogue router
   src/detect/             every detector; src/engine.rs, alert.rs, explain.rs, verify.rs, attack.rs, correlate.rs
   src/api.rs              the loopback API; src/response.rs, advisor.rs: the Limbo responder and Sarina's advisory
-  src/cli/                one module per command (immunity, lan, wifitools, wifihealth, contain, grant, mesh, trust, ...)
+  src/cli/                one module per command (immunity, lan, wifitools, wifihealth, contain, grant, mesh, trust, netgate, ...)
   src/audit/              package, kernel and hardening audits (game time in gametime.rs)
 rust/privacy/             heimdall-fileguard (downloads guard, safe file intake), heimdall-strip, lookalike.rs: docs/PRIVACY_PACK.md
 rust/scrub/, scrub-ladspa/  location sounds and the voice disguise (the private microphone): docs/LOCATION_SOUNDS.md, VOICE_DISGUISE.md

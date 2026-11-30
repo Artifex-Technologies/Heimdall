@@ -1,0 +1,22 @@
+[Unit]
+Description=Heimdall -- no network before a sign-in, when that is the setting
+Documentation=file:///usr/share/doc/heimdall/NET_GATE.md
+# Before NetworkManager reads its state file. It needs the disks and nothing else of the boot, so it waits for nothing.
+DefaultDependencies=no
+After=local-fs.target
+Before=NetworkManager.service network-pre.target shutdown.target
+Wants=network-pre.target
+Conflicts=shutdown.target
+RequiresMountsFor=/var/lib/NetworkManager /var/lib/heimdall-net-gate
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/heimdall-net-gate boot
+# it reads the setting and writes two small files under /var/lib; it starts nothing and talks to nobody
+NoNewPrivileges=yes
+PrivateNetwork=yes
+ProtectHome=yes
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

@@ -16,6 +16,7 @@ pub mod intel;
 pub mod lan;
 pub mod maintenance;
 pub mod mesh;
+pub mod netgate;
 pub mod remote;
 pub mod scan;
 pub mod shtools;
@@ -68,6 +69,7 @@ pub fn tool(name: &str, args: &[String]) -> Option<i32> {
         "heimdall-intel-update" => Some(shtools::intel_update::main(args)),
         "heimdall-dns-blocklist" => Some(shtools::dnsblock::main(args)),
         "heimdall-enable-defaults" => Some(shtools::enable_defaults::main(args)),
+        "heimdall-net-gate" => Some(netgate::main(args)),
         DISPATCHER_NETID => Some(shtools::netid::main(args)),
         "heimdall-wifi-check" => wifitools::wifi_check(args),
         "heimdall-wifi-guard" => wifitools::wifi_guard(args),

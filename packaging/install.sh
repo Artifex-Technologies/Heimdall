@@ -142,6 +142,17 @@ i 644 $p/net/units/heimdall-wifi-discoverable-on@.service  usr/lib/systemd/syste
 i 644 $p/net/units/heimdall-wifi-discoverable-off@.service usr/lib/systemd/system/heimdall-wifi-discoverable-off@.service
 i 644 docs/WIFI_TRUST.md                         usr/share/doc/heimdall/WIFI_TRUST.md
 
+# no network before a sign-in ("Connect before sign-in" in Settings > Wi-Fi & Network; docs/NET_GATE.md). The units are on
+# with the package, not by the first-install hook: an upgrade gets them too, and with the setting on (the default unless
+# the operating system ships usr/share/heimdall/net-before-signin saying no) they switch nothing
+helper heimdall-net-gate
+i 644 $p/net/units/heimdall-net-gate-boot.service usr/lib/systemd/system/heimdall-net-gate-boot.service
+i 644 $p/net/units/heimdall-net-gate.path        usr/lib/systemd/system/heimdall-net-gate.path
+i 644 $p/net/units/heimdall-net-gate.service     usr/lib/systemd/system/heimdall-net-gate.service
+l ../heimdall-net-gate-boot.service              usr/lib/systemd/system/multi-user.target.wants/heimdall-net-gate-boot.service
+l ../heimdall-net-gate.path                      usr/lib/systemd/system/multi-user.target.wants/heimdall-net-gate.path
+i 644 docs/NET_GATE.md                           usr/share/doc/heimdall/NET_GATE.md
+
 # the DNS block list (NetworkManager's local DNS cache refuses malware, phishing and scam domains)
 # (usr/bin/heimdall-dns-blocklist: the link made beside heimdalld above)
 i 644 $p/net/heimdall-dns.conf                   usr/lib/NetworkManager/conf.d/heimdall-dns.conf

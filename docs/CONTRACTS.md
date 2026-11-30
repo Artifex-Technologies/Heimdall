@@ -239,6 +239,17 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
 - **Who:** Yggdrasil Settings > Wi-Fi & Network > Several connections at once.
 - **Where:** `rust/multilink` (`src/service.rs`, `status_json`).
 
+## No network before a sign-in: `heimdall-net-gate`
+
+- **What:** `heimdall-net-gate get` (any account) prints one JSON line: `connect_before_signin` (bool), `source`
+  (`setting`, `os` or `built-in`), `signed_in` (bool, or null when the session records cannot be read), `gated` (bool: the
+  gate holds networking off; null before its first run). The change: `pkexec /usr/bin/heimdall-net-gate set yes|no` (the
+  administrator's password; exit 0 done, 1 failed, 2 not `yes` or `no`). The setting is `/etc/heimdall/net-before-signin`
+  (`yes`/`no`); an operating system's default is `/usr/share/heimdall/net-before-signin`, shipped by its own Heimdall
+  package where the answer is no (LykanOS). [NET_GATE.md](NET_GATE.md).
+- **Who:** Yggdrasil Settings > Wi-Fi & Network ("Connect before sign-in"); the operating systems' package recipes.
+- **Where:** `rust/heimdall/src/cli/netgate.rs`; the units in `packaging/net/units/heimdall-net-gate*`.
+
 ## Safe file intake: `heimdall-fileguard scan|extract --json`
 
 - **What:** `heimdall-fileguard scan --json FILE...` prints `{"files":[{"path","verdict":"ok"|"warn"|"refused","reasons":[...],
