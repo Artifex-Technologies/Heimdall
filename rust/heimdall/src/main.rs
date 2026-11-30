@@ -1,16 +1,11 @@
-//! heimdalld-rs: Heimdall's always-on daemon in Rust, and the one-shot commands ported from the Go heimdalld (src/cli). Until
-//! the switch it runs beside the Go heimdalld in shadow mode.
+//! heimdalld-rs: Heimdall's always-on daemon in Rust (installed as /usr/bin/heimdalld), and every one-shot command
+//! (src/cli). The helpers are this program under their own names.
 
 use heimdall::{config::Config, replay, rules};
 use std::process::ExitCode;
 
 fn usage() {
     eprint!("{}{}", heimdall::cli::USAGE, heimdall::cli::RUST_USAGE);
-}
-
-/// The Go heimdalld kept for the commands not ported yet, after the switch (HEIMDALL_GO for tests).
-fn go_binary() -> String {
-    std::env::var("HEIMDALL_GO").unwrap_or_else(|_| "/usr/lib/heimdall/heimdalld-go".into())
 }
 
 fn flag(args: &[String], name: &str) -> Option<String> {
@@ -105,13 +100,6 @@ fn main() -> ExitCode {
             // the one-shot commands ported to Rust (src/cli), with the Go heimdalld's arguments, output and exit codes
             if let Some(code) = heimdall::cli::dispatch(cmd, &args[2..]) {
                 return ExitCode::from(code as u8);
-            }
-            // a command not ported yet goes to the Go heimdalld kept beside (after the switch), with the same arguments
-            if std::path::Path::new(&go_binary()).exists() {
-                use std::os::unix::process::CommandExt;
-                let e = std::process::Command::new(go_binary()).args(&args[1..]).exec();
-                eprintln!("heimdalld: {}: {e}", go_binary());
-                return ExitCode::from(2);
             }
             eprint!("heimdalld: unknown command {}\n\n", heimdall::gotext::quote(cmd));
             usage();

@@ -89,23 +89,20 @@ fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
     }
 }
 
-/// After the switch the Rust binary is /usr/bin/heimdalld: the one-shot commands go to the Go binary with the same
-/// arguments (here `echo` stands in for it); without it they are refused with the usage.
+/// A command heimdalld does not know is refused with the usage. Nothing else is started for it: while the port went on
+/// such a command was handed to a Go heimdalld kept beside (named by HEIMDALL_GO in tests); that hand-over is gone.
 #[test]
-fn one_shot_commands_go_to_the_go_binary() {
+fn an_unknown_command_is_refused_and_nothing_else_is_started() {
     let run =
         |go: &str, args: &[&str]| Command::new(env!("CARGO_BIN_EXE_heimdalld-rs")).args(args).env("HEIMDALL_GO", go).output().unwrap();
-    // a command Rust does not know (here a made-up one; until every command is ported, the ones not ported yet)
-    let o = run("/usr/bin/echo", &["frobnicate", "scan", "--json", "a b"]);
-    assert!(o.status.success());
-    assert_eq!(String::from_utf8_lossy(&o.stdout), "frobnicate scan --json a b\n");
-    let o = run("/usr/bin/false", &["frobnicate", "list"]);
-    assert_eq!(o.status.code(), Some(1), "the Go command's exit code");
-    let o = run("/nonexistent/heimdalld-go", &["frobnicate", "scan"]);
-    assert_eq!(o.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&o.stderr).starts_with("heimdalld: unknown command \"frobnicate\"\n\n"));
+    for stand_in in ["/usr/bin/echo", "/usr/bin/false", "/nonexistent/heimdalld-go"] {
+        let o = run(stand_in, &["frobnicate", "scan", "--json", "a b"]);
+        assert_eq!(o.status.code(), Some(2), "{stand_in}");
+        assert_eq!(String::from_utf8_lossy(&o.stdout), "", "{stand_in}: nothing ran in its place");
+        assert!(String::from_utf8_lossy(&o.stderr).starts_with("heimdalld: unknown command \"frobnicate\"\n\n"), "{stand_in}");
+    }
     let o = run("/usr/bin/echo", &["rules", "check"]);
-    assert!(String::from_utf8_lossy(&o.stdout).contains("rules, all checked"), "the Rust commands stay Rust's");
+    assert!(String::from_utf8_lossy(&o.stdout).contains("rules, all checked"), "its own commands as ever");
 }
 
 /// A fake Limbo control socket: records each request's first line and answers like a Limbo that holds the guest.

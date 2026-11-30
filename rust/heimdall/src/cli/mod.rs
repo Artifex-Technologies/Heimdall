@@ -1,8 +1,7 @@
 //! The one-shot commands (everything but `run`), ported from cmd/heimdalld: the same arguments, output, files and exit codes
 //! as the Go heimdalld, proved command by command against the Go binary in fake roots (`tests/common`, docs/RUST_CLI.md).
 //!
-//! `dispatch` answers None for a command not ported yet; `main` then hands it to the Go binary kept beside
-//! (/usr/lib/heimdall/heimdalld-go) with the same arguments, so nothing stops working while the port goes on.
+//! `dispatch` answers None for a command there is none of; `main` then refuses it with the usage.
 
 pub mod goflag;
 pub mod golog;
@@ -28,7 +27,7 @@ pub mod wifitools;
 /// (Labyrinth_OS's docs/VERSIONING.md).
 pub const VERSION: &str = include_str!("../../../../VERSION").trim_ascii();
 
-/// Runs the one-shot command `cmd` with the words after it; None when it is not ported (the caller hands it to Go).
+/// Runs the one-shot command `cmd` with the words after it; None when there is no such command.
 pub fn dispatch(cmd: &str, args: &[String]) -> Option<i32> {
     match cmd {
         "scan" => scan::main(args),

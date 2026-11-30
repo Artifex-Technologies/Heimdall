@@ -6,7 +6,8 @@ Go, Python or shell today.
 
 Every command is answered by Rust (`rust/heimdall/src/cli/`). During the port a command not yet ported was handed to the Go
 heimdalld kept beside it (`/usr/lib/heimdall/heimdalld-go`) with the same arguments; the package installs no Go heimdalld
-since 2026-11-26, nor the Wi-Fi helpers' Python programs.
+since 2026-11-26, nor the Wi-Fi helpers' Python programs, and since 2026-11-30 the Rust heimdalld has no such hand-over
+left: a command it does not know is refused with the usage.
 
 ## Method
 

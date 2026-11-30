@@ -115,8 +115,8 @@ packaging/net/, privacy/  NetworkManager dispatcher scripts, units, PipeWire/Wir
   changes no existing detector. Every alert gets fixed `explain` text per detector and severity (`explain.rs`).
 - `internal/attack/tags.tsv` maps detectors to ATT&CK techniques; the reasons and the gap list live in docs/ATTACK.md.
 - The package installs no Go and no Python since stage 2 of the switch (2026-11-26): the Rust `heimdalld` and links to it.
-  The Rust binary still hands a command it does not know to `/usr/lib/heimdall/heimdalld-go` when such a file exists
-  (`main.rs`); no package installs one.
+  A command it does not know is refused with the usage; nothing else is ever started for it (the hand-over to a Go
+  heimdalld kept beside went on 2026-11-30).
 - Tests never touch this computer's real network, Wi-Fi or audio: fake roots, `unshare -rn` namespaces, synthetic audio.
 - The Wi-Fi helpers' Python programs (`packaging/net/`) are the reference `tests/cli_wifitools.rs` runs the ports against;
   the old shell programs are the reference of `tests/cli_shtools.rs`.
