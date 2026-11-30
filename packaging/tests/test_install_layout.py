@@ -94,6 +94,13 @@ class Layout(unittest.TestCase):
         # the boot unit runs before NetworkManager reads its state file
         with open(os.path.join(d, "usr/lib/systemd/system/heimdall-net-gate-boot.service")) as fh:
             self.assertRegex(fh.read(), r"(?m)^Before=NetworkManager\.service\b")
+        # a burst of sign-in writes must never stop the watch: no start limit on the job, no trigger limit on the watch
+        # (found in a virtual machine: five session writes in a second failed both units until the next restart)
+        units = os.path.join(d, "usr/lib/systemd/system")
+        with open(os.path.join(units, "heimdall-net-gate.service")) as fh:
+            self.assertRegex(fh.read(), r"(?ms)^\[Unit\].*^StartLimitIntervalSec=0$.*^\[Service\]")
+        with open(os.path.join(units, "heimdall-net-gate.path")) as fh:
+            self.assertRegex(fh.read(), r"(?ms)^\[Path\].*^TriggerLimitIntervalSec=0$")
         # no default file from this package: the operating system's recipe adds one where the answer is no
         self.assertFalse(os.path.lexists(os.path.join(d, "usr/share/heimdall/net-before-signin")))
 

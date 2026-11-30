@@ -5,6 +5,8 @@ Documentation=file:///usr/share/doc/heimdall/NET_GATE.md
 [Path]
 # logind's record of each session: a file appears, is written again or goes whenever someone signs in or out
 PathChanged=/run/systemd/sessions
+# never give up watching, however often the records are written (see heimdall-net-gate.service)
+TriggerLimitIntervalSec=0
 
 [Install]
 WantedBy=multi-user.target

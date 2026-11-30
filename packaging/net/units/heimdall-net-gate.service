@@ -2,6 +2,10 @@
 Description=Heimdall -- networking on when someone is signed in, off when nobody is and that is the setting
 Documentation=file:///usr/share/doc/heimdall/NET_GATE.md
 After=NetworkManager.service dbus.service
+# A sign-in writes the session records several times within a second, and each write starts this. systemd's usual limit
+# (5 starts in 10 seconds) would then fail the unit and, with it, the path unit for good: nobody would be let onto the
+# network again until a restart. One run reads a few small files, so no limit.
+StartLimitIntervalSec=0
 
 [Service]
 # started by heimdall-net-gate.path; with "Connect before sign-in" on (the default) it switches nothing

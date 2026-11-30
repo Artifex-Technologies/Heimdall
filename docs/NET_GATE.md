@@ -39,6 +39,9 @@ updates, no remote shell.
   not look like "everyone signed out").
 - **When NetworkManager does not run**, its state file is switched instead, for its next start.
 - The units are part of the package (wanted by `multi-user.target`), not of the first-install hook, so an upgrade has them.
+- **The watch never gives up.** A sign-in writes the session records several times within a second and each write starts
+  `sync`; the job has no start limit and the path unit no trigger limit, because systemd's usual limit (five starts in ten
+  seconds) would fail both until the next restart, and nobody would be let onto the network again.
 
 ## Known limitations
 
@@ -46,6 +49,9 @@ updates, no remote shell.
   is not held.
 - Removing Heimdall while the gate holds networking off leaves it off: `nmcli networking on` (any signed-in account may).
 - A person who signs in through a remote shell counts as signed in, so the network stays while that shell is open.
+- With the setting off, whatever waits for the network or for the clock at boot waits until someone signs in (in the test
+  machine the remote-shell server started 100 seconds late, behind the wait for a synchronised clock). The login screen
+  does not wait for it.
 
 ## Tests
 
@@ -58,3 +64,32 @@ updates, no remote shell.
   the package and that the boot unit comes before NetworkManager.
 
 No test reaches this computer's network or its NetworkManager.
+
+## The proof (2026-11-30, in a virtual machine)
+
+An Arch guest with NetworkManager and one wired network, the gate installed as the package lays it out, a console that
+asks for a name and a password, and a small observer in the guest that wrote one line a second (NetworkManager's switch,
+the number of addresses, the people signed in, the gate's word). The guest was reached from outside only through its
+network, so "not reachable" below is the network being off.
+
+1. **The setting on, a restart.** NetworkManager had an address 7 seconds after power-on with nobody signed in, and the
+   guest was reachable at the login prompt. The gate wrote `open` and switched nothing.
+2. **`set no` over a remote shell.** Exit 0, nothing switched while that shell was open; when it closed, the last person
+   was gone: "nobody is signed in: networking is off until someone is", no address, not reachable.
+3. **The setting off, a restart.** The boot unit finished 6.13 seconds after power-on ("nothing connects until someone
+   signs in"), NetworkManager started at 6.92 seconds and came up with networking disabled. For the next 62 seconds, at the
+   login prompt: networking disabled, no address, nobody signed in, not reachable (three tries).
+4. **The sign-in**, typed at the console: "someone signed in: networking is on" at 68.56 seconds, an address one second
+   later, reachable.
+5. **The sign-out** (`exit` at the console): networking off within the same second, no address for the 30 seconds until
+   the next sign-in, not reachable; signing in again switched it back on.
+6. **`set yes`** switched networking on at once ("networks may connect before a sign-in; networking is on"), and the
+   restart after it was as in 1.
+
+The machine found one fault that no fake root could: the session records are written several times at a sign-in, the
+fifth start of the job within ten seconds hit systemd's start limit, and the path unit stopped for good. Both limits are
+off now and the install test holds them off. After it the watch ran 20 times in one boot and stayed active.
+
+Not tried there: a graphical login screen (the guest signs in on a text console; that the login screen's own session is
+not a person is in the unit tests, from logind's session classes) and Wi-Fi (the switch is the same one for every kind of
+network).
