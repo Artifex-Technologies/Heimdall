@@ -90,6 +90,20 @@ The machine found one fault that no fake root could: the session records are wri
 fifth start of the job within ten seconds hit systemd's start limit, and the path unit stopped for good. Both limits are
 off now and the install test holds them off. After it the watch ran 20 times in one boot and stayed active.
 
-Not tried there: a graphical login screen (the guest signs in on a text console; that the login screen's own session is
-not a person is in the unit tests, from logind's session classes) and Wi-Fi (the switch is the same one for every kind of
-network).
+Not tried there: a graphical login screen (the guest signs in on a text console) and Wi-Fi. Both were tried on my PC
+the same day, below.
+
+## On my PC (2026-11-30)
+
+The packaged gate (heimdall-git 1.0.0-100), the switch set to off in Settings > Wi-Fi & Network with my password, then a
+restart; the network is Wi-Fi, the login screen is Yggdrasil's (greetd):
+
+| Since power-on | What happened |
+| --- | --- |
+| 5.4 s | the boot unit: "nothing connects until someone signs in" |
+| 6.8 s | the login screen started; its own session is no person, and networking stayed off |
+| 12.4 s | I signed in: "someone signed in: networking is on" |
+| 15.8 s | the first address (the Wi-Fi's lease) |
+
+The watch ran 13 times in the first minutes of that session (the session records are written often) and stayed active;
+no start limit was hit.
