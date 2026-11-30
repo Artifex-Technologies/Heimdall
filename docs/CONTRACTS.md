@@ -37,7 +37,15 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   ("What to do"), Sarina (both fields, from the API and the file).
   Field names in an alert's `fields` are stable (Sarina reads `verdict` and `verdict_reason` before advising); `hardening`
   alerts may carry `cve`, and `GET /v1/audit`'s `hardening` entries too (omitted when empty).
-- **Where:** `rust/heimdall/src/alert.rs`, `explain.rs`, `attack.rs`, `verify.rs`.
+- **Waiting for the next alert** (2026-11-30, the Rust heimdalld only): `GET /v1/alerts/wait?after=N&timeout=S` answers
+  `{"seq":M}`, the count of alerts raised since the daemon started. With `after` equal to the count now, it answers when
+  an alert is raised or after `S` seconds (default 25, at most 60) with the count then; with another `after`, or none, at
+  once. A caller keeps the count it was told, waits on it, and reads `/v1/alerts` when the answer differs: no asking
+  again every few seconds. A restarted daemon counts from 0 again, which differs from any count kept, so the caller reads
+  the list. At most 8 callers wait at once (`503` for the next: ask `/v1/alerts` as before); a heimdalld from before
+  answers `404`. `400` for an `after` or `timeout` that is no whole number. The same accounts as every endpoint.
+- **Where:** `rust/heimdall/src/alert.rs` (`Ring::watch`), `api.rs` (`wait_request`, `wait_elsewhere`), `explain.rs`,
+  `attack.rs`, `verify.rs`.
 
 ## Telemetry's last hour: `GET /v1/telemetry`
 

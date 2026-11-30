@@ -248,21 +248,82 @@ fn encoded(t: &Ty, v: &Val) -> Response {
     Response { status: 200, content_type: "application/json", body: gostruct::to_json(t, v).map(|s| s + "\n").unwrap_or_default() }
 }
 
+/// The path a caller waits on for the next alert.
+const WAIT_PATH: &str = "/v1/alerts/wait";
+/// How long a caller waits when it does not say, and the longest it may ask for (seconds).
+const WAIT_DEFAULT: u64 = 25;
+const WAIT_MAX: u64 = 60;
+/// How many callers may wait at once (each holds a thread and a connection until an alert or its time).
+const WAITING_MAX: usize = 8;
+
+/// A caller waiting for the next alert: the count it has (None: it only asks for the count), for how long, and what to
+/// wait on.
+pub struct Wait {
+    pub after: Option<u64>,
+    pub timeout: Duration,
+    pub watch: crate::alert::Watch,
+}
+
+fn seq_json(n: u64) -> Response {
+    json(format!("{{\"seq\":{n}}}"))
+}
+
 impl Api {
-    /// Answers one request from `peer` (the account behind it, or why it could not be found).
-    pub fn handle(&self, r: &Request, peer: Result<u32, String>) -> Response {
+    /// Who asks, when they may: the account (None where no access list is kept, and for /healthz), or the refusal. A
+    /// browser's page (an Origin or Sec-Fetch-Site header) and a Host that is not this computer's loopback are refused.
+    fn admit(&self, r: &Request, peer: Result<u32, String>) -> Result<Option<u32>, Response> {
         if !loopback_host(&r.host) || r.headers.contains_key("origin") || r.headers.contains_key("sec-fetch-site") {
-            return text(403, "forbidden");
+            return Err(text(403, "forbidden"));
         }
-        let mut uid = None;
         if let Some(a) = &self.access {
             if r.path != "/healthz" {
-                match peer {
-                    Ok(u) if a.allowed(u) => uid = Some(u),
-                    _ => return text(403, "forbidden: this account may not use Heimdall's API (api_users, api_groups)"),
-                }
+                return match peer {
+                    Ok(u) if a.allowed(u) => Ok(Some(u)),
+                    _ => Err(text(403, "forbidden: this account may not use Heimdall's API (api_users, api_groups)")),
+                };
             }
         }
+        Ok(None)
+    }
+
+    /// `GET /v1/alerts/wait?after=N&timeout=S`: what to wait for, or the refusal; None for any other path. `handle` never
+    /// waits (it answers the count as it is); `serve` waits, on a thread of its own, so the other callers are not held up.
+    pub fn wait_request(&self, r: &Request, peer: Result<u32, String>) -> Option<Result<Wait, Response>> {
+        if r.path != WAIT_PATH {
+            return None;
+        }
+        if let Err(refused) = self.admit(r, peer) {
+            return Some(Err(refused));
+        }
+        if r.method != "GET" {
+            return Some(Err(text(405, "method not allowed")));
+        }
+        let number = |key: &str| match query_get(&r.query, key) {
+            None => Ok(None),
+            Some(v) => v.parse::<u64>().map(Some).map_err(|_| text(400, &format!("{key} must be a whole number, zero or more"))),
+        };
+        let (after, timeout) = match (number("after"), number("timeout")) {
+            (Ok(a), Ok(t)) => (a, t.unwrap_or(WAIT_DEFAULT).min(WAIT_MAX)),
+            (Err(e), _) | (_, Err(e)) => return Some(Err(e)),
+        };
+        let watch = self.ring.lock().unwrap_or_else(|p| p.into_inner()).watch();
+        Some(Ok(Wait { after, timeout: Duration::from_secs(timeout), watch }))
+    }
+
+    /// Answers one request from `peer` (the account behind it, or why it could not be found).
+    pub fn handle(&self, r: &Request, peer: Result<u32, String>) -> Response {
+        if r.path == WAIT_PATH {
+            // without the waiting (`serve` does that): the count as it is
+            return match self.wait_request(r, peer) {
+                Some(Ok(w)) => seq_json(*w.watch.0.lock().unwrap_or_else(|p| p.into_inner())),
+                Some(Err(refused)) => refused,
+                None => text(404, "404 page not found"),
+            };
+        }
+        let uid = match self.admit(r, peer) {
+            Ok(uid) => uid,
+            Err(refused) => return refused,
+        };
         match r.path.as_str() {
             "/healthz" => Response { status: 200, content_type: "text/plain; charset=utf-8", body: "ok\n".into() },
             "/v1/alerts" => self.alerts_list(r),
@@ -674,6 +735,7 @@ pub fn serve(addr: &str, api: Api) -> std::io::Result<SocketAddr> {
     }
     let l = TcpListener::bind(addr)?;
     let bound = l.local_addr()?;
+    let waiting = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let _ = std::thread::Builder::new().name("api".into()).spawn(move || {
         for conn in l.incoming() {
             let Ok(mut s) = conn else { continue };
@@ -685,7 +747,18 @@ pub fn serve(addr: &str, api: Api) -> std::io::Result<SocketAddr> {
                         (Ok(p), Ok(l), Some(a)) => a.peer_uid(p, l),
                         _ => Err("no address".into()),
                     };
-                    api.handle(&r, peer)
+                    match api.wait_request(&r, peer.clone()) {
+                        Some(Ok(w)) => match wait_elsewhere(s, w, &waiting) {
+                            // it waits on a thread of its own, which answers it
+                            None => continue,
+                            Some((back, resp)) => {
+                                s = back;
+                                resp
+                            }
+                        },
+                        Some(Err(refused)) => refused,
+                        None => api.handle(&r, peer),
+                    }
                 }
                 Err((code, msg)) => text(code, msg),
             };
@@ -693,4 +766,40 @@ pub fn serve(addr: &str, api: Api) -> std::io::Result<SocketAddr> {
         }
     })?;
     Ok(bound)
+}
+
+/// A caller waiting for the next alert. When there is nothing to wait for (it has another count than the one now, or gave
+/// none), or no room to wait, the connection comes back with the answer. Otherwise a thread of its own waits for the bell
+/// or the caller's time, answers, and frees its place: the API's one loop goes on with the next caller meanwhile.
+fn wait_elsewhere(s: TcpStream, w: Wait, waiting: &Arc<std::sync::atomic::AtomicUsize>) -> Option<(TcpStream, Response)> {
+    use std::sync::atomic::Ordering;
+    let now = *w.watch.0.lock().unwrap_or_else(|p| p.into_inner());
+    if w.after != Some(now) || w.timeout.is_zero() {
+        return Some((s, seq_json(now)));
+    }
+    if waiting.fetch_add(1, Ordering::SeqCst) >= WAITING_MAX {
+        waiting.fetch_sub(1, Ordering::SeqCst);
+        return Some((s, text(503, "too many callers are waiting for an alert; ask /v1/alerts instead")));
+    }
+    // the connection goes to the thread; should the thread not start, it comes back through this
+    let (place, held) = (waiting.clone(), Arc::new(Mutex::new(Some(s))));
+    let theirs = held.clone();
+    let started = std::thread::Builder::new().name("api-wait".into()).spawn(move || {
+        let (count, bell) = &*w.watch;
+        let seen = {
+            let at = count.lock().unwrap_or_else(|p| p.into_inner());
+            let (at, _) = bell.wait_timeout_while(at, w.timeout, |n| Some(*n) == w.after).unwrap_or_else(|p| p.into_inner());
+            *at
+        };
+        if let Some(mut s) = theirs.lock().unwrap_or_else(|p| p.into_inner()).take() {
+            write_response(&mut s, &seq_json(seen));
+        }
+        place.fetch_sub(1, Ordering::SeqCst);
+    });
+    if started.is_ok() {
+        return None;
+    }
+    waiting.fetch_sub(1, Ordering::SeqCst);
+    let s = held.lock().unwrap_or_else(|p| p.into_inner()).take()?;
+    Some((s, text(503, "cannot wait now; ask /v1/alerts instead")))
 }

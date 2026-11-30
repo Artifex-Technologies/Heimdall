@@ -285,3 +285,88 @@ fn the_api_answers_as_go() {
     let _ = std::fs::remove_dir_all(&dir);
     assert!(n >= 125, "{n} cases");
 }
+
+/// A caller can wait for the next alert instead of asking again and again (HEI-87): `GET /v1/alerts/wait?after=N&timeout=S`
+/// answers `{"seq":M}` at once when M is not N, and otherwise when an alert is raised or the time is up. The other
+/// endpoints are answered meanwhile, and only a few may wait at once.
+#[test]
+fn a_caller_waits_for_the_next_alert() {
+    use heimdall::alert::{Alert, Ring, Sink};
+    use heimdall::api::{serve, Access, Api};
+    use std::io::{Read, Write};
+    use std::time::{Duration, Instant};
+    let get = |addr: std::net::SocketAddr, path: &str| {
+        let mut s = std::net::TcpStream::connect(addr).unwrap();
+        write!(s, "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n", addr.port()).unwrap();
+        let mut out = String::new();
+        s.read_to_string(&mut out).unwrap();
+        out
+    };
+    let seq = |answer: &str| -> u64 {
+        assert!(answer.starts_with("HTTP/1.1 200 OK\r\n"), "{answer}");
+        let v: Value = serde_json::from_str(answer.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        v["seq"].as_u64().unwrap_or_else(|| panic!("{answer}"))
+    };
+    let ring = Arc::new(Mutex::new(Ring::new(10)));
+    let api = Api {
+        ring: ring.clone(),
+        incidents: Arc::default(),
+        reviewer: None,
+        grants: None,
+        access: Some(Access::new(vec![], vec![])),
+        alerts: Box::new(|_| {}),
+        files: Default::default(),
+        minutes: None,
+    };
+    let addr = serve("127.0.0.1:0", api).unwrap();
+    let raise = |n: u32| {
+        let line = format!(r#"{{"time":"2026-01-01T00:00:0{n}Z","detector_id":"test","severity":"info","summary":"alert {n}"}}"#);
+        ring.lock().unwrap().write(&Alert::from_json(line.as_bytes()).unwrap()).unwrap();
+    };
+
+    // nothing raised yet; without `after` the number comes at once
+    let t = Instant::now();
+    assert_eq!(seq(&get(addr, "/v1/alerts/wait")), 0);
+    assert_eq!(seq(&get(addr, "/v1/alerts/wait?after=7&timeout=30")), 0, "another number than mine: at once");
+    assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
+
+    // waiting on the number I have: answered when an alert is raised, long before the time is up
+    let waiter = std::thread::spawn(move || {
+        let t = Instant::now();
+        (get(addr, "/v1/alerts/wait?after=0&timeout=30"), t.elapsed())
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    // (the list is answered while someone waits)
+    assert!(get(addr, "/v1/alerts").ends_with("\r\n\r\n[]\n"));
+    raise(1);
+    let (answer, took) = waiter.join().unwrap();
+    assert_eq!(seq(&answer), 1);
+    assert!(took >= Duration::from_millis(250) && took < Duration::from_secs(5), "{took:?}");
+    assert!(get(addr, "/v1/alerts").contains("alert 1"));
+
+    // nothing new: the same number once the time is up
+    let t = Instant::now();
+    assert_eq!(seq(&get(addr, "/v1/alerts/wait?after=1&timeout=1")), 1);
+    assert!(t.elapsed() >= Duration::from_millis(900) && t.elapsed() < Duration::from_secs(4), "{:?}", t.elapsed());
+
+    // a few may wait at once, no more: the ninth is told so and nothing piles up
+    let held: Vec<_> = (0..8).map(|_| std::thread::spawn(move || get(addr, "/v1/alerts/wait?after=1&timeout=20"))).collect();
+    std::thread::sleep(Duration::from_millis(400));
+    let ninth = get(addr, "/v1/alerts/wait?after=1&timeout=20");
+    assert!(ninth.starts_with("HTTP/1.1 503 "), "{ninth}");
+    raise(2);
+    for h in held {
+        assert_eq!(seq(&h.join().unwrap()), 2, "everyone waiting hears of it");
+    }
+    // and their places are free again
+    assert_eq!(seq(&get(addr, "/v1/alerts/wait?after=1")), 2);
+
+    // a browser's page may not wait either, and odd numbers are refused
+    let mut s = std::net::TcpStream::connect(addr).unwrap();
+    write!(s, "GET /v1/alerts/wait HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nOrigin: http://example.invalid\r\n\r\n", addr.port()).unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).unwrap();
+    assert!(out.starts_with("HTTP/1.1 403 "), "{out}");
+    assert!(get(addr, "/v1/alerts/wait?after=x").starts_with("HTTP/1.1 400 "));
+    assert!(get(addr, "/v1/alerts/wait?after=2&timeout=-1").starts_with("HTTP/1.1 400 "));
+}

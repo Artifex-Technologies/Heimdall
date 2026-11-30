@@ -222,16 +222,26 @@ impl<W: Write + Send> Sink for WriterSink<W> {
     }
 }
 
+/// How many alerts were raised since the start, and the bell rung at each: whoever waits for the next alert waits on this,
+/// not on the ring (GET /v1/alerts/wait).
+pub type Watch = std::sync::Arc<(std::sync::Mutex<u64>, std::sync::Condvar)>;
+
 /// The last N alerts, newest first on reading (for the status API).
 pub struct Ring {
     buf: VecDeque<Alert>,
     size: usize,
+    watch: Watch,
 }
 
 impl Ring {
     pub fn new(size: i64) -> Ring {
         let size = size.max(1) as usize;
-        Ring { buf: VecDeque::with_capacity(size.min(64)), size }
+        Ring { buf: VecDeque::with_capacity(size.min(64)), size, watch: Watch::default() }
+    }
+
+    /// The count of alerts raised and its bell, to wait on without holding the ring.
+    pub fn watch(&self) -> Watch {
+        self.watch.clone()
     }
 
     /// Up to n most recent alerts, newest first (n <= 0: all).
@@ -247,6 +257,9 @@ impl Sink for Ring {
             self.buf.pop_front();
         }
         self.buf.push_back(a.clone());
+        let (count, bell) = &*self.watch;
+        *count.lock().unwrap_or_else(|p| p.into_inner()) += 1;
+        bell.notify_all();
         Ok(())
     }
 }
