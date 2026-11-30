@@ -276,13 +276,72 @@ impl Case {
     }
 }
 
+/// The old scripts' `mktemp` and `mv` are this computer's. Where those are the Rust ones (uutils coreutils), two errors are
+/// worded differently from GNU's, whose words the port prints:
+///   mktemp: Permission denied (os error 13) at path "PATH"   for   mktemp: failed to create directory via template 'PATH': Permission denied
+///   mv: cannot move 'A' to 'B': Is a directory               for   mv: cannot overwrite directory 'B' with non-directory 'A'
+/// The Rust tools' line, in GNU's words; any other line as it is.
+fn coreutils_as_gnu(line: &str) -> String {
+    let (body, end) = match line.strip_suffix('\n') {
+        Some(b) => (b, "\n"),
+        None => (line, ""),
+    };
+    let mktemp = || {
+        let rest = body.strip_prefix("mktemp: ")?;
+        let (why, path) = rest.split_once(" at path \"")?;
+        let path = path.strip_suffix('"')?;
+        let (why, number) = why.rsplit_once(" (os error ")?;
+        number.strip_suffix(')').filter(|d| !d.is_empty() && d.bytes().all(|c| c.is_ascii_digit()))?;
+        Some(format!("mktemp: failed to create directory via template '{path}': {why}{end}"))
+    };
+    let mv = || {
+        let rest = body.strip_prefix("mv: cannot move '")?.strip_suffix("': Is a directory")?;
+        let (from, to) = rest.split_once("' to '")?;
+        Some(format!("mv: cannot overwrite directory '{to}' with non-directory '{from}'{end}"))
+    };
+    mktemp().or_else(mv).unwrap_or_else(|| line.to_string())
+}
+
+#[test]
+fn the_rust_tools_errors_read_as_gnus() {
+    for (line, want) in [
+        (
+            "mktemp: Permission denied (os error 13) at path \"/var/lib/heimdall-dns/.update.Ab3dE9\"\n",
+            "mktemp: failed to create directory via template '/var/lib/heimdall-dns/.update.Ab3dE9': Permission denied\n",
+        ),
+        (
+            "mktemp: Not a directory (os error 20) at path \"/x/.update.000000\"",
+            "mktemp: failed to create directory via template '/x/.update.000000': Not a directory",
+        ),
+        (
+            "mv: cannot move '/a/.update.q/f.json' to '/a/f.json/f.json': Is a directory\n",
+            "mv: cannot overwrite directory '/a/f.json/f.json' with non-directory '/a/.update.q/f.json'\n",
+        ),
+        // GNU's own lines, and anything else, are left alone
+        (
+            "mktemp: failed to create directory via template '/var/lib/heimdall-dns/.update.XXXXXX': Permission denied\n",
+            "mktemp: failed to create directory via template '/var/lib/heimdall-dns/.update.XXXXXX': Permission denied\n",
+        ),
+        (
+            "mv: cannot overwrite directory '/a/f.json/f.json' with non-directory '/a/.update.q/f.json'\n",
+            "mv: cannot overwrite directory '/a/f.json/f.json' with non-directory '/a/.update.q/f.json'\n",
+        ),
+        ("mv: cannot move 'a' to 'b': Permission denied\n", "mv: cannot move 'a' to 'b': Permission denied\n"),
+        ("mktemp: too few X's in template 'x'\n", "mktemp: too few X's in template 'x'\n"),
+        ("curl: (6) Could not resolve host at path \"x\"\n", "curl: (6) Could not resolve host at path \"x\"\n"),
+    ] {
+        assert_eq!(coreutils_as_gnu(line), want);
+    }
+}
+
 /// What two runs are compared on: the times and the random parts of temporary names made placeholders, curl's words where
-/// they depend on the TLS library (or on a curl other than the one the port follows) reduced to its error number.
+/// they depend on the TLS library (or on a curl other than the one the port follows) reduced to its error number, and the
+/// Rust coreutils' errors in GNU's words.
 fn norm(s: &str) -> String {
     let s = normalize(s);
     let mut out = String::new();
     for line in s.split_inclusive('\n') {
-        let mut l = line.to_string();
+        let mut l = coreutils_as_gnu(line);
         // .update.XXXXXX
         while let Some(i) = l.find(".update.") {
             let tail = &l[i + 8..];
