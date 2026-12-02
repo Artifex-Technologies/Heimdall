@@ -273,13 +273,14 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   `connection.stable-id` at `${RANDOM}` (so its IPv6 interface ID is new each connection too) and unsets it again when the
   profile says anything else, at `address` and when a network but home comes up; a `stable-id` of my own is kept.
   `/run/heimdall-wifi-guard/state.json` says whether a trusted network counts as trusted this time and which `protections`
-  are on (`discoverable` among them); while an untrusted network has them changed (HEI-29) it also keeps what the guard puts
-  back: `tcp_timestamps_was` (net.ipv4.tcp_timestamps' value before, a string of digits) and `bluetooth_discoverable_was`
-  (the adapters made not discoverable, `["hci0"]`). `/var/lib/heimdall-wifi-guard/kept.json` (root's;
-  `{"connectivity_check_was": true}`, gone when nothing is kept, HEI-26) is what the guard puts back that must outlive a
-  restart: NetworkManager's `ConnectivityCheckEnabled`, which the guard switches off over D-Bus on an untrusted network
-  without the VPN once it is online, and NetworkManager keeps across a restart. NetworkManager's dispatcher runs
-  `heimdall-wifi-guard online` (root) when its connectivity becomes `FULL`. `/run/heimdall-wifi-guard/hidden.json` (`time`,
+  are on (`discoverable` among them); while a Wi-Fi network has them changed (HEI-29; every level since 2026-12-02, untrusted
+  only before) it also keeps what the guard puts back: `tcp_timestamps_was` (net.ipv4.tcp_timestamps' value before, a string
+  of digits) and `bluetooth_discoverable_was` (the adapters made not discoverable, `["hci0"]`).
+  `/var/lib/heimdall-wifi-guard/kept.json` (root's; `{"connectivity_check_was": true}`, gone when nothing is kept, HEI-26) is
+  what the guard puts back that must outlive a restart: NetworkManager's `ConnectivityCheckEnabled`, which the guard switches
+  off over D-Bus on a Wi-Fi network without the VPN's lockdown once it is online (every level since 2026-12-02, untrusted only
+  before), and NetworkManager keeps across a restart. NetworkManager's dispatcher runs `heimdall-wifi-guard online` (root)
+  when its connectivity becomes `FULL`. `/run/heimdall-wifi-guard/hidden.json` (`time`,
   `event` "hidden", `uuid`, `ssid`, `message`) is the notice that a hidden network is saved, read by `heimdall-wifi-notify`
   only.
   [WIFI_TRUST.md](WIFI_TRUST.md).

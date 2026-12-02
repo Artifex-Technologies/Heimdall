@@ -1,7 +1,8 @@
 """packaging/net/dispatcher.d/50-heimdall-wifi-guard, run as NetworkManager's dispatcher runs it, with a stand-in systemd-run
 that only notes its arguments (nothing on this computer is touched): a connection's up and down go to heimdall-wifi-guard as
 before, and NetworkManager saying the computer is online (connectivity-change to FULL) starts `heimdall-wifi-guard online`,
-which switches NetworkManager's online check off on an untrusted network that was not online at connect (HEI-26)."""
+which switches NetworkManager's online check off on a Wi-Fi network without the VPN's lockdown that was not online at
+connect (HEI-26)."""
 import os
 import shutil
 import subprocess

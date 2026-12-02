@@ -26,7 +26,7 @@ pub const GUARD_DIRS: &[&str] = &["/etc/heimdall", "/run", "/srv", "/var/lib/hei
 pub const TIMESTAMPS: &str = "/srv/net.ipv4.tcp_timestamps";
 
 /// How the guard is run in tests: as root, in a network namespace of its own, with /srv/net.ipv4.tcp_timestamps mounted over
-/// net.ipv4.tcp_timestamps. The guard writes that setting on untrusted networks (HEI-29); the mount keeps what it wrote from
+/// net.ipv4.tcp_timestamps. The guard writes that setting on every Wi-Fi network (HEI-29); the mount keeps what it wrote from
 /// one run to the next, and the namespace keeps even a mount gone wrong away from this computer's own setting.
 pub fn guard_opts() -> Opts {
     Opts { net: true, setup: format!("mount --bind \"$R{TIMESTAMPS}\" \"$R/proc/sys/net/ipv4/tcp_timestamps\""), ..Opts::default() }

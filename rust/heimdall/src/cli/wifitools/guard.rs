@@ -54,19 +54,20 @@ const PROTECTIONS: [(&str, &str); 5] = [
     ("no_name", "no computer name sent"),
     ("vpn", "the VPN"),
 ];
-/// net.ipv4.tcp_timestamps (it covers TCP over IPv6 too): off on untrusted Wi-Fi (HEI-29). A TCP timestamp is a clock this
-/// computer sends in every segment: its rate tells computers apart, and its value (with 2, or a kernel before 4.10) the uptime.
+/// net.ipv4.tcp_timestamps (it covers TCP over IPv6 too): off on every Wi-Fi network (HEI-29). A TCP timestamp is a clock
+/// this computer sends in every segment: its rate tells computers apart, and its value (with 2, or a kernel before 4.10) the
+/// uptime.
 const TCP_TIMESTAMPS: &str = "/proc/sys/net/ipv4/tcp_timestamps";
 /// The Bluetooth adapters the kernel knows (hci0, ...); BlueZ names its adapter objects after them (/org/bluez/hci0).
 const BLUETOOTH: &str = "/sys/class/bluetooth";
-/// In the state, while an untrusted network has them changed: TCP timestamps' value from before, the adapters made not
+/// In the state, while a Wi-Fi network has them changed: TCP timestamps' value from before, the adapters made not
 /// discoverable (HEI-29).
 const TIMESTAMPS_WAS: &str = "tcp_timestamps_was";
 const BLUETOOTH_WAS: &str = "bluetooth_discoverable_was";
 /// NetworkManager on the system bus. Its online check (`[connectivity]`) fetches a page over plain HTTP when a connection
-/// comes up and every 5 minutes after, on every network: "an Arch Linux computer, active now". On an untrusted network without
-/// the VPN the guard switches it off with NetworkManager's ConnectivityCheckEnabled, the switch privacy panels use, once the
-/// check has found the network online (HEI-26).
+/// comes up and every 5 minutes after, on every network: "an Arch Linux computer, active now". On a Wi-Fi network without the
+/// VPN's lockdown the guard switches it off with NetworkManager's ConnectivityCheckEnabled, the switch privacy panels use,
+/// once the check has found the network online (HEI-26).
 const NM: &str = "org.freedesktop.NetworkManager";
 const NM_PATH: &str = "/org/freedesktop/NetworkManager";
 /// In `kept.json`: NetworkManager's check was on before the guard switched it off. NetworkManager keeps a value set over D-Bus
@@ -85,9 +86,7 @@ Each Wi-Fi network is untrusted, trusted or home:
     address request (DHCP) and the VPN's own traffic (a small nftables table of its own, beside ufw; removed when you leave the
     network); once up, the VPN connects, and if it cannot, or drops later, the Wi-Fi is disconnected (no traffic ever goes out
     unprotected). With no VPN set up yet, untrusted networks are only made quiet (no lockdown, nothing dropped) and you are told,
-    once a day per network. TCP timestamps are off there and Bluetooth is not discoverable; both are put back when you leave.
-    Without the VPN, NetworkManager's online check (plain HTTP) runs there at connect, to find a sign-in page, and is off once the
-    network is online, not every few minutes; with the VPN, the lockdown keeps that check off the Wi-Fi.
+    once a day per network.
   - trusted (sudo heimdall-wifi-guard trust, while on it): no more "untrusted" notices, and that is all. Every protection stays:
     the firewall, not announcing this computer, its own hardware address for the network, no computer name sent, and the VPN if
     one is set up. A trusted network is recognized by its saved profile, its name and its lock (WPA2/WPA3-Personal): only a
@@ -102,10 +101,15 @@ discovery; Avahi keeps running, and what it announces stays in), the profile sto
 hardware address of its own for the network. The same table logs (does not allow) each device on the network itself that
 starts a connection, sends a packet or pings this computer over Wi-Fi, once per device an hour: heimdalld reports it. The
 firewall (ufw) itself is never changed.
+On every Wi-Fi network, home too: TCP timestamps are off and Bluetooth is not discoverable (paired devices and pairing from
+this computer keep working); both are put back when you leave. NetworkManager's online check (plain HTTP) runs at connect, to
+find a sign-in page, and is off once the network is online, not every few minutes; where the VPN's lockdown holds (untrusted
+and trusted networks with the VPN set up) that check stays off the Wi-Fi.
 Wired (Ethernet) networks are untrusted too, unless made home: their profile gets the same private settings (a made-up hardware
 address, no computer name, DHCP identifiers from that address, IPv6 privacy addresses). Nothing else changes on them (no
-lockdown, quiet table or VPN). A home wired network is bound to its router's hardware address, since a wired profile joins
-whatever network its cable is plugged into; one whose router keeps an address for this computer needs --real-address.
+lockdown, quiet table or VPN; TCP timestamps, Bluetooth and the online check stay as they are). A home wired network is bound
+to its router's hardware address, since a wired profile joins whatever network its cable is plugged into; one whose router
+keeps an address for this computer needs --real-address.
 
   heimdall-wifi-guard status                    each network's level, the VPN, what is in force now
   heimdall-wifi-guard trust                     trust the Wi-Fi network you are on now: quiet, every protection stays (root)
@@ -445,9 +449,9 @@ pub fn ufw_allowed(services: &[String], rules: &[(String, String)]) -> Vec<Strin
         .collect()
 }
 
-/// Whether the state is an untrusted Wi-Fi network's, connected now (or until its late down).
-fn untrusted_wifi(st: &Dict) -> bool {
-    st.get("wifi").is_some_and(Val::truthy) && matches!(st.get("level"), Some(Val::Str(l)) if l == "untrusted")
+/// Whether the state is a Wi-Fi network's, connected now (or until its late down).
+fn on_wifi(st: &Dict) -> bool {
+    st.get("wifi").is_some_and(Val::truthy)
 }
 
 /// The connection whose pre-up ran and whose up has not finished yet ("" for none); a mark older than `PENDING_FOR`
@@ -534,9 +538,9 @@ pub fn discoverable_of(entry: Option<&Val>, ssid: &str) -> bool {
     matches!(entry, Some(Val::Dict(e)) if matches!(e.get("discoverable"), Some(Val::Bool(true))) && matches!(e.get("ssid"), Some(Val::Str(x)) if x == ssid))
 }
 
-/// TCP timestamps on an untrusted network (`on`) or after it, from the setting `now` and the value `kept` in the state from
+/// TCP timestamps on a Wi-Fi network (`on`) or after it, from the setting `now` and the value `kept` in the state from
 /// before the guard turned them off: (the value to write, the value to keep from now on). Turning them off keeps what they
-/// were; finding them off already (a second untrusted connection, the guard run again after a crash, or off by my own
+/// were; finding them off already (a second Wi-Fi connection, the guard run again after a crash, or off by my own
 /// choice) changes nothing, so the guard's own 0 is never kept as what was there. Leaving puts the kept value back only while
 /// the setting is still 0: a value set in between stays. Anything but a small number is neither written nor kept.
 pub fn timestamps_step(on: bool, now: &str, kept: Option<&str>) -> (Option<String>, Option<String>) {
@@ -1253,12 +1257,14 @@ impl Guard {
         Ok(py::strip(&self.out(&["nmcli", "-g", "802-11-wireless.ssid", "connection", "show", uuid])?).to_string())
     }
 
-    // ---- untrusted networks: TCP timestamps and Bluetooth; a saved hidden network (HEI-29)
+    // ---- Wi-Fi networks: TCP timestamps and Bluetooth; a saved hidden network (HEI-29)
     //
-    // On an untrusted Wi-Fi network (not trusted, not home; Wi-Fi only, as the lockdown and the state are) TCP timestamps are
-    // off and no Bluetooth adapter is discoverable; when it goes, or the network connected now is trusted, both are put back
-    // as they were. What was there is kept in the state, so a run after a crash, or the next connection, never takes the
-    // guard's own "off" for it; the state is in /run, and a restart sets both afresh anyway.
+    // On every Wi-Fi network, whatever its level (untrusted since HEI-29, trusted and home too since 2026-12-02; Wi-Fi only,
+    // as the state is), TCP timestamps are off and no Bluetooth adapter is discoverable; when the network goes, both are put
+    // back as they were. Only BlueZ's Discoverable changes: Powered, Connectable and Pairable stay, so paired devices still
+    // connect and pairing this computer starts still works. What was there is kept in the state, so a run after a crash, or
+    // the next connection, never takes the guard's own "off" for it; the state is in /run, and a restart sets both afresh
+    // anyway.
 
     /// One key of the state set, or removed (None).
     fn state_key(&self, key: &str, v: Option<Val>) -> PyResult<()> {
@@ -1274,7 +1280,7 @@ impl Guard {
         self.save(&self.state_path(), &d, 0o644)
     }
 
-    /// TCP timestamps off on an untrusted network (`on`), or back as they were (`timestamps_step`).
+    /// TCP timestamps off on Wi-Fi (`on`), or back as they were (`timestamps_step`).
     fn timestamps(&self, on: bool) -> PyResult<()> {
         let st = self.load(&self.state_path())?;
         let kept = match st.get(TIMESTAMPS_WAS) {
@@ -1325,7 +1331,7 @@ impl Guard {
         self.bus_bool(("org.bluez", &format!("/org/bluez/{adapter}"), "org.bluez.Adapter1", "Discoverable"), set)
     }
 
-    /// Untrusted (`on`): every discoverable adapter made not discoverable, each kept in the state first; otherwise the kept
+    /// On Wi-Fi (`on`): every discoverable adapter made not discoverable, each kept in the state first; otherwise the kept
     /// ones that are still not discoverable made discoverable again (BlueZ's own timeout then applies, as it did), and
     /// forgotten.
     fn bluetooth(&self, on: bool) -> PyResult<()> {
@@ -1355,29 +1361,30 @@ impl Guard {
         Ok(())
     }
 
-    /// Both for an untrusted network (`on`) or after it; never what stops the rest of the guard (said on standard error).
+    /// Both while on Wi-Fi (`on`) or after it; never what stops the rest of the guard (said on standard error).
     fn public(&self, on: bool) {
         for (what, r) in [("TCP timestamps", self.timestamps(on)), ("Bluetooth", self.bluetooth(on))] {
             if let Err(e) = r {
-                eprintln!("heimdall-wifi-guard: {what} on an untrusted network: {}", e.msg);
+                eprintln!("heimdall-wifi-guard: {what} on Wi-Fi: {}", e.msg);
             }
         }
     }
 
-    // ---- NetworkManager's online check on an untrusted network (HEI-26)
+    // ---- NetworkManager's online check on Wi-Fi (HEI-26)
     //
     // NetworkManager fetches its check page over plain HTTP when a connection comes up and every 5 minutes after, on every
-    // network: the network sees "an Arch Linux computer, active now" for as long as it is connected. On an untrusted Wi-Fi
-    // network without the lockdown (no VPN set up) the guard asks for one check at connect, and once the check finds the
-    // network online it is switched off. Until then (a sign-in page, no internet yet) it stays on: that check is how
-    // NetworkManager, heimdall-wifi-check and the desktop's sign-in notice find a sign-in page and see it passed; it goes off
-    // when NetworkManager says the computer is online (the dispatcher's connectivity-change, `online`). While it is off,
+    // network: the network sees "an Arch Linux computer, active now" for as long as it is connected. On a Wi-Fi network
+    // without the lockdown (no VPN set up, or home, where the VPN is not used), whatever its level (untrusted since HEI-26,
+    // trusted and home too since 2026-12-02), the guard asks for one check at connect, and once the check finds the network
+    // online it is switched off. Until then (a sign-in page, no internet yet) it stays on: that check is how NetworkManager,
+    // heimdall-wifi-check and the desktop's sign-in notice find a sign-in page and see it passed; it goes off when
+    // NetworkManager says the computer is online (the dispatcher's connectivity-change, `online`). While it is off,
     // NetworkManager counts every connection with a route as online, which is what the check had found. It is back as it was
-    // when the network goes, a trusted or home network comes up, the network is trusted, and at the next connection's pre-up
-    // (so that connection's own check at connect is a real one). With the VPN set up the guard leaves it alone: the lockdown
-    // lets nothing out on the Wi-Fi but the VPN, so the check's plain requests never leave there, and the VPN's own
-    // connection is checked through it (`sign-in` waits for that check to see the sign-in done). The switch is
-    // NetworkManager's, for the whole computer; NetworkManager.conf is never touched.
+    // when the network goes, and at the next connection's pre-up (so that connection's own check at connect is a real one).
+    // Where the lockdown holds (the VPN set up, any network but home) the guard leaves it alone: the lockdown lets nothing
+    // out on the Wi-Fi but the VPN, so the check's plain requests never leave there, and the VPN's own connection is checked
+    // through it (`sign-in` waits for that check to see the sign-in done). The switch is NetworkManager's, for the whole
+    // computer; NetworkManager.conf is never touched.
 
     fn kept_path(&self) -> PathBuf {
         self.lib.join("kept.json")
@@ -1421,7 +1428,7 @@ impl Guard {
         Ok(())
     }
 
-    /// Off (`off`: an untrusted network without the lockdown): one check now, and the check switched off when it finds the
+    /// Off (`off`: a Wi-Fi network without the lockdown): one check now, and the check switched off when it finds the
     /// network online; on a sign-in page, or with no internet yet, it stays on until NetworkManager says so (`found_online`).
     /// Found off already, by my own choice or by the guard on this connection (the guard run again), nothing changes and
     /// nothing is asked. Otherwise (`off` false): back on if the guard switched it off, only while it is still off.
@@ -1450,16 +1457,17 @@ impl Guard {
     /// `online_check`, never what stops the rest of the guard (said on standard error).
     fn online(&self, off: bool) {
         if let Err(e) = self.online_check(off) {
-            eprintln!("heimdall-wifi-guard: NetworkManager's online check on an untrusted network: {}", e.msg);
+            eprintln!("heimdall-wifi-guard: NetworkManager's online check on Wi-Fi: {}", e.msg);
         }
     }
 
-    /// `online` (root; NetworkManager's dispatcher, when it says the computer is online): an untrusted network without the
-    /// VPN that was not online at connect (a sign-in page, no internet yet) is now, and the check goes off there, as on any
-    /// other at connect. A connection still coming up is left to its own up.
+    /// `online` (root; NetworkManager's dispatcher, when it says the computer is online): a Wi-Fi network without the
+    /// lockdown that was not online at connect (a sign-in page, no internet yet) is now, and the check goes off there, as on
+    /// any other at connect. A connection still coming up is left to its own up.
     fn found_online(&self) -> PyResult<()> {
         let st = self.load(&self.state_path())?;
-        if !untrusted_wifi(&st) || !pending(&st).is_empty() || self.vpn()?.truthy() || self.nm_check(None) != Some(true) {
+        let home = matches!(st.get("level"), Some(Val::Str(l)) if l == "home");
+        if !on_wifi(&st) || !pending(&st).is_empty() || (self.vpn()?.truthy() && !home) || self.nm_check(None) != Some(true) {
             return Ok(());
         }
         self.check_off()
@@ -1508,6 +1516,11 @@ impl Guard {
         }
         self.set_state(&[("pending", py::s(uuid)), ("pending_at", py::s(&py::utc_stamp()))])?; // coming up: see pending()
         self.online(false); // NetworkManager's check as it was: this connection's own check at connect is a real one (HEI-26)
+
+        // TCP timestamps off before any traffic, on every Wi-Fi network (HEI-29; Bluetooth waits for up)
+        if let Err(e) = self.timestamps(true) {
+            eprintln!("heimdall-wifi-guard: TCP timestamps on Wi-Fi: {}", e.msg);
+        }
         let named = level_of(self.entry(uuid)?.as_ref(), None, None, None);
         if named == "home" && self.pin_holds(uuid)? {
             return self.unlock();
@@ -1515,12 +1528,6 @@ impl Guard {
         self.quiet_table(true, false)?; // before any traffic: this computer's discovery traffic stays in
         if vpn.truthy() {
             self.lock(&vpn)?; // before any traffic: only DHCP and the VPN may leave
-        }
-        if named == "untrusted" {
-            // before any traffic too (Bluetooth waits for up; a trusted entry is decided there)
-            if let Err(e) = self.timestamps(true) {
-                eprintln!("heimdall-wifi-guard: TCP timestamps on an untrusted network: {}", e.msg);
-            }
         }
         Ok(())
     }
@@ -1566,9 +1573,9 @@ impl Guard {
     fn up(&self, iface: &str, uuid: &str) -> PyResult<()> {
         self.phones("release", || self.release().map(|_| false));
         if !self.is_wifi(iface) {
-            // NetworkManager's check back, unless an untrusted Wi-Fi network has it off now (the first connection after a
-            // restart may be a wired one)
-            if !self.load(&self.state_path()).is_ok_and(|st| untrusted_wifi(&st)) {
+            // NetworkManager's check back, unless a Wi-Fi network has it off now (the first connection after a restart may be a
+            // wired one)
+            if !self.load(&self.state_path()).is_ok_and(|st| on_wifi(&st)) {
                 self.online(false);
             }
             if self.connection_type(uuid)? == WIRED {
@@ -1599,8 +1606,8 @@ impl Guard {
             self.unlock()?;
             self.quiet_table(false, false)?;
             self.quiet(uuid, false)?;
-            self.public(false);
-            self.online(false);
+            self.public(true);
+            self.online(true); // no lockdown at home: NetworkManager's check would go out on the Wi-Fi every few minutes
             let p = self.protections(iface, uuid, false, true)?;
             return self.set_state(&[
                 ("wifi", py::s(uuid)),
@@ -1647,7 +1654,7 @@ impl Guard {
         self.quiet_table(true, disc)?;
         self.quiet(uuid, true)?;
         self.quiet_router(iface)?;
-        self.public(level == "untrusted");
+        self.public(true);
         let vpn = self.vpn()?;
         let mut p = self.protections(iface, uuid, false, disc)?;
         self.set_state(&[
@@ -1668,7 +1675,7 @@ impl Guard {
                 )?;
             }
             // nothing holds NetworkManager's plain online check back here: at connect, then off once online (HEI-26)
-            self.online(level == "untrusted");
+            self.online(true);
             return Ok(());
         }
         self.online(false); // the lockdown keeps NetworkManager's check off the Wi-Fi: it goes through the VPN only
@@ -1874,8 +1881,11 @@ impl Guard {
             let vpn_on = matches!(st.get("protections"), Some(Val::Dict(p)) if matches!(p.get("vpn"), Some(Val::Bool(true))));
             let p = self.protections(&iface, &uuid, vpn_on, home || disc)?;
             self.set_state(&[("level", py::s(level)), ("trusted", Val::Bool(home)), ("protections", Val::Dict(p))])?;
-            self.public(false); // TCP timestamps and Bluetooth as they were: for untrusted networks only
-            self.online(false); // and NetworkManager's online check
+            // TCP timestamps, Bluetooth and NetworkManager's check stay as every Wi-Fi network has them; home lifted the
+            // lockdown, so the check now goes out on the Wi-Fi: once, then off
+            if home {
+                self.online(true);
+            }
         }
         if !home {
             println!("Trusted {ssid} ({}): no more notices that it is untrusted.", lock_name(&key));
@@ -2021,9 +2031,9 @@ impl Guard {
             self.quiet_router(&iface)?;
             let vpn_on = matches!(st.get("protections"), Some(Val::Dict(p)) if matches!(p.get("vpn"), Some(Val::Bool(true))));
             let p = self.protections(&iface, &now, vpn_on, disc)?;
+            // TCP timestamps, Bluetooth and NetworkManager's check stay as every Wi-Fi network has them; the VPN, and its
+            // lockdown, apply from the next connection
             self.set_state(&[("level", py::s("untrusted")), ("trusted", Val::Bool(false)), ("protections", Val::Dict(p))])?;
-            self.public(true);
-            self.online(!self.locked()?); // the VPN, and its lockdown, apply from the next connection
         }
         if gone.is_empty() {
             println!("no trusted network by that name");
@@ -2344,8 +2354,8 @@ impl Guard {
             self.save(&self.conf, &conf, 0o644)?;
         }
         self.unlock()?;
-        // nothing holds NetworkManager's plain online check back on the untrusted network connected now any more (HEI-26)
-        if untrusted_wifi(&self.load(&self.state_path())?) {
+        // nothing holds NetworkManager's plain online check back on the Wi-Fi network connected now any more (HEI-26)
+        if on_wifi(&self.load(&self.state_path())?) {
             self.online(true);
         }
         println!("VPN removed; untrusted networks are now only kept quiet");
@@ -2469,17 +2479,19 @@ impl Guard {
             }
             if here {
                 if let Some(Val::Str(v)) = st.get(TIMESTAMPS_WAS) {
-                    println!("TCP timestamps: off on this untrusted network (back to {v} when you leave it)");
+                    println!("TCP timestamps: off on this Wi-Fi network (back to {v} when you leave it)");
                 }
                 if let Some(Val::List(l)) = st.get(BLUETOOTH_WAS).filter(|v| v.truthy()) {
                     let names: Vec<String> = l.iter().map(py::str_of).collect();
                     println!(
-                        "Bluetooth: not discoverable on this untrusted network ({}; discoverable again when you leave it)",
+                        "Bluetooth: not discoverable on this Wi-Fi network ({}; discoverable again when you leave it)",
                         names.join(", ")
                     );
                 }
-                if matches!(st.get("level"), Some(Val::Str(l)) if l == "untrusted") && self.check_kept()? {
-                    println!("NetworkManager's online check: off on this untrusted network once it was found online (on again when you leave it)");
+                if self.check_kept()? {
+                    println!(
+                        "NetworkManager's online check: off on this Wi-Fi network once it was found online (on again when you leave it)"
+                    );
                 }
             }
         }

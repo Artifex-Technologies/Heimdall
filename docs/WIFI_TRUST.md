@@ -1,9 +1,9 @@
 # Trusting a Wi-Fi network
 
-Marking a network as trusted stops the "untrusted" notices on it, and leaves alone the settings that are for untrusted
-networks only (TCP timestamps, Bluetooth and NetworkManager's online check, below). That is all it does. Every protection
-stays on, and Heimdall keeps reporting devices that try to reach this computer. Opening up for a home network is a separate
-choice.
+Marking a network as trusted stops the "untrusted" notices on it. That is all it does. Every protection stays on, and
+Heimdall keeps reporting devices that try to reach this computer. Opening up for a home network is a separate choice. On
+every Wi-Fi network, whatever its level, TCP timestamps are off, Bluetooth is not discoverable and NetworkManager's online
+check runs once per connection (below).
 
 All examples use made-up names.
 
@@ -11,13 +11,19 @@ All examples use made-up names.
 
 | Level | How you set it | What changes compared with untrusted |
 |---|---|---|
-| **untrusted** (every network you have not marked) | – | Nothing: all protections are on. The VPN connects if one is set up, and the Wi-Fi is dropped if it cannot. TCP timestamps are off and Bluetooth is not discoverable while it is connected. Without the VPN, NetworkManager's online check runs at connect and is off once the network is online, not every few minutes. |
-| **trusted** | `sudo heimdall-wifi-guard trust` while on the network | **Notices only.** There are no "untrusted" or "no VPN" notices, and TCP timestamps, Bluetooth and NetworkManager's online check stay as they are (they are changed on untrusted networks only). Nothing is loosened: the firewall, not announcing this computer, its own hardware address for the network, no computer name sent, the router warning (unless the router is a phone hotspot, below), and the VPN if one is set up all stay. |
+| **untrusted** (every network you have not marked) | – | Nothing: all protections are on. The VPN connects if one is set up, and the Wi-Fi is dropped if it cannot. |
+| **trusted** | `sudo heimdall-wifi-guard trust` while on the network | **Notices only.** There are no "untrusted" or "no VPN" notices. Nothing is loosened: the firewall, not announcing this computer, its own hardware address for the network, no computer name sent, the router warning (unless the router is a phone hotspot, below), and the VPN if one is set up all stay. |
 | **home** | `sudo heimdall-wifi-guard trust --home` | Everything `trust` did before the levels: the device list (`heimdalld lan scan`), discovery (Avahi), no router watch and no VPN. Add `--real-address` to also send the computer's real hardware address and name there. |
 
+At every level, while the Wi-Fi network is connected, TCP timestamps are off and Bluetooth is not discoverable, and
+NetworkManager's online check runs at connect and is off once the network is online, not every few minutes (where the
+VPN's lockdown holds, on an untrusted or trusted network with the VPN set up, that check never leaves on the Wi-Fi and is
+left as it is). All three are put back when the network goes; the level changes none of them. I decided on 2026-12-02 to
+have them on trusted networks (the phone hotspot) and at home too, not on untrusted networks only as at first (HEI-29,
+HEI-26). Wired networks keep all three as they are.
+
 `sudo heimdall-wifi-guard untrust NAME` returns a network to untrusted. Its profile goes back to a private address with no
-name sent. On the network connected now it takes effect at once (the quiet table, TCP timestamps off, Bluetooth not
-discoverable, NetworkManager's online check off once it finds the network online); the VPN and the private address apply
+name sent. On the network connected now it takes effect at once (the quiet table); the VPN and the private address apply
 from the next connection, and it says so.
 `heimdall-wifi-guard status` shows each network's level, what is in force on the current one, what that network
 can still see, and whether devices reaching this computer are reported. `trust` takes only `--home`, `--real-address` and
@@ -39,6 +45,8 @@ changes there: the lockdown, the VPN, the quiet table and the check act on Wi-Fi
 
 On a **laptop**, even without a new command:
 - the quiet table is loaded on every Wi-Fi network but home, and its profile gets `connection.llmnr no` and `connection.mdns no`;
+- on every Wi-Fi network, trusted and home ones too (2026-12-02), TCP timestamps are off, Bluetooth is not discoverable and
+  NetworkManager's online check runs once per connection, all three back when the network goes;
 - the "no VPN" notice still comes on every connection to an untrusted network, as before (the owner's choice); a trusted
   network never shows it;
 - a home entry from before the levels whose router is a different one counts as trusted (it was untrusted). It keeps every
@@ -57,8 +65,9 @@ On an untrusted wired network the profile gets the same private settings as an u
 `ethernet.cloned-mac-address stable` (unless I chose an address in Settings), no computer name in DHCP, the DHCP client ID and
 DHCPv6 DUID made from that address, and IPv6 privacy addresses (below). The guard writes them into the profile when the
 connection comes up (they apply from the next connection), and `heimdall-wifi-privacy.conf` gives every wired profile that sets
-none of its own the same from its first connection. Nothing else: no lockdown, no VPN, no quiet table, no Avahi change, and
-`state.json` stays Wi-Fi's. While the real address is still in use (the profile said `permanent`, or NetworkManager had not
+none of its own the same from its first connection. Nothing else: no lockdown, no VPN, no quiet table, no Avahi change,
+TCP timestamps, Bluetooth and NetworkManager's online check as they are (they change on Wi-Fi only), and `state.json` stays
+Wi-Fi's. While the real address is still in use (the profile said `permanent`, or NetworkManager had not
 read the new defaults yet), the guard tells me once a day (event `wired`, "Wired: NAME"): from the next connection on, the
 address is one of its own, and what to run at home.
 
@@ -177,52 +186,58 @@ identity, `${RANDOM}`; two connections to a `random` network get two hardware ad
 `stable` one the same twice, the default is unchanged; another network, Settings' own choice, trust, untrust and home with
 the real address, wired, the refusals) and `address_mode_names_the_profiles_setting`.
 
-## On an untrusted network: TCP timestamps off, Bluetooth not discoverable
+## On every Wi-Fi network: TCP timestamps off, Bluetooth not discoverable
 
-On an untrusted Wi-Fi network (not trusted, not home) the guard changes two settings of the whole computer while the network
-is connected, and puts them back when it goes:
+On every Wi-Fi network, whatever its level (untrusted, trusted or home), the guard changes two settings of the whole computer
+while the network is connected, and puts them back when it goes. At first (HEI-29) this was for untrusted networks only; on
+2026-12-02 I decided that trusted networks, my phone's hotspot among them, and home get it too.
 
 - **TCP timestamps off** (`net.ipv4.tcp_timestamps = 0`, which covers TCP over IPv6 too). Every TCP connection otherwise
   carries a clock of this computer's. With the kernel's default (1, since Linux 4.10) the clock starts at a random value, so it
   no longer gives the uptime away (it does with the value 2), but its rate can still be measured and tells computers apart.
-  Without timestamps TCP loses a finer measure of round trips and the guard against wrapped sequence numbers on very fast
-  links; a public network comes nowhere near either. A network the guard knows is untrusted gets this in the synchronous
-  `pre-up`, before it carries any traffic; a trusted profile found changed (another lock or password) gets it at `up`.
+  Without timestamps TCP loses a finer measure of round trips and the guard against wrapped sequence numbers, which matters
+  only where an old packet could linger in the network for tens of seconds at gigabit speeds; Wi-Fi, at home too, comes
+  nowhere near that. Every Wi-Fi connection gets this in the synchronous `pre-up`, before it carries any traffic. The setting
+  is the whole computer's: while Wi-Fi is connected, a wired connection beside it goes without timestamps too.
 - **Bluetooth not discoverable.** Each Bluetooth adapter that BlueZ has discoverable is made not discoverable (its
-  `Discoverable` property, over D-Bus with `busctl`, which never starts BlueZ), at `up`. Devices this computer looks for
-  still pair; another device cannot find this computer by looking. With no adapter, or BlueZ not running, nothing is done.
+  `Discoverable` property, over D-Bus with `busctl`, which never starts BlueZ), at `up`. Only that property changes: whether
+  the adapter is on, connectable and pairable stays as it is. Devices already paired (headphones, a controller, the phone)
+  still connect, and pairing that this computer starts (looking for a device and pairing it from here) works as before; only
+  another device looking for this computer cannot find it. To pair from the other device's side, I make this computer
+  discoverable while pairing (`bluetoothctl discoverable on`): the guard changes it again only at the next Wi-Fi connection,
+  and BlueZ's own discoverable timeout ends it. With no adapter, or BlueZ not running, nothing is done.
 
 What each was is kept in `/run/heimdall-wifi-guard/state.json` before it is changed (`tcp_timestamps_was`, the value;
-`bluetooth_discoverable_was`, the adapters made not discoverable). Both are put back when the untrusted network goes, when a
-trusted or home network comes up instead (the untrusted one's `down` came late, or never), and when I trust the network I am
-on (`trust` takes effect at once); `untrust` on it changes both at once. A second untrusted connection, or the guard run again
-after a crash, finds them off already and keeps what was kept, so the guard's own "off" is never taken for what was there.
-TCP timestamps go back only while they are still 0: a value I set by hand in between stays, and if I keep them off myself,
-nothing is kept and they stay off. An adapter becomes discoverable again only if it was before and is not now; BlueZ's own
-discoverable timeout then counts again, as it did. The state is in /run, so after a restart both start from the system's own
-settings.
+`bluetooth_discoverable_was`, the adapters made not discoverable). Both are put back when the Wi-Fi network goes. Moving from
+one Wi-Fi network to another (the first one's `down` came late, or never), `trust` and `untrust` change neither. A second
+Wi-Fi connection, or the guard run again after a crash, finds them off already and keeps what was kept, so the guard's own
+"off" is never taken for what was there. TCP timestamps go back only while they are still 0: a value I set by hand in
+between stays, and if I keep them off myself, nothing is kept and they stay off. An adapter becomes discoverable again only if
+it was before and is not now; BlueZ's own discoverable timeout then counts again, as it did. The state is in /run, so after a
+restart both start from the system's own settings.
 
-Wired networks, and trusted and home Wi-Fi networks, are left as they are. `status` says what is in force on the network
-connected now:
+Wired networks are not part of this: a wired connection changes neither, and with no Wi-Fi connected both are as the system
+has them. `status` says what is in force on the Wi-Fi network connected now:
 
 ```
-TCP timestamps: off on this untrusted network (back to 1 when you leave it)
-Bluetooth: not discoverable on this untrusted network (hci0; discoverable again when you leave it)
+TCP timestamps: off on this Wi-Fi network (back to 1 when you leave it)
+Bluetooth: not discoverable on this Wi-Fi network (hci0; discoverable again when you leave it)
 ```
 
 Tests in `rust/heimdall/tests/cli_wifi_guard.rs`: `tcp_timestamps_are_off_on_an_untrusted_network_and_back_after_it`,
-`bluetooth_is_not_discoverable_on_an_untrusted_network`, `only_untrusted_networks_change_tcp_timestamps_and_bluetooth`, and
-the guard's own functions in `tcp_timestamps_steps` and `bluetooth_adapters_and_busctl_answers`. Every guard run in the tests
-has a network namespace of its own with a file mounted over `/proc/sys/net/ipv4/tcp_timestamps`, and a stand-in busctl
-answers as BlueZ does.
+`bluetooth_is_not_discoverable_on_an_untrusted_network`, `every_wifi_network_changes_tcp_timestamps_and_bluetooth` (a
+trusted phone hotspot and home, status there, from one network to another, trust and untrust, only `Discoverable` asked of
+BlueZ, a wired connection), and the guard's own functions in `tcp_timestamps_steps` and
+`bluetooth_adapters_and_busctl_answers`. Every guard run in the tests has a network namespace of its own with a file mounted
+over `/proc/sys/net/ipv4/tcp_timestamps`, and a stand-in busctl answers as BlueZ does.
 
-## On an untrusted network: NetworkManager's online check once per connection
+## On every Wi-Fi network: NetworkManager's online check once per connection
 
 NetworkManager finds out whether a connection reaches the internet by fetching a page over plain HTTP (Arch Linux's
 `http://ping.archlinux.org/nm-check.txt`, its `[connectivity]` setting): when a connection comes up, and every 5 minutes
 after, on every network. Everyone on the network sees that request, and in it "an Arch Linux computer, active now", for as
-long as I am connected. Since 2026-12-02 (HEI-26), on an untrusted Wi-Fi network without the VPN it runs at connect and is
-then switched off:
+long as I am connected. Since 2026-12-02 (HEI-26, untrusted networks first, every level later that day), on a Wi-Fi network
+without the VPN's lockdown it runs at connect and is then switched off:
 
 - **At connect.** When the network comes up, the guard asks NetworkManager for one check (`nmcli networking connectivity
   check`). When it finds the network online (`full`), the guard switches NetworkManager's check off with its
@@ -234,36 +249,40 @@ then switched off:
   `limited`, `none`) the check stays on, and NetworkManager goes on checking until it finds the internet, which is how it
   sees the sign-in done. Then its dispatcher (connectivity changed to `FULL`) runs `heimdall-wifi-guard online`, which
   switches the check off there too. With the check off, NetworkManager counts every connection with a route as online, which
-  is what its last check had found.
-- **With the VPN set up nothing changes.** The lockdown lets nothing out on the Wi-Fi but the VPN, so the check's plain
-  requests never leave there, and the VPN's own connection is checked through the VPN. `sign-in` (the network open for 5
-  minutes on a sign-in page, then the VPN) waits for that check to see the sign-in done, so it stays on, and `sign-in` puts
-  it back first if it is off (the VPN set up while on the network). `vpn-remove` on an untrusted network checks once and
-  switches it off at once.
-- **Back as it was** when the network goes, when a trusted or home network comes up instead (the untrusted one's `down` came
-  late, or never), when I trust the network I am on, and at the next connection's synchronous `pre-up`, so that each
-  connection's own check at connect is a real one. `untrust` on the network I am on checks once and switches it off at once.
-  It is switched on again only while it is still off. If I switched the check off myself, the guard leaves it off, asks for
-  no check and keeps nothing.
+  is what its last check had found. A travel router behind a hotel's sign-in page is the same case.
+- **Where the VPN's lockdown holds nothing changes.** With the VPN set up, untrusted and trusted networks have the lockdown:
+  it lets nothing out on the Wi-Fi but the VPN, so the check's plain requests never leave there, and the VPN's own
+  connection is checked through the VPN. `sign-in` (the network open for 5 minutes on a sign-in page, then the VPN) waits for
+  that check to see the sign-in done, so it stays on, and `sign-in` puts it back first if it is off (the VPN set up while on
+  the network). `vpn-remove` on a Wi-Fi network checks once and switches it off at once. Home has no lockdown and uses no
+  VPN, so there the check runs once per connection whether a VPN is set up or not; `trust --home` on a network where the
+  lockdown held lifts it, checks once and switches the check off at once.
+- **Back as it was** when the network goes, and at the next connection's synchronous `pre-up`, so that each connection's own
+  check at connect is a real one. Moving from one Wi-Fi network to another (the first one's `down` came late, or never),
+  `trust` and `untrust` leave it as it is. It is switched on again only while it is still off. If I switched the check off
+  myself, the guard leaves it off, asks for no check and keeps nothing.
 - **Across a restart.** NetworkManager keeps a value set over D-Bus in its own
   `/var/lib/NetworkManager/NetworkManager-intern.conf`, so it survives a restart, while `/run` does not. The guard therefore
   keeps that the check was on in `/var/lib/heimdall-wifi-guard/kept.json` (`connectivity_check_was`): a laptop switched off
   on a café's network gets the check back at its next connection, Wi-Fi or wired. `NetworkManager.conf` is never touched.
 
-Trusted and home networks and wired ones are left as they are. `status` says it on the network connected now:
+Wired networks are left as they are. `status` says it on the Wi-Fi network connected now:
 
 ```
-NetworkManager's online check: off on this untrusted network once it was found online (on again when you leave it)
+NetworkManager's online check: off on this Wi-Fi network once it was found online (on again when you leave it)
 ```
 
 To look at it by hand: `busctl get-property org.freedesktop.NetworkManager /org/freedesktop/NetworkManager
-org.freedesktop.NetworkManager ConnectivityCheckEnabled` says `b false` on an untrusted network once it is online, and
-`b true` after it.
+org.freedesktop.NetworkManager ConnectivityCheckEnabled` says `b false` on a Wi-Fi network once it is online, and `b true`
+after it.
 
 What this does not cover:
-- The switch is NetworkManager's, for the whole computer: while an untrusted Wi-Fi network has it off, a connection beside
-  it (wired, a phone's cable) is not checked either, and NetworkManager no longer moves the default route away from one of
-  them that has no internet (it adds 20000 to the route metric of a connection its check finds offline).
+- The switch is NetworkManager's, for the whole computer: while a Wi-Fi network has it off, a connection beside it (wired, a
+  phone's cable) is not checked either, and NetworkManager no longer moves the default route away from one of them that has
+  no internet (it adds 20000 to the route metric of a connection its check finds offline).
+- Once it is off, NetworkManager (and the desktop's network icon) goes on saying the computer is online if the network loses
+  its internet later: the router's line at home goes down, or the phone's hotspot runs out of mobile data. The next
+  connection checks again.
 - A network that never reaches the internet (`limited` or `none` to the end) is checked until it goes, as before: the check
   goes off only once the network is online.
 - NetworkManager's answer is the computer's as a whole, as before: beside a wired connection that reaches the internet, a
@@ -272,7 +291,8 @@ What this does not cover:
 Tests in `rust/heimdall/tests/cli_wifi_guard.rs`:
 `networkmanagers_online_check_runs_once_per_connection_on_an_untrusted_network` (two connections, the guard run again, a
 sign-in page and no internet yet until `online`, status, a restart on the network, then a wired connection first),
-`networkmanagers_online_check_changes_only_on_untrusted_networks_without_the_vpn` (the levels, the VPN, trust and untrust),
+`networkmanagers_online_check_changes_on_every_wifi_network_without_the_lockdown` (the levels, the VPN, from one network to
+another, trust and untrust, `trust --home` where the lockdown held),
 `networkmanagers_online_check_off_by_my_choice_or_not_answering` and `networkmanagers_online_check_when_the_vpn_comes_or_goes`
 (sign-in, vpn-remove): a stand-in busctl answers as NetworkManager does, and the stand-in nmcli counts the checks made over
 the network. The dispatcher script: `packaging/tests/test_wifi_guard_dispatcher.py`.

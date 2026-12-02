@@ -1067,7 +1067,7 @@ fn wireguard_files_are_read() {
     assert!(out.stdout.contains("ip daddr 203.0.113.1 udp dport 51820 accept"), "{}", out.stdout);
 }
 
-// ---- untrusted networks: TCP timestamps and Bluetooth; a saved hidden network (HEI-29)
+// ---- Wi-Fi networks: TCP timestamps and Bluetooth; a saved hidden network (HEI-29)
 
 /// BlueZ with these adapters, each discoverable or not (/srv/bt-NAME, "true" or "false"), answering `busctl call` as BlueZ
 /// does; /srv/bluez-off: BlueZ is not running. The kernel's entry of a connection (hci0:12) sits beside the adapters.
@@ -1156,7 +1156,7 @@ fn tcp_timestamps_are_off_on_an_untrusted_network_and_back_after_it() {
     wifi(&r, "Cafe");
     r.write("/srv/con-uuid", "cafe-uuid\n");
     let text = ok(&r, &["status"]).stdout;
-    assert!(text.contains("TCP timestamps: off on this untrusted network (back to 1 when you leave it)"), "{text}");
+    assert!(text.contains("TCP timestamps: off on this Wi-Fi network (back to 1 when you leave it)"), "{text}");
     // the network goes: back as it was, nothing kept
     r.write("/srv/devices", "");
     ok(&r, &["down", "wlan0", "cafe-uuid"]);
@@ -1192,7 +1192,7 @@ fn bluetooth_is_not_discoverable_on_an_untrusted_network() {
     wifi(&r, "Cafe");
     r.write("/srv/con-uuid", "cafe-uuid\n");
     let text = ok(&r, &["status"]).stdout;
-    assert!(text.contains("Bluetooth: not discoverable on this untrusted network (hci0; discoverable again when you leave it)"), "{text}");
+    assert!(text.contains("Bluetooth: not discoverable on this Wi-Fi network (hci0; discoverable again when you leave it)"), "{text}");
     // the guard again (a second connection, or after a crash): hci0 is kept once, as discoverable
     ok(&r, &["up", "wlan0", "cafe-uuid"]);
     assert_eq!(kept(&r, "bluetooth_discoverable_was"), Some(json!(["hci0"])));
@@ -1215,42 +1215,81 @@ fn bluetooth_is_not_discoverable_on_an_untrusted_network() {
 }
 
 #[test]
-fn only_untrusted_networks_change_tcp_timestamps_and_bluetooth() {
+fn every_wifi_network_changes_tcp_timestamps_and_bluetooth() {
     let r = system("public-levels");
     no_vpn(&r);
     bluez(&r, &[("hci0", true)]);
     trusted(
         &r,
-        json!({"phone-uuid": {"ssid": "Example-Phone", "level": "trusted", "key_mgmt": "wpa-psk", "routers": []},
+        json!({"phone-uuid": {"ssid": "Example-Phone", "level": "trusted", "key_mgmt": "wpa-psk", "routers": [], "kind": "phone-hotspot"},
                "home-uuid": {"ssid": "Example-Home", "level": "home", "key_mgmt": "wpa-psk", "routers": [MAC]}}),
     );
     r.write("/srv/ssid-phone-uuid", "Example-Phone\n");
     r.write("/srv/ssid-home-uuid", "Example-Home\n");
     let both = |r: &Root| (timestamps(r), bt(r, "hci0"));
+    let kept_both = |r: &Root| (kept(r, "tcp_timestamps_was"), kept(r, "bluetooth_discoverable_was"));
+    let leave = |r: &Root, uuid: &str| {
+        r.write("/srv/devices", "");
+        ok(r, &["down", "wlan0", uuid]);
+    };
+    // a trusted network (a phone hotspot) and home, as an untrusted one: TCP timestamps off before any traffic, Bluetooth not
+    // discoverable once up, what was there kept; both back as they were when the network goes
     for uuid in ["phone-uuid", "home-uuid"] {
-        clear(&r);
         ok(&r, &["pre-up", "wlan0", uuid]);
+        assert_eq!(timestamps(&r), "0", "{uuid}: before any traffic");
         ok(&r, &["up", "wlan0", uuid]);
+        assert_eq!(both(&r), ("0".into(), "false".into()), "{uuid}");
+        assert_eq!(kept_both(&r), (Some(json!("1")), Some(json!(["hci0"]))), "{uuid}");
+        leave(&r, uuid);
         assert_eq!(both(&r), ("1".into(), "true".into()), "{uuid}");
-        assert!(!called(&r, "busctl"), "{uuid}: {}", r.calls());
+        assert_eq!(kept_both(&r), (None, None), "{uuid}");
     }
-    // from an untrusted network to a trusted or home one (the untrusted one's down came late, or never): put back there
-    for uuid in ["phone-uuid", "home-uuid"] {
-        ok(&r, &["up", "wlan0", "cafe-uuid"]);
-        assert_eq!(both(&r), ("0".into(), "false".into()));
+    // status says it on a trusted network too
+    ok(&r, &["pre-up", "wlan0", "phone-uuid"]);
+    ok(&r, &["up", "wlan0", "phone-uuid"]);
+    wifi(&r, "Example-Phone");
+    let text = ok(&r, &["status"]).stdout;
+    for says in [
+        "now on: Example-Phone, trusted",
+        "TCP timestamps: off on this Wi-Fi network (back to 1 when you leave it)",
+        "Bluetooth: not discoverable on this Wi-Fi network (hci0; discoverable again when you leave it)",
+    ] {
+        assert!(text.contains(says), "{says}: {text}");
+    }
+    // from one network to another without its down (it came late, or never), whatever their levels: still off, and what
+    // was there before the first one stays kept
+    for uuid in ["cafe-uuid", "home-uuid", "phone-uuid", "cafe-uuid"] {
         ok(&r, &["up", "wlan0", uuid]);
-        assert_eq!(both(&r), ("1".into(), "true".into()), "{uuid}");
-        assert_eq!((kept(&r, "tcp_timestamps_was"), kept(&r, "bluetooth_discoverable_was")), (None, None));
+        assert_eq!(both(&r), ("0".into(), "false".into()), "{uuid}");
+        assert_eq!(kept_both(&r), (Some(json!("1")), Some(json!(["hci0"]))), "{uuid}");
     }
-    // trusting the untrusted network I am on puts both back at once; untrusting it turns them off again at once
+    // Bluetooth: only the adapter's Discoverable is asked or set (Powered, Pairable, Connectable and paired devices are left
+    // alone, so they still connect, and pairing started here still works)
+    let argv = r.read_str("/.fake-argv");
+    let bluez_calls: Vec<&str> = argv.lines().filter(|l| l.contains("[org.bluez]")).collect();
+    assert!(!bluez_calls.is_empty());
+    for c in bluez_calls {
+        assert!(c.contains("[/org/bluez/hci0] [org.freedesktop.DBus.Properties]"), "{c}");
+        assert!(c.contains("[org.bluez.Adapter1] [Discoverable]"), "{c}");
+    }
+    // trusting the network I am on, or untrusting it, changes neither
     wifi(&r, "Cafe");
     r.write("/srv/con-uuid", "cafe-uuid\n");
-    ok(&r, &["up", "wlan0", "cafe-uuid"]);
+    clear(&r);
     ok(&r, &["trust"]);
-    assert_eq!(both(&r), ("1".into(), "true".into()));
     ok(&r, &["untrust", "Cafe"]);
     assert_eq!(both(&r), ("0".into(), "false".into()));
-    assert_eq!(kept(&r, "tcp_timestamps_was"), Some(json!("1")));
+    assert_eq!(kept_both(&r), (Some(json!("1")), Some(json!(["hci0"]))));
+    assert!(!called(&r, "org.bluez"), "{}", r.calls());
+    // wired connections are not part of it: with the Wi-Fi gone, a wired one leaves both as they are
+    leave(&r, "cafe-uuid");
+    assert_eq!(both(&r), ("1".into(), "true".into()));
+    r.write("/srv/ctype", "802-3-ethernet\n");
+    clear(&r);
+    ok(&r, &["pre-up", "eth0", "wired-uuid"]);
+    ok(&r, &["up", "eth0", "wired-uuid"]);
+    assert_eq!((both(&r), kept_both(&r)), (("1".into(), "true".into()), (None, None)));
+    assert!(!called(&r, "org.bluez"), "{}", r.calls());
 }
 
 #[test]
@@ -1301,7 +1340,7 @@ fn a_saved_hidden_network_is_told_once_per_profile() {
     assert!(seen.contains("\"hidden ") && !seen.contains("Example"), "{seen}");
 }
 
-// ---- NetworkManager's online check on an untrusted network (HEI-26)
+// ---- NetworkManager's online check on Wi-Fi (HEI-26)
 
 /// What the guard keeps across a restart: NetworkManager's check was on before it switched it off.
 const KEPT: &str = "/var/lib/heimdall-wifi-guard/kept.json";
@@ -1382,7 +1421,7 @@ fn networkmanagers_online_check_runs_once_per_connection_on_an_untrusted_network
     wifi(&r, "Cafe");
     r.write("/srv/con-uuid", "cafe-uuid\n");
     let text = ok(&r, &["status"]).stdout;
-    let says = "NetworkManager's online check: off on this untrusted network once it was found online (on again when you leave it)";
+    let says = "NetworkManager's online check: off on this Wi-Fi network once it was found online (on again when you leave it)";
     assert!(text.contains(says), "{text}");
     // switched off on the network: /run starts empty, NetworkManager kept its check off, kept.json says it was on. The next
     // connection's pre-up puts it back, and its up checks once and switches it off again
@@ -1412,53 +1451,76 @@ fn networkmanagers_online_check_runs_once_per_connection_on_an_untrusted_network
 }
 
 #[test]
-fn networkmanagers_online_check_changes_only_on_untrusted_networks_without_the_vpn() {
+fn networkmanagers_online_check_changes_on_every_wifi_network_without_the_lockdown() {
     let r = system("online-check-levels");
     networkmanager(&r, true);
     trusted(
         &r,
-        json!({"phone-uuid": {"ssid": "Example-Phone", "level": "trusted", "key_mgmt": "wpa-psk", "routers": []},
+        json!({"phone-uuid": {"ssid": "Example-Phone", "level": "trusted", "key_mgmt": "wpa-psk", "routers": [], "kind": "phone-hotspot"},
                "home-uuid": {"ssid": "Example-Home", "level": "home", "key_mgmt": "wpa-psk", "routers": [MAC]}}),
     );
     r.write("/srv/ssid-phone-uuid", "Example-Phone\n");
     r.write("/srv/ssid-home-uuid", "Example-Home\n");
-    // with the VPN set up the lockdown keeps the check off the Wi-Fi (the VPN's own connection is checked through it, and
-    // sign-in waits for that check): NetworkManager's setting stays as it is, on every level, online or not
-    for uuid in ["cafe-uuid", "phone-uuid", "home-uuid"] {
+    let leave = |r: &Root, uuid: &str| {
+        r.write("/srv/devices", "");
+        ok(r, &["down", "wlan0", uuid]);
+    };
+    // one check at connect, then off; back on when the network goes
+    let once = |r: &Root, uuid: &str| {
+        let before = asked(r);
+        ok(r, &["pre-up", "wlan0", uuid]);
+        assert_eq!(nm(r), "true", "{uuid}: NetworkManager's own check at connect is a real one");
+        ok(r, &["up", "wlan0", uuid]);
+        ok(r, &["online"]);
+        assert_eq!((nm(r), asked(r)), ("false".into(), before + 1), "{uuid}");
+        assert_eq!(json_file(r, KEPT), json!({"connectivity_check_was": true}), "{uuid}");
+        leave(r, uuid);
+        assert_eq!(nm(r), "true", "{uuid}");
+        assert!(r.read(KEPT).is_none(), "{uuid}");
+    };
+    // with the VPN set up the lockdown keeps the check off the Wi-Fi on untrusted and trusted networks (the VPN's own
+    // connection is checked through it, and sign-in waits for that check): NetworkManager's setting stays as it is there
+    for uuid in ["cafe-uuid", "phone-uuid"] {
         clear(&r);
         ok(&r, &["pre-up", "wlan0", uuid]);
         ok(&r, &["up", "wlan0", uuid]);
         ok(&r, &["online"]);
         assert_eq!((nm(&r), asked(&r)), ("true".into(), 0), "{uuid}");
         assert!(!called(&r, "busctl"), "{uuid}: {}", r.calls());
+        leave(&r, uuid);
     }
-    // trusted and home networks without the VPN: as it is too
+    // home has no lockdown, the VPN set up or not; without the VPN no network has one
+    once(&r, "home-uuid");
     no_vpn(&r);
-    for uuid in ["phone-uuid", "home-uuid"] {
-        clear(&r);
-        ok(&r, &["pre-up", "wlan0", uuid]);
-        ok(&r, &["up", "wlan0", uuid]);
-        ok(&r, &["online"]);
-        assert_eq!((nm(&r), asked(&r)), ("true".into(), 0), "{uuid}");
-        assert!(!called(&r, "busctl"), "{uuid}: {}", r.calls());
+    for uuid in ["cafe-uuid", "phone-uuid", "home-uuid"] {
+        once(&r, uuid);
     }
-    // from an untrusted network to a trusted or home one (the untrusted one's down came late, or never): back on there
-    for uuid in ["phone-uuid", "home-uuid"] {
-        ok(&r, &["up", "wlan0", "cafe-uuid"]);
-        assert_eq!(nm(&r), "false");
+    // from one network to another without its down (it came late, or never), whatever their levels: still off
+    for uuid in ["cafe-uuid", "phone-uuid", "home-uuid", "cafe-uuid"] {
         ok(&r, &["up", "wlan0", uuid]);
-        assert_eq!(nm(&r), "true", "{uuid}");
-        assert!(r.read(KEPT).is_none());
+        assert_eq!(nm(&r), "false", "{uuid}");
+        assert_eq!(json_file(&r, KEPT), json!({"connectivity_check_was": true}), "{uuid}");
     }
-    // trusting the untrusted network I am on puts it back at once; untrusting it checks once and switches it off at once
+    // trusting the network I am on, or untrusting it, changes nothing and asks nothing
     wifi(&r, "Cafe");
     r.write("/srv/con-uuid", "cafe-uuid\n");
-    ok(&r, &["up", "wlan0", "cafe-uuid"]);
-    ok(&r, &["trust"]);
-    assert_eq!(nm(&r), "true");
     let before = asked(&r);
+    ok(&r, &["trust"]);
     ok(&r, &["untrust", "Cafe"]);
-    assert_eq!((nm(&r), asked(&r)), ("false".into(), before + 1));
+    assert_eq!((nm(&r), asked(&r)), ("false".into(), before));
+    // making a network home where the lockdown held lifts it: the check goes out on the Wi-Fi now, so once, then off
+    leave(&r, "cafe-uuid");
+    vpn_conf(&r);
+    ok(&r, &["pre-up", "wlan0", "cafe-uuid"]);
+    ok(&r, &["up", "wlan0", "cafe-uuid"]);
+    assert_eq!(nm(&r), "true");
+    wifi(&r, "Cafe");
+    let before = asked(&r);
+    ok(&r, &["trust", "--home"]);
+    assert_eq!((nm(&r), asked(&r), locked(&r)), ("false".into(), before + 1, false));
+    let text = ok(&r, &["status"]).stdout;
+    let says = "NetworkManager's online check: off on this Wi-Fi network once it was found online (on again when you leave it)";
+    assert!(text.contains("now on: Cafe, home") && text.contains(says), "{text}");
 }
 
 #[test]

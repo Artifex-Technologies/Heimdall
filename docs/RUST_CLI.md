@@ -360,9 +360,9 @@ Proof:
   its Python program), one test of the port each: whole runs in a fake root (nmcli, nft, ip, systemctl and ss fakes, a
   fake `/sys` with a Wi-Fi and a wired interface, an iPhone's USB link driven by `ipheth` among them), and the guard's own
   functions where the Python test called them (the trust level, the quiet table's and the lockdown's rules, ufw's rules
-  and ports, WireGuard files). Newer than the port: HEI-29's six (TCP timestamps and Bluetooth on untrusted networks, a
+  and ports, WireGuard files). Newer than the port: HEI-29's six (TCP timestamps and Bluetooth on every Wi-Fi network, a
   saved hidden network), each guard run in a network namespace of its own with a file over `net.ipv4.tcp_timestamps`,
-  HEI-26's four (NetworkManager's online check on untrusted networks, with a stand-in busctl answering as NetworkManager
+  HEI-26's four (NetworkManager's online check on Wi-Fi networks, with a stand-in busctl answering as NetworkManager
   does), HEI-28's two (a new hardware address each connection, with a stand-in NetworkManager that makes each
   connection's address from the profile), and HEI-17's one (the quiet table from boot, Avahi left running).
   `tests/quiet_netns.rs` runs the guard's `boot` in a throwaway network namespace while a stand-in Avahi keeps announcing.
