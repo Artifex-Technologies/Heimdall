@@ -485,6 +485,17 @@ contents, and it ignores loopback.
 - Each (process, remote address, port) is reported once, the first time, and remembered in `conn_state_path`. The first run
   with no state file only learns what is already connected (events marked `learning`, no finding), so a fresh install does
   not start with a flood.
+- A connection this computer accepted is keyed by (process, local port, remote address) instead (HEI-4, 2026-12-02): a client
+  of a server here (sshd, a remote desktop) comes from a new source port every time, so the old key reported every
+  reconnection. Inbound means a socket in the same read listens on the connection's local port, on its local address or on
+  every address (`0.0.0.0`, or `::`, which takes IPv4 too: an IPv4 client of an IPv6 socket shows as `::ffff:a.b.c.d` and is
+  read as the IPv4 address); a connection made from here never gets a listening port as its local port, so a program that
+  listens and also connects out (heimdalld's mesh) has both kinds, each keyed its own way. Such an event has `direction`
+  `in`, its text and the alert say "accepted a connection on port 22 from ADDR", and a listed address gets `ufw ... deny
+  from ADDR`. A new address is reported; the same address from another source port is not. A connection whose listening
+  socket is gone (the server restarting) is read as made from here, as before. The state file keeps both kinds of key
+  (`sshd|in:22|203.0.113.5` beside `curl|198.51.100.30|443`); after the update each client address already connected before
+  is reported once more, under the new key.
 - `ConnectionDetector` findings: **critical** when an app whose network was switched off in Settings (read from
   `app_network_policy`) connects (the rule is not in force, usually the app needs a restart), **critical** when Sarina,
   Heimdall or Limbo connect off the machine (the ecosystem rule is loopback only), **warning** for ollama (model downloads),

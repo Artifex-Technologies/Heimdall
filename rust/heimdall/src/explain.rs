@@ -287,8 +287,13 @@ pub fn for_alert(detector: &str, kind: &str, severity: &str, fields: &Fields) ->
             t.r#do = "Others on your network may reach it. Stop the program or set it to listen on 127.0.0.1 only; the firewall in Settings > Security can also block it.".into();
         }
         "connection-watch" => {
+            let (what, to) = if get(fields, "direction") == "in" {
+                ("took a connection from the network worth a look", "from")
+            } else {
+                ("connected somewhere worth a look", "to")
+            };
             t.what = format!(
-                "A program connected somewhere worth a look: {} to {}{}.",
+                "A program {what}: {} {to} {}{}.",
                 or_unknown(q("process"), "a program"),
                 or_unknown(c("remote_addr", 60), "a remote address"),
                 origin_text(fields)

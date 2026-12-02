@@ -1571,6 +1571,22 @@
    }
   },
   {
+   "detector": "connection-watch",
+   "severity": "info",
+   "fields": {
+    "direction": "in",
+    "local_port": "22",
+    "process": "sshd",
+    "remote_addr": "203.0.113.5"
+   },
+   "text": {
+    "what": "A program took a connection from the network worth a look: “sshd” from 203.0.113.5.",
+    "serious": "For your information; nothing needs doing.",
+    "done": "Heimdall recorded it; nothing was changed on your computer.",
+    "do": "If you know the program and where it talks to, nothing to do. If not, block its network access in Settings \u003e Apps, or stop it."
+   }
+  },
+  {
    "detector": "inbound",
    "severity": "warning",
    "fields": {

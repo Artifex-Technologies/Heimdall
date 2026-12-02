@@ -180,6 +180,7 @@ func AllFunctions() Functions {
 		{"limbo-exchange", "warning", map[string]string{"sha256": "x; rm -rf ~"}},
 		{"limbo-exchange", "info", map[string]string{"reason": "clamd down"}},
 		{"connection-watch", "critical", map[string]string{"process": "curl", "remote_addr": "198.51.100.9", "origin": "NL", "remote_listed": "drop"}},
+		{"connection-watch", "info", map[string]string{"process": "sshd", "remote_addr": "203.0.113.5", "direction": "in", "local_port": "22"}},
 		{"inbound", "warning", map[string]string{"src": "203.0.113.9", "origin": "US", "verdict": "needs_validation"}},
 		{"kernel-vulnerability", "warning", map[string]string{"running": "yes"}},
 		{"kernel-vulnerability", "info", map[string]string{"running": "0"}},

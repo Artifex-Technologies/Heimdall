@@ -502,15 +502,30 @@ func translatorScenarios() []Scenario {
 		step(conn(map[string]string{"process": "ollama"}), want("connection-watch", W)),
 		step(ev("", "message", "", nil), want("connection-watch")),
 		step(conn(map[string]string{"remote_scope": "public", "remote_origin": "US, Example Net"}), want("connection-watch", I).has("(US, Example Net)")),
+		// HEI-4: a connection this computer accepted names its port and the address, not the client's source port
+		step(conn(map[string]string{"process": "sshd", "direction": "in", "local_port": "22", "remote_port": "50001"}),
+			want("connection-watch", I).has("sshd accepted a connection on port 22 from 5.0.0.10 (new address for it)").lacks("50001")),
+		step(conn(map[string]string{"process": "sshd", "direction": "in", "local_port": "22", "remote_scope": "public", "remote_origin": "US, Example Net"}),
+			want("connection-watch", I).has("on port 22 from 5.0.0.10 (US, Example Net) (new address for it)")),
+		step(conn(map[string]string{"direction": "in", "local_port": "22", "learning": "1"}), want("connection-watch")),
+		step(conn(map[string]string{"direction": "in", "local_port": "22", "blocked": "1", "app": "x"}), want("connection-watch", C).has("but firefox accepted a connection on port 22 from 5.0.0.10:")),
+		step(conn(map[string]string{"process": "sarina", "direction": "in", "local_port": "8899"}), want("connection-watch", C).has("accepted a connection on port 8899 from 5.0.0.10, off the machine")),
+		step(conn(map[string]string{"process": "ollama", "direction": "in", "local_port": "11434"}), want("connection-watch", W).has("its API is for this computer only")),
 	}}
 	mesh := Scenario{Name: "TestConnectionDetectorMeshPeer", Deps: Deps{MeshPeers: map[string]string{"100.64.0.2": "laptop"}}, Steps: []Step{
 		step(ev("", "new_connection", "", map[string]string{"process": "heimdalld", "remote_addr": "100.64.0.2", "remote_port": "8931"}), want("connection-watch", I).has("laptop")),
 		step(ev("", "new_connection", "", map[string]string{"process": "heimdalld", "remote_addr": "203.0.113.7", "remote_port": "8931"}), want("connection-watch", C)),
+		step(ev("", "new_connection", "", map[string]string{"process": "heimdalld", "remote_addr": "100.64.0.2", "remote_port": "40000", "local_port": "8931", "direction": "in"}),
+			want("connection-watch", I).has("the enrolled mesh peer laptop at 100.64.0.2").lacks("40000")),
 	}}
 	listed := map[string]string{"process": "updater", "remote_addr": "198.51.100.9", "remote_port": "443", "remote_listed": "spamhaus-drop", "learning": "1", "remote_scope": "public", "remote_origin": "Netherlands, AS64500 Example"}
 	lst := Scenario{Name: "TestAConnectionToAListedAddressIsCriticalEvenWhileLearning", Steps: []Step{
 		step(ev("", "new_connection", "", listed), want("connection-watch", C).has("ufw insert 1 deny out to 198.51.100.9")),
 		step(ev("", "new_connection", "", merge(listed, map[string]string{"remote_listed": ""})), want("connection-watch")),
+		step(ev("", "new_connection", "", merge(listed, map[string]string{"direction": "in", "local_port": "22"})),
+			want("connection-watch", C).has("updater accepted a connection on port 22 from 198.51.100.9 (Netherlands, AS64500 Example), an address on threat lists")),
+		step(ev("", "new_connection", "", merge(listed, map[string]string{"direction": "in", "local_port": "22"})),
+			want("connection-watch", C).has("ufw insert 1 deny from 198.51.100.9 comment").lacks("deny out")),
 	}}
 	anomaly := func(reason string) *EventJSON {
 		return ev("limbo", "net.anomaly", "", map[string]string{"guest": "lab", "reason": reason, "proto": "tcp", "dst": "192.0.2.1", "dport": "22", "count": "3"})

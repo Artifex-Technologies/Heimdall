@@ -109,6 +109,9 @@ func For(detector, kind, severity string, fields map[string]string) Text {
 		t.Do = "Others on your network may reach it. Stop the program or set it to listen on 127.0.0.1 only; the firewall in Settings > Security can also block it."
 	case "connection-watch":
 		t.What = "A program connected somewhere worth a look: " + orUnknown(quoted(fields, "process"), "a program") + " to " + orUnknown(clean(fields["remote_addr"], 60), "a remote address") + originText(fields) + "."
+		if fields["direction"] == "in" {
+			t.What = "A program took a connection from the network worth a look: " + orUnknown(quoted(fields, "process"), "a program") + " from " + orUnknown(clean(fields["remote_addr"], 60), "a remote address") + originText(fields) + "."
+		}
 		if fields["remote_listed"] != "" {
 			t.What += " That address is on a threat list."
 		}

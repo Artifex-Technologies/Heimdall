@@ -39,7 +39,11 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   alerts may carry `cve`, and `GET /v1/audit`'s `hardening` entries too (omitted when empty). Since 2026-12-02 (HEI-34)
   the detector `package-malware` (always critical, kind `package_malware`, ATT&CK T1195.002) names a file of an installed
   package that ClamAV knows, in `package`, `version`, `path` and `signature`. Its source, root's
-  `/var/lib/heimdall-pkgscan/findings.jsonl` (written by `heimdalld pkgscan run`), is internal.
+  `/var/lib/heimdall-pkgscan/findings.jsonl` (written by `heimdalld pkgscan run`), is internal. Since 2026-12-02 (HEI-4)
+  a `connection-watch` (or `remote-access`) alert on a connection this computer accepted carries `direction` `"in"`
+  (absent for one made from here) and comes once per program, local port (`local_port`) and remote address, not once per
+  client source port; its summary says "accepted a connection on port P from ADDR", and `remote_port` is the source port
+  of the first such connection only.
 - **Waiting for the next alert** (2026-11-30, the Rust heimdalld only): `GET /v1/alerts/wait?after=N&timeout=S` answers
   `{"seq":M}`, the count of alerts raised since the daemon started. With `after` equal to the count now, it answers when
   an alert is raised or after `S` seconds (default 25, at most 60) with the count then; with another `after`, or none, at

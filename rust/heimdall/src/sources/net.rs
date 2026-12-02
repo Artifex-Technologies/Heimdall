@@ -349,7 +349,10 @@ struct StateFile {
 }
 crate::go_struct!(StateFile { known: "known" });
 
-/// Which process connects to which remote address (Go: ConnWatcher). No packet contents, ever.
+/// Which process connects to which remote address (Go: ConnWatcher). No packet contents, ever. A (process, remote address,
+/// port) is reported once; a connection this computer accepted (a socket listens on its local port) is keyed by (process,
+/// local port, remote address) and marked `direction` "in" instead: a client of a server here comes from a new source port
+/// each time, and a known address on a new source port is not a new destination (HEI-4).
 pub struct ConnWatcher {
     proc_root: String,
     state_path: String,
@@ -513,6 +516,10 @@ impl ConnWatcher {
         }
         let entries: Vec<&Socket> =
             all.iter().filter(|e| e.state == ESTABLISHED && !e.remote.is_loopback() && !gonet::is_unspecified(&e.remote)).collect();
+        let mut listening: HashMap<u16, Vec<IpAddr>> = HashMap::new();
+        for e in all.iter().filter(|e| e.state == LISTEN) {
+            listening.entry(e.local_port).or_default().push(e.local);
+        }
         let want: HashSet<u64> = entries.iter().map(|e| e.inode).collect();
         let owners = self.resolve(&want);
         let blocked = self.blocked_apps();
@@ -524,7 +531,8 @@ impl ConnWatcher {
             let ow = o.unwrap_or(&def);
             let proc_ = if ow.comm.is_empty() { "unknown".to_string() } else { ow.comm.clone() };
             let r = ip_text(&e.remote);
-            let key = format!("{proc_}|{r}|{}", e.remote_port);
+            let inbound = accepted(&listening, e);
+            let key = if inbound { format!("{proc_}|in:{}|{r}", e.local_port) } else { format!("{proc_}|{r}|{}", e.remote_port) };
             if !self.known.insert(key) {
                 continue;
             }
@@ -544,6 +552,10 @@ impl ConnWatcher {
                 }
             }
             let mut text = format!("{proc_} (pid {}) connected to {r}:{}", ow.pid, e.remote_port);
+            if inbound {
+                f.insert("direction".into(), "in".into());
+                text = format!("{proc_} (pid {}) accepted a connection on port {} from {r}", ow.pid, e.local_port);
+            }
             if let Some(res) = &mut self.origins {
                 let og = res.lookup(&e.remote);
                 f.extend(og.fields("remote_"));
@@ -580,6 +592,13 @@ impl ConnWatcher {
         let err = if fresh { self.save().err() } else { None };
         (events, err)
     }
+}
+
+/// Whether an established socket is one this computer accepted (Go: accepted): a socket listens on its local port, on its
+/// local address or on every address (0.0.0.0, or :: which also takes IPv4, read here as the IPv4 address). A connection made
+/// from here does not get a listening port as its local port: the kernel hands out free ports only.
+fn accepted(listening: &HashMap<u16, Vec<IpAddr>>, e: &Socket) -> bool {
+    listening.get(&e.local_port).is_some_and(|ips| ips.iter().any(|ip| gonet::is_unspecified(ip) || *ip == e.local))
 }
 
 struct User {
@@ -767,6 +786,102 @@ mod tests {
         for k in ["curl|5.0.0.10|443", "curl|5.0.0.11|443", "curl|5.0.0.12|443", "unknown|192.0.2.1|80"] {
             assert!(saved.contains(k), "{k} not kept in {saved}");
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Go: TestConnWatcherKeysInboundByLocalPort (HEI-4). sshd listens on 0.0.0.0:22 with a client from 203.0.113.5; a remote
+    /// desktop on [::]:47984 with an IPv6 client and an IPv4 one (::ffff:203.0.113.7 through the IPv6 socket); heimdalld
+    /// listens on 10.0.0.2:8931 and also connects out to a peer's 8931; curl on local port 9000 while only another address
+    /// listens on 9000.
+    #[test]
+    fn keys_inbound_by_local_port_like_go() {
+        const LISTEN4: &str = "00000000:0016 00000000:0000 0A 100"; // 0.0.0.0:22
+        const SSH1: &str = "0200000A:0016 057100CB:C351 01 201"; // 10.0.0.2:22 <- 203.0.113.5:50001
+        const SSH2: &str = "0200000A:0016 057100CB:C352 01 202"; // the same client from port 50002
+        const SSH3: &str = "0200000A:0016 067100CB:C353 01 203"; // another client, 203.0.113.6
+        const MESH: &str = "0200000A:22E3 00000000:0000 0A 400"; // 10.0.0.2:8931 (one address only)
+        const MESH_IN: &str = "0200000A:22E3 146433C6:A410 01 402"; // <- 198.51.100.20:42000
+        const MESH_OUT: &str = "0200000A:A028 146433C6:22E3 01 401"; // 10.0.0.2:41000 -> 198.51.100.20:8931
+        const OTHER: &str = "0300000A:2328 00000000:0000 0A 500"; // 10.0.0.3:9000 listens
+        const CURL: &str = "0200000A:2328 1E6433C6:01BB 01 501"; // 10.0.0.2:9000 -> 198.51.100.30:443: not to 10.0.0.3
+        const LISTEN6: &str = "00000000000000000000000000000000:BB70 00000000000000000000000000000000:0000 0A 300"; // [::]:47984
+        const RDP6: &str = "B80D0120000000000000000002000000:BB70 B80D0120000000000000000005000000:9C40 01 301"; // <- [2001:db8::5]:40000
+        const RDP4: &str = "0000000000000000FFFF00000200000A:BB70 0000000000000000FFFF0000077100CB:9C41 01 302"; // <- 203.0.113.7:40001
+        let root = std::env::temp_dir().join(format!("heimdall-conn-inbound-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("net")).unwrap();
+        for (pid, comm, socks) in [
+            ("11", "sshd", &["201", "202", "203"][..]),
+            ("12", "sunshine", &["301", "302"]),
+            ("13", "heimdalld", &["401", "402"]),
+            ("14", "curl", &["501"]),
+        ] {
+            std::fs::create_dir_all(root.join(pid).join("fd")).unwrap();
+            std::fs::write(root.join(pid).join("comm"), format!("{comm}\n")).unwrap();
+            for (i, ino) in socks.iter().enumerate() {
+                std::os::unix::fs::symlink(format!("socket:[{ino}]"), root.join(pid).join(format!("fd/{}", 3 + i))).unwrap();
+            }
+        }
+        let write = |v4: &[&str], v6: &[&str]| {
+            for (name, rows) in [("tcp", v4), ("tcp6", v6)] {
+                let mut t =
+                    String::from("  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n");
+                for (i, r) in rows.iter().enumerate() {
+                    let (head, ino) = r.rsplit_once(' ').unwrap();
+                    t += &format!(
+                        "{i:4}: {head} 00000000:00000000 00:00000000 00000000  1000        0 {ino} 1 0000000000000000 20 4 30 10 -1\n"
+                    );
+                }
+                std::fs::write(root.join("net").join(name), t).unwrap();
+            }
+        };
+        let root_s = root.to_string_lossy().into_owned();
+        let state = format!("{root_s}/state.json");
+        std::fs::write(&state, r#"{"known":[]}"#).unwrap();
+        let mut w = ConnWatcher::new(&root_s, &state, "");
+        write(&[LISTEN4, SSH1, MESH, MESH_IN, MESH_OUT, OTHER, CURL], &[LISTEN6, RDP6, RDP4]);
+        let ev = poll(&mut w, &root_s);
+        let got: HashMap<String, &Event> =
+            ev.iter().map(|e| (format!("{} {} {}", e.fields["process"], e.fields["remote_addr"], e.fields["local_port"]), e)).collect();
+        for (k, dir) in [
+            ("sshd 203.0.113.5 22", "in"),
+            ("sunshine 2001:db8::5 47984", "in"),
+            ("sunshine 203.0.113.7 47984", "in"),
+            ("heimdalld 198.51.100.20 8931", "in"),
+            ("heimdalld 198.51.100.20 41000", ""),
+            ("curl 198.51.100.30 9000", ""),
+        ] {
+            let e = got.get(k).unwrap_or_else(|| panic!("{k} not reported: {:?}", got.keys()));
+            assert_eq!(e.fields.get("direction").map_or("", String::as_str), dir, "{k}");
+        }
+        assert_eq!(ev.len(), 6, "{:?}", got.keys());
+        let ssh = got["sshd 203.0.113.5 22"];
+        assert_eq!(
+            (ssh.fields["remote_port"].as_str(), ssh.text.as_str()),
+            ("50001", "sshd (pid 11) accepted a connection on port 22 from 203.0.113.5")
+        );
+        // the same client again from a new source port: nothing new; another client: one event
+        write(&[LISTEN4, SSH2, SSH3, MESH, MESH_IN, MESH_OUT, OTHER, CURL], &[LISTEN6, RDP6, RDP4]);
+        let ev = poll(&mut w, &root_s);
+        assert_eq!(ev.len(), 1, "{:?}", ev.iter().map(|e| &e.text).collect::<Vec<_>>());
+        assert_eq!((ev[0].fields["remote_addr"].as_str(), ev[0].fields["direction"].as_str()), ("203.0.113.6", "in"));
+        let saved = std::fs::read_to_string(&state).unwrap();
+        for k in [
+            "sshd|in:22|203.0.113.5",
+            "sshd|in:22|203.0.113.6",
+            "sunshine|in:47984|2001:db8::5",
+            "sunshine|in:47984|203.0.113.7",
+            "heimdalld|in:8931|198.51.100.20",
+            "heimdalld|198.51.100.20|8931",
+            "curl|198.51.100.30|443",
+        ] {
+            assert!(saved.contains(&format!("\"{k}\"")), "{k} not in the state: {saved}");
+        }
+        // with the listener gone (a restart of the server), its connections are judged as made from here, as before
+        write(&[SSH2], &[]);
+        let ev = poll(&mut w, &root_s);
+        assert_eq!(ev.len(), 1);
+        assert_eq!((ev[0].fields.get("direction"), ev[0].fields["remote_port"].as_str()), (None, "50002"));
         let _ = std::fs::remove_dir_all(&root);
     }
 

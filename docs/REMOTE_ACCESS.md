@@ -11,7 +11,7 @@ mesh VPN (Tailscale, ZeroTier, Netbird), a remote desktop (AnyDesk, RustDesk, Su
 | A package of a known tool is installed | `rasource` reads the names in `/var/lib/pacman/local` when that folder changes | one `stat` every 15 s |
 | A tool's network interface appears (`tailscale0`, `zt*`, `wt0`, ...) | `rasource` lists `/sys/class/net` | one `readdir` every 15 s |
 | A new WireGuard or tun interface no catalog entry explains | same; interfaces present at start count as the computer's own | same |
-| A program of a known tool makes a connection | `ConnWatcher` names the program behind each new connection (`/proc/PID/exe`) | only on new connections |
+| A program of a known tool makes a connection | `ConnWatcher` names the program behind each new connection (`/proc/PID/exe`); a connection it accepted is new once per port and address (a client reconnecting from a new source port is not, HEI-4) | only on new connections |
 | The same, renamed (`systemd-helper` that is really chisel) | Go build info in the binary (`debug/buildinfo`), cached by path, size and time | read once per binary |
 
 The catalog is `internal/remoteaccess/remote-access.json`, built into heimdalld. Each entry gives package names, program

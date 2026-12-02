@@ -13,7 +13,9 @@ import "fmt"
 //	warning   the local model server (ollama) connected off the machine (model downloads do; anything else should not)
 //	info      any other process connecting to a destination it has not used before (the record of what talks to where)
 //
-// Connections found on the first run (learning) are recorded only, with no finding.
+// Connections found on the first run (learning) are recorded only, with no finding. A connection this computer accepted
+// (direction "in", HEI-4) is said as such: which port took it from which address, and a listed address is cut off with
+// "deny from".
 type ConnectionDetector struct {
 	// MeshPeer names the enrolled mesh peer at an address (docs/MESH.md): Heimdall talking to the owner's other computers is
 	// expected, not an ecosystem program breaking the loopback rule. Nil: no mesh.
@@ -31,26 +33,44 @@ func (d *ConnectionDetector) Inspect(e Event) []Finding {
 		return nil
 	}
 	f := e.Fields
-	dest := fmt.Sprintf("%s:%s", f["remote_addr"], f["remote_port"])
+	origin := ""
 	if o := f["remote_origin"]; o != "" && f["remote_scope"] == "public" {
-		dest += " (" + o + ")"
+		origin = " (" + o + ")"
+	}
+	dest := fmt.Sprintf("%s:%s", f["remote_addr"], f["remote_port"]) + origin
+	// what happened, in words: "connected to ADDR:PORT", or for a connection this computer accepted "accepted a connection
+	// on port LOCAL from ADDR" (its source port changes with every connection and says nothing)
+	in := f["direction"] == "in"
+	did, cut := "connected to "+dest, "deny out to"
+	if in {
+		dest = f["remote_addr"] + origin
+		did, cut = fmt.Sprintf("accepted a connection on port %s from %s", f["local_port"], dest), "deny from"
 	}
 	sev := SeverityInfo
-	summary := fmt.Sprintf("%s connected to %s (new destination for it)", f["process"], dest)
+	summary := fmt.Sprintf("%s %s (new destination for it)", f["process"], did)
+	if in {
+		summary = fmt.Sprintf("%s %s (new address for it)", f["process"], did)
+	}
 	switch {
 	case f["remote_listed"] != "":
 		sev = SeverityCritical
-		summary = fmt.Sprintf("%s connected to %s, an address on threat lists (%s): known malware, botnet or criminal networks. "+
-			"This was a real, completed connection. Find out why %s talks to it before anything else; to cut it off: sudo ufw insert 1 deny out to %s comment 'blocked after a Heimdall alert'",
-			f["process"], dest, f["remote_listed"], f["process"], f["remote_addr"])
+		summary = fmt.Sprintf("%s %s, an address on threat lists (%s): known malware, botnet or criminal networks. "+
+			"This was a real, completed connection. Find out why %s talks to it before anything else; to cut it off: sudo ufw insert 1 %s %s comment 'blocked after a Heimdall alert'",
+			f["process"], did, f["remote_listed"], f["process"], cut, f["remote_addr"])
 	case f["blocked"] == "1":
 		sev = SeverityCritical
-		summary = fmt.Sprintf("app %q has its network switched off but %s connected to %s: restart the app so the rule applies", f["app"], f["process"], dest)
+		summary = fmt.Sprintf("app %q has its network switched off but %s %s: restart the app so the rule applies", f["app"], f["process"], did)
 	case f["process"] == "heimdalld" && d.MeshPeer != nil && meshPeer(d.MeshPeer, f["remote_addr"]) != "":
 		summary = fmt.Sprintf("heimdalld exchanged alerts with the enrolled mesh peer %s at %s", meshPeer(d.MeshPeer, f["remote_addr"]), dest)
+	case ecosystemProcs[f["process"]] && in:
+		sev = SeverityCritical
+		summary = fmt.Sprintf("%s (an ecosystem program) %s, off the machine: the rule is loopback only", f["process"], did)
 	case ecosystemProcs[f["process"]]:
 		sev = SeverityCritical
 		summary = fmt.Sprintf("%s (an ecosystem program) connected off the machine to %s: the rule is loopback only", f["process"], dest)
+	case f["process"] == "ollama" && in:
+		sev = SeverityWarning
+		summary = fmt.Sprintf("ollama %s, off the machine (its API is for this computer only)", did)
 	case f["process"] == "ollama":
 		sev = SeverityWarning
 		summary = fmt.Sprintf("ollama connected off the machine to %s (a model download does this; nothing else should)", dest)

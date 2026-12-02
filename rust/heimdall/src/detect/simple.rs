@@ -163,7 +163,8 @@ impl Detector for NetworkExposureDetector {
     }
 }
 
-/// The connection watcher's new connections, by rule (Go: connection.go).
+/// The connection watcher's new connections, by rule (Go: connection.go). A connection this computer accepted (`direction`
+/// "in", HEI-4) is said as one: which port took it from which address; a listed address is cut off with "deny from".
 #[derive(Default)]
 pub struct ConnectionDetector {
     /// The enrolled mesh peer at an address (Heimdall talking to the owner's other computers is expected).
@@ -181,36 +182,52 @@ impl Detector for ConnectionDetector {
             return Vec::new();
         }
         let f = |k| e.f(k);
-        let mut dest = format!("{}:{}", f("remote_addr"), f("remote_port"));
-        if !f("remote_origin").is_empty() && f("remote_scope") == "public" {
-            dest += &format!(" ({})", f("remote_origin"));
+        let origin = if !f("remote_origin").is_empty() && f("remote_scope") == "public" {
+            format!(" ({})", f("remote_origin"))
+        } else {
+            String::new()
+        };
+        let mut dest = format!("{}:{}{origin}", f("remote_addr"), f("remote_port"));
+        // what happened, in words: "connected to ADDR:PORT", or for a connection this computer accepted (HEI-4) "accepted a
+        // connection on port LOCAL from ADDR" (its source port changes with every connection and says nothing)
+        let inbound = f("direction") == "in";
+        let (mut did, mut cut) = (format!("connected to {dest}"), "deny out to");
+        if inbound {
+            dest = format!("{}{origin}", f("remote_addr"));
+            (did, cut) = (format!("accepted a connection on port {} from {dest}", f("local_port")), "deny from");
         }
         let process = f("process");
         let mut sev = Severity::Info;
-        let mut summary = format!("{process} connected to {dest} (new destination for it)");
+        let mut summary = format!("{process} {did} (new {} for it)", if inbound { "address" } else { "destination" });
         let peer = || self.mesh_peer.as_ref().and_then(|m| m(f("remote_addr"))).filter(|n| !n.is_empty());
         if !f("remote_listed").is_empty() {
             sev = Severity::Critical;
             summary = format!(
-                "{process} connected to {dest}, an address on threat lists ({}): known malware, botnet or criminal networks. \
-                 This was a real, completed connection. Find out why {process} talks to it before anything else; to cut it off: sudo ufw insert 1 deny out to {} comment 'blocked after a Heimdall alert'",
+                "{process} {did}, an address on threat lists ({}): known malware, botnet or criminal networks. \
+                 This was a real, completed connection. Find out why {process} talks to it before anything else; to cut it off: sudo ufw insert 1 {cut} {} comment 'blocked after a Heimdall alert'",
                 f("remote_listed"),
                 f("remote_addr")
             );
         } else if f("blocked") == "1" {
             sev = Severity::Critical;
-            summary = format!(
-                "app {} has its network switched off but {process} connected to {dest}: restart the app so the rule applies",
-                quote(f("app"))
-            );
+            summary =
+                format!("app {} has its network switched off but {process} {did}: restart the app so the rule applies", quote(f("app")));
         } else if let Some(name) = (process == "heimdalld").then(peer).flatten() {
             summary = format!("heimdalld exchanged alerts with the enrolled mesh peer {name} at {dest}");
         } else if ECOSYSTEM_PROCS.contains(&process) {
             sev = Severity::Critical;
-            summary = format!("{process} (an ecosystem program) connected off the machine to {dest}: the rule is loopback only");
+            summary = if inbound {
+                format!("{process} (an ecosystem program) {did}, off the machine: the rule is loopback only")
+            } else {
+                format!("{process} (an ecosystem program) connected off the machine to {dest}: the rule is loopback only")
+            };
         } else if process == "ollama" {
             sev = Severity::Warning;
-            summary = format!("ollama connected off the machine to {dest} (a model download does this; nothing else should)");
+            summary = if inbound {
+                format!("ollama {did}, off the machine (its API is for this computer only)")
+            } else {
+                format!("ollama connected off the machine to {dest} (a model download does this; nothing else should)")
+            };
         } else if f("learning") == "1" {
             return Vec::new();
         }

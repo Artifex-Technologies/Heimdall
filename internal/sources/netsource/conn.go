@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/Artifex-Technologies/Heimdall/internal/remoteaccess"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -24,7 +25,11 @@ import (
 // reported, with the process shown as "unknown".
 //
 // A (process, remote address, port) triple is reported once, the first time it is
-// seen, and remembered in a state file. The very first run, with no state file,
+// seen, and remembered in a state file. A connection this computer accepted (its local
+// address and port are those of a listening socket) is keyed by (process, local port,
+// remote address) instead, and marked direction "in": each client of a server here
+// (sshd, a remote desktop) comes from a new source port every time, and a new port of a
+// known address is not a new destination (HEI-4). The very first run, with no state file,
 // only learns: it records what is already connected and marks those events as
 // "learning" so a detector does not raise an alert for each of them.
 //
@@ -273,8 +278,12 @@ func (w *ConnWatcher) observe(all []socketEntry) ([]detect.Event, error) {
 		w.loadState()
 	}
 	var entries []socketEntry
+	listening := map[int][]net.IP{} // the local addresses listening on each port
 	for _, e := range all {
-		if e.State == tcpEstablished && !e.RemoteIP.IsLoopback() && !e.RemoteIP.IsUnspecified() {
+		switch {
+		case e.State == tcpListen:
+			listening[e.LocalPort] = append(listening[e.LocalPort], e.LocalIP)
+		case e.State == tcpEstablished && !e.RemoteIP.IsLoopback() && !e.RemoteIP.IsUnspecified():
 			entries = append(entries, e)
 		}
 	}
@@ -294,7 +303,11 @@ func (w *ConnWatcher) observe(all []socketEntry) ([]detect.Event, error) {
 		if ok && o.comm != "" {
 			proc = o.comm
 		}
+		in := accepted(listening, e)
 		key := fmt.Sprintf("%s|%s|%d", proc, e.RemoteIP, e.RemotePort)
+		if in {
+			key = fmt.Sprintf("%s|in:%d|%s", proc, e.LocalPort, e.RemoteIP)
+		}
 		if w.known[key] {
 			continue
 		}
@@ -316,6 +329,10 @@ func (w *ConnWatcher) observe(all []socketEntry) ([]detect.Event, error) {
 			}
 		}
 		text := fmt.Sprintf("%s (pid %d) connected to %s:%d", proc, o.pid, e.RemoteIP, e.RemotePort)
+		if in {
+			f["direction"] = "in"
+			text = fmt.Sprintf("%s (pid %d) accepted a connection on port %d from %s", proc, o.pid, e.LocalPort, e.RemoteIP)
+		}
 		if w.Origins != nil {
 			og := w.Origins.Lookup(e.RemoteIP)
 			for k, v := range og.Fields("remote_") {
@@ -353,4 +370,17 @@ func (w *ConnWatcher) observe(all []socketEntry) ([]detect.Event, error) {
 		}
 	}
 	return events, nil
+}
+
+// accepted reports whether an established socket is one this computer accepted: a socket listens on its local port, on its
+// local address or on every address (0.0.0.0, or :: which also takes IPv4 as ::ffff:a.b.c.d; net.IP.Equal reads the two
+// forms of an IPv4 address as one). A connection made from here does not get a listening port as its local port: the kernel
+// hands out free ports only.
+func accepted(listening map[int][]net.IP, e socketEntry) bool {
+	for _, ip := range listening[e.LocalPort] {
+		if ip.IsUnspecified() || ip.Equal(e.LocalIP) {
+			return true
+		}
+	}
+	return false
 }
