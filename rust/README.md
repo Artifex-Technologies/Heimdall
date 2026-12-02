@@ -30,20 +30,20 @@ Method and script: [How these numbers were measured](#how-these-numbers-were-mea
 | context switches a second | 21.9 | 0.40 | −98 % |
 | memory now (RSS) | 39.8 MB | 13.6 MB | −66 %, 26.2 MB less |
 | of it the program's own (anonymous) | 30.2 MB | 8.0 MB | −73 % |
-| **peak since start (VmHWM)** | 49.3 MB | 73.3 MB | **+49 %, 24.0 MB more** |
+| peak at start (VmHWM), with the lists of 2026-12-01 | 65.0 MB | 31.3 MB (77.2 MB before HEI-58) | −52 %, 33.7 MB less |
 | threads | 20 | 2 | |
 | the engine: 100,000 synthetic events | 1.96 s (1.95-2.02), 51,000 a second | 1.09 s (1.09-1.11), 91,500 a second | −44 %, 0.87 s faster |
 | the engine: CPU | 2.01 s | 1.09 s | −46 % |
 | the engine: peak RSS | 18.1 MB | 7.7 MB | −57 % |
 | binary on disk | 10.4 MB | 6.3 MB, with the commands and the Wi-Fi helpers | −39 %, 4.0 MB less |
 
-- The first seven rows are the two daemons running on this computer, read from /proc over the same minute: the Go one in
+- The first seven rows but the peak are the two daemons running on this computer, read from /proc over the same minute: the Go one in
   charge, the Rust one in its shadow week (the same sources and detectors, but it serves no API and takes no action, while
   the Go one also answers Settings, Sarina and the check-up). The running shadow binary is the build of 2026-11-10 morning.
   Go's memory moves with its garbage collector: 28.1 MB a few minutes before the window (Rust 13.4 MB).
-- **Worse in Rust: the peak.** It does not stay (13.6 MB now), and I have not traced which step makes it. On made-up data
-  the 6-hourly audit round peaked lower in Rust (35.8 MB against 56.1 MB, docs/RUST_PORT.md), but `kernel-check` below also
-  peaks 14 % higher in Rust, so reading the real kernel CVE list is the first suspect. To look into before the switch.
+- The peak is measured on its own, each daemon started alone in a made-up state folder (2026-12-01, [The peak at
+  start](#the-peak-at-start)). It was the one row worse in Rust (73.3 MB against 49.3 MB on the running daemons on
+  2026-11-11) until HEI-58 named the step: reading the kernel CVE list into a tree.
 - The engine rows: `rust/parity/gen-events.py`'s events through each engine (Go: `rust/gotools/replay`), 5 runs each:
   53,017 alerts from each, identical once the time is dropped.
 - Earlier controlled runs side by side on the same made-up load (docs/RUST_PORT.md, "Measured"): idle PSS 21.7 MB → 5.4 MB,
@@ -65,6 +65,49 @@ More accurate:
 - Go: an empty state path wrote a stray `.tmp` file in its working folder. Rust writes nothing.
 - Go sorts package findings and an incident's members unstably, so equal ones may change places. Rust sorts stably.
 
+### The peak at start
+
+Rust used to peak higher than Go at start, though it settled lower (73.3 MB against 49.3 MB on the two running daemons,
+2026-11-11). The step was reading the kernel CVE list (HEI-58, traced 2026-12-01): `gojson::unmarshal` read the whole file
+into a tree first and only then filled the structs from it. The tree of the list of 2026-12-01 (19,319 CVEs, 6.2 MB) is 48 MB, 7.7
+times the file, and the file, the tree and the structs were all held at once. Go's `json.Unmarshal` checks the whole
+document first and then fills the structs straight from it. Now `gojson::unmarshal` does the same: one pass that only checks
+(with the tree reader's errors), one that reads into the structs and steps over the members no field reads without building
+anything. The tree's reader stays for the small files and is the test oracle of the direct one (the property test in
+`gojson.rs`, the `tracker` and `kernel_list` fuzz targets). The same step made `intel-check tracker` slower and `kernel-check`
+heavier than Go ([below](#the-one-shot-commands)).
+
+Each daemon alone, `VmHWM` 15 seconds after its start, the median of 5 starts:
+
+| Started with | Go | Rust before | Rust now |
+| --- | --- | --- | --- |
+| no audits | 45.5 MB | 9.9 MB | 10.0 MB |
+| Arch's tracker (2,444 advisories, 0.9 MB) | 45.7 MB | 15.9 MB | 11.3 MB |
+| the kernel CVE list (19,319 CVEs, 6.2 MB) | 70.9 MB | 77.3 MB | 31.2 MB |
+| **both, and the hardening checks** | **65.0 MB** | **77.2 MB** | **31.3 MB, −52 % against Go** |
+| the made-up lists (6,000 advisories, 1.5 MB; 9,000 CVEs, 2.7 MB) | 49.4 MB | 36.7 MB | 18.6 MB |
+
+Step by step, Rust reading the kernel list alone (a probe printing `/proc/self/status` after each step):
+
+| Step | Before: VmHWM | Now: VmHWM |
+| --- | --- | --- |
+| start | 2.4 MB | 2.4 MB |
+| the file read | 8.6 MB | 8.6 MB |
+| the tree (before), the check (now) | 56.2 MB, 48.2 MB of it the tree | 8.6 MB, nothing on the heap |
+| the structs | **70.8 MB** | **24.7 MB**, 14.3 MB of it the structs |
+
+- How: `rust/parity/harness/setup-env.py --audits` made the state folder (6,629 session files and 12 agent sessions, Limbo's
+  log, a vault, 25 watched files, a made-up pacman database of 1,500 packages), with the lists of 2026-12-01 in place of the made-up
+  ones: Arch's tracker from security.archlinux.org and the kernel list `heimdalld intel-check kernel` made of osv.dev's Linux
+  archive (62 MB) and CISA's catalog. The kernels in /usr/lib/modules. A clean state at each start, so every session is read
+  and every audit runs at once, as on a first start. The Go daemon built from this commit (`go build -trimpath -ldflags
+  "-s -w"`), the Rust one in shadow mode; one daemon at a time, at nice 15, read from `/proc/PID/status`.
+- Go's peak moves with its garbage collector: 62.6-70.9 MB over the five starts with both lists (and 49.3 MB on the running
+  daemon on 2026-11-11). Rust's stays within 0.4 MB.
+- Stepping over a member no longer recurses: the open arrays and objects are kept in a list. A tracker or kernel list
+  nested 10,000 levels deep inside such a member (Go's limit) needed 3.9 MiB of stack in the tree's reader, more than the
+  audits' thread has (2 MiB), and a stack overflow ends the whole daemon; now 32 KiB is enough.
+
 ### The one-shot commands
 
 | Command (made-up input) | Go | Rust | Change | Peak RSS, Go → Rust |
@@ -74,8 +117,8 @@ More accurate:
 | `origin` (40 addresses) | 2.34 ms (2.21-2.46) | 0.83 ms (0.79-0.91) | −64 %, 1.51 ms faster | 16.9 → 6.2 MB (−63 %) |
 | `ipdb-check` (two 1 MB databases) | 1.83 ms (1.74-1.96) | 0.61 ms (0.57-0.65) | −67 %, 1.22 ms faster | 15.4 → 3.9 MB (−74 %) |
 | `intel-check list` (5,000 networks) | 6.91 ms (6.82-7.04) | 2.88 ms (2.79-2.95) | −58 %, 4.04 ms faster | 19.6 → 4.9 MB (−75 %) |
-| **`intel-check tracker`** (6,000 advisories) | 13.4 ms (13.3-13.7) | 17.1 ms (16.7-17.6) | **+28 %, 3.74 ms slower** | 22.7 → 20.8 MB (−9 %) |
-| `kernel-check` (9,000 kernel CVEs) | 37.0 ms (36.2-37.5) | 35.0 ms (34.6-35.4) | −5 %, 2.0 ms faster | **27.0 → 30.9 MB (+14 %)** |
+| `intel-check tracker` (6,000 advisories) | 13.2 ms (13.0-13.7) | 10.2 ms (10.1-10.6) | −22 %, 2.95 ms faster | 22.7 → 10.9 MB (−52 %) |
+| `kernel-check` (9,000 kernel CVEs) | 36.2 ms (35.5-36.9) | 23.5 ms (23.3-24.3) | −35 %, 12.7 ms faster | 27.1 → 13.1 MB (−52 %) |
 | `lan list` (60 devices) | 2.31 ms (2.17-2.38) | 1.00 ms (0.93-1.05) | −57 %, 1.31 ms faster | 17.2 → 5.1 MB (−71 %) |
 | `lan scan` (no network: the 5-minute timer's quick answer) | 1.96 ms (1.86-2.13) | 0.66 ms (0.61-0.73) | −66 %, 1.29 ms faster | 15.1 → 4.6 MB (−69 %) |
 | `maintenance status` | 2.00 ms (1.91-2.13) | 0.64 ms (0.60-0.70) | −68 %, 1.36 ms faster | 15.2 → 4.5 MB (−70 %) |
@@ -91,8 +134,12 @@ More accurate:
 - Every command printed the same output in both (times blanked).
 - Most of a short Go command's time is starting the Go runtime: about 1.8 ms and 15 MB before any work, against about
   0.5 ms and 3.5 MB for Rust.
-- **Worse in Rust:** `intel-check tracker` is 28 % slower (it reads Arch's tracker, a large JSON file; not profiled yet; it
-  runs once a day), and `kernel-check` peaks 3.9 MB higher.
+- `intel-check tracker` and `kernel-check` were measured again on 2026-12-01 (the same script, `--only cli`, the Rust of
+  HEI-58 against the same Go). Before HEI-58 the tracker took 28 % longer in Rust (17.1 ms against Go's 13.4) and
+  `kernel-check` peaked 14 % higher (30.9 MB against Go's 27.0), both from the tree `gojson` made of the whole file ([The
+  peak at start](#the-peak-at-start)). On the lists of 2026-12-01, 15 runs each with a launcher like the script's: `intel-check
+  tracker` (2,444 advisories) Go 7.16 ms and 19.0 MB, Rust 8.05 → 5.67 ms and 12.1 → 7.7 MB; `kernel-check` (19,319 CVEs)
+  Go 88.2 ms and 38.7 MB, Rust 86.2 → 58.0 ms and 72.4 → 26.6 MB.
 - `scan` gains least (−10 %): its time is reading 6,641 files.
 
 More accurate:

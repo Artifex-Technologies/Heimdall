@@ -76,7 +76,10 @@ Where Rust's standard behaviour differs from Go's, the port carries Go's:
   from every detector; this reader reads what Go reads. It also matches struct keys without regard to case (and folds the
   long s and the Kelvin sign), keeps the last of duplicate keys, ignores unknown ones and refuses what Go refuses (`5.0`
   for an int, `"5"` for a number). The writer escapes as Go's encoder does (`<`, `>`, `&`, U+2028, U+2029). serde_json
-  is the test oracle for valid documents (`tests/properties.rs`).
+  is the test oracle for valid documents (`tests/properties.rs`). Like Go's `json.Unmarshal`, `gojson::unmarshal` checks
+  the whole document first and then fills the structs straight from it (since HEI-58; before, it built a tree of the whole
+  document first, and the kernel CVE list's tree made the daemon's peak at start: rust/README.md, "The peak at start").
+  The tree's reader stays the oracle of the direct one (`gojson`'s tests, the `tracker` and `kernel_list` fuzz targets).
 - **Formatting** (`gotext`): `%q` with Go's `IsPrint` table, `time.Duration` strings, `%.Nf` (Rust rounds alike; NaN and the
   infinities written as Go writes them). The Unicode tables (`IsPrint`, `Cf`, `IsSpace`) are generated from the Go that
   builds heimdalld (`rust/gotools/unitables`, Unicode 17.0.0), not taken from Rust's.

@@ -128,6 +128,19 @@ pub fn text(data: &[u8]) {
     }
 }
 
+/// `gojson::unmarshal` reads straight from the document, without its tree: it must read exactly what the tree reads, the
+/// errors included.
+fn unmarshal_as_tree<T: gojson::FromGo + Clone + PartialEq + std::fmt::Debug>(data: &[u8], init: T) -> Option<T> {
+    let tree = gojson::parse(data).and_then(|v| {
+        let mut t = init.clone();
+        t.read_into(&v, "")?;
+        Ok(t)
+    });
+    let direct = gojson::unmarshal(data, init);
+    assert_eq!(direct, tree);
+    direct.ok()
+}
+
 /// Arch's security tracker (all.json) and one pacman `desc` file: read as Go reads them, then matched; pacman's version
 /// comparison stays antisymmetric on whatever versions come out.
 pub fn tracker(data: &[u8]) {
@@ -137,7 +150,7 @@ pub fn tracker(data: &[u8]) {
     if !name.is_empty() && !ver.is_empty() {
         inst.insert(name.to_vec(), ver.to_vec());
     }
-    if let Ok(groups) = gojson::unmarshal(data, Vec::<pkg::Group>::new()) {
+    if let Some(groups) = unmarshal_as_tree(data, Vec::<pkg::Group>::new()) {
         for f in pkg::check(&groups, &inst) {
             assert!(inst.contains_key(f.package.as_bytes()) || inst.contains_key(format!("base:{}", f.package).as_bytes()));
         }
@@ -152,7 +165,7 @@ pub fn tracker(data: &[u8]) {
 pub fn kernel_list(data: &[u8]) {
     use crate::audit::kernel;
     let _ = kernel::cvss3(&gotext::lossy(data));
-    if let Ok(f) = gojson::unmarshal(data, kernel::File::default()) {
+    if let Some(f) = unmarshal_as_tree(data, kernel::File::default()) {
         for k in ["6.18.42-1-lts", "0", "", "7.3.0-4-cachyos"] {
             let (holes, fix_all) = kernel::check(&f, k);
             assert_eq!(holes.is_empty(), fix_all.is_empty());

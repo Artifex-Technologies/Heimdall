@@ -9,6 +9,7 @@
 //! the alert log reads the same byte for byte. The fuzz target `json` checks it against serde_json on valid documents.
 
 use crate::gotext;
+use std::borrow::Cow;
 use std::fmt;
 
 /// A JSON value. Numbers keep their text, so each reader can apply Go's rule for its own type (an int refuses "1.0").
@@ -45,10 +46,21 @@ const MAX_DEPTH: usize = 10_000;
 
 /// Reads one JSON document (surrounding white space allowed, nothing else after it), as Go's `json.Unmarshal` does.
 pub fn parse(b: &[u8]) -> Result<Value, Error> {
-    let mut p = Parser { b, i: 0, depth: 0 };
+    whole(b, Parser::value)
+}
+
+/// Checks that `b` is one JSON document, with [`parse`]'s error when it is not, and builds nothing: Go's `checkValid`, which
+/// `json.Unmarshal` runs over the whole input before it fills anything.
+pub fn validate(b: &[u8]) -> Result<(), Error> {
+    whole(b, Parser::skip_value)
+}
+
+/// One value read by `read` from the whole of `b`, with Go's errors for a document cut short or followed by more.
+fn whole<'a, R>(b: &'a [u8], read: impl FnOnce(&mut Parser<'a>) -> Result<R, Error>) -> Result<R, Error> {
+    let mut p = Parser::new(b);
     p.ws();
     // a document cut short is Go's "unexpected end of JSON input", whatever was being read
-    let v = p.value().map_err(|e| if p.i >= b.len() { Error("unexpected end of JSON input".into()) } else { e })?;
+    let v = read(&mut p).map_err(|e| if p.i >= b.len() { Error("unexpected end of JSON input".into()) } else { e })?;
     p.ws();
     if p.i != b.len() {
         return err(format!("invalid character {} after top-level value", p.describe()));
@@ -58,7 +70,7 @@ pub fn parse(b: &[u8]) -> Result<Value, Error> {
 
 /// Reads the first JSON value of `b` and ignores what follows, as Go's `json.Decoder.Decode` does for one value.
 pub fn parse_first(b: &[u8]) -> Result<Value, Error> {
-    let mut p = Parser { b, i: 0, depth: 0 };
+    let mut p = Parser::new(b);
     p.ws();
     // the decoder reads a stream: one cut short is Go's io.ErrUnexpectedEOF (an empty one io.EOF)
     p.value().map_err(|e| match p.i >= b.len() {
@@ -68,13 +80,36 @@ pub fn parse_first(b: &[u8]) -> Result<Value, Error> {
     })
 }
 
-struct Parser<'a> {
+/// Where the bytes of a string go while it is read: kept for a value being built, dropped for one only checked or skipped.
+trait Sink {
+    fn put(&mut self, b: &[u8]);
+}
+
+impl Sink for Vec<u8> {
+    fn put(&mut self, b: &[u8]) {
+        self.extend_from_slice(b);
+    }
+}
+
+struct Discard;
+
+impl Sink for Discard {
+    fn put(&mut self, _: &[u8]) {}
+}
+
+/// The reader of one document: [`parse`] builds a tree with it, [`validate`] only checks, and [`unmarshal`] reads the values
+/// straight into their targets ([`FromGo::read_from`]).
+pub struct Parser<'a> {
     b: &'a [u8],
     i: usize,
     depth: usize,
 }
 
 impl<'a> Parser<'a> {
+    fn new(b: &'a [u8]) -> Self {
+        Parser { b, i: 0, depth: 0 }
+    }
+
     fn ws(&mut self) {
         while let Some(&c) = self.b.get(self.i) {
             if matches!(c, b' ' | b'\t' | b'\n' | b'\r') {
@@ -83,6 +118,10 @@ impl<'a> Parser<'a> {
                 break;
             }
         }
+    }
+
+    fn peek(&self) -> Option<u8> {
+        self.b.get(self.i).copied()
     }
 
     fn describe(&self) -> String {
@@ -96,18 +135,110 @@ impl<'a> Parser<'a> {
     fn value(&mut self) -> Result<Value, Error> {
         match self.b.get(self.i) {
             None => err("unexpected end of JSON input"),
-            Some(b'{') => self.object(),
-            Some(b'[') => self.array(),
+            Some(b'{') => {
+                let mut members = Vec::new();
+                self.object_walk(|p, k| {
+                    let v = p.value()?;
+                    members.push((k.into_owned(), v));
+                    Ok(())
+                })?;
+                Ok(Value::Object(members))
+            }
+            Some(b'[') => {
+                let mut items = Vec::new();
+                self.array_walk(|p| {
+                    items.push(p.value()?);
+                    Ok(())
+                })?;
+                Ok(Value::Array(items))
+            }
             Some(b'"') => Ok(Value::String(self.string()?)),
             Some(b't') => self.word("true", Value::Bool(true)),
             Some(b'f') => self.word("false", Value::Bool(false)),
             Some(b'n') => self.word("null", Value::Null),
-            Some(b'-' | b'0'..=b'9') => self.number(),
+            Some(b'-' | b'0'..=b'9') => Ok(Value::Number(self.number()?.into_owned())),
             Some(_) => err(format!("invalid character {} looking for beginning of value", self.describe())),
         }
     }
 
-    fn word(&mut self, w: &str, v: Value) -> Result<Value, Error> {
+    /// Reads past one value, checked exactly as [`Parser::value`] checks it (the same steps, so the same errors), building
+    /// nothing. It keeps the open arrays and objects in a list instead of recursing: a value 10,000 levels deep (Go's limit)
+    /// needs no stack, where the tree's reader needs about 4 MiB, more than the audits' thread has.
+    fn skip_value(&mut self) -> Result<(), Error> {
+        // the arrays and objects around the value being read, innermost last: true for an object
+        let mut open: Vec<bool> = Vec::new();
+        loop {
+            // a value starts here
+            match self.b.get(self.i) {
+                None => return err("unexpected end of JSON input"),
+                Some(&c @ (b'{' | b'[')) => {
+                    self.enter()?;
+                    self.i += 1;
+                    self.ws();
+                    if self.b.get(self.i) == Some(&if c == b'{' { b'}' } else { b']' }) {
+                        self.i += 1;
+                        self.depth -= 1;
+                    } else {
+                        open.push(c == b'{');
+                        self.ws();
+                        if c == b'{' {
+                            self.member_key()?;
+                        }
+                        continue;
+                    }
+                }
+                Some(b'"') => {
+                    self.scan_string(&mut Discard)?;
+                }
+                Some(b't') => self.word("true", ())?,
+                Some(b'f') => self.word("false", ())?,
+                Some(b'n') => self.word("null", ())?,
+                Some(b'-' | b'0'..=b'9') => {
+                    self.number()?;
+                }
+                Some(_) => return err(format!("invalid character {} looking for beginning of value", self.describe())),
+            }
+            // after a value: the next one in the array or object around it, or the end of it and of those it ends
+            loop {
+                let Some(&object) = open.last() else { return Ok(()) };
+                self.ws();
+                match self.b.get(self.i) {
+                    Some(b',') => {
+                        self.i += 1;
+                        self.ws();
+                        if object {
+                            self.member_key()?;
+                        }
+                        break;
+                    }
+                    Some(b'}') if object => {}
+                    Some(b']') if !object => {}
+                    _ if object => return err(format!("invalid character {} after object key:value pair", self.describe())),
+                    _ => return err(format!("invalid character {} after array element", self.describe())),
+                }
+                self.i += 1;
+                self.depth -= 1;
+                open.pop();
+            }
+        }
+    }
+
+    /// An object member's key and colon, read past as [`Parser::object_walk`] reads them: the member's value is next.
+    fn member_key(&mut self) -> Result<(), Error> {
+        if self.b.get(self.i) != Some(&b'"') {
+            return err(format!("invalid character {} looking for beginning of object key string", self.describe()));
+        }
+        self.scan_string(&mut Discard)?;
+        self.ws();
+        if self.b.get(self.i) != Some(&b':') {
+            return err(format!("invalid character {} after object key", self.describe()));
+        }
+        self.i += 1;
+        self.ws();
+        Ok(())
+    }
+
+    fn word<T>(&mut self, w: &str, v: T) -> Result<T, Error> {
         if self.b[self.i..].starts_with(w.as_bytes()) {
             self.i += w.len();
             return Ok(v);
@@ -134,70 +265,70 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    fn object(&mut self) -> Result<Value, Error> {
+    /// The object whose `{` is here: `member` is given each key in document order and reads that member's value.
+    fn object_walk(&mut self, mut member: impl FnMut(&mut Self, Cow<'a, str>) -> Result<(), Error>) -> Result<(), Error> {
         self.enter()?;
         self.i += 1;
-        let mut members = Vec::new();
         self.ws();
         if self.b.get(self.i) == Some(&b'}') {
             self.i += 1;
             self.depth -= 1;
-            return Ok(Value::Object(members));
+            return Ok(());
         }
         loop {
             self.ws();
             if self.b.get(self.i) != Some(&b'"') {
                 return err(format!("invalid character {} looking for beginning of object key string", self.describe()));
             }
-            let k = self.string()?;
+            let k = self.key()?;
             self.ws();
             if self.b.get(self.i) != Some(&b':') {
                 return err(format!("invalid character {} after object key", self.describe()));
             }
             self.i += 1;
             self.ws();
-            let v = self.value()?;
-            members.push((k, v));
+            member(self, k)?;
             self.ws();
             match self.b.get(self.i) {
                 Some(b',') => self.i += 1,
                 Some(b'}') => {
                     self.i += 1;
                     self.depth -= 1;
-                    return Ok(Value::Object(members));
+                    return Ok(());
                 }
                 _ => return err(format!("invalid character {} after object key:value pair", self.describe())),
             }
         }
     }
 
-    fn array(&mut self) -> Result<Value, Error> {
+    /// The array whose `[` is here: `item` reads each element in turn.
+    fn array_walk(&mut self, mut item: impl FnMut(&mut Self) -> Result<(), Error>) -> Result<(), Error> {
         self.enter()?;
         self.i += 1;
-        let mut items = Vec::new();
         self.ws();
         if self.b.get(self.i) == Some(&b']') {
             self.i += 1;
             self.depth -= 1;
-            return Ok(Value::Array(items));
+            return Ok(());
         }
         loop {
             self.ws();
-            items.push(self.value()?);
+            item(self)?;
             self.ws();
             match self.b.get(self.i) {
                 Some(b',') => self.i += 1,
                 Some(b']') => {
                     self.i += 1;
                     self.depth -= 1;
-                    return Ok(Value::Array(items));
+                    return Ok(());
                 }
                 _ => return err(format!("invalid character {} after array element", self.describe())),
             }
         }
     }
 
-    fn number(&mut self) -> Result<Value, Error> {
+    /// The number here, as its text.
+    fn number(&mut self) -> Result<Cow<'a, str>, Error> {
         let start = self.i;
         let b = self.b;
         let digit = |i: usize| b.get(i).is_some_and(u8::is_ascii_digit);
@@ -235,7 +366,7 @@ impl<'a> Parser<'a> {
             }
         }
         // ASCII by construction
-        Ok(Value::Number(String::from_utf8_lossy(&b[start..self.i]).into_owned()))
+        Ok(String::from_utf8_lossy(&b[start..self.i]))
     }
 
     /// Four hex digits after `\u` at `at`, as Go's getu4 (-1: not an escape).
@@ -251,10 +382,11 @@ impl<'a> Parser<'a> {
         Some(v)
     }
 
-    fn string(&mut self) -> Result<String, Error> {
+    /// Reads the string whose opening quote is here, its bytes to `out` with the escapes resolved; true when it had none.
+    fn scan_string(&mut self, out: &mut impl Sink) -> Result<bool, Error> {
         self.i += 1; // the opening quote
         let b = self.b;
-        let mut out: Vec<u8> = Vec::new();
+        let mut plain = true;
         loop {
             // copy the plain run in one go
             let run = self.i;
@@ -264,17 +396,17 @@ impl<'a> Parser<'a> {
                 }
                 self.i += 1;
             }
-            out.extend_from_slice(&b[run..self.i]);
+            out.put(&b[run..self.i]);
             match b.get(self.i) {
                 None => return err("unexpected end of JSON input"),
                 Some(b'"') => {
                     self.i += 1;
-                    // stray bytes become U+FFFD one by one, as Go's decoder writes them
-                    return Ok(gotext::lossy_owned(out));
+                    return Ok(plain);
                 }
                 Some(&c) if c < 0x20 => return err(format!("invalid character byte 0x{c:02x} in string literal")),
                 Some(_) => {
                     // a backslash
+                    plain = false;
                     let esc = match b.get(self.i + 1) {
                         None => return err("unexpected end of JSON input"),
                         Some(&e) => e,
@@ -292,7 +424,7 @@ impl<'a> Parser<'a> {
                         _ => return err(format!("invalid character '{}' in string escape code", esc as char)),
                     };
                     if let Some(c) = simple {
-                        out.push(c);
+                        out.put(&[c]);
                         self.i += 2;
                         continue;
                     }
@@ -314,9 +446,56 @@ impl<'a> Parser<'a> {
                         }
                     }
                     let mut buf = [0u8; 4];
-                    out.extend_from_slice(ch.unwrap_or('\u{FFFD}').encode_utf8(&mut buf).as_bytes());
+                    out.put(ch.unwrap_or('\u{FFFD}').encode_utf8(&mut buf).as_bytes());
                 }
             }
+        }
+    }
+
+    /// The string here. Stray bytes become U+FFFD one by one, as Go's decoder writes them.
+    fn string(&mut self) -> Result<String, Error> {
+        let mut out = Vec::new();
+        self.scan_string(&mut out)?;
+        Ok(gotext::lossy_owned(out))
+    }
+
+    /// An object's key, the same text as [`Parser::string`]'s, borrowed from the document when it has no escape (a struct
+    /// reader only compares it, so most keys cost nothing).
+    fn key(&mut self) -> Result<Cow<'a, str>, Error> {
+        let start = self.i;
+        if self.scan_string(&mut Discard)? {
+            let raw = &self.b[start + 1..self.i - 1];
+            return Ok(match std::str::from_utf8(raw) {
+                Ok(s) => Cow::Borrowed(s),
+                Err(_) => Cow::Owned(gotext::lossy(raw)),
+            });
+        }
+        self.i = start;
+        self.string().map(Cow::Owned)
+    }
+
+    /// Go's type error for the value here, which is read past: worded as [`mismatch`] words it for the same value in a tree.
+    fn mismatch_here<T>(&mut self, ty: &str, field: &str) -> Result<T, Error> {
+        let what = match self.peek() {
+            Some(b'-' | b'0'..=b'9') => format!("number {}", self.number()?),
+            _ => {
+                let k = self.kind_here();
+                self.skip_value()?;
+                k.to_string()
+            }
+        };
+        Err(type_error(&what, ty, field))
+    }
+
+    /// The kind of the value here ([`kind`] of its tree).
+    fn kind_here(&self) -> &'static str {
+        match self.peek() {
+            Some(b'{') => "object",
+            Some(b'[') => "array",
+            Some(b'"') => "string",
+            Some(b't' | b'f') => "bool",
+            Some(b'n') => "null",
+            _ => "number",
         }
     }
 }
@@ -373,18 +552,31 @@ pub fn kind(v: &Value) -> &'static str {
     }
 }
 
+fn type_error(what: &str, ty: &str, field: &str) -> Error {
+    Error(format!("json: cannot unmarshal {what} into Go struct field {field} of type {ty}"))
+}
+
 fn mismatch<T>(v: &Value, ty: &str, field: &str) -> Result<T, Error> {
     let what = match v {
         Value::Number(n) => format!("number {n}"),
         other => kind(other).to_string(),
     };
-    err(format!("json: cannot unmarshal {what} into Go struct field {field} of type {ty}"))
+    Err(type_error(&what, ty, field))
 }
 
 /// A Go-typed target: how one JSON value is read into it. Null leaves the target as it was (Go), except for slices and maps,
 /// which Go sets to nil.
 pub trait FromGo: Sized {
+    /// Reads the value from its tree.
     fn read_into(&mut self, v: &Value, field: &str) -> Result<(), Error>;
+
+    /// Reads the value at `p` straight from the document, exactly as [`FromGo::read_into`] reads the same value from its tree.
+    /// The document was checked first ([`validate`]), so no syntax error can come up here; the value is always read to its
+    /// end, a type error included. A type without a reader of its own reads the value's tree.
+    fn read_from(&mut self, p: &mut Parser<'_>, field: &str) -> Result<(), Error> {
+        let v = p.value()?;
+        self.read_into(&v, field)
+    }
 }
 
 impl FromGo for String {
@@ -398,6 +590,17 @@ impl FromGo for String {
             other => mismatch(other, "string", field),
         }
     }
+
+    fn read_from(&mut self, p: &mut Parser<'_>, field: &str) -> Result<(), Error> {
+        match p.peek() {
+            Some(b'n') => p.skip_value(),
+            Some(b'"') => {
+                *self = p.string()?;
+                Ok(())
+            }
+            _ => p.mismatch_here("string", field),
+        }
+    }
 }
 
 impl FromGo for bool {
@@ -409,6 +612,17 @@ impl FromGo for bool {
                 Ok(())
             }
             other => mismatch(other, "bool", field),
+        }
+    }
+
+    fn read_from(&mut self, p: &mut Parser<'_>, field: &str) -> Result<(), Error> {
+        match p.peek() {
+            Some(b'n') => p.skip_value(),
+            Some(c @ (b't' | b'f')) => {
+                *self = c == b't';
+                p.skip_value()
+            }
+            _ => p.mismatch_here("bool", field),
         }
     }
 }
@@ -427,6 +641,23 @@ macro_rules! go_int {
                         Err(_) => mismatch(v, $name, field),
                     },
                     other => mismatch(other, $name, field),
+                }
+            }
+
+            fn read_from(&mut self, p: &mut Parser<'_>, field: &str) -> Result<(), Error> {
+                match p.peek() {
+                    Some(b'n') => p.skip_value(),
+                    Some(b'-' | b'0'..=b'9') => {
+                        let n = p.number()?;
+                        match n.parse::<$t>() {
+                            Ok(x) => {
+                                *self = x;
+                                Ok(())
+                            }
+                            Err(_) => Err(type_error(&format!("number {n}"), $name, field)),
+                        }
+                    }
+                    _ => p.mismatch_here($name, field),
                 }
             }
         }
@@ -449,6 +680,23 @@ impl FromGo for f64 {
                 _ => mismatch(v, "float64", field),
             },
             other => mismatch(other, "float64", field),
+        }
+    }
+
+    fn read_from(&mut self, p: &mut Parser<'_>, field: &str) -> Result<(), Error> {
+        match p.peek() {
+            Some(b'n') => p.skip_value(),
+            Some(b'-' | b'0'..=b'9') => {
+                let n = p.number()?;
+                match n.parse::<f64>() {
+                    Ok(x) if x.is_finite() => {
+                        *self = x;
+                        Ok(())
+                    }
+                    _ => Err(type_error(&format!("number {n}"), "float64", field)),
+                }
+            }
+            _ => p.mismatch_here("float64", field),
         }
     }
 }
@@ -476,6 +724,30 @@ impl<T: FromGo + Default> FromGo for Vec<T> {
             other => mismatch(other, "slice", field),
         }
     }
+
+    fn read_from(&mut self, p: &mut Parser<'_>, field: &str) -> Result<(), Error> {
+        match p.peek() {
+            Some(b'n') => {
+                self.clear();
+                p.skip_value()
+            }
+            Some(b'[') => {
+                let mut out = Vec::new();
+                let mut first: Option<Error> = None;
+                p.array_walk(|p| {
+                    let mut x = T::default();
+                    if let Err(e) = x.read_from(p, field) {
+                        first.get_or_insert(e);
+                    }
+                    out.push(x);
+                    Ok(())
+                })?;
+                *self = out;
+                first.map_or(Ok(()), Err)
+            }
+            _ => p.mismatch_here("slice", field),
+        }
+    }
 }
 
 /// A slice where nil and empty differ when written back (`null` and `[]`): None is nil.
@@ -488,6 +760,22 @@ impl<T: FromGo + Default> FromGo for Option<Vec<T>> {
         let mut x = self.take().unwrap_or_default();
         let r = x.read_into(v, field);
         if matches!(v, Value::Array(_)) {
+            *self = Some(x);
+        }
+        r
+    }
+
+    fn read_from(&mut self, p: &mut Parser<'_>, field: &str) -> Result<(), Error> {
+        let array = match p.peek() {
+            Some(b'n') => {
+                *self = None;
+                return p.skip_value();
+            }
+            c => c == Some(b'['),
+        };
+        let mut x = self.take().unwrap_or_default();
+        let r = x.read_from(p, field);
+        if array {
             *self = Some(x);
         }
         r
@@ -517,6 +805,32 @@ impl<T: FromGo + Default> FromGo for std::collections::BTreeMap<String, T> {
             other => mismatch(other, "map", field),
         }
     }
+
+    fn read_from(&mut self, p: &mut Parser<'_>, field: &str) -> Result<(), Error> {
+        match p.peek() {
+            Some(b'n') => {
+                self.clear();
+                p.skip_value()
+            }
+            Some(b'{') => {
+                let mut first: Option<Error> = None;
+                p.object_walk(|p, k| {
+                    let mut x = T::default();
+                    match x.read_from(p, field) {
+                        Err(e) => {
+                            first.get_or_insert(e);
+                        }
+                        Ok(()) => {
+                            self.insert(k.into_owned(), x);
+                        }
+                    }
+                    Ok(())
+                })?;
+                first.map_or(Ok(()), Err)
+            }
+            _ => p.mismatch_here("map", field),
+        }
+    }
 }
 
 impl FromGo for crate::gotime::Time {
@@ -533,6 +847,17 @@ impl FromGo for crate::gotime::Time {
             other => mismatch(other, "time.Time", field),
         }
     }
+
+    fn read_from(&mut self, p: &mut Parser<'_>, field: &str) -> Result<(), Error> {
+        match p.peek() {
+            Some(b'"') => {
+                let s = p.string()?;
+                self.read_into(&Value::String(s), field)
+            }
+            Some(b'n') => p.skip_value(),
+            _ => p.mismatch_here("time.Time", field),
+        }
+    }
 }
 
 impl FromGo for Value {
@@ -540,6 +865,42 @@ impl FromGo for Value {
         *self = v.clone();
         Ok(())
     }
+
+    fn read_from(&mut self, p: &mut Parser<'_>, _field: &str) -> Result<(), Error> {
+        *self = p.value()?;
+        Ok(())
+    }
+}
+
+/// [`go_struct!`]'s reader of the document: the object here, each member matched to a field as [`struct_members`] matches
+/// it and read by `field` (given the field's index), the others read past; null leaves the struct as it is. The first type
+/// error is returned after every member was read.
+pub fn read_struct(
+    p: &mut Parser<'_>,
+    fields: &[&str],
+    what: &str,
+    mut field: impl FnMut(usize, &mut Parser<'_>) -> Result<(), Error>,
+) -> Result<(), Error> {
+    match p.peek() {
+        Some(b'n') => return p.skip_value(),
+        Some(b'{') => {}
+        _ => {
+            let k = p.kind_here();
+            p.skip_value()?;
+            return err(format!("json: cannot unmarshal {k} into Go value of type {what}"));
+        }
+    }
+    let mut first: Option<Error> = None;
+    p.object_walk(|p, k| match fields.iter().position(|f| *f == k).or_else(|| fields.iter().position(|f| key_matches(&k, f))) {
+        Some(i) => {
+            if let Err(e) = field(i, p) {
+                first.get_or_insert(e);
+            }
+            Ok(())
+        }
+        None => p.skip_value(),
+    })?;
+    first.map_or(Ok(()), Err)
 }
 
 /// Declares how a struct reads from JSON the way Go's `json.Unmarshal` would: each listed field by its JSON name. Every
@@ -566,14 +927,33 @@ macro_rules! go_struct {
                 }
                 first.map_or(Ok(()), Err)
             }
+
+            fn read_from(&mut self, p: &mut $crate::gojson::Parser<'_>, _field: &str) -> Result<(), $crate::gojson::Error> {
+                const NAMES: &[&str] = &[$($name),*];
+                $crate::gojson::read_struct(p, NAMES, stringify!($ty), |i, p| {
+                    let mut k = 0usize;
+                    $(
+                        if i == k {
+                            return $crate::gojson::FromGo::read_from(&mut self.$field, p, $name);
+                        }
+                        k += 1;
+                    )*
+                    let _ = k;
+                    Ok(())
+                })
+            }
         }
     };
 }
 
-/// Reads a document into a Go-typed value starting from `init` (Go's Unmarshal into a prepared struct).
+/// Reads a document into a Go-typed value starting from `init` (Go's Unmarshal into a prepared struct): the whole document
+/// checked first, as Go does, then read straight into `init`. No tree of the document is made: the tree of the kernel CVE
+/// list was 7.7 times the file and made the daemon's peak at start higher than Go's (HEI-58, rust/README.md).
 pub fn unmarshal<T: FromGo>(b: &[u8], mut init: T) -> Result<T, Error> {
-    let v = parse(b)?;
-    init.read_into(&v, "")?;
+    validate(b)?;
+    let mut p = Parser::new(b);
+    p.ws();
+    init.read_from(&mut p, "")?;
     Ok(init)
 }
 
@@ -833,6 +1213,161 @@ mod tests {
             let mut s = String::new();
             write_f64(&mut s, f);
             assert_eq!(s, want);
+        }
+    }
+
+    /// `unmarshal` (straight from the document) against reading the same document's tree, for one target.
+    fn same<T: FromGo + Clone + PartialEq + fmt::Debug>(doc: &[u8], init: T) {
+        let tree = parse(doc).and_then(|v| {
+            let mut t = init.clone();
+            t.read_into(&v, "")?;
+            Ok(t)
+        });
+        assert_eq!(unmarshal(doc, init), tree, "{}", String::from_utf8_lossy(doc));
+        assert_eq!(validate(doc), parse(doc).map(drop), "{}", String::from_utf8_lossy(doc));
+    }
+
+    /// Every target the daemon reads with `unmarshal`, and the generic ones.
+    fn same_everywhere(doc: &[u8]) {
+        use crate::audit::{kernel, pkg};
+        use std::collections::BTreeMap;
+        same(doc, Vec::<pkg::Group>::new());
+        same(doc, vec![pkg::Group { name: "kept".into(), issues: Some(vec!["CVE-1".into()]), ..Default::default() }]);
+        same(doc, kernel::File::default());
+        same(doc, crate::config::Config::default());
+        same(doc, BTreeMap::<String, bool>::from([("old".into(), true)]));
+        same(doc, Some(vec!["x".to_string()]));
+        same(doc, Vec::<i64>::new());
+        same(doc, Vec::<u32>::new());
+        same(doc, 7.5f64);
+        same(doc, Value::Null);
+    }
+
+    #[test]
+    fn unmarshal_reads_what_the_tree_reads() {
+        for doc in [
+            &br#"[{"name":"AVG-1","packages":["a","b"],"status":"Fixed","fixed":"1.2-1","issues":["CVE-1"],"advisories":[]}]"#[..],
+            br#"[{"NAME":"case","Packages":null,"issues":null},{"name":"dup","name":"last"},null,{}]"#,
+            br#"[{"name":5,"packages":"no","status":true,"issues":[1,"a",null]},{"name":"after the errors"}]"#,
+            b"[{\"\\u0073tatus\":\"escaped key\",\"\xc5\xbftatus\":\"long s\",\"x\":{\"deep\":[[[{\"name\":\"no\"}]]]},\"type\":\"t\"}]",
+            br#"[{"name":"a\ud800b\ud83d\ude00\u00e9\n","fixed":"\"q\"\/"}]"#,
+            b"[{\"name\":\"stray \xff byte\",\"k\xffey\":1}]",
+            br#"{"generated":"2026-11-30T08:00:00Z","source":"s","vulns":[{"id":"CVE-2","score":7.5,"ranges":[{"introduced":"6.1","fixed":"6.1.9"},{"introduced":"6.6"}],"exploited":true}]}"#,
+            br#"{"generated":"yesterday","vulns":[{"score":"high","ranges":{}},{"score":1e400},{"score":-0,"exploited":null}]}"#,
+            br#"{"generated":null,"vulns":null,"Vulns":[{"ID":"case"}]}"#,
+            br#"{"ring_size":1.0,"api_addr":"127.0.0.1:1","net_ports":[1,-2,99999999999],"fim_paths":["a"],"unknown":{"a":[1,2]}}"#,
+            br#"{"old":false,"new":true,"bad":"yes","also":1}"#,
+            br#"[1,-0,"2",1.5,99999999999999999999,null,4294967296,-1]"#,
+            b"  [ 1 , 2 ]  \n",
+            b"[]",
+            b"{}",
+            b"null",
+            b"true",
+            b"\"s\"",
+            b"12",
+            b"-1.5e3",
+            // not JSON: the same error either way
+            b"",
+            b" ",
+            b"[1,2",
+            b"[{\"name\":\"a\"},]",
+            b"{\"a\" 1}",
+            b"[1] [2]",
+            b"\"\\x\"",
+            b"[nul]",
+            b"[1.]",
+            b"{\"vulns\":[{\"id\":\"\x01\"}]}",
+        ] {
+            same_everywhere(doc);
+        }
+    }
+
+    #[test]
+    fn deep_documents_read_on_a_small_stack() {
+        // the audits' thread has the 2 MiB default stack, and a tracker file may nest as deep as it likes inside a member no
+        // field reads; Go's limit is 10,000 levels
+        let deep = |n: usize| format!("[{{\"name\":\"a\",\"x\":{}{}}}]", "[".repeat(n - 2), "]".repeat(n - 2)).into_bytes();
+        let t = std::thread::Builder::new()
+            .stack_size(2 << 20)
+            .spawn(move || {
+                let ok = unmarshal(&deep(MAX_DEPTH), Vec::<crate::audit::pkg::Group>::new()).unwrap();
+                assert_eq!(ok[0].name, "a");
+                let too_deep = unmarshal(&deep(MAX_DEPTH + 1), Vec::<crate::audit::pkg::Group>::new());
+                assert_eq!(too_deep, Err(Error("exceeded max depth".into())));
+            })
+            .unwrap();
+        t.join().unwrap();
+    }
+
+    /// Valid JSON made of the keys the daemon's structs read (in other cases, escaped, unknown) and values of every kind.
+    fn doc() -> impl proptest::strategy::Strategy<Value = String> {
+        use proptest::prelude::*;
+        let key = prop_oneof![
+            Just("name"),
+            Just("NAME"),
+            Just("n\\u0061me"),
+            Just("packages"),
+            Just("issues"),
+            Just("status"),
+            Just("\u{17F}tatus"),
+            Just("fixed"),
+            Just("Fixed"),
+            Just("generated"),
+            Just("vulns"),
+            Just("id"),
+            Just("score"),
+            Just("ranges"),
+            Just("introduced"),
+            Just("exploited"),
+            Just("ring_size"),
+            Just("net_ports"),
+            Just("fim_paths"),
+            Just("api_addr"),
+            Just("unknown"),
+        ];
+        let leaf = prop_oneof![
+            Just("null"),
+            Just("true"),
+            Just("false"),
+            Just("0"),
+            Just("-0"),
+            Just("7"),
+            Just("-3"),
+            Just("1.5"),
+            Just("1e400"),
+            Just("4294967296"),
+            Just("99999999999999999999"),
+            Just("\"\""),
+            Just("\"6.1.9\""),
+            Just("\"2026-11-30T08:00:00Z\""),
+            Just("\"a\\ud800b\""),
+            Just("\"\\u00e9\\n\\\"\""),
+        ]
+        .prop_map(str::to_string);
+        leaf.prop_recursive(5, 96, 6, move |inner| {
+            prop_oneof![
+                proptest::collection::vec(inner.clone(), 0..6).prop_map(|v| format!("[{}]", v.join(","))),
+                proptest::collection::vec((key.clone(), inner), 0..6).prop_map(|m| {
+                    let m: Vec<String> = m.into_iter().map(|(k, v)| format!("\"{k}\":{v}")).collect();
+                    format!("{{{}}}", m.join(","))
+                }),
+            ]
+        })
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig { cases: 2000, ..Default::default() })]
+
+        #[test]
+        fn unmarshal_reads_any_document_as_the_tree_does(d in doc(), cut in 0usize..400) {
+            same_everywhere(d.as_bytes());
+            // and as a tracker or a kernel list of such values, then cut short (an error, the same one)
+            let shaped = [format!("[{d},{{\"name\":{d}}}]"), format!("{{\"vulns\":[{{\"ranges\":{d}}},{d}],\"generated\":{d}}}")];
+            for s in shaped {
+                same_everywhere(s.as_bytes());
+                let b = s.as_bytes();
+                same_everywhere(&b[..cut.min(b.len())]);
+            }
         }
     }
 }
