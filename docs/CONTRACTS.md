@@ -240,10 +240,17 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   healthy6 weight4 weight6 rtt_ms rate peak share_now share_limit data_cap_mb period used_bytes over_cap`; rates in bytes/s;
   while the service is off the command prints the same shape with `state` "off" and only `name role up ipv4 ipv6
   share_limit data_cap_mb period` per link); both also give `probe4` and `probe6`, the health checks' servers ("IP:port",
-  IPv6 as "[IP]:port"). Changes:
-  `pkexec /usr/bin/heimdall-multilink on|off|set LINK use|backup|off [--share N|none] [--cap MB|none] [--per day|month]|new-links
-  ROLE|probes 4|6 IP:PORT[,IP:PORT...]|probes 4|6 default` (1 to 8 servers a family, not loopback, unspecified or
-  multicast). [MULTILINK.md](MULTILINK.md).
+  IPv6 as "[IP]:port"). Best mode (HEI-88, 2026-12-01): both give `mode` ("best" or "spread") and each link's `kind`
+  ("wifi", "phone", "ethernet", "other"); the running service also gives `in_use` and `in_use6` (the link new connections
+  take, per family; null in spread mode or while no link has internet), `why` (in words, e.g. "the Wi-Fi (wlan0) lost 4 of
+  the last 15 checks: on the phone (usb0) now", "the Wi-Fi (wlan0) is good again: back on it"; "" in spread mode),
+  `last_switch` (null, or `at` in Unix seconds, `from`, `to`, and `closed`: the connections closed on the link left), and per
+  link `poor` (bool), `poor_why` (text or null), `good_in` (seconds until a poor link counts as good again, or null), `lost`
+  and `checks` (failed checks among its recent ones, and how many), `flaps` (returns within `flap_secs`). Changes:
+  `pkexec /usr/bin/heimdall-multilink on|off|mode best|spread|set LINK use|backup|off [--share N|none] [--cap MB|none] [--per
+  day|month]|new-links ROLE|probes 4|6 IP:PORT[,IP:PORT...]|probes 4|6 default` (1 to 8 servers a family, not loopback,
+  unspecified or multicast). `/etc/heimdall/multilink.json` without `mode` is a file from before best mode and keeps
+  spreading; with no file at all the service starts in best mode. [MULTILINK.md](MULTILINK.md).
 - **Who:** Yggdrasil Settings > Wi-Fi & Network > Several connections at once.
 - **Where:** `rust/multilink` (`src/service.rs`, `status_json`).
 

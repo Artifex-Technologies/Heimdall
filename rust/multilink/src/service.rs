@@ -1,16 +1,20 @@
 //! The service: look at the links, check them, work out the routing (plan.rs), make the kernel match it, and write what it
-//! sees for Settings. One thread, one loop; it wakes once a second, and at once when the network changes.
+//! sees for Settings. One thread, one loop; it wakes once a second, and at once when the network changes. In best mode
+//! (best.rs) it also keeps what it knows of each link while the link is gone, and closes the connections left on a link it
+//! leaves because the link is poor.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::net::{IpAddr, SocketAddr};
 use std::os::fd::AsRawFd;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::json;
 
-use crate::config::{Config, Role};
+use crate::best::{self, LinkIn, Memory, Sample, Timings};
+use crate::config::{Config, Mode, Role};
 use crate::ipjson::{self, Iface, TUNNEL_KINDS};
+use crate::kind::{self, Kind};
 use crate::plan::{self, LinkPlan, Plan};
 use crate::probe::{self, Health};
 use crate::sys;
@@ -57,6 +61,14 @@ pub struct Found {
     pub addrs4: Vec<IpAddr>,
     pub addrs6: Vec<IpAddr>,
     pub dns: Vec<IpAddr>,
+    /// The carrier: a Wi-Fi joined to its network, a cable in.
+    pub carrier: bool,
+    /// NetworkManager's metric of its default route (the lower of the two families).
+    pub metric: u64,
+    /// Its addresses with their prefix lengths: its own local networks.
+    pub nets: Vec<(IpAddr, u8)>,
+    /// Filled in by the service (kind.rs, with the owner's mark).
+    pub kind: Kind,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -103,8 +115,8 @@ pub fn discover(with_nm: bool) -> Result<Seen, String> {
     Ok(Seen { links, vpn })
 }
 
-fn found(i: &Iface, d4: &[ipjson::Default], d6: &[ipjson::Default], a4: &[(String, IpAddr)], a6: &[(String, IpAddr)]) -> Found {
-    let addrs = |a: &[(String, IpAddr)]| a.iter().filter(|(d, _)| *d == i.name).map(|(_, ip)| *ip).collect();
+fn found(i: &Iface, d4: &[ipjson::Default], d6: &[ipjson::Default], a4: &[(String, IpAddr, u8)], a6: &[(String, IpAddr, u8)]) -> Found {
+    let addrs = |a: &[(String, IpAddr, u8)]| a.iter().filter(|(d, _, _)| *d == i.name).map(|(_, ip, _)| *ip).collect();
     Found {
         name: i.name.clone(),
         index: i.index,
@@ -114,6 +126,10 @@ fn found(i: &Iface, d4: &[ipjson::Default], d6: &[ipjson::Default], a4: &[(Strin
         addrs4: addrs(a4),
         addrs6: addrs(a6),
         dns: vec![],
+        carrier: i.carrier,
+        metric: d4.iter().chain(d6).filter(|d| d.dev == i.name).map(|d| d.metric).min().unwrap_or(0),
+        nets: a4.iter().chain(a6).filter(|(d, _, _)| *d == i.name).map(|(_, ip, len)| (*ip, *len)).collect(),
+        kind: Kind::Other,
     }
 }
 
@@ -218,6 +234,44 @@ struct LinkState {
     w6: Option<u8>,
 }
 
+/// Best mode: what is known of a link, kept while it is gone too, so a Wi-Fi that drops and comes back under the same name
+/// is still remembered as poor, and its connections can be closed by the addresses it had.
+#[derive(Clone, Debug, Default)]
+struct Kept {
+    kind: Kind,
+    metric: u64,
+    addrs: Vec<IpAddr>,
+    nets: Vec<(IpAddr, u8)>,
+    /// It could be used in IPv4, IPv6 when last seen.
+    fam: [bool; 2],
+    /// The recent checks, IPv4 and IPv6.
+    checks: [VecDeque<Sample>; 2],
+    /// Gone (no route, no address or no carrier) and not back yet.
+    away: bool,
+    gone_at: Option<u64>,
+    /// When it came back, within the flapping window.
+    returns: VecDeque<u64>,
+}
+
+impl Kept {
+    fn went_away(&mut self, now: u64, name: &str) {
+        if !self.away {
+            self.away = true;
+            self.gone_at = Some(now);
+            eprintln!("heimdall-multilink: {} dropped", self.kind.label(name));
+        }
+    }
+}
+
+/// The last change of the link in use, for the status.
+#[derive(Clone, Debug)]
+struct LastSwitch {
+    at: u64,
+    from: Option<String>,
+    to: Option<String>,
+    closed: usize,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum State {
     Active,
@@ -245,6 +299,11 @@ pub struct Service {
     reason: String,
     status_text: String,
     started: u64,
+    /// Best mode: the decision's memory per family (IPv4, IPv6), the links as last known, the clock it runs on.
+    best: [Memory; 2],
+    kept: BTreeMap<String, Kept>,
+    last_switch: Option<LastSwitch>,
+    t0: Instant,
 }
 
 fn unix_now() -> u64 {
@@ -273,7 +332,20 @@ impl Service {
             reason: String::new(),
             status_text: String::new(),
             started: unix_now(),
+            best: Default::default(),
+            kept: BTreeMap::new(),
+            last_switch: None,
+            t0: Instant::now(),
         }
+    }
+
+    /// Best mode's clock: milliseconds since the service started.
+    fn ms(&self) -> u64 {
+        self.t0.elapsed().as_millis() as u64
+    }
+
+    fn timings(&self) -> Timings {
+        Timings { recover_ms: self.cfg.recover_secs * 1000, flap_ms: self.cfg.flap_secs * 1000 }
     }
 
     fn load_config(&mut self) {
@@ -283,7 +355,11 @@ impl Service {
         }
         self.cfg_stamp = stamp;
         match Config::load(&self.paths.config) {
-            Ok(c) => self.cfg = c,
+            Ok(c) => {
+                // a changed mode, role or phone mark: look at the links again now, not in up to 30 seconds
+                self.dirty = true;
+                self.cfg = c;
+            }
             Err(e) => eprintln!("heimdall-multilink: {e}; keeping the settings I had"),
         }
     }
@@ -317,11 +393,136 @@ impl Service {
         }
         let results = probe::run(&checks, timeout);
         for ((name, v6), r) in keys.into_iter().zip(results) {
-            let s = self.links.entry(name).or_default();
+            let s = self.links.entry(name.clone()).or_default();
             if v6 {
                 s.h6.record(r);
             } else {
                 s.h4.record(r);
+            }
+            // carrying more than half of the most it carried (and over 4 Mbit/s): its own traffic fills the queues, so its
+            // time to answer says little about the link (best.rs)
+            let busy = s.rate.now >= 0.5 * s.rate.peak.max(weights::FLOOR);
+            if let Some(k) = self.kept.get_mut(&name) {
+                let q = &mut k.checks[usize::from(v6)];
+                q.push_back(Sample { rtt: r, busy });
+                while q.len() > best::WINDOW {
+                    q.pop_front();
+                }
+            }
+        }
+    }
+
+    /// Best mode: keep what is known of each link (called after each look at the links). A link that is gone or has no
+    /// carrier or address went away; one that is there again came back.
+    fn keep_links(&mut self) {
+        let now = self.ms();
+        let t = self.timings();
+        for l in &self.seen.links {
+            if self.cfg.link(&l.name).role == Role::Off {
+                self.kept.remove(&l.name);
+                continue;
+            }
+            let k = self.kept.entry(l.name.clone()).or_default();
+            k.kind = l.kind;
+            k.metric = l.metric;
+            if l.up && l.carrier && !(l.addrs4.is_empty() && l.addrs6.is_empty()) {
+                if k.away {
+                    k.returns.push_back(now);
+                    eprintln!("heimdall-multilink: {} is back", l.kind.label(&l.name));
+                }
+                k.away = false;
+                k.gone_at = None;
+                k.addrs = l.addrs4.iter().chain(&l.addrs6).copied().collect();
+                k.nets = l.nets.clone();
+                k.fam = [l.gw4.is_some() && !l.addrs4.is_empty(), l.gw6.is_some() && !l.addrs6.is_empty()];
+            } else {
+                k.went_away(now, &l.name);
+            }
+        }
+        for (name, k) in self.kept.iter_mut() {
+            if !self.seen.links.iter().any(|l| l.name == *name) {
+                k.went_away(now, name);
+            }
+        }
+        // a link gone for longer than any of it still counts is forgotten
+        let forget = t.flap_ms + t.recover_ms;
+        self.kept.retain(|_, k| k.gone_at.is_none_or(|g| now.saturating_sub(g) < forget));
+        for k in self.kept.values_mut() {
+            k.returns.retain(|&r| now.saturating_sub(r) < t.flap_ms);
+        }
+    }
+
+    /// Best mode: the interfaces the netlink socket said went away (sys::parse_away), before the next look at the links.
+    /// A carrier that drops and comes back between two looks is a return all the same.
+    pub fn note_away(&mut self, away: &[u32]) {
+        if self.cfg.mode != Mode::Best || away.is_empty() {
+            return;
+        }
+        let now = self.ms();
+        for l in self.seen.links.iter().filter(|l| away.contains(&l.index)) {
+            if let Some(k) = self.kept.get_mut(&l.name) {
+                k.went_away(now, &l.name);
+            }
+        }
+    }
+
+    /// Best mode: the link in use in each family (best.rs). Returns the links whose connections are to be closed, by family.
+    fn decide_best(&mut self) -> Vec<(bool, String)> {
+        let now = self.ms();
+        let t = self.timings();
+        let mut closes = Vec::new();
+        for v6 in [false, true] {
+            let f = usize::from(v6);
+            let inputs: Vec<LinkIn> = self
+                .kept
+                .iter()
+                .filter(|(name, k)| k.fam[f] && self.cfg.link(name).role != Role::Off)
+                .map(|(name, k)| {
+                    let h = self.links.get(name).map(|s| if v6 { &s.h6 } else { &s.h4 });
+                    LinkIn {
+                        name: name.clone(),
+                        kind: k.kind,
+                        role: self.cfg.link(name).role,
+                        over_cap: self.over_cap(name),
+                        metric: k.metric,
+                        away: k.away,
+                        checked: h.is_some_and(|h| h.known()),
+                        healthy: h.is_some_and(|h| h.up),
+                        checks: k.checks[f].iter().copied().collect(),
+                        returns: k.returns.iter().copied().collect(),
+                    }
+                })
+                .collect();
+            let Some(sw) = best::decide(&inputs, &mut self.best[f], now, &t) else { continue };
+            eprintln!("heimdall-multilink: {}: {}", if v6 { "IPv6" } else { "IPv4" }, self.best[f].why);
+            // the other family making the same move (now or a little later) is the same switch in the status
+            if !self.last_switch.as_ref().is_some_and(|s| s.from == sw.from && s.to == sw.to) {
+                self.last_switch = Some(LastSwitch { at: unix_now(), from: sw.from.clone(), to: sw.to.clone(), closed: 0 });
+            }
+            if let (true, Some(from)) = (sw.close, sw.from) {
+                closes.push((v6, from));
+            }
+        }
+        closes
+    }
+
+    /// Close the connections left on the links best mode moved away from (sys::close_connections): each one whose local
+    /// address is the link's, except those to the link's own local network (a printer, a game stream at home).
+    fn close_left(&mut self, closes: Vec<(bool, String)>) {
+        for (v6, name) in closes {
+            let Some(k) = self.kept.get(&name) else { continue };
+            let addrs: Vec<IpAddr> = k.addrs.iter().filter(|a| a.is_ipv6() == v6).copied().collect();
+            let nets: Vec<(IpAddr, u8)> = k.nets.iter().filter(|(a, _)| a.is_ipv6() == v6).copied().collect();
+            let label = k.kind.label(&name);
+            let fam = if v6 { "IPv6" } else { "IPv4" };
+            match sys::close_connections(&addrs, &nets) {
+                Ok(n) => {
+                    eprintln!("heimdall-multilink: closed {n} {fam} connection{} left on {label}", if n == 1 { "" } else { "s" });
+                    if let Some(s) = self.last_switch.as_mut() {
+                        s.closed += n;
+                    }
+                }
+                Err(e) => eprintln!("heimdall-multilink: the {fam} connections left on {label} could not be closed: {e}"),
             }
         }
     }
@@ -356,7 +557,14 @@ impl Service {
         let new = weights::weights(&weights::shares(&inputs));
         let old: Vec<u8> = group.iter().filter_map(|l| self.links.get(&l.name).and_then(|s| if v6 { s.w6 } else { s.w4 })).collect();
         let keep = old.len() == new.len() && !weights::differ(&old, &new);
-        let chosen = if keep { old } else { new };
+        let mut chosen = if keep { old } else { new };
+        let mut group = group;
+        if self.cfg.mode == Mode::Best {
+            // one nexthop: the link best.rs chose, all of it
+            let in_use = self.best[usize::from(v6)].in_use.clone();
+            group = usable.iter().copied().filter(|l| in_use.as_deref() == Some(l.name.as_str())).collect();
+            chosen = vec![100; group.len()];
+        }
         for s in self.links.values_mut() {
             if v6 {
                 s.w6 = None;
@@ -388,6 +596,7 @@ impl Service {
     fn set_state(&mut self, s: State, reason: String) {
         if s != self.state || reason != self.reason {
             let word = match s {
+                State::Active if self.cfg.mode == Mode::Best => "one link at a time",
                 State::Active => "spreading new connections",
                 State::Paused => "paused",
                 State::Waiting => "waiting",
@@ -411,8 +620,19 @@ impl Service {
                 Err(e) => eprintln!("heimdall-multilink: {e}"),
             }
             self.discovered = Some(now);
+            for l in self.seen.links.iter_mut() {
+                l.kind = kind::of(self.cfg.link(&l.name).phone, Path::new(kind::SYSFS_NET), &l.name);
+            }
             let names: Vec<String> = self.seen.links.iter().map(|l| l.name.clone()).collect();
             self.links.retain(|n, _| names.contains(n));
+            if self.cfg.mode == Mode::Best {
+                self.keep_links();
+            }
+        }
+        if self.cfg.mode != Mode::Best {
+            self.best = Default::default();
+            self.kept.clear();
+            self.last_switch = None;
         }
         // what each link carried
         let counters = sys::counters();
@@ -429,11 +649,22 @@ impl Service {
             self.save_usage();
         }
         let managed = self.managed().len();
+        let best = self.cfg.mode == Mode::Best;
+        let mut closes = Vec::new();
         let (want4, want6) = if let Some(v) = self.seen.vpn.clone() {
             self.set_state(State::Paused, format!("a VPN carries everything ({v}): there is nothing to spread"));
+            // the VPN's tunnel goes over whichever link it likes; after it, best mode picks again from scratch
+            for m in self.best.iter_mut() {
+                m.in_use = None;
+                m.why.clear();
+            }
             (Plan::default(), Plan::default())
         } else if managed < 2 {
             self.set_state(State::Waiting, "fewer than two connections are on".into());
+            // NetworkManager's routing does it with one link; but the one that just went away may have left connections
+            if best {
+                closes = self.decide_best();
+            }
             (Plan::default(), Plan::default())
         } else {
             if self.last_probe.is_none_or(|t| t.elapsed() >= Duration::from_millis(self.cfg.probe_every_ms)) {
@@ -441,6 +672,9 @@ impl Service {
                 self.probe();
             }
             self.set_state(State::Active, String::new());
+            if best {
+                closes = self.decide_best();
+            }
             let l4 = self.family_plan(false);
             let l6 = self.family_plan(true);
             (plan::plan(&l4), plan::plan(&l6))
@@ -452,6 +686,8 @@ impl Service {
             }
             self.plans = (want4, want6);
         }
+        // after the route changed, so the programs that reconnect take the new link
+        self.close_left(closes);
         self.write_status();
         sys::notify("WATCHDOG=1");
     }
@@ -464,6 +700,8 @@ impl Service {
     }
 
     pub fn status_json(&self) -> serde_json::Value {
+        let now = self.ms();
+        let t = self.timings();
         let total: f64 = self.seen.links.iter().filter_map(|l| self.links.get(&l.name)).map(|s| s.rate.now).sum();
         let round = |b: f64| ((b / 1000.0).round() * 1000.0) as u64;
         let links: Vec<serde_json::Value> = self
@@ -475,6 +713,11 @@ impl Service {
                 let s = self.links.get(&l.name);
                 let rate = s.map_or(0.0, |s| s.rate.now);
                 let key = usage::period_key(lc.period, sys::today());
+                // best mode: poor in either family; the IPv4 checks, or the IPv6 ones on a link without IPv4
+                let poor = self.best[0].poor.get(&l.name).or(self.best[1].poor.get(&l.name));
+                let good_in = self.best.iter().filter_map(|m| best::good_in(m, &l.name, now, &t)).max();
+                let kept = self.kept.get(&l.name);
+                let checks = kept.map(|k| if k.checks[0].is_empty() { &k.checks[1] } else { &k.checks[0] });
                 json!({
                     "name": l.name,
                     "role": lc.role.id(),
@@ -494,6 +737,13 @@ impl Service {
                     "period": lc.period.id(),
                     "used_bytes": self.usage.used(&l.name, &key),
                     "over_cap": self.over_cap(&l.name),
+                    "kind": l.kind.id(),
+                    "poor": poor.is_some(),
+                    "poor_why": poor.map(|(_, why)| why.clone()),
+                    "good_in": good_in.map(|ms| ms.div_ceil(1000)),
+                    "lost": checks.map_or(0, |c| c.iter().filter(|s| s.rtt.is_none()).count()),
+                    "checks": checks.map_or(0, |c| c.len()),
+                    "flaps": kept.map_or(0, |k| k.returns.iter().filter(|&&r| now.saturating_sub(r) < t.flap_ms).count()),
                 })
             })
             .collect();
@@ -506,6 +756,11 @@ impl Service {
             "links": links,
             "probe4": self.cfg.probe4,
             "probe6": self.cfg.probe6,
+            "mode": self.cfg.mode.id(),
+            "in_use": self.best[0].in_use,
+            "in_use6": self.best[1].in_use,
+            "why": if self.best[0].why.is_empty() { &self.best[1].why } else { &self.best[0].why },
+            "last_switch": self.last_switch.as_ref().map(|s| json!({"at": s.at, "from": s.from, "to": s.to, "closed": s.closed})),
         })
     }
 
@@ -561,11 +816,12 @@ pub fn run(paths: Paths, with_nm: bool) -> Result<(), String> {
                 return Ok(());
             }
             if fds[1].revents != 0 {
-                sys::drain(&nl);
+                let mut away = sys::drain(&nl);
                 svc.dirty = true;
                 // a burst of changes (NetworkManager bringing a link up) is looked at once it settles a little
                 std::thread::sleep(Duration::from_millis(200));
-                sys::drain(&nl);
+                away.extend(sys::drain(&nl));
+                svc.note_away(&away);
                 break;
             }
         }
@@ -581,12 +837,13 @@ pub fn status_when_off(paths: &Paths) -> serde_json::Value {
         .iter()
         .map(|l| {
             let lc = cfg.link(&l.name);
+            let kind = kind::of(lc.phone, Path::new(kind::SYSFS_NET), &l.name);
             json!({"name": l.name, "role": lc.role.id(), "up": l.up, "ipv4": l.gw4.is_some(), "ipv6": l.gw6.is_some(),
-                   "share_limit": lc.share, "data_cap_mb": lc.data_cap_mb, "period": lc.period.id()})
+                   "share_limit": lc.share, "data_cap_mb": lc.data_cap_mb, "period": lc.period.id(), "kind": kind.id()})
         })
         .collect();
     json!({"state": "off", "reason": "", "new_links": cfg.new_links.id(), "combined_rate": 0, "links": links,
-           "probe4": cfg.probe4, "probe6": cfg.probe6})
+           "probe4": cfg.probe4, "probe6": cfg.probe6, "mode": cfg.mode.id()})
 }
 
 /// The status file, if the service is running.

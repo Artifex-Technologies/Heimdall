@@ -1,6 +1,7 @@
 //! The small pieces that talk to the system: `ip` and `nmcli`, the two sysctls, the netlink wake-up, signals, systemd's
 //! notify socket and the local date.
 
+use std::net::IpAddr;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -22,6 +23,67 @@ pub fn ip(args: &[&str]) -> Result<String, String> {
     } else {
         Err(format!("ip {}: {}", args.join(" "), String::from_utf8_lossy(&o.stderr).trim()))
     }
+}
+
+/// iproute2's `ss`, by its full path, like `ip`.
+pub fn ss_path() -> PathBuf {
+    find(&["/usr/bin/ss", "/usr/sbin/ss", "/sbin/ss", "/bin/ss"]).unwrap_or_else(|| PathBuf::from("/usr/bin/ss"))
+}
+
+/// The words of `ss` that close (`-K`) the connected TCP and UDP sockets whose local address is one of `addrs`, except the
+/// ones whose far end is on one of the networks `keep`.
+pub fn ss_close_args(addrs: &[IpAddr], keep: &[(IpAddr, u8)]) -> Vec<String> {
+    // a connection in TIME-WAIT belongs to no program any more (and every health check leaves one): left alone
+    let mut a: Vec<String> = ["-K", "-H", "-n", "-t", "-u", "state", "connected", "exclude", "time-wait", "("].map(String::from).to_vec();
+    for (i, ip) in addrs.iter().enumerate() {
+        if i > 0 {
+            a.push("or".into());
+        }
+        a.extend(["src".into(), prefix(*ip, if ip.is_ipv6() { 128 } else { 32 })]);
+    }
+    a.push(")".into());
+    if !keep.is_empty() {
+        a.extend(["and", "not", "("].map(String::from));
+        for (i, (ip, len)) in keep.iter().enumerate() {
+            if i > 0 {
+                a.push("or".into());
+            }
+            a.extend(["dst".into(), prefix(*ip, *len)]);
+        }
+        a.push(")".into());
+    }
+    a
+}
+
+/// ADDR/LEN with the host bits cleared, in ss's spelling.
+fn prefix(ip: IpAddr, len: u8) -> String {
+    match ip {
+        IpAddr::V4(v4) => {
+            let len = len.min(32);
+            let mask = if len == 0 { 0 } else { u32::MAX << (32 - u32::from(len)) };
+            format!("{}/{len}", std::net::Ipv4Addr::from(u32::from(v4) & mask))
+        }
+        IpAddr::V6(v6) => {
+            let len = len.min(128);
+            let mask = if len == 0 { 0 } else { u128::MAX << (128 - u32::from(len)) };
+            format!("[{}/{len}]", std::net::Ipv6Addr::from(u128::from(v6) & mask))
+        }
+    }
+}
+
+/// Close the connections left on a link (HEI-88): `ss -K` asks the kernel to abort each one (SOCK_DESTROY; it needs
+/// CAP_NET_ADMIN and a kernel built with CONFIG_INET_DIAG_DESTROY), so the program using it gets an error at once and
+/// reconnects instead of waiting on a link that no longer answers. Returns how many were closed (ss lists the ones it closed).
+pub fn close_connections(addrs: &[IpAddr], keep: &[(IpAddr, u8)]) -> Result<usize, String> {
+    if addrs.is_empty() {
+        return Ok(0);
+    }
+    let args = ss_close_args(addrs, keep);
+    let o = Command::new(ss_path()).args(&args).stdin(Stdio::null()).output().map_err(|e| format!("ss: {e}"))?;
+    if !o.status.success() {
+        return Err(format!("ss {}: {}", args.join(" "), String::from_utf8_lossy(&o.stderr).trim()));
+    }
+    Ok(String::from_utf8_lossy(&o.stdout).lines().filter(|l| !l.trim().is_empty()).count())
 }
 
 /// Run `nmcli ARGS` when NetworkManager's client is installed; None otherwise or on failure.
@@ -108,16 +170,51 @@ pub fn netlink_wake() -> Option<OwnedFd> {
     Some(sock)
 }
 
-/// Read and drop everything waiting on a non-blocking socket.
-pub fn drain(fd: &OwnedFd) {
-    let mut buf = [0u8; 8192];
+/// The interfaces a batch of netlink messages says went away: deleted, without carrier (IFF_LOWER_UP gone), or without an
+/// IPv4 address they had. IPv6 addresses are not counted: temporary ones are replaced by themselves every day.
+pub fn parse_away(buf: &[u8]) -> Vec<u32> {
+    const HDR: usize = 16; // struct nlmsghdr
+    let u32_at = |b: &[u8], i: usize| u32::from_ne_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
+    let mut out = Vec::new();
+    let mut off = 0;
+    while off + HDR <= buf.len() {
+        let len = u32_at(buf, off) as usize;
+        let ty = u16::from_ne_bytes([buf[off + 4], buf[off + 5]]);
+        if len < HDR || off + len > buf.len() {
+            break;
+        }
+        let body = &buf[off + HDR..off + len];
+        match ty {
+            // struct ifinfomsg: family, pad, type, index, flags, change
+            libc::RTM_NEWLINK | libc::RTM_DELLINK if body.len() >= 16 => {
+                let flags = u32_at(body, 8);
+                if ty == libc::RTM_DELLINK || flags & libc::IFF_LOWER_UP as u32 == 0 {
+                    out.push(u32_at(body, 4));
+                }
+            }
+            // struct ifaddrmsg: family, prefixlen, flags, scope, index
+            libc::RTM_DELADDR if body.len() >= 8 && i32::from(body[0]) == libc::AF_INET && body[3] == libc::RT_SCOPE_UNIVERSE => {
+                out.push(u32_at(body, 4));
+            }
+            _ => {}
+        }
+        off += (len + 3) & !3;
+    }
+    out
+}
+
+/// Read everything waiting on the non-blocking netlink socket; the interfaces it says went away (`parse_away`).
+pub fn drain(fd: &OwnedFd) -> Vec<u32> {
+    let mut buf = vec![0u8; 32768];
+    let mut away = Vec::new();
     loop {
         // SAFETY: buf is ours and its length is given
         let n = unsafe { libc::recv(fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len(), libc::MSG_DONTWAIT) };
         if n <= 0 {
             // ENOBUFS (we fell behind) is fine: the loop looks at everything again anyway
-            return;
+            return away;
         }
+        away.extend(parse_away(&buf[..n as usize]));
     }
 }
 
@@ -185,6 +282,59 @@ pub fn parse_net_dev(text: &str) -> Vec<(String, u64)> {
 
 #[cfg(test)]
 mod tests {
+    /// HEI-88: what `ss -K` is given: the link's addresses as the local end, its own networks kept (a printer, a game stream
+    /// on the LAN), IPv6 in brackets (ss reads "ADDR/LEN" after an IPv6 address as a port otherwise).
+    #[test]
+    fn the_words_that_close_a_links_connections() {
+        let a: Vec<std::net::IpAddr> = vec!["10.1.0.2".parse().unwrap(), "2001:db8:1::2".parse().unwrap()];
+        let keep = vec![("10.1.0.2".parse().unwrap(), 24), ("2001:db8:1::2".parse().unwrap(), 64)];
+        assert_eq!(
+            super::ss_close_args(&a, &keep).join(" "),
+            "-K -H -n -t -u state connected exclude time-wait ( src 10.1.0.2/32 or src [2001:db8:1::2/128] ) and not ( dst 10.1.0.0/24 or dst [2001:db8:1::/64] )"
+        );
+        assert_eq!(super::ss_close_args(&a[..1], &[]).join(" "), "-K -H -n -t -u state connected exclude time-wait ( src 10.1.0.2/32 )");
+    }
+
+    /// HEI-88: the netlink messages that say a link went away, from a made-up batch (struct layouts of rtnetlink.h).
+    #[test]
+    fn netlink_messages_that_say_a_link_went_away() {
+        fn msg(ty: u16, body: &[u8]) -> Vec<u8> {
+            let mut m = Vec::new();
+            m.extend_from_slice(&((16 + body.len()) as u32).to_ne_bytes());
+            m.extend_from_slice(&ty.to_ne_bytes());
+            m.extend_from_slice(&[0u8; 10]);
+            m.extend_from_slice(body);
+            while m.len() % 4 != 0 {
+                m.push(0);
+            }
+            m
+        }
+        fn link(index: i32, flags: u32) -> Vec<u8> {
+            let mut b = vec![0u8, 0, 1, 0];
+            b.extend_from_slice(&index.to_ne_bytes());
+            b.extend_from_slice(&flags.to_ne_bytes());
+            b.extend_from_slice(&0u32.to_ne_bytes());
+            b
+        }
+        fn addr(family: u8, scope: u8, index: u32) -> Vec<u8> {
+            let mut b = vec![family, 24, 0, scope];
+            b.extend_from_slice(&index.to_ne_bytes());
+            b
+        }
+        const UP: u32 = 0x1 | 0x40 | 0x10000; // IFF_UP, IFF_RUNNING, IFF_LOWER_UP
+        let mut buf = Vec::new();
+        buf.extend(msg(16, &link(3, 0x1))); // RTM_NEWLINK, up but no carrier: away
+        buf.extend(msg(16, &link(4, UP))); // RTM_NEWLINK with carrier: fine
+        buf.extend(msg(21, &addr(2, 0, 5))); // RTM_DELADDR of a global IPv4 address: away
+        buf.extend(msg(21, &addr(10, 0, 6))); // RTM_DELADDR of an IPv6 address: not counted
+        buf.extend(msg(21, &addr(2, 254, 8))); // a host-only IPv4 address: not counted
+        buf.extend(msg(20, &addr(2, 0, 9))); // RTM_NEWADDR: fine
+        buf.extend(msg(17, &link(7, UP))); // RTM_DELLINK: away
+        buf.extend_from_slice(&[1, 2, 3]); // a cut-off end is ignored
+        assert_eq!(super::parse_away(&buf), vec![3, 5, 7]);
+        assert_eq!(super::parse_away(&[]), Vec::<u32>::new());
+    }
+
     #[test]
     fn proc_net_dev() {
         let t = "Inter-|   Receive                                                |  Transmit\n face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n    lo:    1000      10    0    0    0     0          0         0     1000      10    0    0    0     0       0          0\n wlan0: 5000 40 0 0 0 0 0 0 700 9 0 0 0 0 0 0\n";

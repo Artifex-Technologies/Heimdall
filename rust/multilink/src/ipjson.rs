@@ -14,6 +14,8 @@ pub struct Iface {
     /// The driver kind of a virtual interface (`wireguard`, `tun`, `veth`...); None for a real one.
     pub kind: Option<String>,
     pub up: bool,
+    /// The carrier (IFF_LOWER_UP): a Wi-Fi that lost its network, a cable pulled.
+    pub carrier: bool,
 }
 
 /// A default route NetworkManager (or whoever manages the link) put in the main table.
@@ -43,6 +45,7 @@ pub fn ifaces(text: &str) -> Vec<Iface> {
                 name: l.get("ifname")?.as_str()?.to_string(),
                 kind: l.pointer("/linkinfo/info_kind").and_then(|k| k.as_str()).map(String::from),
                 up: l.get("flags").and_then(|f| f.as_array()).is_some_and(|f| f.iter().any(|x| x == "UP")),
+                carrier: l.get("flags").and_then(|f| f.as_array()).is_some_and(|f| f.iter().any(|x| x == "LOWER_UP")),
             })
         })
         .collect()
@@ -76,8 +79,9 @@ pub fn defaults(text: &str) -> Vec<Default> {
     out
 }
 
-/// `ip -j -4|-6 addr show`: each device's global addresses (link-local and host-only ones are no use as a source).
-pub fn addrs(text: &str) -> Vec<(String, IpAddr)> {
+/// `ip -j -4|-6 addr show`: each device's global addresses (link-local and host-only ones are no use as a source), with the
+/// length of their network's prefix.
+pub fn addrs(text: &str) -> Vec<(String, IpAddr, u8)> {
     let mut out = Vec::new();
     for l in parse(text) {
         let Some(dev) = l.get("ifname").and_then(|d| d.as_str()) else { continue };
@@ -85,8 +89,9 @@ pub fn addrs(text: &str) -> Vec<(String, IpAddr)> {
             if a.get("scope").and_then(|s| s.as_str()) != Some("global") || a.get("tentative").is_some() {
                 continue;
             }
-            if let Some(ip) = a.get("local").and_then(|x| x.as_str()).and_then(|x| x.parse().ok()) {
-                out.push((dev.to_string(), ip));
+            if let Some(ip) = a.get("local").and_then(|x| x.as_str()).and_then(|x| x.parse::<IpAddr>().ok()) {
+                let len = a.get("prefixlen").and_then(|p| p.as_u64()).unwrap_or(if ip.is_ipv6() { 128 } else { 32 });
+                out.push((dev.to_string(), ip, len.min(128) as u8));
             }
         }
     }
@@ -208,6 +213,7 @@ mod tests {
         assert_eq!(i.len(), 4);
         assert_eq!(i[2].kind.as_deref(), Some("wireguard"));
         assert!(i[1].up && !i[3].up);
+        assert!(i[1].carrier && !i[2].carrier && !i[3].carrier, "LOWER_UP");
     }
 
     #[test]
@@ -229,7 +235,7 @@ mod tests {
         let t = r#"[{"ifname":"wlan0","addr_info":[{"family":"inet6","local":"2001:db8::5","prefixlen":64,"scope":"global"},
             {"family":"inet6","local":"fe80::1","prefixlen":64,"scope":"link"},
             {"family":"inet6","local":"2001:db8::6","prefixlen":64,"scope":"global","tentative":true}]}]"#;
-        assert_eq!(addrs(t), vec![("wlan0".to_string(), "2001:db8::5".parse().unwrap())]);
+        assert_eq!(addrs(t), vec![("wlan0".to_string(), "2001:db8::5".parse().unwrap(), 64)], "with the prefix's length");
     }
 
     #[test]

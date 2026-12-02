@@ -6,12 +6,16 @@
 #                                    p2 10.2.0.2 / 2001:db8:2::2 --- isp2 ---/
 #
 # The main table has a default route per link, as NetworkManager makes them (p1 metric 100, p2 metric 200). isp1 is shaped
-# to 40 Mbit/s towards the computer and isp2 to 10, when tc can (sch_tbf).
+# to 40 Mbit/s towards the computer and isp2 to 10, when tc can (sch_tbf). In best mode (10.) p2 stands for a phone (marked
+# so in the config) and p1 for the Wi-Fi.
 set -eu
 BIN=$1 HELP=$2 W=$3
 RUN=$W/run STATE=$W/state CFG=$W/multilink.json
 mkdir -p "$RUN" "$STATE"
 pass=0
+# the namespace has no process tree of its own: what is started in the background is stopped at the end
+BG= SVC=
+trap 'kill $BG $SVC 2>/dev/null || true' EXIT
 ok() { pass=$((pass + 1)); echo "ok   $*"; }
 fail() { echo "FAIL $*"; echo "--- service log"; cat "$W/service.log" 2>/dev/null; ip rule; ip route show table all | grep -v local; exit 1; }
 st() { python3 "$HELP" get "$RUN/status.json" "$1"; }
@@ -26,9 +30,22 @@ weight() { ip -j route show table 7700000 | python3 -c "import json,sys; r=json.
 hops_are() { [ "$(spread_hops)" = "$1" ]; }
 ours() { { ip rule; ip -6 rule; ip route show table all proto 199; ip -6 route show table all proto 199; } | grep -c ' 199' || true; }
 none_of_ours() { [ "$(ours)" = 0 ]; }
+has() { st "$1" | grep -q "$2"; }
+secs_since() { python3 -c "import sys,time; print(round(time.time()-float(sys.argv[1]),1))" "$1"; }
+# p1 drops as a Wi-Fi does: the carrier goes, NetworkManager takes its address and route away; and it comes back
+p1_drop() {
+  ip link set p1 down; ip -4 addr flush dev p1
+  ip route del default dev p1 2>/dev/null || true; ip -6 route del default dev p1 2>/dev/null || true
+}
+p1_back() {
+  ip link set p1 up; ip addr replace 10.1.0.2/24 dev p1; ip addr replace 2001:db8:1::2/64 dev p1 nodad
+  ip route replace default via 10.1.0.1 dev p1 metric 100; ip -6 route replace default via 2001:db8:1::1 dev p1 metric 100
+}
 
 # --- the made-up network
 mount -t tmpfs none /run
+# this namespace's own interfaces in /sys/class/net (the kind of each link is read there), not the computer's
+mount -t sysfs none /sys
 mkdir -p /run/netns
 ip link set lo up
 for n in isp1 isp2 net; do ip netns add $n; ip netns exec $n ip link set lo up; done
@@ -60,6 +77,7 @@ shaped=no
 if ip netns exec isp1 tc qdisc add dev i1 root tbf rate 40mbit burst 64k latency 100ms 2>/dev/null &&
    ip netns exec isp2 tc qdisc add dev i2 root tbf rate 10mbit burst 32k latency 100ms 2>/dev/null; then shaped=yes; fi
 ip netns exec net python3 "$HELP" serve 198.51.100.1 2001:db8:100::1 >"$W/server.log" 2>&1 &
+BG="$BG $!"
 until_ok 10 grep -q ready "$W/server.log" || fail "the test server did not start"
 python3 "$HELP" peers 198.51.100.1 1 | grep -q '10.1.0.2' || fail "the made-up internet is not reachable"
 
@@ -208,5 +226,89 @@ until_ok 10 is state waiting || fail "9: not waiting with one link"
 [ "$(ip rule; ip -6 rule)" = "$rules_before" ] || fail "9: rules added with one link"
 kill -TERM $SVC; wait $SVC || true
 ok "9: with one link left there is nothing to spread and nothing is changed"
+
+# --- 10. best: one link at a time, the better one (HEI-88)
+cat >"$CFG" <<EOF
+{"mode": "best", "new_links": "use", "links": {"p2": {"role": "use", "phone": true}}, "probe4": ["198.51.100.1:80"],
+ "probe6": ["[2001:db8:100::1]:80"], "probe_every_ms": 500, "recover_secs": 6, "flap_secs": 20}
+EOF
+# can this kernel close another program's connections (SOCK_DESTROY: CONFIG_INET_DIAG_DESTROY)? Asked of one of our own
+python3 "$HELP" hold 198.51.100.1 >"$W/try-close.log" 2>&1 &
+BG="$BG $!"
+until_ok 5 grep -q open "$W/try-close.log" || fail "10: the trial connection did not open"
+ss -K -t -n dst 198.51.100.1 >/dev/null 2>&1 || true
+can_close=no
+if until_ok 3 grep -q closed "$W/try-close.log"; then can_close=yes; fi
+start
+until_ok 15 is in_use p1 || fail "10: p1 is not in use: $(st in_use): $(st why)"
+until_ok 10 hops_are 1 && ip route show table 7700000 | grep -q 'dev p1' || fail "10: the route has not got p1 alone"
+until_ok 10 sh -c 'ip -6 route show table 7700000 | grep -q "dev p1"' || fail "10: the IPv6 route is not through p1"
+[ "$(st mode)" = best ] && [ "$(st p2.kind)" = phone ] || fail "10: mode $(st mode), p2 is $(st p2.kind)"
+p=$(python3 "$HELP" peers 198.51.100.1 20)
+[ "$p" = '{"10.1.0.2": 20}' ] || fail "10: new connections are not all on p1: $p"
+p6=$(python3 "$HELP" peers 2001:db8:100::1 10)
+[ "$p6" = '{"2001:db8:1::2": 10}' ] || fail "10: new IPv6 connections are not all on p1: $p6"
+echo "     $(st why)"
+ok "10a: best: every new connection takes p1, the link that is not a phone; the phone waits"
+
+python3 "$HELP" hold 198.51.100.1 >"$W/hold.log" 2>&1 &
+BG="$BG $!"
+python3 "$HELP" hold 198.51.100.1 udp >"$W/hold-udp.log" 2>&1 &
+BG="$BG $!"
+until_ok 5 grep -q 'open 10.1.0.2' "$W/hold.log" || fail "10: the held connection is not on p1: $(cat "$W/hold.log")"
+until_ok 5 grep -q 'open 10.1.0.2' "$W/hold-udp.log" || fail "10: the held UDP socket is not on p1: $(cat "$W/hold-udp.log")"
+t0=$(date +%s.%N)
+if tc qdisc add dev p1 root netem loss 40% delay 300ms 2>/dev/null; then
+  netem=yes how="40 % loss and 300 ms more (netem)"
+else
+  # no sch_netem here: p1 drops and comes back twice instead
+  netem=no how="dropped and came back twice"
+  p1_drop; sleep 1.5; p1_back; sleep 1.5; p1_drop; sleep 1.5; p1_back
+fi
+until_ok 20 is in_use p2 || fail "10: p1 made poor ($how) but still in use: $(st why)"
+moved=$(secs_since "$t0")
+# a cold start can leave both links poor in IPv6 for a while (its first checks wait on neighbour discovery): it then stays
+# where it is until the phone is good, the decision for two poor links
+until_ok 30 is in_use6 p2 || fail "10: IPv6 still on p1: $(st in_use6): $(st why)"
+until_ok 5 sh -c 'ip route show table 7700000 | grep -q "dev p2"' || fail "10: the route is not through p2"
+p=$(python3 "$HELP" peers 198.51.100.1 20)
+[ "$p" = '{"10.2.0.2": 20}' ] || fail "10: new connections do not all take the phone: $p"
+echo "     after $moved s: $(st why)"
+if [ $can_close = yes ]; then
+  until_ok 5 grep -q closed "$W/hold.log" || fail "10: the connection left on p1 was not closed: $(cat "$W/hold.log")"
+  echo "     the TCP connection held on p1: $(tail -1 "$W/hold.log"); the UDP socket: $(tail -1 "$W/hold-udp.log"); closed in all: $(st last_switch.closed)"
+  closed="the connection left on p1 closed"
+else
+  echo "skip: this kernel cannot close other programs' connections (no CONFIG_INET_DIAG_DESTROY)"
+  closed="closing not possible on this kernel"
+fi
+ok "10b: p1 poor ($how): on the phone in $moved s, new connections take it, $closed"
+
+[ $netem = yes ] && tc qdisc del dev p1 root
+t0=$(date +%s.%N)
+until_ok 45 is in_use p1 || fail "10: not back on p1: $(st why) (p1 good in $(st p1.good_in) s: $(st p1.poor_why))"
+back=$(secs_since "$t0")
+python3 -c "import sys; sys.exit(0 if float(sys.argv[1]) >= 6 else 1)" "$back" || fail "10: back on p1 after $back s, before recover_secs (6)"
+has why "good again" || fail "10: the reason does not say p1 is good again: $(st why)"
+p=$(python3 "$HELP" peers 198.51.100.1 10)
+[ "$p" = '{"10.1.0.2": 10}' ] || fail "10: new connections are not back on p1: $p"
+echo "     after $back s: $(st why)"
+ok "10c: back on p1 $back s after it got good (recover_secs 6, once its failed checks have left the last 15)"
+
+if [ $netem = yes ]; then
+  p1_drop
+  until_ok 10 is in_use p2 || fail "10: p1 dropped but is still in use"
+  sleep 1; p1_back; sleep 1.5; p1_drop; sleep 1.5; p1_back
+  until_ok 5 has p1.poor_why "came back 2 times" || fail "10: p1 not poor for flapping: $(st p1.poor_why)"
+  t0=$(date +%s.%N)
+  [ "$(st in_use)" = p2 ] || fail "10: p1 flapping but in use"
+  until_ok 45 is in_use p1 || fail "10: not back on p1 after flapping: $(st why)"
+  echo "     back on p1 $(secs_since "$t0") s after its second return (flap_secs 20, recover_secs 6)"
+  ok "10d: p1 dropped and came back twice in 20 s: on the phone until it stopped flapping"
+fi
+kill -TERM $SVC; wait $SVC || true
+SVC=
+until_ok 5 none_of_ours || fail "10: rules or routes of ours left after stop"
+[ "$(ip rule; ip -6 rule)" = "$rules_before" ] || fail "10: rules left after stop"
 
 echo "all $pass passed"

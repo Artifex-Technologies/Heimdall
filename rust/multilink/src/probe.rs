@@ -139,6 +139,11 @@ pub const DOWN_AFTER: u32 = 3;
 pub const UP_AFTER: u32 = 2;
 
 impl Health {
+    /// It has been checked at least once.
+    pub fn known(&self) -> bool {
+        self.known
+    }
+
     pub fn record(&mut self, r: Option<Duration>) {
         match r {
             Some(t) => {

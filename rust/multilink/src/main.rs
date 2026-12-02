@@ -3,13 +3,15 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use heimdall_multilink::config::{probe_list, valid_ifname, Config, Period, Role};
+use heimdall_multilink::config::{probe_list, valid_ifname, Config, Mode, Period, Role};
 use heimdall_multilink::service::{self, Paths};
 
 const HELP: &str = "heimdall-multilink: use several internet connections at once
 
   heimdall-multilink status [--json]       what it does now (no password needed)
   heimdall-multilink on | off              switch it on or off (as root; Settings asks for the password)
+  heimdall-multilink mode best|spread      one link at a time, the better one: not the phone while another link is
+                                           good (best); or new connections spread over all of them (spread)
   heimdall-multilink set LINK use|backup|off [--share PERCENT|none] [--cap MB|none] [--per day|month]
                                            a link's role, its largest share of new connections, its data cap
   heimdall-multilink new-links use|backup|off
@@ -75,6 +77,11 @@ fn human(v: &serde_json::Value) {
     let state = v["state"].as_str().unwrap_or("?");
     let reason = v["reason"].as_str().unwrap_or("");
     println!("{state}{}{reason}", if reason.is_empty() { "" } else { ": " });
+    match (v["mode"].as_str(), v["why"].as_str()) {
+        (Some("best"), Some(why)) if !why.is_empty() => println!("  one link at a time: {why}"),
+        (Some("best"), _) => println!("  one link at a time, the better one"),
+        _ => println!("  new connections spread over the links"),
+    }
     for l in v["links"].as_array().into_iter().flatten() {
         let rate = l["rate"].as_u64().unwrap_or(0) as f64 * 8.0 / 1e6;
         let health = match (l["healthy4"].as_bool(), l["healthy6"].as_bool()) {
@@ -91,6 +98,10 @@ fn human(v: &serde_json::Value) {
             rate,
             l["share_now"].as_u64().unwrap_or(0)
         );
+        if let Some(why) = l["poor_why"].as_str() {
+            let again = l["good_in"].as_u64().map_or(String::new(), |s| format!("; good again in {s} s if nothing goes wrong"));
+            println!("  {:<16} poor: {why}{again}", "");
+        }
     }
     if state == "active" {
         println!("  combined: {:.1} Mbit/s", v["combined_rate"].as_u64().unwrap_or(0) as f64 * 8.0 / 1e6);
@@ -194,6 +205,13 @@ fn main() {
             "probes" => {
                 root()?;
                 probes(&paths, &args[1..])
+            }
+            "mode" => {
+                root()?;
+                let m = args.get(1).and_then(|m| Mode::parse(m)).ok_or("mode: best or spread")?;
+                let mut cfg = Config::load(&paths.config)?;
+                cfg.mode = m;
+                cfg.save(&paths.config)
             }
             "new-links" => {
                 root()?;

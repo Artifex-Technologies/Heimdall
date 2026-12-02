@@ -5,7 +5,9 @@
   peers HOST N                   N connections to HOST, one after another: how many came from each of this computer's addresses
   download HOST CONNS BYTES      CONNS downloads at once of BYTES each: Mbit/s, and the bytes per source address
   bound SRC HOST BYTES           one download from source address SRC
-  get FILE KEY                   a value from the status file: state, or LINK.FIELD
+  hold HOST [udp]                one connection (TCP, or a connected UDP socket) left open: "open SOURCE", then "closed
+                                 ERROR" when something closes it (or "eof", or "timeout" after 120 s)
+  get FILE KEY                   a value from the status file: state, KEY.FIELD of an object in it, or LINK.FIELD
 """
 import collections
 import json
@@ -21,6 +23,8 @@ class Handler(socketserver.StreamRequestHandler):
         line = self.rfile.readline().decode().strip()
         if line == "PEER":
             self.wfile.write((self.client_address[0] + "\n").encode())
+        elif line == "HOLD":
+            self.rfile.read()
         elif line.startswith("BYTES "):
             n = int(line.split()[1])
             chunk = b"x" * 65536
@@ -103,6 +107,24 @@ def download(host, conns, n):
     print(json.dumps({"mbit": round(sum(by.values()) * 8 / dt / 1e6, 1), "seconds": round(dt, 2), "by_source": by}))
 
 
+def hold(host, udp):
+    fam = socket.AF_INET6 if ":" in host else socket.AF_INET
+    s = socket.socket(fam, socket.SOCK_DGRAM if udp else socket.SOCK_STREAM)
+    s.connect((host, 9 if udp else 80))
+    if not udp:
+        s.sendall(b"HOLD\n")
+    print("open", s.getsockname()[0], flush=True)
+    s.settimeout(120)
+    t = time.time()
+    try:
+        b = s.recv(10)
+        print("eof" if not b else "data", flush=True)
+    except socket.timeout:
+        print("timeout", flush=True)
+    except OSError as e:
+        print("closed", type(e).__name__, "after", round(time.time() - t, 1), "s", flush=True)
+
+
 def get(path, key):
     try:
         v = json.load(open(path))
@@ -110,8 +132,11 @@ def get(path, key):
         print("")
         return
     if "." in key:
-        link, field = key.split(".", 1)
-        v = next((l for l in v["links"] if l["name"] == link), {}).get(field)
+        first, field = key.split(".", 1)
+        if isinstance(v.get(first), dict):
+            v = v[first].get(field)
+        else:
+            v = next((l for l in v["links"] if l["name"] == first), {}).get(field)
     else:
         v = v.get(key)
     print("" if v is None else json.dumps(v) if not isinstance(v, str) else v)
@@ -129,5 +154,7 @@ if __name__ == "__main__":
         out = []
         fetch(a[2], int(a[3]), a[1], out)
         print(json.dumps(out))
+    elif a[0] == "hold":
+        hold(a[1], a[2:] == ["udp"])
     elif a[0] == "get":
         get(a[1], a[2])
