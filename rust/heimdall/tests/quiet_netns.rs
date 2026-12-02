@@ -159,8 +159,13 @@ fn what_a_running_avahi_announces_stays_in_once_the_guard_boots() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("avahi.py"), AVAHI).unwrap();
     std::fs::write(dir.join("count.py"), COUNT).unwrap();
-    // the guard as its unit starts it, by its own name
+    // the guard as its unit starts it, by its own name. It calls nft as Arch installs it (/usr/bin, its PATH being
+    // /usr/bin:/bin); where nft is elsewhere (Ubuntu's /usr/sbin, CI) the same rules go in with nft itself
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_heimdalld-rs"), dir.join("heimdall-wifi-guard")).unwrap();
+    std::fs::write(dir.join("quiet.nft"), quiet_ruleset(false)).unwrap();
+    let guard = ["/usr/bin/nft", "/bin/nft"].iter().any(|p| std::path::Path::new(p).exists());
+    let load = if guard { "./heimdall-wifi-guard boot" } else { "nft -f quiet.nft" };
+    // the sender never holds the output this test waits for, and goes with the shell however it ends
     let script = r#"
 set -e
 cd "$1"
@@ -169,17 +174,17 @@ ip link set wlq0 up
 ip link set src0 up
 ip addr add 192.0.2.2/24 dev wlq0
 ip -6 addr add fe80::2/64 dev wlq0 nodad
-python3 -I avahi.py wlq0 192.0.2.2 &
+python3 -I avahi.py wlq0 192.0.2.2 >/dev/null 2>&1 </dev/null &
 avahi=$!
+trap 'kill "$avahi" 2>/dev/null || true' EXIT
 sleep 0.3
 echo "before $(python3 -I count.py src0)"
-./heimdall-wifi-guard boot
+$2
 echo "after $(python3 -I count.py src0)"
 kill -0 "$avahi" && echo "avahi still running"
-kill "$avahi"
 nft list table inet heimdall_wifi_quiet
 "#;
-    let out = Command::new("unshare").args(["-rn", "sh", "-c", script, "sh"]).arg(&dir).output().unwrap();
+    let out = Command::new("timeout").args(["60", "unshare", "-rn", "sh", "-c", script, "sh"]).arg(&dir).arg(load).output().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "{}\n{text}", String::from_utf8_lossy(&out.stderr));
@@ -190,7 +195,8 @@ nft list table inet heimdall_wifi_quiet
     let (m4, m6, other) = counts(&text, "after");
     assert_eq!((m4, m6), (0, 0), "{text}");
     assert!(other > 0, "{text}");
-    assert!(text.contains("the quiet table is in place") && text.contains("avahi still running"), "{text}");
+    assert!(text.contains("avahi still running"), "{text}");
+    assert!(!guard || text.contains("the quiet table is in place"), "{text}");
     let drop = text.lines().find(|l| l.contains("udp dport {") && l.contains("drop")).expect("the drop rule");
     assert!(!drop.contains("counter packets 0 "), "the table dropped them: {drop}");
 }
