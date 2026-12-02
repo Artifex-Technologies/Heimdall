@@ -101,6 +101,8 @@ i 644 $p/arch/heimdall-contain.service           usr/lib/systemd/system/heimdall
 # remote-access holds: heimdalld asks, this root unit acts (off until /etc/heimdall/remote-access-holds.json says so)
 i 644 $p/arch/heimdall-respond.path              usr/lib/systemd/system/heimdall-respond.path
 i 644 $p/arch/heimdall-respond.service           usr/lib/systemd/system/heimdall-respond.service
+# Settings' switch and Release (`pkexec /usr/bin/heimdalld respond on|off|release`): one password, its own message
+i 644 $p/arch/org.heimdall.respond.policy        usr/share/polkit-1/actions/org.heimdall.respond.policy
 # immunity: held files, release requests (proof-checked by root), the daily inventory of programs
 i 644 $p/arch/heimdall-requests.path             usr/lib/systemd/system/heimdall-requests.path
 i 644 $p/arch/heimdall-requests.service          usr/lib/systemd/system/heimdall-requests.service

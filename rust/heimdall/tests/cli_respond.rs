@@ -345,7 +345,14 @@ fn release_of_an_unknown_hold_is_refused() {
     r.write(HOLDS, "{\"holds\": [{\"id\": \"1\", \"provider\": \"ngrok\", \"name\": \"ngrok\", \"status\": \"released\", \"held\": \"2026-12-01T06:00:00Z\", \"released\": \"2026-12-01T07:00:00Z\", \"steps\": []}]}\n");
     let o = r.run(&rust_bin(), &["respond", "release", "2"], &Opts::default());
     assert_eq!((o.code, o.stderr.as_str()), (2, "heimdalld respond: no hold \"2\" (heimdalld respond list)\n"));
-    for bad in [&["respond", "release"][..], &["respond", "hold", "ngrok"], &["respond", "list", "x"]] {
+    for bad in [
+        &["respond", "release"][..],
+        &["respond", "hold", "ngrok"],
+        &["respond", "list", "x"],
+        &["respond", "on", "now"],
+        &["respond", "off", "x"],
+        &["respond", "On"],
+    ] {
         let o = r.run(&rust_bin(), bad, &Opts::default());
         assert_eq!(o.code, 2, "{bad:?}");
         assert!(o.stderr.starts_with("heimdalld respond: hold a remote-access tool"), "{bad:?}: {}", o.stderr);
@@ -354,16 +361,181 @@ fn release_of_an_unknown_hold_is_refused() {
 }
 
 #[test]
-fn only_root_releases_or_carries_out_requests() {
+fn only_root_switches_releases_or_carries_out_requests() {
     let prog = vec![0x7fu8; 4096];
     let r = cloudflared("respond-user", &prog);
     switch_on(&r);
+    r.write("/fake-units/heimdall-respond.path", "disabled inactive\n");
     r.write(HOLDS, "{\"holds\": [{\"id\": \"1\", \"provider\": \"cloudflared\", \"name\": \"Cloudflare Tunnel\", \"status\": \"held\", \"held\": \"2026-12-01T06:00:00Z\", \"steps\": [{\"what\": \"unit\", \"unit\": \"cloudflared.service\", \"enabled\": \"enabled\", \"active\": \"active\", \"stop\": true, \"disable\": true, \"done\": true}]}]}\n");
     let o = r.run(&rust_bin(), &["respond", "release", "1"], &Opts::user());
     assert_eq!((o.code, o.stderr.as_str()), (1, "heimdalld respond: releasing needs root (sudo)\n"));
     let o = r.run(&rust_bin(), &["respond", "run-requests"], &Opts::user());
     assert_eq!((o.code, o.stderr.as_str()), (1, "heimdalld respond: this needs root (heimdall-respond.service runs it)\n"));
+    for w in ["on", "off"] {
+        let o = r.run(&rust_bin(), &["respond", w], &Opts::user());
+        assert_eq!(
+            (o.code, o.stdout.as_str(), o.stderr.as_str()),
+            (1, "", "heimdalld respond: switching holds on or off needs root (sudo)\n"),
+            "{w}"
+        );
+    }
     assert_eq!(r.calls(), "");
     assert_eq!(waiting(&r), 1, "the request is left for root");
     assert!(r.read_str(HOLDS).contains("\"status\": \"held\""));
+    assert_eq!(r.read_str(SWITCH), "{\"auto_hold\": true}\n", "the switch is as it was");
+    assert_eq!(unit_state(&r, "heimdall-respond.path"), "disabled inactive");
+}
+
+/// The switch's mode, owner and group as this account sees them from outside the fake root.
+fn switch_meta(r: &Root) -> (u32, u32, u32) {
+    let m = std::fs::symlink_metadata(r.host(SWITCH)).unwrap();
+    assert!(m.is_file(), "a plain file");
+    (m.mode() & 0o7777, m.uid(), m.gid())
+}
+
+/// Root's ids inside a fake root, as seen from outside it: this account's (whose are the folders the test made).
+fn root_ids(r: &Root) -> (u32, u32) {
+    let m = std::fs::metadata(r.host("/etc")).unwrap();
+    (m.uid(), m.gid())
+}
+
+/// What is in /etc/heimdall (the switch's temporary file must not be left there).
+fn etc_heimdall(r: &Root) -> Vec<String> {
+    let mut v: Vec<String> =
+        std::fs::read_dir(r.host("/etc/heimdall")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    v.sort();
+    v
+}
+
+#[test]
+fn switching_on_starts_the_unit_only_where_it_does_not_run_and_writes_the_switch() {
+    // (the unit before, the switch before, what systemctl is asked to change, the first line said); the unit is enabled and
+    // running after each
+    type Case<'a> = (&'a str, Option<&'a str>, &'a [&'a str], &'a str);
+    let cases: [Case; 4] = [
+        (
+            "disabled inactive",
+            None,
+            &["systemctl enable heimdall-respond.path", "systemctl start heimdall-respond.path"],
+            "heimdall-respond.path: enabled and started",
+        ),
+        (
+            "enabled inactive",
+            Some("{\"auto_hold\": false}\n"),
+            &["systemctl start heimdall-respond.path"],
+            "heimdall-respond.path: started",
+        ),
+        (
+            "disabled active",
+            Some("{ \"auto_hold\": true }\n"),
+            &["systemctl enable heimdall-respond.path"],
+            "heimdall-respond.path: enabled",
+        ),
+        ("enabled active", Some("{\"auto_hold\": false}\n"), &[], "heimdall-respond.path: already enabled and running"),
+    ];
+    for (before, switch, changes, said) in cases {
+        let r = root("respond-on");
+        r.write("/fake-units/heimdall-respond.path", format!("{before}\n"));
+        if let Some(s) = switch {
+            // a switch root could only read (0600) gets the mode the daemon and Settings read it with
+            r.write_mode(SWITCH, s, 0o600);
+        }
+        // a strict umask changes nothing: the switch is 0644
+        let o = r.run(&rust_bin(), &["respond", "on"], &Opts { setup: "umask 077".into(), ..Opts::default() });
+        assert_eq!(
+            (o.code, o.stdout.as_str(), o.stderr.as_str()),
+            (0, format!("{said}\nautomatic holds: on (/etc/heimdall/remote-access-holds.json)\n").as_str(), ""),
+            "{before}"
+        );
+        assert_eq!(r.read_str(SWITCH), "{\"auto_hold\": true}\n", "{before}");
+        let (uid, gid) = root_ids(&r);
+        assert_eq!(switch_meta(&r), (0o644, uid, gid), "{before}: 0644, root's");
+        assert_eq!(etc_heimdall(&r), ["remote-access-holds.json"], "{before}: no temporary file left");
+        let calls = r.calls();
+        let asked: Vec<&str> = calls.lines().filter(|l| l.starts_with("systemctl enable") || l.starts_with("systemctl start")).collect();
+        assert_eq!(asked, changes, "{before}: the unit is enabled only when it is not, and started only when it does not run");
+        assert!(calls.lines().all(|l| l.starts_with("systemctl ") && l.ends_with(" heimdall-respond.path")), "{calls}");
+        assert_eq!(unit_state(&r, "heimdall-respond.path"), "enabled active", "{before}");
+        let l = r.run(&rust_bin(), &["respond", "list"], &Opts::user());
+        assert_eq!((l.code, l.stdout.as_str()), (0, "automatic holds: on\nno holds\n"), "{before}");
+    }
+}
+
+#[test]
+fn switching_on_replaces_a_link_and_never_writes_through_it() {
+    let r = root("respond-link");
+    r.write("/fake-units/heimdall-respond.path", "enabled active\n");
+    r.write_mode("/root/elsewhere", "kept\n", 0o600);
+    r.symlink("/root/elsewhere", SWITCH);
+    let o = r.run(&rust_bin(), &["respond", "on"], &Opts::default());
+    assert_eq!(o.code, 0, "{o:?}");
+    assert_eq!(r.read_str(SWITCH), "{\"auto_hold\": true}\n");
+    assert_eq!(switch_meta(&r).0, 0o644, "the link is replaced by the switch itself");
+    assert_eq!(r.read_str("/root/elsewhere"), "kept\n", "what the link pointed at is untouched");
+}
+
+#[test]
+fn switching_on_without_its_unit_leaves_the_switch_as_it_was() {
+    for switch in [None, Some("{\"auto_hold\": false}\n")] {
+        let r = root("respond-nounit");
+        if let Some(s) = switch {
+            r.write(SWITCH, s);
+        }
+        // no /fake-units/heimdall-respond.path: systemctl knows no such unit
+        let o = r.run(&rust_bin(), &["respond", "on"], &Opts::default());
+        assert_eq!(
+            (o.code, o.stdout.as_str(), o.stderr.as_str()),
+            (
+                1,
+                "",
+                "heimdalld respond: systemctl enable heimdall-respond.path: Unit heimdall-respond.path not found.\n\
+                 heimdalld respond: the switch was not changed: heimdall-respond.path, which carries out the holds, does not run\n"
+            ),
+            "{switch:?}"
+        );
+        assert_eq!(r.read(SWITCH).as_deref(), switch.map(str::as_bytes), "{switch:?}");
+        let l = r.run(&rust_bin(), &["respond", "list"], &Opts::user());
+        assert!(l.stdout.starts_with("automatic holds: off ("), "{switch:?}: {}", l.stdout);
+    }
+}
+
+#[test]
+fn switching_off_writes_the_switch_and_leaves_the_unit_and_the_holds() {
+    let held = "{\"holds\": [{\"id\": \"1\", \"provider\": \"ngrok\", \"name\": \"ngrok\", \"status\": \"held\", \"held\": \"2026-12-01T06:00:00Z\", \"steps\": []}]}\n";
+    for (name, unit) in [("running", Some("enabled active")), ("not installed", None)] {
+        let r = root("respond-off");
+        switch_on(&r);
+        if let Some(u) = unit {
+            r.write("/fake-units/heimdall-respond.path", format!("{u}\n"));
+        }
+        r.write(HOLDS, held);
+        let o = r.run(&rust_bin(), &["respond", "off"], &Opts { setup: "umask 077".into(), ..Opts::default() });
+        assert_eq!(
+            (o.code, o.stdout.as_str(), o.stderr.as_str()),
+            (
+                0,
+                "automatic holds: off (/etc/heimdall/remote-access-holds.json); what is held stays held until released (heimdalld respond release)\n",
+                ""
+            ),
+            "{name}"
+        );
+        assert_eq!(r.read_str(SWITCH), "{\"auto_hold\": false}\n", "{name}");
+        let (uid, gid) = root_ids(&r);
+        assert_eq!(switch_meta(&r), (0o644, uid, gid), "{name}");
+        assert_eq!(etc_heimdall(&r), ["remote-access-holds.json"], "{name}");
+        assert_eq!(r.calls(), "", "{name}: the unit is not asked about, let alone stopped");
+        if let Some(u) = unit {
+            assert_eq!(unit_state(&r, "heimdall-respond.path"), u, "{name}");
+        }
+        assert_eq!(r.read_str(HOLDS), held, "{name}: what is held stays held");
+        let l = r.run(&rust_bin(), &["respond", "list"], &Opts::user());
+        assert!(l.stdout.starts_with("automatic holds: off ("), "{name}: {}", l.stdout);
+    }
+    // a system without the folder: made as the package makes it, whatever the umask
+    let r = root("respond-off-nodir");
+    std::fs::remove_dir(r.host("/etc/heimdall")).unwrap();
+    let o = r.run(&rust_bin(), &["respond", "off"], &Opts { setup: "umask 077".into(), ..Opts::default() });
+    assert_eq!(o.code, 0, "{o:?}");
+    assert_eq!(r.read_str(SWITCH), "{\"auto_hold\": false}\n");
+    assert_eq!(std::fs::metadata(r.host("/etc/heimdall")).unwrap().mode() & 0o7777, 0o755);
 }

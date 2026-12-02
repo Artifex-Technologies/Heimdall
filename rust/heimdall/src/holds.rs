@@ -32,6 +32,61 @@ pub fn switched_on(path: &str) -> bool {
     std::fs::read(path).ok().and_then(|b| gojson::unmarshal(&b, Switch::default()).ok()).is_some_and(|s| s.auto_hold)
 }
 
+/// The switch's text: `{"auto_hold": true}` or `false`, one line.
+fn switch_text(on: bool) -> &'static str {
+    if on {
+        "{\"auto_hold\": true}\n"
+    } else {
+        "{\"auto_hold\": false}\n"
+    }
+}
+
+/// Writes the switch, as root (`heimdalld respond on|off`): a new file in the switch's folder (made new, so no link or file
+/// already there is written through), owned by root and 0644 whatever the umask, synced, then renamed over the switch and
+/// the folder synced. The daemon and the root unit read the old switch or the new one, never half of one.
+pub fn write_switch(path: &str, on: bool) -> Result<(), String> {
+    use std::io::Write;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+    let p = std::path::Path::new(path);
+    let dir = p.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(std::path::Path::new("/"));
+    let dir_s = dir.to_string_lossy();
+    // the package makes /etc/heimdall; a system without it gets the folder as the package makes it (0755 whatever the
+    // umask: the daemon reads the switch as its own account)
+    if std::fs::symlink_metadata(dir).is_err() {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o755)
+            .create(dir)
+            .and_then(|()| std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)))
+            .map_err(|e| crate::sources::go_path_error("mkdir", &dir_s, &e))?;
+    }
+    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let tmp = dir.join(format!(".{name}.{}", std::process::id()));
+    let tmp_s = tmp.to_string_lossy().into_owned();
+    // a leftover of a run that was killed with this same process id
+    let _ = std::fs::remove_file(&tmp);
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o644)
+        .open(&tmp)
+        .map_err(|e| crate::sources::go_path_error("open", &tmp_s, &e))?;
+    let done = f
+        .write_all(switch_text(on).as_bytes())
+        .and_then(|()| std::os::unix::fs::fchown(&f, Some(0), Some(0)))
+        .and_then(|()| f.set_permissions(std::fs::Permissions::from_mode(0o644)))
+        .and_then(|()| f.sync_all())
+        .map_err(|e| crate::sources::go_path_error("write", &tmp_s, &e))
+        .and_then(|()| std::fs::rename(&tmp, p).map_err(|e| crate::sources::go_path_error("rename", path, &e)));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    done?;
+    // the rename itself kept across a power cut; the switch is changed by now, so a folder that cannot be synced is no error
+    let _ = std::fs::File::open(dir).and_then(|d| d.sync_all());
+    Ok(())
+}
+
 /// Whether a tool of the catalog may be held: an implant always (it can never be approved), any other tool only while the
 /// owner has not approved it, and never the kernel's own servers (a module is unloaded by hand; none of the three holds fits).
 pub fn holdable(p: &Provider, approved: bool) -> bool {

@@ -141,10 +141,10 @@ Only in the Rust heimdalld:
   heimdalld replay --config PATH [--approvals PATH] < events.jsonl > alerts.jsonl
                                     Run event lines through the detectors (the parity and differential tests use it).
   heimdalld rules check [FILE]     Check a text rule file (default: the built-in rules); every problem is printed.
-  heimdalld respond list | release ID|all
-                                    Holds on remote-access tools the owner has not approved (off unless switched on in
-                                    /etc/heimdall/remote-access-holds.json): what each stopped, cut or moved; release puts it
-                                    back (root; docs/REMOTE_ACCESS.md).
+  heimdalld respond list | on|off | release ID|all
+                                    Holds on remote-access tools the owner has not approved (off unless switched on: on and
+                                    off write /etc/heimdall/remote-access-holds.json, on starts heimdall-respond.path too):
+                                    what each stopped, cut or moved; release puts it back (root; docs/REMOTE_ACCESS.md).
   heimdalld lan look [--wait SECONDS] [UUID]
                                     Listen to a network for a few seconds (default 8) and print who was heard, as JSON: the
                                     neighbour table and multicast DNS this computer already receives. Sends nothing, keeps

@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 
 REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 HELPERS = ("heimdall-wifi-check", "heimdall-wifi-guard", "heimdall-wifi-notify")
@@ -82,6 +83,28 @@ class Layout(unittest.TestCase):
         ]:
             with open(os.path.join(d, f)) as fh:
                 self.assertIn(want, fh.read(), f)
+
+    def test_the_polkit_actions_name_installed_programs(self):
+        """pkexec picks an action by its program (and, where the action says, the first argument): each must name what is
+        installed, or the password box falls back to polkit's generic action for pkexec, which names only the program."""
+        d, r = install(True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        actions = os.path.join(d, "usr/share/polkit-1/actions")
+        found = {}
+        for f in sorted(os.listdir(actions)):
+            for a in ET.parse(os.path.join(actions, f)).getroot().iter("action"):
+                notes = {n.get("key"): n.text for n in a.iter("annotate")}
+                path = notes["org.freedesktop.policykit.exec.path"]
+                self.assertTrue(os.path.lexists(os.path.join(d, path.lstrip("/"))), path)
+                found[a.get("id")] = (f, path, notes.get("org.freedesktop.policykit.exec.argv1"),
+                                      a.find("defaults/allow_active").text, a.find("defaults/allow_any").text)
+        # Settings' switch and Release: `pkexec /usr/bin/heimdalld respond ...` only (Settings looks for this file)
+        self.assertEqual(found["org.heimdall.respond"],
+                         ("org.heimdall.respond.policy", "/usr/bin/heimdalld", "respond", "auth_admin_keep", "no"))
+        # no action covers every heimdalld command: one for heimdalld always names its first argument
+        for action, (_, path, argv1, _, _) in found.items():
+            if path == "/usr/bin/heimdalld":
+                self.assertIsNotNone(argv1, action)
 
     def test_the_network_gate_is_on_with_the_package(self):
         """An upgrade must get the gate's units too (the first-install hook runs once), and the gate is heimdalld."""

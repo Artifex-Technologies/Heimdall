@@ -117,15 +117,27 @@ tool, by its name or by the Go modules it is built from. A request can therefore
   left where it is (immunity never moves those either); `pacman -R` removes it, and its service is still stopped.
 - Anything during a maintenance window: its alerts are info then, so nothing asks.
 
-**Switching it on** (as root; missing, unreadable, or anything but `true` is off, which is the default):
+**Switching it on and off** (as root; the switch missing, unreadable, or anything but `true` is off, which is the default):
 
 ```
-echo '{ "auto_hold": true }' | sudo tee /etc/heimdall/remote-access-holds.json
-sudo systemctl enable --now heimdall-respond.path    # a new install enables it; one from before needs this once
+sudo heimdalld respond on     # heimdall-respond.path enabled and started where it is not, then the switch on
+sudo heimdalld respond off    # the switch off; what is held stays held until released
 ```
 
-Off, a request that still arrives is taken and ignored, with a line in the journal. Yggdrasil's Settings > Security shows
-the switch, every hold and its steps, and Release (Yggdrasil d5f6d51, 2026-12-02).
+`on` enables and starts the root unit first where it is not enabled or not running (a new install enables it; one from
+before holds needs it), so the switch is never on with nothing to carry out the holds; when the unit cannot be enabled or
+started, the switch stays as it was. Both write `/etc/heimdall/remote-access-holds.json` (`{"auto_hold": true}` or
+`false`) in one step: a new file beside it, root's and 0644 whatever the umask, synced, then renamed over the switch (a
+link there is replaced, never written through). Each says what it did; exit 0 done, 1 not root or the unit or the switch
+could not be changed, 2 a usage error. `off` leaves the unit running: with the switch off a request that still arrives is
+taken and ignored, with a line in the journal.
+
+Yggdrasil's Settings > Security shows the switch, every hold and its steps, and Release (Yggdrasil d5f6d51, 2026-12-02).
+It runs `pkexec /usr/bin/heimdalld respond on|off` and `respond release`, which polkit's action `org.heimdall.respond`
+covers (`packaging/arch/org.heimdall.respond.policy`): one password box that says what it is for ("change whether
+Heimdall holds remote-access tools you have not approved, or release a hold"), the administrator's password, remembered
+for a few minutes. The action is picked by the program and its first argument, `respond`, so no other heimdalld command run
+through pkexec gets it.
 
 **Seeing and releasing holds:**
 
@@ -153,7 +165,14 @@ program back byte for byte with its mode, owner and time); a script named like t
 interpreter stays where it is; with the switch missing, off or unreadable nothing is done; an
 approved tool, a kernel module, an unknown tool and broken requests are never held; an implant is held although its id is
 in the approvals file, and a file a forged request names is not taken for it; a program of a package is left; an unknown
-hold id and a user who is not root are refused.
+hold id and a user who is not root are refused. The switch: `respond on` enables the unit only where it is not enabled and
+starts it only where it does not run (four states), writes the switch 0644 and root's under a umask of 077 with no
+temporary file left, and replaces a link at the switch's place without touching what it points at; without its unit it
+leaves the switch as it was (missing or off) and exits 1; `respond off` asks systemctl nothing, leaves the unit and every
+hold as they were, and makes a missing `/etc/heimdall` 0755; `on` and `off` are refused for a user who is not root and
+with an extra word. `packaging/tests/test_install_layout.py` checks that every installed polkit action names an installed
+program, that `org.heimdall.respond` is `/usr/bin/heimdalld` with `respond` and `auth_admin_keep`, and that no action takes
+every heimdalld command.
 
 ## Approving a tool you installed yourself
 

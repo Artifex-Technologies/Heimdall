@@ -1,7 +1,8 @@
-//! `heimdalld respond list|release|run-requests` (HEI-14, phase 4 of docs/REMOTE_ACCESS.md; Rust only, the Go heimdalld never
-//! had it): holds on a remote-access tool the owner has not approved, and their undoing.
+//! `heimdalld respond list|on|off|release|run-requests` (HEI-14, phase 4 of docs/REMOTE_ACCESS.md; Rust only, the Go
+//! heimdalld never had it): holds on a remote-access tool the owner has not approved, and their undoing.
 //!
-//! A hold, done by root (`heimdall-respond.service`, from the daemon's requests, `holds.rs`), only while switched on:
+//! A hold, done by root (`heimdall-respond.service`, from the daemon's requests, `holds.rs`), only while switched on
+//! (`respond on`, which also enables and starts `heimdall-respond.path` where it is not):
 //! - the tool's services (the catalog's, and one whose main process is the tool) stopped and disabled;
 //! - its processes' connections and listening sockets cut (`ss -K`): that cannot be undone, and need not be;
 //! - its program moved into immunity's quarantine (`Store::hold`: kept with its fingerprint, mode and owner, never deleted;
@@ -25,9 +26,13 @@ use std::process::{Command, Stdio};
 
 const USAGE: &str = "heimdalld respond: hold a remote-access tool the owner has not approved, and undo it (see docs/REMOTE_ACCESS.md)
   heimdalld respond list                 the holds, and whether Heimdall holds by itself (/etc/heimdall/remote-access-holds.json)
+  heimdalld respond on|off               switch automatic holds on or off (root; on starts heimdall-respond.path too)
   heimdalld respond release ID|all       put back what a hold stopped, disabled or moved (root)
   heimdalld respond run-requests         carry out the daemon's requests (root; heimdall-respond.service runs it)
 ";
+
+/// The root unit that carries out the daemon's requests (packaging/arch/heimdall-respond.path).
+const UNIT: &str = "heimdall-respond.path";
 
 /// The holds and their records (root's; readable by all: unit names and program paths, as the alerts already say).
 pub const HOLDS_DIR: &str = "/var/lib/heimdall-holds";
@@ -51,6 +56,13 @@ pub fn main(args: &[String]) -> Option<i32> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     let code = match words.as_slice() {
         [] | ["list"] => list(&Holds::default_holds()),
+        [w @ ("on" | "off")] => {
+            if !root() {
+                eprintln!("heimdalld respond: switching holds on or off needs root (sudo)");
+                return Some(1);
+            }
+            switch(holds::SWITCH_PATH, *w == "on")
+        }
         ["release", which] => {
             if !root() {
                 eprintln!("heimdalld respond: releasing needs root (sudo)");
@@ -946,6 +958,56 @@ fn put_back(imm: &Store, st: &Step, by: &str) -> Result<String, String> {
         }
         other => Ok(format!("{}: stays in quarantine ({other}; heimdalld immunity list)", st.path)),
     }
+}
+
+// ---- the switch
+
+/// `respond on|off` (Settings runs it through pkexec, polkit's `org.heimdall.respond`). On: the root unit enabled and
+/// started first where it is not, so the switch is never on with nothing to carry out the holds; when that fails the switch
+/// is left as it was. Off: the switch only, the unit left running (with the switch off it takes each request and ignores
+/// it); what is held stays held until released. Exit 0 done, 1 the unit or the switch could not be changed.
+fn switch(path: &str, on: bool) -> i32 {
+    if on {
+        match start_unit() {
+            Ok(line) => println!("{line}"),
+            Err(e) => {
+                eprintln!("heimdalld respond: {e}");
+                eprintln!("heimdalld respond: the switch was not changed: {UNIT}, which carries out the holds, does not run");
+                return 1;
+            }
+        }
+    }
+    if let Err(e) = holds::write_switch(path, on) {
+        eprintln!("heimdalld respond: {e}");
+        return 1;
+    }
+    if on {
+        println!("automatic holds: on ({path})");
+    } else {
+        println!("automatic holds: off ({path}); what is held stays held until released (heimdalld respond release)");
+    }
+    0
+}
+
+/// The root unit enabled where it is not, and started where it does not run; says which.
+fn start_unit() -> Result<String, String> {
+    let (enabled, active) = unit_state(UNIT);
+    let mut did = Vec::new();
+    if enabled != "enabled" {
+        let (ok, _, e) = systemctl(&["enable", UNIT]);
+        if !ok {
+            return Err(format!("systemctl enable {UNIT}: {e}"));
+        }
+        did.push("enabled");
+    }
+    if !running(&active) {
+        let (ok, _, e) = systemctl(&["start", UNIT]);
+        if !ok {
+            return Err(format!("systemctl start {UNIT}: {e}"));
+        }
+        did.push("started");
+    }
+    Ok(if did.is_empty() { format!("{UNIT}: already enabled and running") } else { format!("{UNIT}: {}", did.join(" and ")) })
 }
 
 // ---- list

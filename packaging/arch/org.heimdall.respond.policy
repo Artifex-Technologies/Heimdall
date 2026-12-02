@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- Settings > Security > Remote-access holds: `pkexec /usr/bin/heimdalld respond on|off` (the switch, and the root unit
+     that carries out the holds) and `pkexec /usr/bin/heimdalld respond release ID|all`. pkexec picks this action by the
+     program and its first argument (exec.argv1), so only `heimdalld respond` gets it; any other heimdalld command run
+     through pkexec keeps polkit's own action for pkexec. An administrator's password, remembered for a few minutes, as for
+     Heimdall's other switches. Settings knows a Heimdall that has `respond on|off` by this file. -->
+<policyconfig>
+  <vendor>Heimdall</vendor>
+  <action id="org.heimdall.respond">
+    <description>Change whether Heimdall holds unapproved remote-access tools</description>
+    <message>Authentication is required to change whether Heimdall holds remote-access tools you have not approved, or to release a hold</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/heimdalld</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">respond</annotate>
+  </action>
+</policyconfig>

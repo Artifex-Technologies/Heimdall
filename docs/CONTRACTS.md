@@ -141,21 +141,31 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
 
 ## Remote-access holds: `heimdalld respond` and `/etc/heimdall/remote-access-holds.json`
 
-- **What:** the switch `/etc/heimdall/remote-access-holds.json` (root-owned, `{"auto_hold": true}`; missing, unreadable or
-  anything else is off, the default). `heimdalld respond list` (any account; text: `automatic holds: on|off (...)`, then
-  `hold ID: NAME (TOOL), held TIME, STATE` and a line per step), exit 0, 1 when the records do not read. `sudo heimdalld
-  respond release ID|all`: exit 0 when released (or already), 1 when a step could not be undone (the hold stays; run it
-  again) or not root, 2 for no such hold or a usage error. The records `/var/lib/heimdall-holds/holds.json` (root's,
-  readable by all): `holds[]` with `id`, `provider`, `name`, `kind`, `reason`, `held`, `status` (`holding`, `held`,
-  `released`), `released`, `steps[]` (`what`: `unit` with `unit`, `enabled`, `active`, `stop`, `disable`; `connections`
-  with `path`, `pid`, `sockets`; `program` with `path`, `mode`, `uid`, `gid`, `sha256`; each with `done` and `error`). A
-  held program is in immunity's store with `source` `remote-access`. The daemon's requests in
-  `/var/lib/heimdall/hold-requests/` and `heimdalld respond run-requests` are internal. Rust only (2026-12-01).
-  [REMOTE_ACCESS.md](REMOTE_ACCESS.md), "Phase 4: holds".
-- **Who:** me, in a terminal; the root unit `heimdall-respond.path` / `.service`; Yggdrasil's Settings > Security reads the
-  switch and the records file and, through pkexec, writes the switch, starts the path unit and runs `heimdalld respond
-  release` (2026-12-02).
-- **Where:** `rust/heimdall/src/holds.rs`, `cli/respond.rs`.
+- **What:** the switch `/etc/heimdall/remote-access-holds.json` (root-owned, `{"auto_hold": true}`; missing, unreadable
+  or anything else is off, the default). `heimdalld respond list` (any account; text: `automatic holds: on|off (...)`,
+  then `hold ID: NAME (TOOL), held TIME, STATE` and a line per step), exit 0, 1 when the records do not read. `sudo
+  heimdalld respond on|off` (2026-12-02): on enables and starts `heimdall-respond.path` where it is not
+  (`heimdall-respond.path: enabled and started`, `... started`, `... enabled` or `... already enabled and running`),
+  then writes the switch (`automatic holds: on (PATH)`); off writes the switch only (`automatic holds: off (PATH); ...`)
+  and leaves the unit. The switch is written `{"auto_hold": true}` or `false`, root's, 0644, in one rename. Exit 0 done,
+  1 not root or the unit or the switch could not be changed (on leaves the switch as it was when the unit cannot be
+  enabled or started), 2 a usage error. polkit's action `org.heimdall.respond`
+  (`/usr/share/polkit-1/actions/org.heimdall.respond.policy`, `auth_admin_keep`) covers `pkexec /usr/bin/heimdalld
+  respond ...` (exec.path and exec.argv1) and nothing else of heimdalld; its file is there exactly when `respond on|off`
+  is. `sudo heimdalld respond release ID|all`: exit 0 when released (or already), 1 when a step could not be undone (the
+  hold stays; run it again) or not root, 2 for no such hold or a usage error. The records
+  `/var/lib/heimdall-holds/holds.json` (root's, readable by all): `holds[]` with `id`, `provider`, `name`, `kind`,
+  `reason`, `held`, `status` (`holding`, `held`, `released`), `released`, `steps[]` (`what`: `unit` with `unit`,
+  `enabled`, `active`, `stop`, `disable`; `connections` with `path`, `pid`, `sockets`; `program` with `path`, `mode`,
+  `uid`, `gid`, `sha256`; each with `done` and `error`). A held program is in immunity's store with `source`
+  `remote-access`. The daemon's requests in `/var/lib/heimdall/hold-requests/` and `heimdalld respond run-requests` are
+  internal. Rust only (2026-12-01). [REMOTE_ACCESS.md](REMOTE_ACCESS.md), "Phase 4: holds".
+- **Who:** me, in a terminal; the root unit `heimdall-respond.path` / `.service`; Yggdrasil's Settings > Security reads
+  the switch and the records file and, through pkexec, runs `heimdalld respond on|off` and `heimdalld respond release`
+  (2026-12-02). It knows a Heimdall that has `respond on|off` by the policy file; for one from before (the first holds
+  of 2026-12-01) it still writes the switch with `tee` and starts the path unit with `systemctl enable --now`.
+- **Where:** `rust/heimdall/src/holds.rs` (`write_switch`), `cli/respond.rs`;
+  `packaging/arch/org.heimdall.respond.policy`.
 
 ## Limbo's event log (Heimdall reads)
 
