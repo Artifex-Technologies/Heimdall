@@ -12,6 +12,7 @@
 #![allow(dead_code)]
 
 pub mod intel_data;
+pub mod wifi;
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};

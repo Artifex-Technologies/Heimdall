@@ -1,0 +1,45 @@
+[
+  {
+    "argv": "notify-send [-a] [Heimdall] [-u] [low] [-i] [network-wireless] [--] [Wi-Fi protected: Example-Phone] [Protected on Example-Phone: other devices can see this computer is there.]\n",
+    "calls": "notify-send -a Heimdall -u low -i network-wireless -- Wi-Fi protected: Example-Phone Protected on Example-Phone: other devices can see this computer is there.\n",
+    "code": 0,
+    "files": {
+      "/home/owner/.local/": "755 dir",
+      "/home/owner/.local/state/": "755 dir",
+      "/home/owner/.local/state/heimdall/": "755 dir",
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"1c7c3b182bb9e487\": \"protected\", \"last\": \"t1\"}"
+    },
+    "step": "notify-protected"
+  },
+  {
+    "argv": "notify-send [-a] [Heimdall] [-u] [low] [-i] [network-wireless] [--] [Wi-Fi protected: Example-Phone] [Other devices can see this computer here, and Heimdall's protections cover it.]\n",
+    "calls": "notify-send -a Heimdall -u low -i network-wireless -- Wi-Fi protected: Example-Phone Other devices can see this computer here, and Heimdall's protections cover it.\n",
+    "code": 0,
+    "files": {
+      "/home/owner/.local/": "755 dir",
+      "/home/owner/.local/state/": "755 dir",
+      "/home/owner/.local/state/heimdall/": "755 dir",
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"1c7c3b182bb9e487\": \"protected\", \"last\": \"t1\"}"
+    },
+    "step": "notify-protected-no-exposure"
+  },
+  {
+    "argv": "notify-send [-a] [Heimdall] [-u] [low] [-i] [network-wireless] [--] [Wi-Fi protected: Example-Phone] [[1, 2]]\n",
+    "calls": "notify-send -a Heimdall -u low -i network-wireless -- Wi-Fi protected: Example-Phone [1, 2]\n",
+    "code": 0,
+    "files": {
+      "/home/owner/.local/": "755 dir",
+      "/home/owner/.local/state/": "755 dir",
+      "/home/owner/.local/state/heimdall/": "755 dir",
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"1c7c3b182bb9e487\": \"protected\", \"last\": \"t1\"}"
+    },
+    "step": "notify-protected-odd-exposure"
+  },
+  {
+    "code": 0,
+    "files": {
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"last\": \"t2\", \"1c7c3b182bb9e487\": \"protected\"}"
+    },
+    "step": "notify-protected-seen"
+  }
+]

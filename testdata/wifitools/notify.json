@@ -1,0 +1,535 @@
+[
+  {
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Wi-Fi is not safe: Cafe <free>] [well-known sites resolve to addresses outside their own networks: x secure connections are being intercepted third\nDisconnect, or turn on a VPN before you do anything else.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Wi-Fi is not safe: Cafe <free> well-known sites resolve to addresses outside their own networks: x secure connections are being intercepted third\nDisconnect, or turn on a VPN before you do anything else.\n",
+    "code": 0,
+    "files": {
+      "/home/owner/.local/": "755 dir",
+      "/home/owner/.local/state/": "755 dir",
+      "/home/owner/.local/state/heimdall/": "755 dir",
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"679d1e5c2ee398ad\": \"unsafe\", \"last\": \"<TIME>\"}"
+    },
+    "step": "notify-unsafe"
+  },
+  {
+    "code": 0,
+    "step": "notify-unsafe-seen"
+  },
+  {
+    "argv": "notify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on Hotel] [open network\nA VPN is a good idea here.]\n",
+    "calls": "notify-send -a Heimdall -u normal -i network-wireless -- Be careful on Hotel open network\nA VPN is a good idea here.\n",
+    "code": 0,
+    "files": {
+      "/home/owner/.local/": "755 dir",
+      "/home/owner/.local/state/": "755 dir",
+      "/home/owner/.local/state/heimdall/": "755 dir",
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"509b3c4e5dad347d\": \"caution\", \"last\": \"t2\"}"
+    },
+    "step": "notify-caution"
+  },
+  {
+    "argv": "notify-send [-a] [Heimdall] [-u] [low] [-i] [network-wireless] [--] [Wi-Fi checked: Home] [Heimdall found nothing wrong with this network.]\n",
+    "calls": "notify-send -a Heimdall -u low -i network-wireless -- Wi-Fi checked: Home Heimdall found nothing wrong with this network.\n",
+    "code": 0,
+    "files": {
+      "/home/owner/.local/": "755 dir",
+      "/home/owner/.local/state/": "755 dir",
+      "/home/owner/.local/state/heimdall/": "755 dir",
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"3a78695388b38b5c\": \"safe\", \"last\": \"t3\"}"
+    },
+    "step": "notify-safe-first"
+  },
+  {
+    "argv": "notify-send [-a] [Heimdall] [-u] [low] [-i] [network-wireless] [--] [Wi-Fi checked: Home] [Heimdall found nothing wrong with this network.]\n",
+    "calls": "notify-send -a Heimdall -u low -i network-wireless -- Wi-Fi checked: Home Heimdall found nothing wrong with this network.\n",
+    "code": 0,
+    "files": {
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"8f1dbf2e0fbbd7b5\": \"safe\", \"last\": \"t3\", \"3a78695388b38b5c\": \"safe\"}"
+    },
+    "step": "notify-safe-again"
+  },
+  {
+    "code": 0,
+    "files": {
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"3a78695388b38b5c\": \"safe\", \"last\": \"t3\", \"guard\": null}"
+    },
+    "step": "notify-safe-known"
+  },
+  {
+    "argv": "notify-send [-a] [Heimdall] [-u] [low] [-i] [network-wireless] [--] [Wi-Fi checked: Home] [Heimdall found nothing wrong with this network.]\n",
+    "calls": "notify-send -a Heimdall -u low -i network-wireless -- Wi-Fi checked: Home Heimdall found nothing wrong with this network.\n",
+    "code": 0,
+    "files": {
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"3a78695388b38b5c\": \"safe\", \"last\": \"t3\"}"
+    },
+    "step": "notify-safe-known-falsy"
+  },
+  {
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from Cafe] [The VPN dropped, so the Wi-Fi was disconnected.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from Cafe The VPN dropped, so the Wi-Fi was disconnected.\n",
+    "code": 0,
+    "files": {
+      "/home/owner/.local/": "755 dir",
+      "/home/owner/.local/state/": "755 dir",
+      "/home/owner/.local/state/heimdall/": "755 dir",
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"guard\": \"<TIME>\"}"
+    },
+    "step": "notify-guard-dropped"
+  },
+  {
+    "argv": "notify-send [-a] [Heimdall] [-u] [normal] [-i] [network-vpn] [--] [Wi-Fi: Cafe] [The VPN dropped, so the Wi-Fi was disconnected.]\n",
+    "calls": "notify-send -a Heimdall -u normal -i network-vpn -- Wi-Fi: Cafe The VPN dropped, so the Wi-Fi was disconnected.\n",
+    "code": 0,
+    "files": {
+      "/home/owner/.local/": "755 dir",
+      "/home/owner/.local/state/": "755 dir",
+      "/home/owner/.local/state/heimdall/": "755 dir",
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"guard\": \"<TIME>\"}"
+    },
+    "step": "notify-guard-vpn-up"
+  },
+  {
+    "argv": "notify-send [-a] [Heimdall] [-u] [normal] [-i] [network-vpn] [--] [Wi-Fi: Cafe] [The VPN dropped, so the Wi-Fi was disconnected.]\n",
+    "calls": "notify-send -a Heimdall -u normal -i network-vpn -- Wi-Fi: Cafe The VPN dropped, so the Wi-Fi was disconnected.\n",
+    "code": 0,
+    "files": {
+      "/home/owner/.local/": "755 dir",
+      "/home/owner/.local/state/": "755 dir",
+      "/home/owner/.local/state/heimdall/": "755 dir",
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"guard\": \"<TIME>\"}"
+    },
+    "step": "notify-guard-no-vpn"
+  },
+  {
+    "argv": "notify-send [-a] [Heimdall] [-u] [normal] [-i] [network-vpn] [--] [Wi-Fi: Cafe] [The VPN dropped, so the Wi-Fi was disconnected.]\n",
+    "calls": "notify-send -a Heimdall -u normal -i network-vpn -- Wi-Fi: Cafe The VPN dropped, so the Wi-Fi was disconnected.\n",
+    "code": 0,
+    "files": {
+      "/home/owner/.local/": "755 dir",
+      "/home/owner/.local/state/": "755 dir",
+      "/home/owner/.local/state/heimdall/": "755 dir",
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"guard\": \"<TIME>\"}"
+    },
+    "step": "notify-guard-router-changed"
+  },
+  {
+    "argv": "notify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wired] [--] [Wired: Cafe] [The VPN dropped, so the Wi-Fi was disconnected.]\n",
+    "calls": "notify-send -a Heimdall -u normal -i network-wired -- Wired: Cafe The VPN dropped, so the Wi-Fi was disconnected.\n",
+    "code": 0,
+    "files": {
+      "/home/owner/.local/": "755 dir",
+      "/home/owner/.local/state/": "755 dir",
+      "/home/owner/.local/state/heimdall/": "755 dir",
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"guard\": \"<TIME>\"}"
+    },
+    "step": "notify-guard-wired"
+  },
+  {
+    "code": 0,
+    "files": {
+      "/home/owner/.local/": "755 dir",
+      "/home/owner/.local/state/": "755 dir",
+      "/home/owner/.local/state/heimdall/": "755 dir",
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"guard\": \"<TIME>\"}"
+    },
+    "step": "notify-guard-other"
+  },
+  {
+    "code": 0,
+    "step": "notify-guard-seen"
+  },
+  {
+    "code": 0,
+    "files": {
+      "/home/owner/.local/": "755 dir",
+      "/home/owner/.local/state/": "755 dir",
+      "/home/owner/.local/state/heimdall/": "755 dir",
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {}"
+    },
+    "step": "notify-guard-no-time"
+  },
+  {
+    "argv": "notify-send [-a] [Heimdall] [-u] [normal] [-i] [network-vpn] [--] [Wi-Fi: Cafe] [m]\nnotify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Wi-Fi is not safe: Cafe <free>] [well-known sites resolve to addresses outside their own networks: x secure connections are being intercepted third\nDisconnect, or turn on a VPN before you do anything else.]\n",
+    "calls": "notify-send -a Heimdall -u normal -i network-vpn -- Wi-Fi: Cafe m\nnotify-send -a Heimdall -u critical -i network-wireless-disconnected -- Wi-Fi is not safe: Cafe <free> well-known sites resolve to addresses outside their own networks: x secure connections are being intercepted third\nDisconnect, or turn on a VPN before you do anything else.\n",
+    "code": 0,
+    "files": {
+      "/home/owner/.local/": "755 dir",
+      "/home/owner/.local/state/": "755 dir",
+      "/home/owner/.local/state/heimdall/": "755 dir",
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"guard\": \"g1\", \"679d1e5c2ee398ad\": \"unsafe\", \"last\": \"<TIME>\"}"
+    },
+    "step": "notify-guard-and-verdict"
+  },
+  {
+    "code": 1,
+    "stderr": "heimdall-wifi-notify: ValueError: embedded null byte\n",
+    "step": "notify-odd-ctrl"
+  },
+  {
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from \u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x] [\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x]\nnotify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on \u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x] [\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x two\nA VPN is a good idea here.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from \u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x \u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\nnotify-send -a Heimdall -u normal -i network-wireless -- Be careful on \u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x \u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x two\nA VPN is a good idea here.\n",
+    "code": 0,
+    "files": {
+      "/home/owner/.local/": "755 dir",
+      "/home/owner/.local/state/": "755 dir",
+      "/home/owner/.local/state/heimdall/": "755 dir",
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"guard\": \"g-long\", \"328867eb30de9716\": \"caution\", \"last\": \"t-long\"}"
+    },
+    "step": "notify-odd-long"
+  },
+  {
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from \ud83d\ude00 \u0301  ] [\ud83d\ude00 \u0301 \ufeff \ue000]\nnotify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on \ud83d\ude00 \u0301  ] [\ud83d\ude00 \u0301 \ufeff \ue000 two\nA VPN is a good idea here.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from \ud83d\ude00 \u0301   \ud83d\ude00 \u0301 \ufeff \ue000\nnotify-send -a Heimdall -u normal -i network-wireless -- Be careful on \ud83d\ude00 \u0301   \ud83d\ude00 \u0301 \ufeff \ue000 two\nA VPN is a good idea here.\n",
+    "code": 0,
+    "files": {
+      "/home/owner/.local/": "755 dir",
+      "/home/owner/.local/state/": "755 dir",
+      "/home/owner/.local/state/heimdall/": "755 dir",
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"guard\": \"g-emoji\", \"371c3c5f4b5e6a16\": \"caution\", \"last\": \"t-emoji\"}"
+    },
+    "step": "notify-odd-emoji"
+  },
+  {
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from 12.5] [12.5]\nnotify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on 12.5] [12.5 two\nA VPN is a good idea here.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from 12.5 12.5\nnotify-send -a Heimdall -u normal -i network-wireless -- Be careful on 12.5 12.5 two\nA VPN is a good idea here.\n",
+    "code": 0,
+    "files": {
+      "/home/owner/.local/": "755 dir",
+      "/home/owner/.local/state/": "755 dir",
+      "/home/owner/.local/state/heimdall/": "755 dir",
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"guard\": \"g-number\", \"b902cc4550838229\": \"caution\", \"last\": \"t-number\"}"
+    },
+    "step": "notify-odd-number"
+  },
+  {
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from 123456789012345678901234567890] [123456789012345678901234567890]\nnotify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on 123456789012345678901234567890] [123456789012345678901234567890 two\nA VPN is a good idea here.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from 123456789012345678901234567890 123456789012345678901234567890\nnotify-send -a Heimdall -u normal -i network-wireless -- Be careful on 123456789012345678901234567890 123456789012345678901234567890 two\nA VPN is a good idea here.\n",
+    "code": 0,
+    "files": {
+      "/home/owner/.local/": "755 dir",
+      "/home/owner/.local/state/": "755 dir",
+      "/home/owner/.local/state/heimdall/": "755 dir",
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"guard\": \"g-bignum\", \"f54e5c8f810648e7\": \"caution\", \"last\": \"t-bignum\"}"
+    },
+    "step": "notify-odd-bignum"
+  },
+  {
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from 1e+300] [1e+300]\nnotify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on 1e+300] [1e+300 two\nA VPN is a good idea here.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from 1e+300 1e+300\nnotify-send -a Heimdall -u normal -i network-wireless -- Be careful on 1e+300 1e+300 two\nA VPN is a good idea here.\n",
+    "code": 0,
+    "files": {
+      "/home/owner/.local/": "755 dir",
+      "/home/owner/.local/state/": "755 dir",
+      "/home/owner/.local/state/heimdall/": "755 dir",
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"guard\": \"g-float\", \"2b0de494c41db4c1\": \"caution\", \"last\": \"t-float\"}"
+    },
+    "step": "notify-odd-float"
+  },
+  {
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from nan] [nan]\nnotify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on nan] [nan two\nA VPN is a good idea here.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from nan nan\nnotify-send -a Heimdall -u normal -i network-wireless -- Be careful on nan nan two\nA VPN is a good idea here.\n",
+    "code": 0,
+    "files": {
+      "/home/owner/.local/": "755 dir",
+      "/home/owner/.local/state/": "755 dir",
+      "/home/owner/.local/state/heimdall/": "755 dir",
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"guard\": \"g-nan\", \"9b2d5b4678781e53\": \"caution\", \"last\": \"t-nan\"}"
+    },
+    "step": "notify-odd-nan"
+  },
+  {
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from ['a', 1, None, True, {'b': [1.5, -0.0]}]] [['a', 1, None, True, {'b': [1.5, -0.0]}]]\nnotify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on ['a', 1, None, True, {'b': [1.5, -0.0]}]] [['a', 1, None, True, {'b': [1.5, -0.0]}] two\nA VPN is a good idea here.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from ['a', 1, None, True, {'b': [1.5, -0.0]}] ['a', 1, None, True, {'b': [1.5, -0.0]}]\nnotify-send -a Heimdall -u normal -i network-wireless -- Be careful on ['a', 1, None, True, {'b': [1.5, -0.0]}] ['a', 1, None, True, {'b': [1.5, -0.0]}] two\nA VPN is a good idea here.\n",
+    "code": 0,
+    "files": {
+      "/home/owner/.local/": "755 dir",
+      "/home/owner/.local/state/": "755 dir",
+      "/home/owner/.local/state/heimdall/": "755 dir",
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"guard\": \"g-list\", \"ef904727b88497c9\": \"caution\", \"last\": \"t-list\"}"
+    },
+    "step": "notify-odd-list"
+  },
+  {
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from {\"it's\": 'q\"', 'k': '\\x07\u00ff\u0100'}] [{\"it's\": 'q\"', 'k': '\\x07\u00ff\u0100'}]\nnotify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on {\"it's\": 'q\"', 'k': '\\x07\u00ff\u0100'}] [{\"it's\": 'q\"', 'k': '\\x07\u00ff\u0100'} two\nA VPN is a good idea here.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from {\"it's\": 'q\"', 'k': '\\x07\u00ff\u0100'} {\"it's\": 'q\"', 'k': '\\x07\u00ff\u0100'}\nnotify-send -a Heimdall -u normal -i network-wireless -- Be careful on {\"it's\": 'q\"', 'k': '\\x07\u00ff\u0100'} {\"it's\": 'q\"', 'k': '\\x07\u00ff\u0100'} two\nA VPN is a good idea here.\n",
+    "code": 0,
+    "files": {
+      "/home/owner/.local/": "755 dir",
+      "/home/owner/.local/state/": "755 dir",
+      "/home/owner/.local/state/heimdall/": "755 dir",
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"guard\": \"g-dict\", \"0241e5a270f568e8\": \"caution\", \"last\": \"t-dict\"}"
+    },
+    "step": "notify-odd-dict"
+  },
+  {
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from None] [None]\nnotify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on None] [None two\nA VPN is a good idea here.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from None None\nnotify-send -a Heimdall -u normal -i network-wireless -- Be careful on None None two\nA VPN is a good idea here.\n",
+    "code": 0,
+    "files": {
+      "/home/owner/.local/": "755 dir",
+      "/home/owner/.local/state/": "755 dir",
+      "/home/owner/.local/state/heimdall/": "755 dir",
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"guard\": \"g-null\", \"dc937b59892604f5\": \"caution\", \"last\": \"t-null\"}"
+    },
+    "step": "notify-odd-null"
+  },
+  {
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from False] [False]\nnotify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on False] [False two\nA VPN is a good idea here.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from False False\nnotify-send -a Heimdall -u normal -i network-wireless -- Be careful on False False two\nA VPN is a good idea here.\n",
+    "code": 0,
+    "files": {
+      "/home/owner/.local/": "755 dir",
+      "/home/owner/.local/state/": "755 dir",
+      "/home/owner/.local/state/heimdall/": "755 dir",
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"guard\": \"g-false\", \"60a33e6cf5151f2d\": \"caution\", \"last\": \"t-false\"}"
+    },
+    "step": "notify-odd-false"
+  },
+  {
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from Wi-Fi] []\nnotify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on this network] [ two\nA VPN is a good idea here.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from Wi-Fi \nnotify-send -a Heimdall -u normal -i network-wireless -- Be careful on this network  two\nA VPN is a good idea here.\n",
+    "code": 0,
+    "files": {
+      "/home/owner/.local/": "755 dir",
+      "/home/owner/.local/state/": "755 dir",
+      "/home/owner/.local/state/heimdall/": "755 dir",
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"guard\": \"g-empty\", \"b4c1cebc35f6ad28\": \"caution\", \"last\": \"t-empty\"}"
+    },
+    "step": "notify-odd-empty"
+  },
+  {
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from --help] [--help]\nnotify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on --help] [--help two\nA VPN is a good idea here.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from --help --help\nnotify-send -a Heimdall -u normal -i network-wireless -- Be careful on --help --help two\nA VPN is a good idea here.\n",
+    "code": 0,
+    "files": {
+      "/home/owner/.local/": "755 dir",
+      "/home/owner/.local/state/": "755 dir",
+      "/home/owner/.local/state/heimdall/": "755 dir",
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"guard\": \"g-option\", \"0bdbc8fb00a40fb6\": \"caution\", \"last\": \"t-option\"}"
+    },
+    "step": "notify-odd-option"
+  },
+  {
+    "argv": "notify-send [-a] [Heimdall] [-u] [normal] [-i] [network-vpn] [--] [Wi-Fi: Wi-Fi] [\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00]\n",
+    "calls": "notify-send -a Heimdall -u normal -i network-vpn -- Wi-Fi: Wi-Fi \ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\n",
+    "code": 0,
+    "files": {
+      "/home/owner/.local/": "755 dir",
+      "/home/owner/.local/state/": "755 dir",
+      "/home/owner/.local/state/heimdall/": "755 dir",
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"guard\": \"g\"}"
+    },
+    "step": "notify-long-message"
+  },
+  {
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Wi-Fi is not safe: s] [a b c\nDisconnect, or turn on a VPN before you do anything else.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Wi-Fi is not safe: s a b c\nDisconnect, or turn on a VPN before you do anything else.\n",
+    "code": 0,
+    "files": {
+      "/home/owner/.local/": "755 dir",
+      "/home/owner/.local/state/": "755 dir",
+      "/home/owner/.local/state/heimdall/": "755 dir",
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"043a718774c572bd\": \"unsafe\", \"last\": \"t\"}"
+    },
+    "step": "notify-reasons-string"
+  },
+  {
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Wi-Fi is not safe: s] [r1 r2\nDisconnect, or turn on a VPN before you do anything else.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Wi-Fi is not safe: s r1 r2\nDisconnect, or turn on a VPN before you do anything else.\n",
+    "code": 0,
+    "files": {
+      "/home/owner/.local/": "755 dir",
+      "/home/owner/.local/state/": "755 dir",
+      "/home/owner/.local/state/heimdall/": "755 dir",
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"043a718774c572bd\": \"unsafe\", \"last\": \"t\"}"
+    },
+    "step": "notify-reasons-dict"
+  },
+  {
+    "code": 1,
+    "files": {
+      "/home/owner/.local/": "755 dir",
+      "/home/owner/.local/state/": "755 dir",
+      "/home/owner/.local/state/heimdall/": "755 dir",
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {}"
+    },
+    "stderr": "heimdall-wifi-notify: TypeError: 'int' object is not iterable\n",
+    "step": "notify-reasons-number"
+  },
+  {
+    "code": 1,
+    "files": {
+      "/home/owner/.local/": "755 dir",
+      "/home/owner/.local/state/": "755 dir",
+      "/home/owner/.local/state/heimdall/": "755 dir",
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {}"
+    },
+    "stderr": "heimdall-wifi-notify: TypeError: 'NoneType' object is not iterable\n",
+    "step": "notify-reasons-null"
+  },
+  {
+    "code": 0,
+    "step": "notify-verdict-odd"
+  },
+  {
+    "code": 0,
+    "step": "notify-time-true"
+  },
+  {
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Wi-Fi is not safe: s] [\nDisconnect, or turn on a VPN before you do anything else.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Wi-Fi is not safe: s \nDisconnect, or turn on a VPN before you do anything else.\n",
+    "code": 0,
+    "files": {
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"last\": NaN, \"043a718774c572bd\": \"unsafe\"}"
+    },
+    "step": "notify-time-nan"
+  },
+  {
+    "code": 0,
+    "step": "notify-time-nan-list"
+  },
+  {
+    "code": 0,
+    "files": {
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {}"
+    },
+    "step": "notify-bad-public-not-json"
+  },
+  {
+    "code": 0,
+    "files": {
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {}"
+    },
+    "step": "notify-bad-public-list"
+  },
+  {
+    "code": 0,
+    "files": {
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {}"
+    },
+    "step": "notify-bad-public-string"
+  },
+  {
+    "code": 0,
+    "files": {
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {}"
+    },
+    "step": "notify-bad-public-bom"
+  },
+  {
+    "code": 0,
+    "files": {
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"ssid\": \"caf\\u00e9\"}"
+    },
+    "step": "notify-bad-public-latin1"
+  },
+  {
+    "argv": "notify-send [-a] [Heimdall] [-u] [low] [-i] [network-wireless] [--] [Wi-Fi checked: x] [Heimdall found nothing wrong with this network.]\n",
+    "calls": "notify-send -a Heimdall -u low -i network-wireless -- Wi-Fi checked: x Heimdall found nothing wrong with this network.\n",
+    "code": 0,
+    "files": {
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"time\": \"b\", \"ssid\": \"x\", \"verdict\": \"safe\", \"guard\": \"b\", \"2d711642b726b044\": \"safe\", \"last\": \"b\"}"
+    },
+    "step": "notify-bad-public-dup"
+  },
+  {
+    "code": 0,
+    "files": {
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {}"
+    },
+    "step": "notify-bad-public-trailing"
+  },
+  {
+    "code": 0,
+    "files": {
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"time\": \"t\", \"ssid\": [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]], \"guard\": \"t\", \"b63c4ba6fd6359a3\": null, \"last\": \"t\"}"
+    },
+    "step": "notify-bad-public-deep"
+  },
+  {
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Wi-Fi is not safe: x] [\nDisconnect, or turn on a VPN before you do anything else.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Wi-Fi is not safe: x \nDisconnect, or turn on a VPN before you do anything else.\n",
+    "code": 0,
+    "files": {
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"2d711642b726b044\": \"unsafe\", \"last\": \"t\"}"
+    },
+    "step": "notify-seen-not-utf8"
+  },
+  {
+    "code": 0,
+    "files": {
+      "/home/owner/.local/": "755 dir",
+      "/home/owner/.local/state/": "755 dir",
+      "/home/owner/.local/state/heimdall/": "755 dir",
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {}"
+    },
+    "step": "notify-public-folder"
+  },
+  {
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Wi-Fi is not safe: Cafe <free>] [well-known sites resolve to addresses outside their own networks: x secure connections are being intercepted third\nDisconnect, or turn on a VPN before you do anything else.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Wi-Fi is not safe: Cafe <free> well-known sites resolve to addresses outside their own networks: x secure connections are being intercepted third\nDisconnect, or turn on a VPN before you do anything else.\n",
+    "code": 0,
+    "files": {
+      "/home/owner/xdg/": "755 dir",
+      "/home/owner/xdg/heimdall/": "755 dir",
+      "/home/owner/xdg/heimdall/wifi-notified.json": "644 {\"679d1e5c2ee398ad\": \"unsafe\", \"last\": \"<TIME>\"}"
+    },
+    "step": "notify-xdg"
+  },
+  {
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Wi-Fi is not safe: Cafe <free>] [well-known sites resolve to addresses outside their own networks: x secure connections are being intercepted third\nDisconnect, or turn on a VPN before you do anything else.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Wi-Fi is not safe: Cafe <free> well-known sites resolve to addresses outside their own networks: x secure connections are being intercepted third\nDisconnect, or turn on a VPN before you do anything else.\n",
+    "code": 0,
+    "files": {
+      "/home/owner/.local/": "755 dir",
+      "/home/owner/.local/state/": "755 dir",
+      "/home/owner/.local/state/heimdall/": "755 dir",
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"679d1e5c2ee398ad\": \"unsafe\", \"last\": \"<TIME>\"}"
+    },
+    "step": "notify-xdg-empty"
+  },
+  {
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Wi-Fi is not safe: Cafe <free>] [well-known sites resolve to addresses outside their own networks: x secure connections are being intercepted third\nDisconnect, or turn on a VPN before you do anything else.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Wi-Fi is not safe: Cafe <free> well-known sites resolve to addresses outside their own networks: x secure connections are being intercepted third\nDisconnect, or turn on a VPN before you do anything else.\n",
+    "code": 0,
+    "files": {
+      "/home/owner/.local/": "755 dir",
+      "/home/owner/.local/state/": "755 dir",
+      "/home/owner/.local/state/heimdall/": "755 dir",
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"679d1e5c2ee398ad\": \"unsafe\", \"last\": \"<TIME>\"}"
+    },
+    "step": "notify-home-slashes"
+  },
+  {
+    "argv": "notify-send [-a] [Heimdall] [-u] [normal] [-i] [network-vpn] [--] [Wi-Fi: Wi-Fi] []\n",
+    "calls": "notify-send -a Heimdall -u normal -i network-vpn -- Wi-Fi: Wi-Fi \n",
+    "code": 1,
+    "stderr": "heimdall-wifi-notify: NotADirectoryError: [Errno 20] Not a directory: '/run/heimdall-wifi/last.json/heimdall'\n",
+    "step": "notify-state-unwritable"
+  },
+  {
+    "code": 1,
+    "files": {
+      "/home/owner/.local/": "755 dir",
+      "/home/owner/.local/state/": "755 dir",
+      "/home/owner/.local/state/heimdall/": "755 dir",
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {}"
+    },
+    "stderr": "heimdall-wifi-notify: FileNotFoundError: [Errno 2] No such file or directory: 'notify-send'\n",
+    "step": "notify-no-notify-send"
+  },
+  {
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from Wi-Fi] []\nnotify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Wi-Fi is not safe: Cafe <free>] [well-known sites resolve to addresses outside their own networks: x secure connections are being intercepted third\nDisconnect, or turn on a VPN before you do anything else.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from Wi-Fi \nnotify-send -a Heimdall -u critical -i network-wireless-disconnected -- Wi-Fi is not safe: Cafe <free> well-known sites resolve to addresses outside their own networks: x secure connections are being intercepted third\nDisconnect, or turn on a VPN before you do anything else.\n",
+    "code": 0,
+    "files": {
+      "/home/owner/.local/": "755 dir",
+      "/home/owner/.local/state/": "755 dir",
+      "/home/owner/.local/state/heimdall/": "755 dir",
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"guard\": \"g\", \"679d1e5c2ee398ad\": \"unsafe\", \"last\": \"<TIME>\"}"
+    },
+    "stderr": "oops\noops\n",
+    "stdout": "shown\nshown\n",
+    "step": "notify-send-fails"
+  }
+]

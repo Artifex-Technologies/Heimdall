@@ -68,7 +68,7 @@ list (`/etc/heimdall/wifi-trusted.json`), which keeps its form.
 | immunity | `immunity ...`, `scan-files` | **done** | `tests/cli_immunity.rs`: 73 steps of both binaries on two copies of one made-up system, the store, ClamAV's folder, the user's files (owners, modes, times) and every tool called compared after each step |
 | contain and admin | `contain ...`, `maintenance`, `grant`, `remote` | **done** | `tests/cli_admin.rs`: 135 differential runs, 447 fixture cases; `tests/cli_contain.rs`: 16 runs of `contain now|emergency|run-request|release` in their own process and network namespaces, a real containment of a made-up Sarina included |
 | Wi-Fi | `wifi-health` | **done** | cli-wifi.json: 3,361 parser cases and 160 whole reports byte for byte; 19 runs of both binaries in fake roots with a made-up Wi-Fi, the speed test over TLS included |
-| Wi-Fi helpers | `heimdall-wifi-check`, `heimdall-wifi-guard`, `heimdall-wifi-notify` (Python) | **done** (2026-11-11); installed as links on branch `wifi-helpers-rust`, not merged | `tests/cli_wifitools.rs`: 493 runs of the Python program and the port in fake roots (check 64 on made-up networks, guard 375, notify 54); `tests/wifitools_python.rs`: 36,988 parser cases against Python itself; 6 fuzz targets |
+| Wi-Fi helpers | `heimdall-wifi-check`, `heimdall-wifi-guard`, `heimdall-wifi-notify` (Python) | **done** (2026-11-11); installed as links on branch `wifi-helpers-rust`, not merged | `tests/cli_wifitools.rs`: the check and its Python program in fake roots (78 runs on made-up networks); the guard (509 steps) and notify (59) against what both programs did, recorded in `testdata/wifitools` (their Python programs gone since HEI-72); `tests/cli_wifi_guard.rs`: the guard's 44 former Python tests; `tests/wifitools_python.rs`: 35,489 parser cases against Python itself, 7,500 of the guard's against their recorded answers; 6 fuzz targets |
 | shell programs | `heimdall-intel-update`, `heimdall-dns-blocklist`, `heimdall-enable-defaults`, `91-heimdall-netid` (shell) | **done** (2026-11-18); installed as links on branch `shell-tools-rust`, not merged | `tests/cli_shtools.rs`: 97 runs of the script and the port in fake roots, the downloads from HTTPS servers on loopback (below) |
 | trust, mesh, scan | `trust ...`, `scan`, `mesh ...` | **done** | `tests/cli_trust.rs`: 155 fixture cases (trust 96, mesh 59), 67 steps; `tests/cli_scan.rs`: 21 steps; `tests/cli_mesh.rs`: 44 steps; all against Go |
 | basics | `version`, `help`, unknown commands, `__write-as-owner` | **done** | `tests/cli.rs` against Go |
@@ -320,22 +320,27 @@ written until then are the same too.
 
 Proof:
 
-- `tests/cli_wifitools.rs` runs the Python program (`packaging/...`, mounted under its installed name) and the port in two
-  copies of the same fake root, and compares standard output and error (a traceback by its exception class), the exit
-  code, every file under the folders the helper writes, and every call of a tool with its arguments exactly (fakes of
-  nmcli, ip, nft with the rules it was given on standard input, systemctl, ping, ss, heimdalld origin, notify-send):
-  - **notify** (54 runs): verdicts unsafe, caution, safe (first time, again, already known), every guard event, names and
+- `tests/cli_wifitools.rs` runs the Python program (`packaging/arch/heimdall-wifi-check`, mounted under its installed name)
+  and the port in two copies of the same fake root, and compares standard output and error (a traceback by its exception
+  class), the exit code, every file under the folders the helper writes, and every call of a tool with its arguments
+  exactly (fakes of nmcli, ip, nft with the rules it was given on standard input, systemctl, ping, ss, heimdalld origin,
+  notify-send). The guard and the notifier ran the same way until their Python programs went (HEI-72, 2026-12-01): each
+  of those steps is now checked against what both programs did then, recorded in `testdata/wifitools/` (the outputs, the
+  exit code, the tools called with their arguments, and every file the step wrote, changed or removed;
+  `HEIMDALL_GOLDEN=update` rewrites the record after a deliberate change, and its diff is reviewed):
+  - **notify** (59 steps): verdicts unsafe, caution, safe (first time, again, already known), every guard event, names and
     messages of every JSON type and with control, zero-width, combining and astral characters, damaged files (not JSON,
     a list, a BOM, not UTF-8, nested 300 deep, a folder), `XDG_STATE_HOME` set and empty, `HOME` with slashes, the state
     folder not writable, no notify-send, a notify-send that fails, and one that hangs (killed after 10 seconds, as
     Python's `TimeoutExpired`).
-  - **guard** (375 runs): the eight cases of `packaging/tests/test_heimdall_wifi_guard.py` as whole runs (21 steps), every
-    command and usage error as root and as a user (63), and 291 runs with odd input: the router's address from 16 kinds
-    of `ip -j` answers, 26 damaged or oddly typed files each through eight steps (a VPN whose endpoint is a number,
-    `true`, `"2001:DB8::0:5%wg"`, a port of `" 51_820 "` or `2.9`), names from NetworkManager with escapes, line ends and
-    bytes that are not UTF-8, five device lists, 13 WireGuard files (names looked up in the fake root's hosts file,
-    dotless and dotted i in "Endpoint", a port in Arabic-Indic digits, an octal address, IPv6 forms).
-  - **check** (64 runs): 22 made-up Wi-Fi networks, each in a network namespace of its own: a dummy `wlan0`, web servers
+  - **guard** (509 steps): the eight cases of its first Python tests as whole runs (33 steps), every command and usage
+    error as root and as a user (82), wired networks (31), the fixes of the trust levels' review (72), and 291 runs with
+    odd input: the router's address from 16 kinds of `ip -j` answers, 26 damaged or oddly typed files each through eight
+    steps (a VPN whose endpoint is a number, `true`, `"2001:DB8::0:5%wg"`, a port of `" 51_820 "` or `2.9`), names from
+    NetworkManager with escapes, line ends and bytes that are not UTF-8, five device lists, 13 WireGuard files (names
+    looked up in the fake root's hosts file, dotless and dotted i in "Endpoint", a port in Arabic-Indic digits, an octal
+    address, IPv6 forms).
+  - **check** (78 runs): 22 made-up Wi-Fi networks, each in a network namespace of its own: a dummy `wlan0`, web servers
     (`rust/parity/harness/wifi-check-net.py`, which also logs the request bytes each program sent: compared), TLS servers
     (`openssl s_server` with a test authority the fake root trusts: a genuine certificate, a self-signed one, an unknown
     authority with and without its chain, another name, an expired one, plain text where TLS was expected, a host that
@@ -349,14 +354,22 @@ Proof:
     null hardware address, a missing `dst`, a list for an address...), eight routers.json, five trusted lists, the
     guard's state, `ss` and origin lines, arguments, the state and public files elsewhere or not writable, this
     computer's own addresses answered oddly.
-- `tests/wifitools_python.rs` sends seeded made-up input to the shipped Python programs' own functions and to Python's
-  json, re, ipaddress, http.client and urllib (`rust/parity/harness/wifitools-oracle.py`, one process; nothing is looked
-  up, getaddrinfo answers from a table) and to the port: 36,988 cases (nmcli lines and scan lists, the guard's split,
-  security classes, AS numbers, origin and ss lines, Endpoint lines, WireGuard files, lockdown rules from oddly typed
-  configurations, addresses, `int()`, text decoding, `splitlines`/`strip`/`split`/`isprintable`, float `repr`, 4,000 JSON
-  texts through `dumps`, `indent=1`, `indent=2`, `repr`, `str` and truthiness, 3,000 web answers, 1,500 redirects), each
-  answer written as Python's json writes it and compared as text. Eight other seeds (`HEIMDALL_PROP_SEED`), about 296,000
-  more cases: none different.
+- `tests/cli_wifi_guard.rs`: the guard's 44 former Python tests (`packaging/tests/test_heimdall_wifi_guard.py`, gone with
+  its Python program), one test of the port each: whole runs in a fake root (nmcli, nft, ip, systemctl and ss fakes, a
+  fake `/sys` with a Wi-Fi and a wired interface, an iPhone's USB link driven by `ipheth` among them), and the guard's own
+  functions where the Python test called them (the trust level, the quiet table's and the lockdown's rules, ufw's rules
+  and ports, WireGuard files).
+- `tests/wifitools_python.rs` sends seeded made-up input to heimdall-wifi-check's own functions and to Python's json, re,
+  ipaddress, http.client and urllib (`rust/parity/harness/wifitools-oracle.py`, one process; nothing is looked up,
+  getaddrinfo answers from a table) and to the port: 35,489 cases (nmcli lines and scan lists, the guard's split, the
+  trust level, security classes, AS numbers, origin and ss lines, Endpoint lines, addresses, `int()`, text decoding,
+  `splitlines`/`strip`/`split`/`isprintable`, float `repr`, 4,000 JSON texts through `dumps`, `indent=1`, `indent=2`,
+  `repr`, `str` and truthiness, 3,000 web answers, 1,500 redirects), each answer written as Python's json writes it and
+  compared as text. The guard's own functions (WireGuard files, lockdown rules from oddly typed configurations, ufw's rules
+  and ports, the cloned address: 7,500 cases) were asked of its Python program the same way until it went; their answers
+  to the default seed are recorded in `testdata/wifitools/guard-answers.json` and checked from there (another seed only
+  runs them). Eight other seeds (`HEIMDALL_PROP_SEED`), about 296,000 more cases while both Python programs answered: none
+  different.
 - Fuzz targets `wifi_nmcli`, `wifi_json`, `wifi_wireguard`, `wifi_cert`, `wifi_http`, `wifi_tools` (bodies in
   `src/cli/wifitools/fuzzing.rs`, seeds in `rust/fuzz/seeds`), each with what must hold (nmcli fields escaped again split
   back the same; JSON written reads back the same; the lockdown rules always drop by default and never open TCP;

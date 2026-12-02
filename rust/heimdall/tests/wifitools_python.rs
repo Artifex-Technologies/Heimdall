@@ -1,9 +1,14 @@
 //! The Wi-Fi helpers' parsers and the Python behaviour layer, against Python itself: made-up input (pieces of what nmcli,
 //! ip, ss, heimdalld origin, WireGuard files, JSON files and web servers write, mixed with characters that trip parsers:
-//! escapes, Unicode spaces and line breaks, digits of other scripts, dotted and dotless i, controls) goes to the shipped
-//! Python programs' own functions and Python's json, re, ipaddress, http.client and urllib (one process,
+//! escapes, Unicode spaces and line breaks, digits of other scripts, dotted and dotless i, controls) goes to heimdall-wifi-check's
+//! own functions and Python's json, re, ipaddress, http.client and urllib (one process,
 //! rust/parity/harness/wifitools-oracle.py) and to the port; the answers, written as Python's json.dumps writes them, must
 //! be the same text. Seeded, so a failure repeats.
+//!
+//! The guard's own functions (WireGuard files, the lockdown rules, ufw's rules and ports, the cloned address) were asked of
+//! its Python program until it went (HEI-72, 2026-12-01): their answers to the default seed's questions, the same as
+//! Python's then, are recorded in testdata/wifitools/guard-answers.json and checked from there (`HEIMDALL_GOLDEN=update`
+//! rewrites them after a deliberate change; review the diff).
 
 use heimdall::cli::wifitools::{addr, check, guard, net, py};
 use py::{Dict, Val};
@@ -111,8 +116,53 @@ fn hex(b: &[u8]) -> String {
     format!("{{\"hex\": \"{}\"}}", b.iter().map(|x| format!("{x:02x}")).collect::<String>())
 }
 
+/// The guard's functions: answered from the record, not by Python (the guard's Python program is gone).
+const RECORDED: &[&str] = &["parse_wg", "ruleset", "mac_is_real", "ufw_allowed", "port_in"];
+
+/// The seed the record was made with (and the one the test uses unless told another).
+const SEED: u64 = 0x5eed_1234_abcd_0001;
+
+fn record_path() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/wifitools/guard-answers.json")
+}
+
+/// What identifies the guard's questions in the record: a digest of every one, its function and arguments, in order.
+fn questions_digest(qs: &[&Q]) -> String {
+    let all: Vec<String> = qs.iter().map(|q| format!("{}({})", q.f, q.args.join(", "))).collect();
+    heimdall::cli::wifitools::sha256_hex(&all.join("\n"))
+}
+
+/// The record: the questions' digest, each different answer once, and for each question (in order) its answer's index.
+fn write_record(digest: &str, answers: &[String]) {
+    let mut table: Vec<&String> = Vec::new();
+    let mut of = Vec::new();
+    for a in answers {
+        let i = table.iter().position(|t| *t == a).unwrap_or_else(|| {
+            table.push(a);
+            table.len() - 1
+        });
+        of.push(i.to_string());
+    }
+    let table: Vec<String> = table.iter().map(|a| serde_json::to_string(a).unwrap()).collect();
+    let text = format!(
+        "{{\n \"seed\": \"{SEED:#x}\",\n \"questions\": \"{digest}\",\n \"answers\": [\n  {}\n ],\n \"of\": [{}]\n}}\n",
+        table.join(",\n  "),
+        of.join(", ")
+    );
+    std::fs::write(record_path(), text).unwrap();
+}
+
+/// The recorded answer of each question, in order, and the questions' digest.
+fn read_record() -> (String, Vec<String>) {
+    let text = std::fs::read_to_string(record_path()).expect("testdata/wifitools/guard-answers.json (HEIMDALL_GOLDEN=update)");
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let table: Vec<String> = serde_json::from_value(v["answers"].clone()).unwrap();
+    let of: Vec<usize> = serde_json::from_value(v["of"].clone()).unwrap();
+    (v["questions"].as_str().unwrap().to_string(), of.into_iter().map(|i| table[i].clone()).collect())
+}
+
 /// Python's answers, one line each, as it wrote them.
-fn oracle(qs: &[Q]) -> Option<Vec<String>> {
+fn oracle(qs: &[&Q]) -> Option<Vec<String>> {
     let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../parity/harness/wifitools-oracle.py");
     let mut child = match Command::new("python3").arg("-I").arg(&script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn() {
         Ok(c) => c,
@@ -210,8 +260,7 @@ fn port(q: &Q, raw: &[Vec<u8>]) -> String {
         "mac_is_real" => ok(Val::Bool(guard::mac_is_real(&a(0)))),
         "level_of" => {
             let v: Vec<Val> = q.args.iter().map(|x| py::loads(x).unwrap()).collect();
-            let l = guard::level_of(Some(&v[0]), v[1].as_str(), v[2].as_str(), v[3].as_str()).to_string();
-            ok(strs(vec![l.clone(), l]))
+            ok(Val::Str(guard::level_of(Some(&v[0]), v[1].as_str(), v[2].as_str(), v[3].as_str()).to_string()))
         }
         "locally_administered" => ok(Val::Bool(check::locally_administered(&a(0)))),
         "ufw_allowed" => {
@@ -741,7 +790,7 @@ fn lone_surrogate(t: &str) -> bool {
 #[test]
 fn the_parsers_answer_as_python_does() {
     // another seed: HEIMDALL_PROP_SEED=N (to look further than the fixed one)
-    let seed = std::env::var("HEIMDALL_PROP_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(0x5eed_1234_abcd_0001u64);
+    let seed = std::env::var("HEIMDALL_PROP_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(SEED);
     let mut rng = Rng(seed | 1);
     let (mut qs, mut raws) = questions(&mut rng);
     for t in json_texts(&mut rng, 4000).into_iter().filter(|t| !lone_surrogate(t)) {
@@ -805,19 +854,44 @@ fn the_parsers_answer_as_python_does() {
         qs.push(Q { f: "ruleset", args: vec![vpn] });
         raws.push(vec![]);
     }
-    let Some(answers) = oracle(&qs) else { return };
-    assert_eq!(answers.len(), qs.len(), "the oracle answered every question");
-    let mut bad = Vec::new();
-    for ((q, raw), python) in qs.iter().zip(&raws).zip(&answers) {
-        let rust = port(q, raw);
-        let same = rust == *python
-            || (rust.starts_with("{\"err\"") && python.starts_with("{\"err\"") && (rust.contains("\"any\"") || matches!(q.f, "json")));
-        if !same {
-            bad.push(format!("{}({})\n  Python: {python}\n  Rust:   {rust}", q.f, q.args.join(", ")));
-        }
-    }
     let total = qs.len();
-    eprintln!("{total} cases against Python, {} different", bad.len());
+    let mut bad = Vec::new();
+    // the guard's questions: against the record (made with the default seed); another seed's are only run
+    let (rec, asked): (Vec<usize>, Vec<usize>) = (0..qs.len()).partition(|&i| RECORDED.contains(&qs[i].f));
+    let ours: Vec<String> = rec.iter().map(|&i| port(&qs[i], &raws[i])).collect();
+    let digest = questions_digest(&rec.iter().map(|&i| &qs[i]).collect::<Vec<_>>());
+    if std::env::var("HEIMDALL_GOLDEN").is_ok_and(|v| v == "update") {
+        assert_eq!(seed, SEED, "the record is made with the default seed");
+        write_record(&digest, &ours);
+        eprintln!("{} answers of the guard's functions recorded", ours.len());
+    } else if seed == SEED {
+        let (want_digest, want) = read_record();
+        assert_eq!(want_digest, digest, "the guard's questions are not the recorded ones (HEIMDALL_GOLDEN=update)");
+        assert_eq!(want.len(), ours.len());
+        for ((&i, rust), recorded) in rec.iter().zip(&ours).zip(&want) {
+            if rust != recorded {
+                bad.push(format!("{}({})\n  recorded: {recorded}\n  Rust:     {rust}", qs[i].f, qs[i].args.join(", ")));
+            }
+        }
+        eprintln!("{} cases against the record, {} different", ours.len(), bad.len());
+    } else {
+        eprintln!("seed {seed}: the guard's {} questions only run (the record is the default seed's)", ours.len());
+    }
+    let asked_q: Vec<&Q> = asked.iter().map(|&i| &qs[i]).collect();
+    if let Some(answers) = oracle(&asked_q) {
+        assert_eq!(answers.len(), asked_q.len(), "the oracle answered every question");
+        let before = bad.len();
+        for (&i, python) in asked.iter().zip(&answers) {
+            let (q, raw) = (&qs[i], &raws[i]);
+            let rust = port(q, raw);
+            let same = rust == *python
+                || (rust.starts_with("{\"err\"") && python.starts_with("{\"err\"") && (rust.contains("\"any\"") || matches!(q.f, "json")));
+            if !same {
+                bad.push(format!("{}({})\n  Python: {python}\n  Rust:   {rust}", q.f, q.args.join(", ")));
+            }
+        }
+        eprintln!("{} cases against Python, {} different", asked_q.len(), bad.len() - before);
+    }
     assert!(
         bad.is_empty(),
         "{} of {total} differ; the first ones:\n{}",

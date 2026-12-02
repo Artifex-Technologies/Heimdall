@@ -1,0 +1,1033 @@
+//! heimdall-wifi-guard's decisions, one test for each of its former Python tests (packaging/tests/test_heimdall_wifi_guard.py,
+//! gone with the Python program, HEI-72): the Rust guard run in a made-up system (`tests/common/wifi.rs`), where nmcli, nft,
+//! ip, systemctl and the rest are fakes that record their calls and answer from files under /srv, and the fake /sys holds a
+//! Wi-Fi interface (wlan0) and a wired one (eth0). What happens on untrusted, trusted and home networks, when the VPN
+//! connects, fails or drops later, and what trust, untrust and discoverable change. Nothing on this computer is touched;
+//! every network is made up.
+//!
+//! Where a Python test called one of the guard's own functions (the trust level, the rules it loads, ufw's rules), the test
+//! here calls the same function of the port; everything else is a whole run of the guard.
+
+mod common;
+use common::wifi::*;
+use common::*;
+use heimdall::cli::wifitools::{check, guard as g, py};
+use serde_json::{json, Value};
+
+/// The router's hardware address on the made-up networks (locally administered), as the guard writes it.
+const MAC: &str = "02:00:00:00:00:01";
+const STATE: &str = "/run/heimdall-wifi-guard/state.json";
+const LAST: &str = "/run/heimdall-wifi-guard/last.json";
+const NOTES: &str = "/run/heimdall-wifi-guard/notes.json";
+const TRUSTED: &str = "/etc/heimdall/wifi-trusted.json";
+const KEYS: &str = "/etc/heimdall/wifi-trusted-keys.json";
+const CONF: &str = "/etc/heimdall/wifi-guard.json";
+
+/// Where every test starts (the Python tests' setUp): the VPN set up, Avahi running, the router answering with MAC, nothing
+/// connected yet, NetworkManager naming the profile of a connected device phone-uuid; a Wi-Fi profile is "Cafe" with a WPA2
+/// password unless the test says otherwise.
+fn system(tag: &str) -> Root {
+    let r = new_root(&format!("wg-{tag}"));
+    guard_root(&r);
+    vpn_conf(&r);
+    r.write("/srv/avahi-on", "");
+    r.write("/srv/devices", "");
+    r.write("/srv/con-uuid", "phone-uuid\n");
+    router(&r, MAC);
+    r
+}
+
+/// The router at 192.0.2.1 answers with `mac` ("": it does not answer, even to the guard's pings).
+fn router(r: &Root, mac: &str) {
+    r.write("/srv/routes", r#"[{"dst":"default","gateway":"192.0.2.1","dev":"wlan0"}]"#);
+    if mac.is_empty() {
+        r.write("/srv/neigh", "[]");
+    } else {
+        r.write("/srv/neigh", format!(r#"[{{"dst":"192.0.2.1","lladdr":"{mac}"}}]"#));
+    }
+}
+
+/// NetworkManager's device list: the Wi-Fi connected to `ssid`.
+fn wifi(r: &Root, ssid: &str) {
+    r.write("/srv/devices", format!("wlan0:wifi:connected:{ssid}\n"));
+}
+
+/// The Wi-Fi profile's network name and its lock (key management; "" is open).
+fn profile(r: &Root, ssid: &str, key: &str) {
+    r.write("/srv/ssid", format!("{ssid}\n"));
+    r.write("/srv/key", format!("{key}\n"));
+}
+
+/// No VPN set up.
+fn no_vpn(r: &Root) {
+    std::fs::remove_file(r.host(CONF)).unwrap();
+}
+
+/// On a wired network (the Python tests' `wired`): eth0 up with the profile wired-uuid's kind, no Wi-Fi, no VPN set up.
+fn wired(r: &Root) {
+    r.write("/srv/ctype", "802-3-ethernet\n");
+    r.write("/srv/devices", "eth0:ethernet:connected:Wired connection 1\nwlan0:wifi:disconnected:--\n");
+    no_vpn(r);
+}
+
+fn trusted(r: &Root, entries: Value) {
+    r.write(TRUSTED, entries.to_string());
+}
+
+fn json_file(r: &Root, p: &str) -> Value {
+    serde_json::from_str(&r.read_str(p)).unwrap_or_else(|e| panic!("{p}: {e}: {:?}", r.read_str(p)))
+}
+
+fn state(r: &Root) -> Value {
+    json_file(r, STATE)
+}
+
+/// The last notice for the desktop.
+fn note(r: &Root) -> Value {
+    json_file(r, LAST)
+}
+
+/// Sets keys of the guard's state file, as the guard's `set_state` does.
+fn set_state(r: &Root, kv: Value) {
+    let mut st = if r.read(STATE).is_some() { state(r) } else { json!({}) };
+    for (k, v) in kv.as_object().unwrap() {
+        st[k] = v.clone();
+    }
+    r.write(STATE, st.to_string());
+}
+
+/// A run that must succeed.
+fn ok(r: &Root, args: &[&str]) -> Out {
+    let out = guard(r, args);
+    assert_eq!(out.code, 0, "{args:?}: {out:?}");
+    out
+}
+
+/// A run that must be refused (exit 1, said on standard error).
+fn refused(r: &Root, args: &[&str]) -> Out {
+    let out = guard(r, args);
+    assert_eq!(out.code, 1, "{args:?}: {out:?}");
+    assert!(!out.stderr.is_empty(), "{args:?}: said why");
+    out
+}
+
+/// The tools called since the last `clear`, one line each ("nmcli connection modify ...").
+fn calls(r: &Root) -> Vec<String> {
+    r.calls().lines().map(str::to_string).collect()
+}
+
+fn called(r: &Root, part: &str) -> bool {
+    r.calls().contains(part)
+}
+
+/// The `nmcli connection modify UUID ...` calls since the last `clear`.
+fn modify(r: &Root, uuid: &str) -> Vec<String> {
+    calls(r).into_iter().filter(|c| c.starts_with(&format!("nmcli connection modify {uuid} "))).collect()
+}
+
+/// Forgets the calls so far (and which lockdown was loaded).
+fn clear(r: &Root) {
+    r.write("/.fake-calls", "");
+    r.write("/.fake-argv", "");
+    let _ = std::fs::remove_file(r.host("/srv/nft-rules"));
+}
+
+/// Whether the lockdown was loaded since the last `clear`.
+fn lock_loaded(r: &Root) -> bool {
+    r.read("/srv/nft-rules").is_some()
+}
+
+/// Whether the lockdown is in place now.
+fn locked(r: &Root) -> bool {
+    r.read("/srv/table").is_some()
+}
+
+/// The quiet table: None when it is not there, Some(false) muting discovery, Some(true) letting it out (discoverable).
+fn quiet(r: &Root) -> Option<bool> {
+    r.read("/srv/quiet").map(|_| r.read_str("/srv/quiet-rules").contains(g::QUIET_MARK_OPEN))
+}
+
+/// The guard's trust level of an entry (JSON), for a profile's name, lock and router (None: not known yet).
+fn level(entry: &str, ssid: Option<&str>, key: Option<&str>, mac: Option<&str>) -> &'static str {
+    g::level_of(Some(&py::loads(entry).unwrap()), ssid, key, mac)
+}
+
+#[test]
+fn an_entry_from_before_the_levels_is_home_bound_to_its_router() {
+    let e = r#"{"ssid": "Home", "routers": ["00:00:5E:00:53:01"]}"#;
+    assert_eq!(level(e, Some("Home"), Some("wpa-psk"), Some("00:00:5E:00:53:01")), "home");
+    // the profile alone: before the link is up, and for status
+    assert_eq!(level(e, None, None, None), "home");
+    // a router that did not answer, or another one: recognized by the password, so trusted (protections stay), not home
+    assert_eq!(level(e, Some("Home"), Some("wpa-psk"), Some("")), "trusted");
+    assert_eq!(level(e, Some("Home"), Some("sae"), Some("00:00:5E:00:53:09")), "trusted");
+    // ... unless the profile has no password to recognize it by
+    for key in ["", "owe", "none", "wpa-eap"] {
+        assert_eq!(level(e, Some("Home"), Some(key), Some("00:00:5E:00:53:09")), "untrusted", "{key}");
+    }
+    assert_eq!(level(e, Some("Home"), Some(""), Some("00:00:5E:00:53:01")), "home"); // as it always was
+    for odd in ["null", "{}", "[]", "\"x\"", "5", r#"{"level": "admin", "ssid": "Home"}"#] {
+        assert_eq!(level(odd, Some("Home"), Some("sae"), Some("00:00:5E:00:53:01")), "untrusted", "{odd}");
+    }
+    assert_eq!(g::level_of(None, Some("Home"), Some("sae"), Some("00:00:5E:00:53:01")), "untrusted");
+}
+
+#[test]
+fn trusted_is_recognized_by_name_and_lock_not_by_router() {
+    let e = r#"{"ssid": "Example-Phone", "level": "trusted", "key_mgmt": "wpa-psk", "routers": []}"#;
+    for mac in [None, Some(""), Some("02:00:00:00:00:01"), Some("06:00:00:00:00:02")] {
+        // a phone hotspot's address changes on restart
+        assert_eq!(level(e, Some("Example-Phone"), Some("wpa-psk"), mac), "trusted", "{mac:?}");
+    }
+    assert_eq!(level(e, Some("Example-Phone"), Some("sae"), Some("02:00:00:00:00:01")), "trusted"); // a stronger lock
+    assert_eq!(level(e, Some("Other"), Some("wpa-psk"), None), "untrusted"); // the profile was renamed
+    for key in ["", "owe", "none", "ieee8021x", "wpa-eap"] {
+        assert_eq!(level(e, Some("Example-Phone"), Some(key), None), "untrusted", "{key}");
+    }
+    let e3 = r#"{"ssid": "Example-Phone", "level": "trusted", "key_mgmt": "sae", "routers": []}"#;
+    assert_eq!(level(e3, Some("Example-Phone"), Some("wpa-psk"), None), "untrusted"); // WPA3 trusted, WPA2 now: a downgrade
+    let home = r#"{"ssid": "Example-Home", "level": "home", "key_mgmt": "sae", "routers": ["02:00:00:00:00:01"]}"#;
+    assert_eq!(level(home, Some("Example-Home"), Some("sae"), Some("02:00:00:00:00:01")), "home");
+    assert_eq!(level(home, Some("Example-Home"), Some("sae"), Some("02:00:00:00:00:09")), "trusted"); // router replaced
+    assert_eq!(level(home, Some("Example-Home"), Some("sae"), Some("")), "trusted");
+}
+
+#[test]
+fn trust_keeps_every_protection() {
+    let r = system("trust-keeps");
+    wifi(&r, "Example-Phone");
+    profile(&r, "Example-Phone", "sae");
+    ok(&r, &["trust"]);
+    let e = &json_file(&r, TRUSTED)["phone-uuid"];
+    assert_eq!(
+        (&e["ssid"], &e["level"], &e["key_mgmt"], &e["routers"]),
+        (&json!("Example-Phone"), &json!("trusted"), &json!("sae"), &json!([]))
+    );
+    for absent in ["permanent", "dhcp-send-hostname yes", "systemctl start avahi", "nft delete table inet"] {
+        // neither the lockdown nor the quiet table is taken away
+        assert!(!called(&r, absent), "{absent}: {}", r.calls());
+    }
+}
+
+#[test]
+fn trust_refuses_networks_without_a_password() {
+    let r = system("trust-no-password");
+    wifi(&r, "Free");
+    r.write(TRUSTED, "{}");
+    for key in ["", "owe", "none", "ieee8021x", "wpa-eap"] {
+        profile(&r, "Free", key);
+        refused(&r, &["trust"]);
+        assert_eq!(json_file(&r, TRUSTED), json!({}), "{key}");
+    }
+}
+
+#[test]
+fn trust_home_with_the_real_address_opens_up() {
+    let r = system("trust-home-real");
+    wifi(&r, "Example-Home");
+    profile(&r, "Example-Home", "wpa-psk");
+    r.write("/srv/quiet", "");
+    r.write(STATE, r#"{"avahi_was_on": true}"#);
+    ok(&r, &["trust", "--home", "--real-address"]);
+    let e = &json_file(&r, TRUSTED)["phone-uuid"];
+    assert_eq!((&e["level"], &e["routers"]), (&json!("home"), &json!([MAC])));
+    assert!(called(&r, "802-11-wireless.cloned-mac-address permanent ipv4.dhcp-send-hostname yes"), "{}", r.calls());
+    assert!(called(&r, "systemctl start avahi-daemon"));
+    assert_eq!(quiet(&r), None, "the quiet table goes at home");
+}
+
+#[test]
+fn trust_home_without_the_real_address_stays_private() {
+    let r = system("trust-home-private");
+    wifi(&r, "Example-Home");
+    ok(&r, &["trust", "--home"]);
+    assert!(!called(&r, "permanent"), "{}", r.calls());
+    refused(&r, &["trust", "--real-address"]); // only with --home
+}
+
+#[test]
+fn trust_by_uuid_refuses_another_connection() {
+    let r = system("trust-by-uuid");
+    wifi(&r, "Example-Phone");
+    refused(&r, &["trust", "--uuid", "other-uuid"]);
+    assert!(r.read(TRUSTED).is_none());
+    ok(&r, &["trust", "--uuid", "phone-uuid"]);
+    assert!(r.read(TRUSTED).is_some());
+}
+
+#[test]
+fn status_names_levels_and_what_is_in_force() {
+    let r = system("status-levels");
+    trusted(
+        &r,
+        json!({"phone-uuid": {"ssid": "Example-Phone", "level": "trusted", "key_mgmt": "sae", "routers": []},
+               "home-uuid": {"ssid": "Example-Home", "routers": ["02:00:00:00:00:01"]}, "odd": [1]}),
+    );
+    wifi(&r, "Example-Phone");
+    profile(&r, "Example-Phone", "sae");
+    r.write(
+        STATE,
+        r#"{"wifi": "phone-uuid", "level": "trusted", "protections": {"firewall": true, "not_announcing": true, "own_address": true, "no_name": true, "vpn": false}}"#,
+    );
+    let text = ok(&r, &["status"]).stdout;
+    for want in [
+        "  Example-Phone: trusted (WPA3-Personal)",
+        "  Example-Home: home, router 02:00:00:00:00:01",
+        "now on: Example-Phone, trusted (WPA3-Personal)",
+        "the firewall drops connections in: yes",
+        "the VPN: no",
+        "DNS is not encrypted",
+    ] {
+        assert!(text.contains(want), "{want}: {text}");
+    }
+}
+
+#[test]
+fn untrust_restores_a_private_profile() {
+    let r = system("untrust-private");
+    trusted(&r, json!({"home-uuid": {"ssid": "Example-Home", "level": "home", "routers": [MAC]}, "x": 5}));
+    r.write("/srv/cloned", "permanent\n");
+    ok(&r, &["untrust", "Example-Home"]);
+    assert_eq!(json_file(&r, TRUSTED), json!({"x": 5}));
+    let m = modify(&r, "home-uuid");
+    assert!(!m.is_empty() && m[0].contains("dhcp-send-hostname no") && m[0].contains("cloned-mac-address stable"), "{}", r.calls());
+}
+
+#[test]
+fn trusted_hotspot_is_quiet_but_keeps_its_protections() {
+    let r = system("trusted-hotspot");
+    trusted(&r, json!({"phone-uuid": {"ssid": "Example-Phone", "level": "trusted", "key_mgmt": "wpa-psk", "routers": []}}));
+    profile(&r, "Example-Phone", "wpa-psk");
+    no_vpn(&r);
+    for mac in ["02:00:00:00:00:01", "06:00:00:00:00:02"] {
+        // the hotspot restarted: a new router address
+        clear(&r);
+        router(&r, mac);
+        ok(&r, &["pre-up", "wlan0", "phone-uuid"]);
+        ok(&r, &["up", "wlan0", "phone-uuid"]);
+        assert!(r.read(LAST).is_none(), "no notice on a trusted network");
+        assert_eq!(quiet(&r), Some(false), "the quiet table is in place");
+        assert!(called(&r, "ipv4.dhcp-send-hostname no"), "still no name sent");
+        assert!(called(&r, "systemctl stop avahi-daemon") || r.read("/srv/avahi-on").is_none());
+        let st = state(&r);
+        assert_eq!((&st["level"], &st["trusted"]), (&json!("trusted"), &json!(false)));
+        assert!(st["protections"].is_object());
+    }
+}
+
+#[test]
+fn trusted_network_keeps_the_vpn() {
+    let r = system("trusted-vpn");
+    trusted(&r, json!({"phone-uuid": {"ssid": "Cafe", "level": "trusted", "key_mgmt": "wpa-psk", "routers": []}}));
+    ok(&r, &["pre-up", "wlan0", "phone-uuid"]);
+    assert!(lock_loaded(&r));
+    ok(&r, &["up", "wlan0", "phone-uuid"]);
+    assert!(called(&r, "nmcli connection up vpn-uuid"));
+    assert!(r.read(LAST).is_none(), "no vpn-up notice on a trusted network");
+    assert_eq!(state(&r)["protections"]["vpn"], json!(true));
+    // the VPN dropping later still drops the Wi-Fi: the kill switch is a protection
+    clear(&r);
+    ok(&r, &["down", "wg-heimdall", "vpn-uuid"]);
+    assert!(called(&r, "nmcli device disconnect wlan0"), "{}", r.calls());
+}
+
+#[test]
+fn trusted_name_without_its_lock_is_untrusted() {
+    let r = system("trusted-lock");
+    trusted(&r, json!({"phone-uuid": {"ssid": "Cafe", "level": "trusted", "key_mgmt": "sae", "routers": []}}));
+    profile(&r, "Cafe", "wpa-psk");
+    no_vpn(&r);
+    ok(&r, &["up", "wlan0", "phone-uuid"]);
+    assert_eq!(state(&r)["level"], json!("untrusted"));
+    assert!(note(&r)["message"].as_str().unwrap().contains("not its lock (WPA2-Personal now)"), "{}", note(&r));
+}
+
+#[test]
+fn home_router_changed_is_trusted_with_a_note() {
+    let r = system("home-router-changed");
+    trusted(&r, json!({"home-uuid": {"ssid": "Cafe", "level": "home", "key_mgmt": "wpa-psk", "routers": ["02:00:00:00:00:01"]}}));
+    router(&r, "02:00:00:00:00:09");
+    ok(&r, &["up", "wlan0", "home-uuid"]);
+    assert_eq!(state(&r)["level"], json!("trusted"));
+    assert!(note(&r)["message"].as_str().unwrap().contains("device list is paused"), "{}", note(&r));
+    assert_eq!(quiet(&r), Some(false), "not home: quiet");
+}
+
+#[test]
+fn no_vpn_note_on_every_connection() {
+    // the owner's choice (2026-11-15): an untrusted network says so on every connection; a trusted one never
+    let r = system("no-vpn-note");
+    no_vpn(&r);
+    ok(&r, &["up", "wlan0", "cafe-uuid"]);
+    assert_eq!(note(&r)["event"], json!("no-vpn"));
+    std::fs::remove_file(r.host(LAST)).unwrap();
+    ok(&r, &["up", "wlan0", "cafe-uuid"]);
+    assert_eq!(note(&r)["event"], json!("no-vpn"), "again on the next connection");
+}
+
+#[test]
+fn home_takes_the_quiet_table_away_and_down_leaves_it() {
+    let r = system("home-quiet");
+    trusted(&r, json!({"home-uuid": {"ssid": "Cafe", "routers": [MAC]}}));
+    r.write("/srv/quiet", "");
+    ok(&r, &["up", "wlan0", "home-uuid"]);
+    assert_eq!(quiet(&r), None);
+    ok(&r, &["pre-up", "wlan0", "cafe-uuid"]);
+    assert_eq!(quiet(&r), Some(false), "loaded before an untrusted network carries traffic");
+    ok(&r, &["up", "wlan0", "cafe-uuid"]);
+    clear(&r);
+    r.write("/srv/devices", "wlan1:wifi:connected:Other\n"); // another Wi-Fi still up: Avahi stays off
+    ok(&r, &["down", "wlan0", "cafe-uuid"]);
+    assert_eq!(quiet(&r), Some(false), "left in place for the next network");
+    assert!(!called(&r, "systemctl start avahi"), "{}", r.calls());
+    r.write("/srv/devices", "");
+    ok(&r, &["up", "wlan0", "cafe-uuid"]);
+    clear(&r);
+    ok(&r, &["down", "wlan0", "cafe-uuid"]); // no Wi-Fi any more: Avahi comes back (the table still mutes it on Wi-Fi)
+    assert!(called(&r, "systemctl start avahi"), "{}", r.calls());
+    assert_eq!(quiet(&r), Some(false));
+}
+
+#[test]
+fn the_quiet_table_mutes_discovery_and_only_logs_what_comes_in() {
+    let rs = g::quiet_ruleset(false);
+    assert!(rs.contains("oifname != \"wl*\" accept"));
+    assert!(rs.contains("iifname != \"wl*\" accept"));
+    // NetBIOS, KDE Connect, SSDP, WS-Discovery, mDNS, LLMNR, Dropbox, Syncthing, Steam, Spotify Connect
+    assert!(rs.contains("udp dport { 137, 138, 1714-1764, 1900, 3702, 5353, 5355, 17500, 21027, 27036, 57621 } counter drop"));
+    assert!(rs.contains("tcp dport { 1714-1764, 5355 } counter drop"));
+    assert!(rs.contains("log prefix \"heimdall-wifi-in: \""));
+    // only what a device on the network itself starts: never a packet of a known flow, a stray one or one from the internet
+    for rule in [
+        "ct state != new accept",
+        "tcp flags & (syn | ack) != syn accept",
+        "fib daddr type != local accept",
+        "ip saddr != { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } accept",
+        "ip6 saddr != { fc00::/7, fe80::/10 } accept",
+    ] {
+        assert!(rs.contains(rule), "{rule}");
+    }
+    assert!(rs.find("ct state != new accept").unwrap() < rs.find("log prefix").unwrap());
+    let chain_in = rs.split("chain in {").nth(1).unwrap().split("}\n  chain out").next().unwrap();
+    assert!(!chain_in.contains("drop"), "incoming traffic stays with ufw");
+    assert!(!chain_in.contains("reject"));
+    assert!(rs.starts_with("table inet heimdall_wifi_quiet {}\ndelete table inet heimdall_wifi_quiet\n"), "replaced in one go");
+    // and these are the rules the guard loads before an untrusted network carries traffic
+    let r = system("quiet-rules");
+    ok(&r, &["pre-up", "wlan0", "cafe-uuid"]);
+    assert_eq!(r.read_str("/srv/quiet-rules"), rs);
+}
+
+#[test]
+fn protections_are_checked_not_assumed() {
+    let r = system("protections");
+    no_vpn(&r);
+    r.write("/srv/ufw-on", "");
+    r.write("/etc/default/ufw", "IPV6=yes\nDEFAULT_INPUT_POLICY=\"DROP\"\n");
+    r.write("/etc/ufw/ufw.conf", "ENABLED=yes\n");
+    let p = || state(&r)["protections"].clone();
+    ok(&r, &["up", "wlan0", "cafe-uuid"]);
+    assert_eq!(
+        (&p()["firewall"], &p()["allowed_in"], &p()["not_announcing"]),
+        (&json!(true), &json!([]), &json!(true)),
+        "the quiet table mutes Avahi too"
+    );
+    // a ufw rule letting in a service that listens here: the firewall covers nothing it reaches
+    let ss = "tcp LISTEN 0 128 0.0.0.0:22 0.0.0.0:*\ntcp LISTEN 0 128 127.0.0.1:631 0.0.0.0:*\nudp UNCONN 0 0 0.0.0.0:5353 0.0.0.0:*\n\
+              tcp LISTEN 0 128 [::]:8000 [::]:*\nudp UNCONN 0 0 *:51820 *:*\n";
+    r.write("/srv/ss", ss);
+    r.write(
+        "/etc/ufw/user.rules",
+        "*filter\n### tuple ### allow tcp 22 0.0.0.0/0 any 0.0.0.0/0 in\n### tuple ### deny tcp 8000 0.0.0.0/0 any 0.0.0.0/0 in\n\
+         ### tuple ### allow udp 51820 0.0.0.0/0 any 0.0.0.0/0 out\n### tuple ### route:allow tcp 8000 0.0.0.0/0 any 0.0.0.0/0 in\n",
+    );
+    r.write(
+        "/etc/ufw/user6.rules",
+        "### tuple ### limit tcp 7990:8010 ::/0 any ::/0 in_wlan0\n### tuple ### allow any any ::/0 any ::/0 in_eth0\n",
+    );
+    ok(&r, &["up", "wlan0", "cafe-uuid"]);
+    assert_eq!((&p()["firewall"], &p()["allowed_in"]), (&json!(false), &json!(["tcp/22", "tcp/8000"])));
+    assert_eq!(check::listening_services(ss), ["tcp/22", "tcp/8000", "udp/51820"]);
+    for (spec, port, want) in [
+        ("22", "22", true),
+        ("80,443", "443", true),
+        ("6000:6007", "6007", true),
+        ("6000:6007", "6008", false),
+        ("any", "1", true),
+        ("x", "1", false),
+        ("22", "x", false),
+        ("1:99999999", "5", false),
+    ] {
+        assert_eq!(g::port_in(spec, port), want, "{spec} {port}");
+    }
+    // ufw itself: on and dropping (or refusing) by default, or the firewall does not count
+    for f in ["/srv/ss", "/etc/ufw/user.rules", "/etc/ufw/user6.rules"] {
+        std::fs::remove_file(r.host(f)).unwrap();
+    }
+    for (policy, enabled, want) in [("ACCEPT", "yes", false), ("REJECT", "no", false), ("REJECT", "yes", true)] {
+        r.write("/etc/default/ufw", format!("DEFAULT_INPUT_POLICY=\"{policy}\"\n"));
+        r.write("/etc/ufw/ufw.conf", format!("ENABLED={enabled}\n")); // installed but not enabled: no
+        ok(&r, &["up", "wlan0", "cafe-uuid"]);
+        assert_eq!(p()["firewall"], json!(want), "{policy} {enabled}");
+    }
+    assert_eq!(p()["own_address"], json!(false), "ip said nothing");
+}
+
+#[test]
+fn a_late_down_leaves_the_next_connection_alone() {
+    // NetworkManager does not wait for the down job: the next connection's pre-up (or up) can come first
+    let r = system("late-down");
+    ok(&r, &["pre-up", "wlan0", "cafe-uuid"]);
+    ok(&r, &["up", "wlan0", "cafe-uuid"]);
+    ok(&r, &["pre-up", "wlan0", "other-uuid"]); // the next network is coming up: its lockdown is in place
+    clear(&r);
+    ok(&r, &["down", "wlan0", "cafe-uuid"]);
+    assert!(locked(&r), "the next connection's lockdown stays");
+    assert!(!called(&r, "nmcli connection down vpn-uuid"), "{}", r.calls());
+    ok(&r, &["up", "wlan0", "other-uuid"]);
+    ok(&r, &["down", "wlan0", "cafe-uuid"]); // ... or after its up: its state stays
+    assert_eq!((&state(&r)["wifi"], &state(&r)["level"]), (&json!("other-uuid"), &json!("untrusted")));
+    assert!(state(&r)["protections"].as_object().is_some_and(|p| !p.is_empty()));
+    // the same network again (a reconnect): this interface is connected again by the time the old down runs
+    wifi(&r, "Cafe");
+    ok(&r, &["down", "wlan0", "other-uuid"]);
+    assert_eq!(state(&r)["wifi"], json!("other-uuid"));
+    assert!(locked(&r));
+    // a mark of a pre-up long ago (its up never came) does not hold anything up
+    r.write("/srv/devices", "");
+    set_state(&r, json!({"pending": "other-uuid", "pending_at": "2020-01-01T00:00:00Z"}));
+    ok(&r, &["down", "wlan0", "other-uuid"]);
+    assert_eq!(state(&r)["wifi"], Value::Null);
+    assert!(!locked(&r), "a real down still unlocks");
+}
+
+#[test]
+fn trust_from_home_closes_up_now() {
+    let r = system("home-to-trusted");
+    trusted(&r, json!({"phone-uuid": {"ssid": "Example-Phone", "routers": [MAC]}})); // home, from before the levels
+    wifi(&r, "Example-Phone");
+    profile(&r, "Example-Phone", "wpa-psk");
+    r.write("/srv/cloned", "permanent\n");
+    set_state(&r, json!({"wifi": "phone-uuid", "level": "home", "protections": {"not_announcing": false}}));
+    let out = ok(&r, &["trust"]);
+    assert_eq!(quiet(&r), Some(false), "the quiet table is loaded now, not at the next connection");
+    assert!(called(&r, "systemctl stop avahi-daemon"));
+    assert!(calls(&r).iter().any(|c| c.contains("cloned-mac-address stable") && c.contains("dhcp-send-hostname no")), "{}", r.calls());
+    assert_eq!(state(&r)["level"], json!("trusted"));
+    assert_eq!(state(&r)["protections"]["not_announcing"], json!(true));
+    assert!(out.stdout.contains("Reconnect to it"), "{}", out.stdout);
+}
+
+#[test]
+fn trust_refuses_unknown_options() {
+    let r = system("trust-options");
+    wifi(&r, "Example-Phone");
+    for args in [&["trust", "--hom"][..], &["trust", "--home", "-x"], &["trust", "home"]] {
+        refused(&r, args);
+    }
+    assert!(r.read(TRUSTED).is_none(), "nothing changed");
+    ok(&r, &["trust", "--uuid", "phone-uuid", "--home"]);
+    assert!(r.read(TRUSTED).is_some());
+}
+
+#[test]
+fn a_trusted_profile_with_another_password_is_untrusted() {
+    use std::os::unix::fs::PermissionsExt;
+    let r = system("password");
+    wifi(&r, "Example-Phone");
+    r.write("/srv/ssid", "Example-Phone\n");
+    r.write("/srv/psk", "a long made-up password\n");
+    no_vpn(&r);
+    ok(&r, &["trust"]);
+    let pins = json_file(&r, KEYS);
+    assert_eq!(pins.as_object().unwrap().keys().collect::<Vec<_>>(), ["phone-uuid"]);
+    assert!(!r.read_str(KEYS).contains("made-up password"), "only a fingerprint is kept");
+    assert_eq!(std::fs::metadata(r.host(KEYS)).unwrap().permissions().mode() & 0o777, 0o600);
+    ok(&r, &["up", "wlan0", "phone-uuid"]);
+    assert_eq!(state(&r)["level"], json!("trusted"));
+    r.write("/srv/psk", "another password\n"); // the saved profile edited to join somebody else's network of the same name
+    ok(&r, &["up", "wlan0", "phone-uuid"]);
+    assert_eq!(state(&r)["level"], json!("untrusted"));
+    assert!(note(&r)["message"].as_str().unwrap().contains("its saved password changed since you trusted it"), "{}", note(&r));
+    ok(&r, &["untrust", "Example-Phone"]);
+    assert_eq!(json_file(&r, KEYS), json!({}));
+}
+
+#[test]
+fn a_renamed_trusted_profile_is_untrusted_and_says_so() {
+    let r = system("renamed");
+    trusted(&r, json!({"phone-uuid": {"ssid": "Example-Phone", "level": "trusted", "key_mgmt": "wpa-psk", "routers": []}}));
+    no_vpn(&r);
+    r.write("/srv/ssid", "Example-Other\n");
+    ok(&r, &["up", "wlan0", "phone-uuid"]);
+    assert_eq!(state(&r)["level"], json!("untrusted"));
+    let msg = note(&r)["message"].as_str().unwrap().to_string();
+    assert!(msg.contains("now names another network (Example-Other)") && !msg.contains("lock"), "{msg}");
+}
+
+#[test]
+fn home_router_changed_is_told_once_a_day() {
+    let r = system("router-once-a-day");
+    // a hotspot trusted before the levels
+    trusted(&r, json!({"home-uuid": {"ssid": "Example-Phone", "routers": ["02:00:00:00:00:01"]}}));
+    no_vpn(&r);
+    router(&r, "06:00:00:00:00:02");
+    ok(&r, &["up", "wlan0", "home-uuid"]);
+    assert!(note(&r)["message"].as_str().unwrap().contains("If it is a phone hotspot"), "{}", note(&r));
+    std::fs::remove_file(r.host(LAST)).unwrap();
+    router(&r, "0A:00:00:00:00:03");
+    ok(&r, &["up", "wlan0", "home-uuid"]);
+    assert!(r.read(LAST).is_none(), "said already today");
+}
+
+#[test]
+fn status_says_whether_inbound_devices_are_reported() {
+    let r = system("inbound");
+    let watch = |r: &Root| {
+        let out = ok(r, &["status"]).stdout;
+        out.lines().find_map(|l| l.strip_prefix("devices reaching this computer: ")).unwrap_or_default().to_string()
+    };
+    assert_eq!(watch(&r), "not reported: heimdalld is not running");
+    r.write("/srv/heimdalld-on", "");
+    assert!(watch(&r).contains("cannot read the kernel log"), "{}", watch(&r));
+    r.write("/srv/heimdalld-groups", "limbo-heimdall systemd-journal\n");
+    assert!(watch(&r).starts_with("reported"), "{}", watch(&r));
+    r.write("/etc/heimdall/config.json", r#"{"firewall": false}"#);
+    assert!(watch(&r).contains("firewall watch is off"), "{}", watch(&r));
+}
+
+#[test]
+fn ufw_rules_with_comments_logging_and_applications_are_read() {
+    // as ufw writes them: a comment (hex) after the rule, logged actions, application rules, no direction, forwarded rules
+    let rules = g::ufw_in_rules(
+        "### tuple ### allow tcp 8931 0.0.0.0/0 any 192.168.0.7 in comment=4865696d64616c6c206d657368\n\
+         ### tuple ### allow_log tcp 2222 0.0.0.0/0 any 0.0.0.0/0 in\n\
+         ### tuple ### limit_log-all tcp 2223 0.0.0.0/0 any 0.0.0.0/0 in_wlan0\n\
+         ### tuple ### allow tcp 22 0.0.0.0/0 any 0.0.0.0/0 OpenSSH - in\n\
+         ### tuple ### allow udp 9 0.0.0.0/0 any 0.0.0.0/0\n\
+         ### tuple ### route:allow tcp 80 0.0.0.0/0 any 0.0.0.0/0 in\n\
+         ### tuple ### deny_log tcp 81 0.0.0.0/0 any 0.0.0.0/0 in\n\
+         ### tuple ### allow tcp 82 0.0.0.0/0 any 0.0.0.0/0 out comment=78\n\
+         ### tuple ### allow tcp 83 0.0.0.0/0 any 0.0.0.0/0 in_eth0\n",
+    );
+    let want: Vec<(String, String)> = [("tcp", "8931"), ("tcp", "2222"), ("tcp", "2223"), ("tcp", "22"), ("udp", "9")]
+        .iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect();
+    assert_eq!(rules, want);
+    // the mesh port of docs/MESH.md is let in: what the guard finds on a network
+    let r = system("ufw-written");
+    no_vpn(&r);
+    r.write("/srv/ss", "tcp LISTEN 0 128 0.0.0.0:8931 0.0.0.0:*\ntcp LISTEN 0 128 0.0.0.0:80 0.0.0.0:*\n");
+    r.write("/etc/ufw/user.rules", "### tuple ### allow tcp 8931 0.0.0.0/0 any 192.168.0.7 in comment=4865696d64616c6c206d657368\n");
+    ok(&r, &["up", "wlan0", "cafe-uuid"]);
+    assert_eq!(state(&r)["protections"]["allowed_in"], json!(["tcp/8931"]));
+}
+
+#[test]
+fn the_quiet_table_holds_discovery_only_on_the_local_network() {
+    let rs = g::quiet_ruleset(false);
+    let out = rs.split("chain out {").nth(1).unwrap();
+    // discovery to an internet address passes (PPTP 1723, H.323 1719/1720 share the KDE Connect ports)
+    let local = "ip daddr != { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 224.0.0.0/4, 255.255.255.255 } accept";
+    assert!(out.find(local).unwrap() < out.find("counter drop").unwrap());
+    assert!(out.contains("ip6 daddr != { fc00::/7, fe80::/10, ff00::/8 } accept"));
+    // the router: once per connection, a prefix of its own
+    assert!(rs.contains("ip saddr @router4 limit rate 30/minute log prefix \"heimdall-wifi-in-router: \" level info add @seen4 { ip saddr timeout 7d } accept"));
+    let opened = g::quiet_ruleset(true);
+    assert!(!opened.contains("counter drop"), "a discoverable network: discovery is let out");
+    assert!(opened.contains("comment \"heimdall quiet 4 discoverable\""));
+    let chain_in = |s: &str| s.split("chain in {").nth(1).unwrap().split("chain out").next().unwrap().to_string();
+    assert_eq!(chain_in(&rs), chain_in(&opened), "the same inbound log");
+}
+
+#[test]
+fn the_router_is_told_once_per_connection() {
+    let r = system("router-told");
+    no_vpn(&r);
+    ok(&r, &["up", "wlan0", "cafe-uuid"]);
+    // the last network's router and senders go first (the table stays from one network to the next)
+    let c = calls(&r);
+    let at = |w: &str| c.iter().position(|x| x == w).unwrap_or_else(|| panic!("{w}: {c:?}"));
+    let add = at("nft add element inet heimdall_wifi_quiet router4 { 192.0.2.1 }");
+    assert!(at("nft flush set inet heimdall_wifi_quiet router4") < add && at("nft flush set inet heimdall_wifi_quiet seen4") < add);
+    clear(&r);
+    r.write("/srv/routes", r#"[{"gateway":"fe80::1"}]"#); // not an IPv4 address: the old router forgotten, no new one
+    ok(&r, &["up", "wlan0", "cafe-uuid"]);
+    assert!(calls(&r).iter().any(|x| x == "nft flush set inet heimdall_wifi_quiet router4"));
+    assert!(!called(&r, "add element"), "{}", r.calls());
+    // a fresh table from trust, or from discoverable on the network connected now, learns the router again
+    router(&r, MAC);
+    wifi(&r, "Cafe");
+    for args in [&["trust"][..], &["discoverable", "on"]] {
+        set_state(&r, json!({"wifi": "phone-uuid"}));
+        clear(&r);
+        ok(&r, args);
+        assert!(calls(&r).iter().any(|x| x == "nft add element inet heimdall_wifi_quiet router4 { 192.0.2.1 }"), "{args:?}: {}", r.calls());
+    }
+}
+
+#[test]
+fn discoverable_is_the_owners_choice_per_network() {
+    let r = system("discoverable");
+    wifi(&r, "Cafe");
+    no_vpn(&r);
+    ok(&r, &["pre-up", "wlan0", "phone-uuid"]);
+    ok(&r, &["up", "wlan0", "phone-uuid"]); // untrusted, quiet
+    assert_eq!(quiet(&r), Some(false));
+    assert_eq!(ok(&r, &["discoverable"]).stdout.lines().last(), Some("Cafe: discoverable off"));
+    assert!(r.read("/srv/avahi-on").is_none(), "Avahi stopped on an untrusted network");
+    set_state(&r, json!({"avahi_was_on": true}));
+    clear(&r);
+    ok(&r, &["discoverable", "on"]); // at once on the network connected now: discovery let out, Avahi back
+    assert_eq!(quiet(&r), Some(true));
+    assert!(calls(&r).iter().any(|c| c == "systemctl start avahi-daemon.socket avahi-daemon.service"), "{}", r.calls());
+    let remembered = json!({"phone-uuid": {"ssid": "Cafe", "level": "untrusted", "discoverable": true}});
+    assert_eq!(json_file(&r, TRUSTED), remembered);
+    let p = &state(&r)["protections"];
+    assert_eq!((&p["discoverable"], &p["not_announcing"]), (&json!(true), &json!(false)), "said honestly");
+    assert_eq!(
+        level(r#"{"ssid": "Cafe", "level": "untrusted", "discoverable": true}"#, Some("Cafe"), Some("wpa-psk"), Some("x")),
+        "untrusted"
+    );
+    ok(&r, &["up", "wlan0", "phone-uuid"]); // the next connection: still discoverable, still untrusted (the VPN, the notices)
+    assert_eq!((quiet(&r), &state(&r)["level"]), (Some(true), &json!("untrusted")));
+    let msg = note(&r)["message"].as_str().unwrap().to_string();
+    assert!(msg.contains("there is no VPN") && !msg.contains("not announcing"), "{msg}");
+    ok(&r, &["trust"]); // trusting keeps the choice
+    assert_eq!(json_file(&r, TRUSTED)["phone-uuid"]["discoverable"], json!(true));
+    assert_eq!(quiet(&r), Some(true));
+    ok(&r, &["untrust", "Cafe"]); // ... and so does untrusting
+    assert_eq!(json_file(&r, TRUSTED), remembered);
+    r.write("/srv/avahi-on", "");
+    refused(&r, &["discoverable", "off", "--uuid", "phone-uuid"]); // only a UUID as NetworkManager writes it
+    ok(&r, &["discoverable", "off"]);
+    assert_eq!(quiet(&r), Some(false));
+    assert!(called(&r, "systemctl stop avahi-daemon"));
+    assert_eq!(json_file(&r, TRUSTED), json!({}), "nothing left to remember");
+    for args in [&["discoverable", "maybe"][..], &["discoverable", "on", "off"], &["discoverable", "on", "--uuid"]] {
+        refused(&r, args);
+    }
+    let uuid = "0e3f5a1c-2222-4333-8444-955566667777";
+    clear(&r);
+    ok(&r, &["discoverable", "--uuid", uuid]);
+    assert!(calls(&r).iter().any(|c| *c == format!("nmcli -g 802-11-wireless.ssid connection show uuid {uuid}")), "{}", r.calls());
+    r.write("/srv/ssid", "\n"); // not a saved Wi-Fi profile
+    refused(&r, &["discoverable", "on", "--uuid", uuid]);
+    for odd in ["0E3F5A1C-2222-4333-8444-955566667777", "0e3f5a1c-2222-4333-8444-95556666777", "0e3f5a1c22224333844495556666777700", ""] {
+        refused(&r, &["discoverable", "--uuid", odd]);
+    }
+}
+
+#[test]
+fn untrust_takes_effect_at_once() {
+    let r = system("untrust-now");
+    trusted(&r, json!({"phone-uuid": {"ssid": "Example-Phone", "routers": [MAC]}})); // home
+    wifi(&r, "Example-Phone");
+    r.write("/srv/ssid", "Example-Phone\n");
+    ok(&r, &["up", "wlan0", "phone-uuid"]);
+    assert_eq!(quiet(&r), None);
+    let out = ok(&r, &["untrust", "Example-Phone"]);
+    assert_eq!(quiet(&r), Some(false), "the quiet table now, not at the next connection");
+    assert!(called(&r, "systemctl stop avahi-daemon"));
+    assert_eq!((&state(&r)["level"], &state(&r)["trusted"]), (&json!("untrusted"), &json!(false)));
+    assert!(out.stdout.contains("Reconnect"), "{}", out.stdout);
+}
+
+#[test]
+fn untrusted_network_locks_first_then_vpn() {
+    let r = system("untrusted-vpn");
+    ok(&r, &["pre-up", "wlan0", "cafe-uuid"]);
+    assert!(lock_loaded(&r));
+    let locked_at = calls(&r).len();
+    ok(&r, &["up", "wlan0", "cafe-uuid"]);
+    let c = calls(&r);
+    let vpn = c.iter().position(|x| x == "nmcli connection up vpn-uuid").unwrap_or_else(|| panic!("{c:?}"));
+    assert!(locked_at <= vpn, "locked before the VPN");
+    assert!(!called(&r, "nmcli device disconnect wlan0"));
+    assert_eq!(note(&r)["event"], json!("vpn-up"));
+    assert!(called(&r, "systemctl stop avahi-daemon"), "it announces itself");
+    assert!(called(&r, "ipv4.dhcp-send-hostname no"));
+}
+
+#[test]
+fn vpn_failure_drops_the_wifi() {
+    let r = system("vpn-fails");
+    r.write("/srv/vpn-fails", "");
+    ok(&r, &["pre-up", "wlan0", "cafe-uuid"]);
+    ok(&r, &["up", "wlan0", "cafe-uuid"]);
+    assert!(called(&r, "nmcli device disconnect wlan0"));
+    assert_eq!(note(&r)["event"], json!("dropped"));
+}
+
+#[test]
+fn vpn_dropping_later_drops_the_wifi() {
+    let r = system("vpn-drops");
+    ok(&r, &["pre-up", "wlan0", "cafe-uuid"]);
+    ok(&r, &["up", "wlan0", "cafe-uuid"]);
+    clear(&r);
+    ok(&r, &["down", "wg-heimdall", "vpn-uuid"]);
+    assert!(called(&r, "nmcli device disconnect wlan0"));
+    assert_eq!(note(&r)["event"], json!("dropped"));
+}
+
+#[test]
+fn home_network_is_left_alone_unless_its_router_differs() {
+    let r = system("home-left-alone");
+    trusted(&r, json!({"home-uuid": {"ssid": "Home", "routers": [MAC]}}));
+    ok(&r, &["pre-up", "wlan0", "home-uuid"]);
+    ok(&r, &["up", "wlan0", "home-uuid"]);
+    assert!(!lock_loaded(&r));
+    assert!(!called(&r, "nmcli connection up vpn-uuid"));
+    // the same profile, but a different router: not home any more (recognized by its password: trusted, the VPN stays on)
+    clear(&r);
+    router(&r, "02:00:00:00:00:09");
+    ok(&r, &["up", "wlan0", "home-uuid"]);
+    assert!(lock_loaded(&r));
+    assert!(called(&r, "nmcli connection up vpn-uuid"));
+    r.write("/srv/key", "\n"); // ... and with no password to recognize it by: untrusted
+    clear(&r);
+    ok(&r, &["up", "wlan0", "home-uuid"]);
+    assert!(called(&r, "nmcli connection up vpn-uuid"));
+    assert_eq!(state(&r)["level"], json!("untrusted"));
+}
+
+#[test]
+fn untrusted_network_gets_a_private_address_unless_one_was_chosen() {
+    let r = system("private-address");
+    no_vpn(&r);
+    for real in ["", "permanent"] {
+        clear(&r);
+        r.write("/srv/cloned", format!("{real}\n"));
+        ok(&r, &["up", "wlan0", "cafe-uuid"]);
+        assert!(
+            modify(&r, "cafe-uuid")[0].contains("802-11-wireless.cloned-mac-address stable"),
+            "the real address ({real:?}) is replaced"
+        );
+    }
+    for chosen in ["random", "stable", "02:1A:2B:3C:4D:5E"] {
+        clear(&r);
+        r.write("/srv/cloned", format!("{chosen}\n"));
+        ok(&r, &["up", "wlan0", "cafe-uuid"]);
+        let m = &modify(&r, "cafe-uuid")[0];
+        assert!(!m.contains("cloned-mac-address"), "a chosen address ({chosen}) is kept");
+        assert!(m.contains("ipv4.dhcp-send-hostname no"));
+    }
+}
+
+#[test]
+fn the_private_profile_has_dhcp_identifiers_and_ipv6_privacy() {
+    let r = system("private-profile");
+    no_vpn(&r);
+    ok(&r, &["up", "wlan0", "cafe-uuid"]);
+    let m = modify(&r, "cafe-uuid");
+    assert_eq!(m.len(), 2, "{}", r.calls());
+    assert!(m[0].contains("ipv4.dhcp-client-id mac ipv6.dhcp-duid ll"));
+    // the address NetworkManager makes up is locally administered; no mask may keep (or borrow) a maker's prefix
+    assert!(m[0].ends_with("802-11-wireless.cloned-mac-address stable 802-11-wireless.generate-mac-address-mask "), "{}", m[0]);
+    assert!(r.read_str("/.fake-argv").contains("[802-11-wireless.generate-mac-address-mask] []\n"), "the mask cleared");
+    // IPv6 privacy in a call of its own: a profile NetworkManager refuses it for keeps the rest
+    assert_eq!(m[1], "nmcli connection modify cafe-uuid ipv6.ip6-privacy 2 ipv6.addr-gen-mode stable-privacy");
+}
+
+#[test]
+fn an_iphones_usb_link_keeps_its_address_but_not_its_name() {
+    // the ipheth driver cannot take an address of its own (NetworkManager's made-up one made the connection fail): the rest of
+    // the private profile still applies, and no "used its real address" notice, as the address is the phone's
+    let r = system("iphone-link");
+    wired(&r);
+    // the fake /sys: eth0 is a USB device driven by ipheth
+    r.mkdir("/sys/devices/usb1/1-2/1-2:1.2", 0o755);
+    r.mkdir("/sys/bus/usb/drivers/ipheth", 0o755);
+    r.symlink("/sys/bus/usb/drivers/ipheth", "/sys/devices/usb1/1-2/1-2:1.2/driver");
+    r.symlink("/sys/devices/usb1/1-2/1-2:1.2", "/sys/class/net/eth0/device");
+    ok(&r, &["pre-up", "eth0", "wired-uuid"]);
+    ok(&r, &["up", "eth0", "wired-uuid"]);
+    let m = modify(&r, "wired-uuid");
+    assert_eq!(m.len(), 2, "{}", r.calls());
+    assert!(m[0].contains("ipv4.dhcp-send-hostname no ipv6.dhcp-send-hostname no ipv4.dhcp-client-id mac ipv6.dhcp-duid ll"), "{}", m[0]);
+    assert!(!m[0].contains("cloned-mac-address"), "{}", m[0]);
+    assert!(m[1].contains("ipv6.ip6-privacy 2"));
+    assert!(!r.read_str(LAST).contains("real hardware address"));
+    // NetworkManager's own defaults exempt the same driver, and only from the made-up address
+    let conf = std::fs::read_to_string(repo().join("packaging/net/heimdall-wifi-privacy.conf")).unwrap();
+    assert!(conf.contains("match-device=type:ethernet,except:driver:ipheth"));
+    let phone = conf.split("[connection-heimdall-phone-link-privacy]").nth(1).unwrap().split("\n[").next().unwrap();
+    assert!(phone.contains("match-device=driver:ipheth"));
+    assert!(phone.contains("ipv4.dhcp-send-hostname=false"));
+    assert!(!phone.contains("cloned-mac-address"));
+}
+
+#[test]
+fn an_untrusted_wired_network_gets_the_private_profile_and_nothing_else() {
+    let r = system("wired-untrusted");
+    wired(&r);
+    ok(&r, &["pre-up", "eth0", "wired-uuid"]);
+    ok(&r, &["up", "eth0", "wired-uuid"]);
+    let m = modify(&r, "wired-uuid");
+    assert_eq!(m.len(), 2, "{}", r.calls());
+    assert!(m[0].contains("ipv4.dhcp-send-hostname no ipv6.dhcp-send-hostname no ipv4.dhcp-client-id mac ipv6.dhcp-duid ll"));
+    assert!(m[0].contains("802-3-ethernet.cloned-mac-address stable 802-3-ethernet.generate-mac-address-mask "), "{}", m[0]);
+    assert!(!called(&r, "802-11-wireless"), "{}", r.calls());
+    assert!(m[1].contains("ipv6.ip6-privacy 2"));
+    // Wi-Fi's own measures are not wired's: no lockdown, no quiet table, no Avahi, no state, no VPN
+    assert!(!lock_loaded(&r) && r.read("/srv/quiet-rules").is_none());
+    for absent in ["systemctl stop avahi-daemon.socket avahi-daemon.service", "nmcli connection up vpn-uuid", "nft -f -"] {
+        assert!(!called(&r, absent), "{absent}");
+    }
+    assert!(r.read(STATE).is_none());
+    let n = note(&r);
+    assert_eq!((&n["event"], &n["ssid"]), (&json!("wired"), &json!("Wired connection 1")));
+    let msg = n["message"].as_str().unwrap();
+    // at most what the notification shows
+    assert!(msg.contains("trust --home --real-address") && msg.chars().count() <= 300, "{msg}");
+    // once a day, and not at all once the address is its own
+    std::fs::remove_file(r.host(LAST)).unwrap();
+    ok(&r, &["up", "eth0", "wired-uuid"]);
+    assert!(r.read(LAST).is_none());
+    std::fs::remove_file(r.host(NOTES)).unwrap();
+    r.write("/srv/link", r#"[{"ifname": "eth0", "address": "02:00:00:00:00:07", "permaddr": "00:00:5e:00:53:07"}]"#);
+    ok(&r, &["up", "eth0", "wired-uuid"]);
+    assert!(r.read(LAST).is_none());
+    // a chosen address is kept, and other kinds of connection (a VPN, a bridge) are not touched
+    clear(&r);
+    r.write("/srv/cloned", "random\n");
+    ok(&r, &["up", "eth0", "wired-uuid"]);
+    assert!(!modify(&r, "wired-uuid").iter().any(|c| c.contains("cloned-mac-address")), "{}", r.calls());
+    for kind in ["wireguard", "bridge", ""] {
+        clear(&r);
+        r.write("/srv/ctype", format!("{kind}\n"));
+        ok(&r, &["up", "wg-heimdall", "vpn-uuid"]);
+        assert!(!called(&r, "modify"), "{kind}: {}", r.calls());
+    }
+}
+
+#[test]
+fn a_home_wired_network_is_bound_to_its_router() {
+    let r = system("wired-home");
+    wired(&r);
+    trusted(&r, json!({"wired-uuid": {"name": "Wired connection 1", "wired": true, "level": "home", "routers": [MAC]}}));
+    ok(&r, &["up", "eth0", "wired-uuid"]);
+    assert!(!called(&r, "modify"), "home is left as it is");
+    router(&r, ""); // the router did not answer: left as it is
+    ok(&r, &["up", "eth0", "wired-uuid"]);
+    assert!(!called(&r, "modify"));
+    // the same profile plugged in elsewhere: private again, and told it used the real address there
+    let elsewhere = "02:00:00:00:00:09";
+    router(&r, elsewhere);
+    ok(&r, &["up", "eth0", "wired-uuid"]);
+    assert!(called(&r, "802-3-ethernet.cloned-mac-address stable"), "{}", r.calls());
+    assert!(note(&r)["message"].as_str().unwrap().contains("router is a different one"), "{}", note(&r));
+    assert_eq!(json_file(&r, TRUSTED)["wired-uuid"]["level"], json!("home"), "the entry stays: back home it is home again");
+    // an entry that is not a wired one (a Wi-Fi entry, a hand-edited one) does not make a wired profile home
+    for e in [json!({"ssid": "Home", "routers": [elsewhere]}), json!({"name": "x", "wired": 1, "level": "home", "routers": [elsewhere]})] {
+        trusted(&r, json!({ "wired-uuid": e.clone() }));
+        clear(&r);
+        ok(&r, &["up", "eth0", "wired-uuid"]);
+        assert!(called(&r, "802-3-ethernet.cloned-mac-address stable"), "{e}");
+    }
+}
+
+#[test]
+fn trust_on_a_wired_network() {
+    let r = system("wired-trust");
+    wired(&r);
+    let out = refused(&r, &["trust"]); // nothing to stop the notices of
+    assert!(out.stderr.contains("trust --home"), "{}", out.stderr);
+    assert!(r.read(TRUSTED).is_none());
+    refused(&r, &["trust", "--home", "--uuid", "other-uuid"]);
+    assert!(r.read(TRUSTED).is_none());
+    ok(&r, &["trust", "--home", "--uuid", "phone-uuid"]); // the fake's connected device answers phone-uuid
+    let e = json_file(&r, TRUSTED)["phone-uuid"].clone();
+    assert_eq!(
+        (&e["name"], &e["wired"], &e["level"], &e["routers"]),
+        (&json!("Wired connection 1"), &json!(true), &json!("home"), &json!([MAC]))
+    );
+    assert!(e.get("ssid").is_none());
+    assert!(!called(&r, "permanent"));
+    ok(&r, &["trust", "--home", "--real-address"]);
+    assert!(
+        calls(&r).iter().any(|c| c
+            == "nmcli connection modify phone-uuid 802-3-ethernet.cloned-mac-address permanent ipv4.dhcp-send-hostname yes ipv6.dhcp-send-hostname yes"),
+        "{}",
+        r.calls()
+    );
+    assert!(!calls(&r).iter().any(|c| c.starts_with("nft ")), "Wi-Fi's measures are not touched: {}", r.calls());
+    router(&r, "");
+    refused(&r, &["trust", "--home"]);
+    // with Wi-Fi connected too, Wi-Fi comes first, as before; the wired one by its UUID
+    r.write("/srv/devices", "wlan0:wifi:connected:Cafe\neth0:ethernet:connected:Wired connection 1\n");
+    refused(&r, &["trust", "--home"]); // Wi-Fi's router did not answer either
+    ok(&r, &["trust"]); // Cafe (wpa-psk): the Wi-Fi one is trusted
+    let e = &json_file(&r, TRUSTED)["phone-uuid"];
+    assert_eq!((&e["ssid"], &e["level"]), (&json!("Cafe"), &json!("trusted")));
+}
+
+#[test]
+fn untrust_and_status_on_a_wired_network() {
+    let r = system("wired-untrust");
+    wired(&r);
+    trusted(
+        &r,
+        json!({"wired-uuid": {"name": "Wired connection 1", "wired": true, "level": "home", "routers": [MAC]},
+               "home-uuid": {"ssid": "Example-Home", "level": "home", "routers": [MAC]}}),
+    );
+    let text = ok(&r, &["status"]).stdout;
+    assert!(text.contains(&format!("  Wired connection 1: home (wired), router {MAC}")), "{text}");
+    // the wired profile connected now is phone-uuid, not the home one
+    assert!(text.contains("wired now: Wired connection 1, untrusted; a hardware address of its own here: no"), "{text}");
+    r.write("/srv/cloned", "permanent\n");
+    let out = ok(&r, &["untrust", "Wired connection 1"]);
+    assert_eq!(json_file(&r, TRUSTED).as_object().unwrap().keys().collect::<Vec<_>>(), ["home-uuid"]);
+    let m = modify(&r, "wired-uuid");
+    assert!(!m.is_empty() && m[0].contains("802-3-ethernet.cloned-mac-address stable"), "{}", r.calls());
+    assert!(out.stdout.contains("Wired connection 1 (wired): from the next connection on"), "{}", out.stdout);
+}
+
+#[test]
+fn no_vpn_means_quiet_but_not_locked() {
+    let r = system("no-vpn-quiet");
+    no_vpn(&r);
+    ok(&r, &["pre-up", "wlan0", "cafe-uuid"]);
+    ok(&r, &["up", "wlan0", "cafe-uuid"]);
+    assert!(!lock_loaded(&r));
+    assert_eq!(quiet(&r), Some(false));
+    assert_eq!(note(&r)["event"], json!("no-vpn"));
+}
+
+#[test]
+fn the_ruleset_allows_only_dhcp_and_the_vpn() {
+    let vpn =
+        py::loads(r#"{"iface": "wg-heimdall", "endpoints": [{"ip": "203.0.113.5", "port": 51820}, {"ip": "2001:db8::5", "port": 51820}]}"#)
+            .unwrap();
+    let rs = g::ruleset(&vpn).unwrap();
+    assert!(rs.contains("policy drop;"));
+    assert!(rs.contains("ip daddr 203.0.113.5 udp dport 51820 accept"));
+    assert!(rs.contains("ip6 daddr 2001:db8::5 udp dport 51820 accept"));
+    assert!(rs.contains("oifname \"wg-heimdall\" accept"));
+    assert!(!rs.contains("tcp"));
+}
+
+#[test]
+fn a_file_of_another_kind_counts_as_missing() {
+    // JSON that is not an object (a damaged or hand-edited file) is treated as a missing file, not a traceback
+    let r = system("conf-not-an-object");
+    for text in ["[]", "null", "\"x\"", "5"] {
+        r.write(CONF, text);
+        let out = ok(&r, &["pre-up", "wlan0", "cafe-uuid"]);
+        assert!(out.stderr.is_empty(), "{text}: {}", out.stderr);
+    }
+    assert!(!lock_loaded(&r), "no VPN, so no lockdown");
+}
+
+#[test]
+fn wireguard_files_are_read() {
+    let wg = "[Interface]\nPrivateKey = x\n[Peer]\nPublicKey = y\nEndpoint = 203.0.113.1:51820\n";
+    let eps = g::parse_wg(wg).unwrap();
+    assert_eq!(py::dumps(&py::Val::List(eps), None), r#"[{"ip": "203.0.113.1", "port": 51820}]"#);
+    // the lockdown the guard makes of such a file
+    let r = system("wireguard-file");
+    r.write("/srv/wg.conf", wg);
+    let out = ok(&r, &["ruleset-check", "/srv/wg.conf"]);
+    assert!(out.stdout.contains("ip daddr 203.0.113.1 udp dport 51820 accept"), "{}", out.stdout);
+}

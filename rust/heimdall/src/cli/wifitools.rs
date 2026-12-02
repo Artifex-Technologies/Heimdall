@@ -1,11 +1,12 @@
-//! The Wi-Fi helpers the package ships, ported from Python: `heimdall-wifi-check` (packaging/arch: is the network just
-//! joined safe to use?), `heimdall-wifi-guard` (packaging/net: trusted and untrusted networks, the VPN with its kill switch)
-//! and `heimdall-wifi-notify` (packaging/net: the desktop notification of both). This program answers to their names
-//! (`cli::tool`), so at the switch each becomes a link to it; the Python programs stay beside as the fallback.
+//! The Wi-Fi helpers the package ships, ported from Python: `heimdall-wifi-check` (is the network just joined safe to use?),
+//! `heimdall-wifi-guard` (trusted and untrusted networks, the VPN with its kill switch) and `heimdall-wifi-notify` (the desktop
+//! notification of both). This program answers to their names (`cli::tool`); each is a link to it.
 //!
-//! Each port does what its Python program does on the same input, Python's own rules included (`py.rs`): the same
-//! arguments, output, files, notifications, programs called and exit codes, proved by running both on the same made-up
-//! systems (tests/cli_wifitools.rs) and by the parsers' properties and fuzz targets (docs/RUST_CLI.md, "Wi-Fi helpers").
+//! Each port does what its Python program did on the same input, Python's own rules included (`py.rs`): the same arguments,
+//! output, files, notifications, programs called and exit codes. The check is still run beside its Python program
+//! (packaging/arch/heimdall-wifi-check) on the same made-up systems (tests/cli_wifitools.rs); the guard's and the notifier's
+//! Python programs went with HEI-72, and what both did in those runs is recorded (testdata/wifitools). The parsers'
+//! properties and fuzz targets: docs/RUST_CLI.md, "Wi-Fi helpers".
 
 pub mod addr;
 pub mod check;

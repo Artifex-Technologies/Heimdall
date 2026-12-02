@@ -1,0 +1,15 @@
+[
+  {
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Wi-Fi is not safe: s] [\nDisconnect, or turn on a VPN before you do anything else.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Wi-Fi is not safe: s \nDisconnect, or turn on a VPN before you do anything else.\n",
+    "code": 1,
+    "files": {
+      "/home/owner/.local/": "755 dir",
+      "/home/owner/.local/state/": "755 dir",
+      "/home/owner/.local/state/heimdall/": "755 dir",
+      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {}"
+    },
+    "stderr": "heimdall-wifi-notify: TimeoutExpired: Command '['notify-send', '-a', 'Heimdall', '-u', 'critical', '-i', 'network-wireless-disconnected', '--', 'Wi-Fi is not safe: s', '\\nDisconnect, or turn on a VPN before you do anything else.']' timed out after 10 seconds\n",
+    "step": "notify-hang"
+  }
+]

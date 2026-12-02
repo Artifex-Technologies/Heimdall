@@ -1,7 +1,8 @@
 """packaging/install.sh into a temporary folder (nothing on this computer is touched), the layout after the switch
 (docs/RUST_SWITCH.md, stage 2): /usr/bin/heimdalld is the Rust binary and the only one, no Go heimdalld and no Python Wi-Fi
-helpers are installed, and the Wi-Fi helpers are links to heimdalld, started under their own names. Without a Rust build
-the package is not made at all."""
+helpers are installed, and the Wi-Fi helpers are links to heimdalld, started under their own names (the guard's and the
+notifier's Python programs are gone since HEI-72; heimdall-wifi-check's stays in packaging/arch as its port's reference, never
+installed). Without a Rust build the package is not made at all."""
 import os
 import shutil
 import subprocess

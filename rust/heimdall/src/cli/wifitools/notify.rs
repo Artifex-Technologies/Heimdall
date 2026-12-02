@@ -1,4 +1,4 @@
-//! `heimdall-wifi-notify` (packaging/net/heimdall-wifi-notify): shows Heimdall's verdict on the Wi-Fi network just joined
+//! `heimdall-wifi-notify`: shows Heimdall's verdict on the Wi-Fi network just joined
 //! (/run/heimdall-wifi/last.json, written by heimdall-wifi-check) and the Wi-Fi guard's events (/run/heimdall-wifi-guard/
 //! last.json) as desktop notifications. Unsafe and needs-care networks always get one; a safe network only the first time it
 //! is checked. Started by the user's heimdall-wifi-notify.path when either file changes; arguments are ignored.
@@ -195,7 +195,7 @@ fn notify() -> PyResult<()> {
     write_seen(&seen_p, &seen)
 }
 
-/// The program: exit 0, or 1 where the Python stops with a traceback.
+/// The program: exit 0, or 1 where the Python program it replaced stopped with a traceback.
 pub fn main(_args: &[String]) -> i32 {
     match notify() {
         Ok(()) => 0,

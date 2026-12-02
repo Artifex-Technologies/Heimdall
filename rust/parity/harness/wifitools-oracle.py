@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """The Python side of the Wi-Fi helpers' properties (rust/heimdall/tests/wifitools_python.rs): reads one question per line,
 {"f": NAME, "a": [ARGS]} (bytes as {"hex": ...}), answers each with {"ok": RESULT} or {"err": EXCEPTION CLASS}, by calling
-the shipped programs' own functions (packaging/arch/heimdall-wifi-check, packaging/net/heimdall-wifi-guard, imported as
-modules; their tools replaced by the answer given) and Python's own json, re, ipaddress, http.client and urllib.parse.
-Nothing is looked up or sent: getaddrinfo is replaced by a table."""
+heimdall-wifi-check's own functions (packaging/arch/heimdall-wifi-check, imported as a module; its tools replaced by the
+answer given) and Python's own json, re, ipaddress, http.client and urllib.parse. The guard's own functions are not asked
+here: its Python program went with HEI-72, and the test checks them against their recorded answers. Nothing is looked up
+or sent: getaddrinfo is replaced by a table."""
 import http.client
 import importlib.machinery
 import importlib.util
@@ -31,7 +32,6 @@ def module(name, path):
 
 
 check = module("check", os.path.join(PACKAGING, "arch", "heimdall-wifi-check"))
-guard = module("guard", os.path.join(PACKAGING, "net", "heimdall-wifi-guard"))
 
 # the only name the tests' WireGuard files may look up; everything else is not found
 FAKE_DNS = {"vpn.example": ["2001:db8::7", "203.0.113.7"]}
@@ -118,26 +118,6 @@ def json_view(s):
     return [json.dumps(v), json.dumps(v, indent=1), json.dumps(v, indent=2), repr(v), str(v), bool(v)]
 
 
-def ufw_allowed(ss, rules):
-    """The guard's services listening here and those ufw's own rules let in, with ss's answer and a rules file given."""
-    import tempfile
-    import types
-    d = tempfile.mkdtemp()
-    path = os.path.join(d, "user.rules")
-    with open(path, "w") as f:
-        f.write(rules)
-    guard.UFW_RULES = (path,)
-    real = guard.sh
-    guard.sh = lambda argv, **k: types.SimpleNamespace(returncode=0, stdout=ss, stderr="")
-    try:
-        svc = guard.listening_services()
-        return [svc, guard.ufw_allowed(svc)]
-    finally:
-        guard.sh = real
-        os.remove(path)
-        os.rmdir(d)
-
-
 def lines(s):
     return [s.splitlines(), s.strip(), s.split(), "".join(c for c in s if c.isprintable())[:64]]
 
@@ -151,14 +131,9 @@ FUNCS = {
     "origins": lambda out: {k: list(v) for k, v in with_run(out, check.origins, ["x"]).items()},
     "guard_split": lambda line: re.split(r"(?<!\\):", line),
     "endpoint": endpoint,
-    "parse_wg": guard.parse_wg,
-    "ruleset": guard.ruleset,
-    "mac_is_real": guard.mac_is_real,
-    # the trust level, as the guard and the check each decide it (the two Python copies must agree with each other too)
-    "level_of": lambda e, ssid, key, mac: [guard.level_of(e, ssid, key, mac), check.level_of(e, ssid, key, mac)],
+    # the trust level as the check decides it (the guard's rules: the port has one level_of for both)
+    "level_of": check.level_of,
     "locally_administered": check.locally_administered,
-    "ufw_allowed": ufw_allowed,
-    "port_in": guard.port_in,
     "ip_address": ip_address,
     "is_private": lambda s: ipaddress.ip_address(s).is_private,
     "is_loopback": loopback,

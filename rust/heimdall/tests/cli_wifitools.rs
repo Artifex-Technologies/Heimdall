@@ -1,16 +1,25 @@
-//! The Wi-Fi helpers, the Python programs the package ships and their Rust ports side by side: each scenario builds the
-//! same made-up system twice (a fake root, `tests/common`), runs the Python program in one and the port in the other under
-//! the helper's own name, and compares standard output and error, the exit code, every file under the folders the helper
-//! writes, and every call to an outside tool with its arguments (nmcli, ip, nft, systemctl, ping, notify-send ... are
-//! fakes that record and answer as the scenario says). Where the Python stops with a traceback, the port must stop at the
-//! same point with the same exception (its class; the files written until then compared as always).
+//! The Wi-Fi helpers in made-up systems (fake roots, `tests/common`), every outside tool a fake that records how it was
+//! called (nmcli, ip, nft, systemctl, ping, notify-send ...) and answers as the scenario says.
+//!
+//! - `heimdall-wifi-check`: the Python program (packaging/arch/heimdall-wifi-check, the reference) and its Rust port side by
+//!   side. Each scenario builds the same system twice, runs the Python program in one and the port in the other under the
+//!   helper's own name, and compares standard output and error, the exit code, every file under the folders the helper
+//!   writes, and every call to an outside tool with its arguments. Where the Python stops with a traceback, the port must
+//!   stop at the same point with the same exception (its class; the files written until then compared as always).
+//! - `heimdall-wifi-guard` and `heimdall-wifi-notify`: their Python programs went with HEI-72 (2026-12-01), once the port had
+//!   done what they did in every scenario here. The scenarios now run the port alone and check each step against what both
+//!   programs did then (`Recorded`, testdata/wifitools/): the outputs, the exit code, the tools called with their arguments
+//!   and every file the step wrote, changed or removed. A deliberate change rewrites the record (`HEIMDALL_GOLDEN=update`)
+//!   and its diff is reviewed, as the Go fixtures' is.
 //!
 //! Nothing here touches this computer's network or NetworkManager: every tool that could is a fake, and the check runs in
 //! network namespaces of its own.
 
 mod common;
+use common::wifi::*;
 use common::*;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 thread_local! {
@@ -27,25 +36,9 @@ fn report(test: &str, before: usize) {
     eprintln!("{test}: {} runs of both programs compared", RUNS.with(Cell::get) - before);
 }
 
-fn script(name: &str) -> PathBuf {
-    let dir = if name == "heimdall-wifi-check" { "arch" } else { "net" };
-    repo().join("packaging").join(dir).join(name)
-}
-
-/// A fake tool that records its arguments exactly (one line per call in /.fake-argv: the name, then each argument in
-/// brackets), then runs `body`.
-fn recorder(r: &Root, name: &str, body: &str) {
-    r.tool(name, &format!("{{ printf '%s' \"$(basename \"$0\")\"; for a in \"$@\"; do printf ' [%s]' \"$a\"; done; printf '\\n'; }} >> /.fake-argv\n{body}"));
-}
-
-/// A root with the recording files writable by everyone (the helpers run as root, heimdall or the owner).
-fn new_root(tag: &str) -> Root {
-    // the folder's name goes into mount options: letters, digits and dashes only
-    let tag: String = tag.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect();
-    let r = Root::new(&tag);
-    r.write_mode("/.fake-calls", "", 0o666);
-    r.write_mode("/.fake-argv", "", 0o666);
-    r
+/// The Python program the check port is compared with.
+fn check_script() -> PathBuf {
+    repo().join("packaging/arch/heimdall-wifi-check")
 }
 
 /// The exception class at the end of a Python traceback, or of the port's "PROG: Class: message" line.
@@ -82,7 +75,7 @@ fn run_pair(test: &str, prog: &str, build: &dyn Fn(&Root), args: &[&str], o: &Op
     build(&rr);
     let inside = format!("/usr/bin/{prog}");
     let (op, or) = std::thread::scope(|sc| {
-        let a = sc.spawn(|| rp.run_as(&inside, &script(prog), args, o));
+        let a = sc.spawn(|| rp.run_as(&inside, &check_script(), args, o));
         let b = sc.spawn(|| rr.run_as(&inside, &rust_bin(), args, o));
         (a.join().unwrap(), b.join().unwrap())
     });
@@ -91,10 +84,7 @@ fn run_pair(test: &str, prog: &str, build: &dyn Fn(&Root), args: &[&str], o: &Op
 
 /// What a run left: the outputs (times made placeholders), the tools called, and every file under `dirs`.
 fn assert_pair(what: &str, p: &Pair, dirs: &[&str]) {
-    assert_runs(what, (&p.py.0, &p.py.1), (&p.rs.0, &p.rs.1), dirs);
-}
-
-fn assert_runs(what: &str, (po, pr): (&Out, &Root), (ro, rr): (&Out, &Root), dirs: &[&str]) {
+    let ((po, pr), (ro, rr)) = ((&p.py.0, &p.py.1), (&p.rs.0, &p.rs.1));
     match exception(&po.stderr, true) {
         Some(class) => {
             assert_eq!(Some(class), exception(&ro.stderr, false), "{what}: the same exception\nPython: {}\nRust: {}", po.stderr, ro.stderr);
@@ -124,53 +114,181 @@ fn assert_runs(what: &str, (po, pr): (&Out, &Root), (ro, rr): (&Out, &Root), dir
     }
 }
 
-/// The same system twice, for scenarios of several steps: each step runs the Python program in one and the port in the
-/// other, and everything is compared after each.
-struct Twin {
-    py: Root,
-    rs: Root,
+// ---- the recorded runs (the guard and the notifier)
+
+/// `HEIMDALL_GOLDEN=update`: rewrite testdata/wifitools/ from this run instead of checking it (after a deliberate change to
+/// the guard, the notifier or a scenario; review the diff).
+fn updating() -> bool {
+    std::env::var("HEIMDALL_GOLDEN").is_ok_and(|v| v == "update")
+}
+
+/// The JSON as written to the record: every character beyond ASCII escaped, so that no invisible one sits in the file.
+fn ascii_json(v: &serde_json::Value) -> String {
+    let mut out = String::new();
+    for c in serde_json::to_string_pretty(v).unwrap().chars() {
+        if c.is_ascii() {
+            out.push(c);
+        } else {
+            // only inside strings: JSON's own escapes, surrogate pairs beyond the first plane
+            let mut units = [0u16; 2];
+            for u in c.encode_utf16(&mut units) {
+                out.push_str(&format!("\\u{u:04x}"));
+            }
+        }
+    }
+    out + "\n"
+}
+
+/// The files under `dirs` and what the fakes recorded, before or after a step.
+struct Snapshot {
+    argv: String,
+    calls: String,
+    files: BTreeMap<String, String>,
+}
+
+fn snapshot(r: &Root, dirs: &[&str]) -> Snapshot {
+    Snapshot {
+        argv: r.read_str("/.fake-argv"),
+        calls: r.calls(),
+        files: r.tree(dirs).into_iter().map(|(k, v)| (k, normalize(&v))).collect(),
+    }
+}
+
+/// What one step did: its outputs and exit code, what the fakes recorded during it, and the files it wrote ("MODE content",
+/// a link "-> target"), changed or removed (null). Times are placeholders; what is empty is left out.
+fn step_record(what: &str, out: &Out, before: &Snapshot, after: &Snapshot) -> serde_json::Value {
+    use serde_json::{json, Map, Value};
+    let mut m = Map::new();
+    m.insert("step".into(), json!(what));
+    m.insert("code".into(), json!(out.code));
+    // the fakes only ever add to their logs; a scenario that empties one between steps starts it again
+    let added = |b: &str, a: &str| normalize(a.strip_prefix(b).unwrap_or(a));
+    for (k, v) in [
+        ("stdout", normalize(&out.stdout)),
+        ("stderr", normalize(&out.stderr)),
+        ("argv", added(&before.argv, &after.argv)),
+        ("calls", added(&before.calls, &after.calls)),
+    ] {
+        if !v.is_empty() {
+            m.insert(k.into(), json!(v));
+        }
+    }
+    let mut files = Map::new();
+    for (k, v) in &after.files {
+        if before.files.get(k) != Some(v) {
+            files.insert(k.clone(), json!(v));
+        }
+    }
+    for k in before.files.keys().filter(|k| !after.files.contains_key(*k)) {
+        files.insert(k.clone(), Value::Null);
+    }
+    if !files.is_empty() {
+        m.insert("files".into(), Value::Object(files));
+    }
+    Value::Object(m)
+}
+
+/// The steps of one test and their record, testdata/wifitools/NAME.json: each step must do what the record says.
+struct Recorded {
+    name: &'static str,
+    want: Vec<serde_json::Value>,
+    got: RefCell<Vec<serde_json::Value>>,
+}
+
+impl Recorded {
+    fn path(name: &str) -> PathBuf {
+        repo().join("testdata/wifitools").join(format!("{name}.json"))
+    }
+
+    fn new(name: &'static str) -> Recorded {
+        let want = if updating() {
+            Vec::new()
+        } else {
+            let p = Recorded::path(name);
+            let text = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e} (HEIMDALL_GOLDEN=update writes it)", p.display()));
+            serde_json::from_str(&text).unwrap()
+        };
+        Recorded { name, want, got: RefCell::new(Vec::new()) }
+    }
+
+    /// Runs the port as `prog` in `r` and checks the step against the record (or records it).
+    fn run(&self, what: &str, r: &Root, prog: &str, args: &[&str], o: &Opts, dirs: &[&str]) -> Out {
+        let before = snapshot(r, dirs);
+        let out = r.run_as(&format!("/usr/bin/{prog}"), &rust_bin(), args, o);
+        let got = step_record(what, &out, &before, &snapshot(r, dirs));
+        let i = self.got.borrow().len();
+        self.got.borrow_mut().push(got.clone());
+        if updating() {
+            return out;
+        }
+        let rewrite = format!("a deliberate change? HEIMDALL_GOLDEN=update rewrites {}", Recorded::path(self.name).display());
+        let Some(want) = self.want.get(i) else { panic!("{what}: step {} is not in the record ({rewrite})", i + 1) };
+        assert_eq!(want["step"], got["step"], "step {} is another one than recorded ({rewrite})", i + 1);
+        if *want != got {
+            let keys: std::collections::BTreeSet<&String> =
+                want.as_object().unwrap().keys().chain(got.as_object().unwrap().keys()).collect();
+            for k in keys {
+                if want.get(k) != got.get(k) {
+                    panic!(
+                        "{what}: {k} differs from the record\nrecorded: {}\nnow:      {}\n({rewrite})",
+                        want.get(k).map_or("(none)".into(), |v| v.to_string()),
+                        got.get(k).map_or("(none)".into(), |v| v.to_string())
+                    );
+                }
+            }
+        }
+        out
+    }
+
+    /// Every recorded step ran (or, updating, the record is written).
+    fn finish(self) {
+        let got = self.got.into_inner();
+        let p = Recorded::path(self.name);
+        if updating() {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, ascii_json(&serde_json::Value::Array(got.clone()))).unwrap();
+            eprintln!("{}: {} steps recorded in {}", self.name, got.len(), p.display());
+            return;
+        }
+        assert_eq!(got.len(), self.want.len(), "{}: recorded steps that did not run (HEIMDALL_GOLDEN=update)", self.name);
+        eprintln!("{}: {} steps as recorded", self.name, got.len());
+    }
+}
+
+/// A scenario of several steps on one made-up system, each step checked against the record.
+struct Steps<'a> {
+    rec: &'a Recorded,
+    r: Root,
     prog: &'static str,
     test: String,
     dirs: Vec<&'static str>,
     steps: usize,
 }
 
-impl Twin {
-    fn new(test: &str, prog: &'static str, dirs: &[&'static str], build: &dyn Fn(&Root)) -> Twin {
-        let py = new_root(&format!("{test}-py"));
-        build(&py);
-        let rs = new_root(&format!("{test}-rs"));
-        build(&rs);
-        Twin { py, rs, prog, test: test.to_string(), dirs: dirs.to_vec(), steps: 0 }
+impl<'a> Steps<'a> {
+    fn new(rec: &'a Recorded, test: &str, prog: &'static str, dirs: &[&'static str], build: &dyn Fn(&Root)) -> Steps<'a> {
+        let r = new_root(test);
+        build(&r);
+        Steps { rec, r, prog, test: test.to_string(), dirs: dirs.to_vec(), steps: 0 }
     }
-    /// Changes both systems the same way.
-    fn both(&self, f: impl Fn(&Root)) -> &Twin {
-        f(&self.py);
-        f(&self.rs);
+    /// Changes the system between steps.
+    fn change(&self, f: impl Fn(&Root)) -> &Steps<'a> {
+        f(&self.r);
         self
     }
-    fn step(&mut self, args: &[&str], o: &Opts) -> (Out, Out) {
+    fn step(&mut self, args: &[&str], o: &Opts) -> Out {
         self.steps += 1;
-        counted();
-        let inside = format!("/usr/bin/{}", self.prog);
-        let (py, rs) = (&self.py, &self.rs);
-        let prog = self.prog;
-        let (op, or) = std::thread::scope(|sc| {
-            let a = sc.spawn(|| py.run_as(&inside, &script(prog), args, o));
-            let b = sc.spawn(|| rs.run_as(&inside, &rust_bin(), args, o));
-            (a.join().unwrap(), b.join().unwrap())
-        });
         let what = format!("{} step {} ({})", self.test, self.steps, args.join(" "));
-        assert_runs(&what, (&op, &self.py), (&or, &self.rs), &self.dirs);
-        (op, or)
+        self.rec.run(&what, &self.r, self.prog, args, o, &self.dirs)
     }
 }
 
-/// Runs a scenario and compares; returns the pair for the scenario's own checks.
-fn case(test: &str, prog: &str, build: &dyn Fn(&Root), args: &[&str], o: &Opts, dirs: &[&str]) -> Pair {
-    let p = run_pair(test, prog, build, args, o);
-    assert_pair(test, &p, dirs);
-    p
+/// A scenario of one step, checked against the record; returns the run and the system for the scenario's own checks.
+fn case(rec: &Recorded, test: &str, prog: &str, build: &dyn Fn(&Root), args: &[&str], o: &Opts, dirs: &[&str]) -> (Out, Root) {
+    let r = new_root(test);
+    build(&r);
+    let out = rec.run(test, &r, prog, args, o, dirs);
+    (out, r)
 }
 
 // ---- heimdall-wifi-notify
@@ -195,9 +313,10 @@ fn notify_root(r: &Root, public: Option<&str>, guard: Option<&str>, seen: Option
     }
 }
 
-fn notify_case(name: &str, public: Option<&str>, guard: Option<&str>, seen: Option<&str>, o: &Opts) -> Pair {
+fn notify_case(rec: &Recorded, name: &str, public: Option<&str>, guard: Option<&str>, seen: Option<&str>, o: &Opts) -> (Out, Root) {
     let (p, g, s) = (public.map(str::to_string), guard.map(str::to_string), seen.map(str::to_string));
     case(
+        rec,
         &format!("notify-{name}"),
         NOTIFY,
         &move |r| notify_root(r, p.as_deref(), g.as_deref(), s.as_deref()),
@@ -208,31 +327,45 @@ fn notify_case(name: &str, public: Option<&str>, guard: Option<&str>, seen: Opti
 }
 
 #[test]
-fn notify_as_python() {
-    let before = RUNS.with(Cell::get);
+fn notify_runs() {
+    let rec = Recorded::new("notify");
     let o = notify_opts();
     let unsafe_ = r#"{"time": "2026-11-11T10:00:00Z", "ssid": "Cafe <free>", "verdict": "unsafe", "reasons": ["well-known sites resolve to addresses outside their own networks: x", "secure connections are being intercepted", "third", "fourth"]}"#;
-    let p = notify_case("unsafe", Some(unsafe_), None, None, &o);
-    assert!(p.py.1.read_str("/.fake-argv").contains("[Wi-Fi is not safe: Cafe <free>]"), "{}", p.py.1.read_str("/.fake-argv"));
+    let p = notify_case(&rec, "unsafe", Some(unsafe_), None, None, &o);
+    assert!(p.1.read_str("/.fake-argv").contains("[Wi-Fi is not safe: Cafe <free>]"), "{}", p.1.read_str("/.fake-argv"));
     // already shown: nothing; then the same network checked again later
-    notify_case("unsafe-seen", Some(unsafe_), None, Some(r#"{"last": "2026-11-11T10:00:00Z"}"#), &o);
-    notify_case("caution", Some(r#"{"time": "t2", "ssid": "Hotel", "verdict": "caution", "reasons": ["open network"]}"#), None, None, &o);
+    notify_case(&rec, "unsafe-seen", Some(unsafe_), None, Some(r#"{"last": "2026-11-11T10:00:00Z"}"#), &o);
+    notify_case(
+        &rec,
+        "caution",
+        Some(r#"{"time": "t2", "ssid": "Hotel", "verdict": "caution", "reasons": ["open network"]}"#),
+        None,
+        None,
+        &o,
+    );
     let safe = r#"{"time": "t3", "ssid": "Home", "verdict": "safe", "reasons": []}"#;
-    notify_case("safe-first", Some(safe), None, None, &o);
-    notify_case("safe-again", Some(safe), None, Some(r#"{"8f1dbf2e0fbbd7b5": "safe", "last": "t0"}"#), &o);
+    notify_case(&rec, "safe-first", Some(safe), None, None, &o);
+    notify_case(&rec, "safe-again", Some(safe), None, Some(r#"{"8f1dbf2e0fbbd7b5": "safe", "last": "t0"}"#), &o);
     let key = heimdall::cli::wifitools::sha16("Home");
-    notify_case("safe-known", Some(safe), None, Some(&format!(r#"{{"{key}": "safe", "last": "t0", "guard": null}}"#)), &o);
-    notify_case("safe-known-falsy", Some(safe), None, Some(&format!(r#"{{"{key}": 0, "last": "t0"}}"#)), &o);
+    notify_case(&rec, "safe-known", Some(safe), None, Some(&format!(r#"{{"{key}": "safe", "last": "t0", "guard": null}}"#)), &o);
+    notify_case(&rec, "safe-known-falsy", Some(safe), None, Some(&format!(r#"{{"{key}": 0, "last": "t0"}}"#)), &o);
     // the guard's events
     for ev in ["dropped", "vpn-up", "no-vpn", "router-changed", "wired", "other"] {
         let g = format!(
             r#"{{"time": "2026-11-11T10:05:00Z", "event": "{ev}", "ssid": "Cafe", "message": "The VPN dropped, so the Wi-Fi was disconnected."}}"#
         );
-        notify_case(&format!("guard-{ev}"), None, Some(&g), None, &o);
+        notify_case(&rec, &format!("guard-{ev}"), None, Some(&g), None, &o);
     }
-    notify_case("guard-seen", None, Some(r#"{"time": 5, "event": "dropped"}"#), Some(r#"{"guard": 5.0}"#), &o);
-    notify_case("guard-no-time", None, Some(r#"{"event": "dropped", "ssid": "x"}"#), None, &o);
-    notify_case("guard-and-verdict", Some(unsafe_), Some(r#"{"time": "g1", "event": "vpn-up", "ssid": "Cafe", "message": "m"}"#), None, &o);
+    notify_case(&rec, "guard-seen", None, Some(r#"{"time": 5, "event": "dropped"}"#), Some(r#"{"guard": 5.0}"#), &o);
+    notify_case(&rec, "guard-no-time", None, Some(r#"{"event": "dropped", "ssid": "x"}"#), None, &o);
+    notify_case(
+        &rec,
+        "guard-and-verdict",
+        Some(unsafe_),
+        Some(r#"{"time": "g1", "event": "vpn-up", "ssid": "Cafe", "message": "m"}"#),
+        None,
+        &o,
+    );
     // names and texts chosen by whoever runs the access point
     let odd = [
         ("ctrl", "\"a\\u0000b\\u001bc\\u200bd\\u2028e\\u00adf\\t\""),
@@ -252,23 +385,31 @@ fn notify_as_python() {
     for (n, ssid) in odd {
         let pubj = format!(r#"{{"time": "t-{n}", "ssid": {ssid}, "verdict": "caution", "reasons": [{ssid}, "two"]}}"#);
         let g = format!(r#"{{"time": "g-{n}", "event": "dropped", "ssid": {ssid}, "message": {ssid}}}"#);
-        notify_case(&format!("odd-{n}"), Some(&pubj), Some(&g), None, &o);
+        notify_case(&rec, &format!("odd-{n}"), Some(&pubj), Some(&g), None, &o);
     }
     notify_case(
+        &rec,
         "long-message",
         None,
         Some(&format!(r#"{{"time": "g", "event": "vpn-up", "message": "{}"}}"#, "\u{1f600}".repeat(400))),
         None,
         &o,
     );
-    notify_case("reasons-string", Some(r#"{"time": "t", "ssid": "s", "verdict": "unsafe", "reasons": "abcdef"}"#), None, None, &o);
-    notify_case("reasons-dict", Some(r#"{"time": "t", "ssid": "s", "verdict": "unsafe", "reasons": {"r1": 1, "r2": 2}}"#), None, None, &o);
-    notify_case("reasons-number", Some(r#"{"time": "t", "ssid": "s", "verdict": "unsafe", "reasons": 7}"#), None, None, &o);
-    notify_case("reasons-null", Some(r#"{"time": "t", "ssid": "s", "verdict": "safe", "reasons": null}"#), None, None, &o);
-    notify_case("verdict-odd", Some(r#"{"time": [1], "ssid": "s", "verdict": ["unsafe"]}"#), None, Some(r#"{"last": [1.0]}"#), &o);
-    notify_case("time-true", Some(r#"{"time": true, "ssid": "s", "verdict": "unsafe"}"#), None, Some(r#"{"last": 1}"#), &o);
-    notify_case("time-nan", Some(r#"{"time": NaN, "ssid": "s", "verdict": "unsafe"}"#), None, Some(r#"{"last": NaN}"#), &o);
-    notify_case("time-nan-list", Some(r#"{"time": [NaN], "ssid": "s", "verdict": "unsafe"}"#), None, Some(r#"{"last": [NaN]}"#), &o);
+    notify_case(&rec, "reasons-string", Some(r#"{"time": "t", "ssid": "s", "verdict": "unsafe", "reasons": "abcdef"}"#), None, None, &o);
+    notify_case(
+        &rec,
+        "reasons-dict",
+        Some(r#"{"time": "t", "ssid": "s", "verdict": "unsafe", "reasons": {"r1": 1, "r2": 2}}"#),
+        None,
+        None,
+        &o,
+    );
+    notify_case(&rec, "reasons-number", Some(r#"{"time": "t", "ssid": "s", "verdict": "unsafe", "reasons": 7}"#), None, None, &o);
+    notify_case(&rec, "reasons-null", Some(r#"{"time": "t", "ssid": "s", "verdict": "safe", "reasons": null}"#), None, None, &o);
+    notify_case(&rec, "verdict-odd", Some(r#"{"time": [1], "ssid": "s", "verdict": ["unsafe"]}"#), None, Some(r#"{"last": [1.0]}"#), &o);
+    notify_case(&rec, "time-true", Some(r#"{"time": true, "ssid": "s", "verdict": "unsafe"}"#), None, Some(r#"{"last": 1}"#), &o);
+    notify_case(&rec, "time-nan", Some(r#"{"time": NaN, "ssid": "s", "verdict": "unsafe"}"#), None, Some(r#"{"last": NaN}"#), &o);
+    notify_case(&rec, "time-nan-list", Some(r#"{"time": [NaN], "ssid": "s", "verdict": "unsafe"}"#), None, Some(r#"{"last": [NaN]}"#), &o);
     // damaged files
     for (n, bad) in [
         ("not-json", "{\"time\": "),
@@ -280,46 +421,44 @@ fn notify_as_python() {
         ("trailing", r#"{"time": "a"} x"#),
         ("deep", &format!("{{\"time\": \"t\", \"ssid\": {}1{}}}", "[".repeat(300), "]".repeat(300))),
     ] {
-        notify_case(&format!("bad-public-{n}"), Some(bad), Some(bad), Some(bad), &o);
+        notify_case(&rec, &format!("bad-public-{n}"), Some(bad), Some(bad), Some(bad), &o);
     }
     let latin1 = |r: &Root| {
         notify_root(r, Some(r#"{"time": "t", "ssid": "x", "verdict": "unsafe"}"#), None, None);
         r.write("/home/owner/.local/state/heimdall/wifi-notified.json", b"{\"last\": \"caf\xe9\"}");
     };
-    case("notify-seen-not-utf8", NOTIFY, &latin1, &[], &o, &["/home/owner", "/run"]);
+    case(&rec, "notify-seen-not-utf8", NOTIFY, &latin1, &[], &o, &["/home/owner", "/run"]);
     let folder = |r: &Root| {
         notify_root(r, None, None, None);
         r.mkdir("/run/heimdall-wifi/last.json", 0o755);
     };
-    case("notify-public-folder", NOTIFY, &folder, &[], &o, &["/home/owner", "/run"]);
+    case(&rec, "notify-public-folder", NOTIFY, &folder, &[], &o, &["/home/owner", "/run"]);
     // where the state goes
     let xdg = Opts { env: vec![("XDG_STATE_HOME".into(), "/home/owner/xdg/".into())], ..notify_opts() };
-    notify_case("xdg", Some(unsafe_), None, None, &xdg);
+    notify_case(&rec, "xdg", Some(unsafe_), None, None, &xdg);
     let empty_xdg = Opts { env: vec![("XDG_STATE_HOME".into(), String::new())], ..notify_opts() };
-    notify_case("xdg-empty", Some(unsafe_), None, None, &empty_xdg);
+    notify_case(&rec, "xdg-empty", Some(unsafe_), None, None, &empty_xdg);
     let home_slash = Opts { env: vec![("HOME".into(), "/home/owner//".into())], ..notify_opts() };
-    notify_case("home-slashes", Some(unsafe_), None, None, &home_slash);
+    notify_case(&rec, "home-slashes", Some(unsafe_), None, None, &home_slash);
     let not_writable = Opts { env: vec![("XDG_STATE_HOME".into(), "/run/heimdall-wifi/last.json".into())], ..notify_opts() };
-    notify_case("state-unwritable", Some(unsafe_), Some(r#"{"time": "g", "event": "vpn-up"}"#), None, &not_writable);
-    // no notify-send at all: Python stops with FileNotFoundError, before anything is remembered
-    let no_tool = Opts { env: vec![("PATH".into(), "/opt/py".into())], ..notify_opts() };
-    let without = |r: &Root| {
-        notify_root(r, Some(unsafe_), None, None);
-        r.symlink("/usr/bin/python3", "/opt/py/python3");
-    };
-    case("notify-no-notify-send", NOTIFY, &without, &[], &no_tool, &["/home/owner", "/run"]);
+    notify_case(&rec, "state-unwritable", Some(unsafe_), Some(r#"{"time": "g", "event": "vpn-up"}"#), None, &not_writable);
+    // no notify-send at all: it stops as Python did (FileNotFoundError), before anything is remembered
+    let no_tool = Opts { env: vec![("PATH".into(), "/opt/none".into())], ..notify_opts() };
+    let without = |r: &Root| notify_root(r, Some(unsafe_), None, None);
+    case(&rec, "notify-no-notify-send", NOTIFY, &without, &[], &no_tool, &["/home/owner", "/run"]);
     // a notify-send that prints and fails: its output passes through, its failure is ignored
     let loud = |r: &Root| {
         notify_root(r, Some(unsafe_), Some(r#"{"time": "g", "event": "dropped"}"#), None);
         recorder(r, "notify-send", "echo shown; echo oops >&2; exit 3\n");
     };
-    case("notify-send-fails", NOTIFY, &loud, &["--any", "argument"], &o, &["/home/owner", "/run"]);
-    report("notify_as_python", before);
+    case(&rec, "notify-send-fails", NOTIFY, &loud, &["--any", "argument"], &o, &["/home/owner", "/run"]);
+    rec.finish();
 }
 
 /// A protected network: told once, quietly, with what is still visible.
 #[test]
-fn notify_protected_as_python() {
+fn notify_protected() {
+    let rec = Recorded::new("notify-protected");
     let o = notify_opts();
     let exp = "Protected on Example-Phone: other devices can see this computer is there.\\u0007";
     for (name, public, seen) in [
@@ -340,14 +479,15 @@ fn notify_protected_as_python() {
         if name == "protected-seen" {
             seen = Some(format!(r#"{{"last": "t1", "{}": "protected"}}"#, heimdall::cli::wifitools::sha16("Example-Phone")));
         }
-        let p = notify_case(name, Some(&public), None, seen.as_deref(), &o);
-        let argv = p.py.1.read_str("/.fake-argv");
+        let p = notify_case(&rec, name, Some(&public), None, seen.as_deref(), &o);
+        let argv = p.1.read_str("/.fake-argv");
         if name == "protected-seen" {
             assert!(!argv.contains("notify-send"), "{argv}");
         } else {
             assert!(argv.contains("[-u] [low]") && argv.contains("[Wi-Fi protected: Example-Phone]"), "{argv}");
         }
     }
+    rec.finish();
 }
 
 #[test]
@@ -357,175 +497,51 @@ fn notify_send_that_hangs_is_killed_after_ten_seconds() {
         recorder(r, "notify-send", "exec sleep 30\n");
     };
     let o = Opts { pid: true, timeout: std::time::Duration::from_secs(40), ..notify_opts() };
-    let p = case("notify-hang", NOTIFY, &hang, &[], &o, &["/home/owner", "/run"]);
-    assert_eq!(exception(&p.rs.0.stderr, false).as_deref(), Some("TimeoutExpired"));
+    let rec = Recorded::new("notify-hang");
+    let (out, _) = case(&rec, "notify-hang", NOTIFY, &hang, &[], &o, &["/home/owner", "/run"]);
+    assert_eq!(exception(&out.stderr, false).as_deref(), Some("TimeoutExpired"));
+    rec.finish();
 }
 
 // ---- heimdall-wifi-guard
-
-const GUARD: &str = "heimdall-wifi-guard";
-const GUARD_DIRS: &[&str] = &["/etc/heimdall", "/run", "/srv"];
-
-/// The fakes the guard talks to; what they answer is in /srv (each scenario writes it).
-fn guard_root(r: &Root) {
-    r.mkdir("/sys/class/net/wlan0/wireless", 0o755);
-    r.mkdir("/sys/class/net/eth0", 0o755);
-    r.mkdir("/etc/heimdall", 0o755);
-    r.mkdir("/srv", 0o755);
-    r.write("/etc/hosts", "127.0.0.1 localhost\n::1 localhost\n203.0.113.7 vpn.example\n2001:db8::7 vpn.example\n");
-    recorder(
-        r,
-        "nmcli",
-        r#"case "$*" in
-  "-t -f DEVICE,TYPE,STATE,CONNECTION device") cat /srv/devices 2>/dev/null ;;
-  "-g GENERAL.CON-UUID device show "*) if [ -e "/srv/con-uuid-$5" ]; then cat "/srv/con-uuid-$5"; else cat /srv/con-uuid 2>/dev/null; fi ;;
-  "-g 802-11-wireless.ssid connection show "*) if [ -e "/srv/ssid-$5" ]; then cat "/srv/ssid-$5"; elif [ -e /srv/ssid ]; then cat /srv/ssid; else echo Cafe; fi ;;
-  "-t -f UUID,TYPE connection show") cat /srv/profiles 2>/dev/null ;;
-  "-g connection.autoconnect connection show "*) cat "/srv/autoconnect-$5" 2>/dev/null ;;
-  "-g 802-11-wireless.cloned-mac-address connection show "*) cat /srv/cloned 2>/dev/null ;;
-  "-g 802-3-ethernet.cloned-mac-address connection show "*) cat /srv/cloned 2>/dev/null ;;
-  "-g connection.type connection show "*) cat /srv/ctype 2>/dev/null ;;
-  "-g connection.id connection show "*) if [ -e /srv/name ]; then cat /srv/name; else echo 'Wired connection 1'; fi ;;
-  "-g 802-11-wireless-security.key-mgmt connection show "*) if [ -e /srv/key ]; then cat /srv/key; else echo wpa-psk; fi ;;
-  "-s -g 802-11-wireless-security.psk connection show "*) cat /srv/psk 2>/dev/null ;;
-  "connection up "*) [ -e /srv/vpn-fails ] && exit 4; exit 0 ;;
-  "connection import type wireguard file "*)
-    f=$6; { stat -c 'mode %a' "$f"; cat "$f"; } >> /srv/import-seen
-    cat /srv/import-answer 2>/dev/null
-    if [ -e /srv/import-fails ]; then echo 'Error: failed to import: bad file' >&2; exit 1; fi ;;
-  "connection modify "*) if [ -e /srv/modify-fails ]; then echo 'Error: unknown connection' >&2; exit 10; fi ;;
-  "-t -f CONNECTIVITY general") if [ -e /srv/connectivity ]; then cat /srv/connectivity; else echo full; fi ;;
-  *) exit 0 ;;
-esac
-"#,
-    );
-    recorder(
-        r,
-        "nft",
-        r#"case "$*" in
-  "list table inet heimdall_wifi_guard") [ -e /srv/table ] ;;
-  "delete table inet heimdall_wifi_guard") if [ -e /srv/table ]; then rm /srv/table; else echo 'Error: No such file or directory' >&2; exit 1; fi ;;
-  "list table inet heimdall_wifi_quiet") [ -e /srv/quiet ] || exit 1; cat /srv/quiet-listing 2>/dev/null || { grep -o 'comment "[^"]*"' /srv/quiet-rules 2>/dev/null || echo 'comment "heimdall quiet 4"'; printf '\t\tudp dport { 137, 138 } counter packets 12 bytes 900 drop\n\t\tudp sport { 137, 138 } counter packets 3 bytes 200 drop\n'; } ;;
-  "delete table inet heimdall_wifi_quiet") if [ -e /srv/quiet ]; then rm /srv/quiet; else echo 'Error: No such file or directory' >&2; exit 1; fi ;;
-  "-f -") cat > /srv/nft-in
-    if [ -e /srv/nft-fails ]; then echo 'Error: syntax error, unexpected junk' >&2; exit 1; fi
-    if grep -q heimdall_wifi_quiet /srv/nft-in; then mv /srv/nft-in /srv/quiet-rules; touch /srv/quiet; else mv /srv/nft-in /srv/nft-rules; touch /srv/table; fi ;;
-  "-c -f -") cat > /srv/nft-check; if [ -e /srv/nft-fails ]; then echo 'Error: syntax error, unexpected junk' >&2; exit 1; fi ;;
-  *) exit 1 ;;
-esac
-"#,
-    );
-    recorder(
-        r,
-        "ip",
-        r#"case "$*" in
-  "-j route show default dev "*) if [ -e "/srv/routes-$6" ]; then cat "/srv/routes-$6"; else cat /srv/routes 2>/dev/null; fi ;;
-  "-j neigh show "*) if [ -e "/srv/neigh-$6" ]; then cat "/srv/neigh-$6"; else cat /srv/neigh 2>/dev/null; fi ;;
-  "-j link show dev "*) cat /srv/link 2>/dev/null || exit 1 ;;
-  *) exit 1 ;;
-esac
-"#,
-    );
-    recorder(r, "ping", "if [ -e /srv/neigh-later ]; then mv /srv/neigh-later /srv/neigh; exit 0; fi\nexit 1\n");
-    recorder(r, "ss", "cat /srv/ss 2>/dev/null\n");
-    recorder(
-        r,
-        "systemctl",
-        r#"case "$*" in
-  "is-active avahi-daemon.service") if [ -e /srv/avahi-on ]; then echo active; else echo inactive; exit 3; fi ;;
-  "stop avahi-daemon.socket avahi-daemon.service") rm -f /srv/avahi-on ;;
-  "start avahi-daemon.socket avahi-daemon.service") touch /srv/avahi-on ;;
-  "is-active ufw") if [ -e /srv/ufw-on ]; then echo active; else echo inactive; exit 3; fi ;;
-  "is-active heimdall.service") if [ -e /srv/heimdalld-on ]; then echo active; else echo inactive; exit 3; fi ;;
-  "show -p SupplementaryGroups --value heimdall.service") cat /srv/heimdalld-groups 2>/dev/null ;;
-  *) exit 1 ;;
-esac
-"#,
-    );
-}
-
-const ROUTER: &str = "00:00:5e:00:53:01";
-const STRANGER: &str = "00:00:5e:00:53:09";
-
-/// On Wi-Fi: wlan0 connected to the profile `uuid`, its router at 192.0.2.1 with hardware address `mac`.
-fn on_wifi(r: &Root, uuid: &str, mac: &str) {
-    r.write("/srv/devices", "wlan0:wifi:connected:Cafe\\:Free\neth0:ethernet:unavailable:--\nlo:loopback:connected (externally):lo\n");
-    r.write("/srv/con-uuid", format!("{uuid}\n"));
-    r.write(
-        "/srv/routes",
-        r#"[{"dst":"default","gateway":"192.0.2.1","dev":"wlan0","protocol":"dhcp","prefsrc":"192.0.2.10","metric":600,"flags":[]}]"#,
-    );
-    r.write("/srv/neigh", format!(r#"[{{"dst":"192.0.2.1","dev":"wlan0","lladdr":"{mac}","state":["REACHABLE"]}}]"#));
-}
-
-const WIRED: &str = "5f0c1e2d-3333-4444-8555-666677778888";
-
-/// On a wired network: eth0 connected to the profile WIRED ("Wired connection 1"), its router at 192.0.2.1 with hardware
-/// address `mac`, no Wi-Fi.
-fn on_wired(r: &Root, mac: &str) {
-    r.write(
-        "/srv/devices",
-        "wlan0:wifi:disconnected:--\neth0:ethernet:connected:Wired connection 1\nlo:loopback:connected (externally):lo\n",
-    );
-    r.write("/srv/con-uuid", format!("{WIRED}\n"));
-    r.write("/srv/ctype", "802-3-ethernet\n");
-    r.write(
-        "/srv/routes",
-        r#"[{"dst":"default","gateway":"192.0.2.1","dev":"eth0","protocol":"dhcp","prefsrc":"192.0.2.10","metric":100,"flags":[]}]"#,
-    );
-    r.write("/srv/neigh", format!(r#"[{{"dst":"192.0.2.1","dev":"eth0","lladdr":"{mac}","state":["REACHABLE"]}}]"#));
-}
-
-fn vpn_conf(r: &Root) {
-    r.write(
-        "/etc/heimdall/wifi-guard.json",
-        r#"{"vpn": {"uuid": "vpn-uuid", "iface": "wg-heimdall", "endpoints": [{"ip": "203.0.113.5", "port": 51820}]}}"#,
-    );
-}
-
-fn trusted_home(r: &Root) {
-    r.write(
-        "/etc/heimdall/wifi-trusted.json",
-        format!(r#"{{"0e3f5a1c-2222-4333-8444-955566667777": {{"ssid": "Home", "routers": ["{}"]}}}}"#, ROUTER.to_uppercase()),
-    );
-}
 
 fn root_opts() -> Opts {
     Opts::default()
 }
 
-fn guard_twin(test: &str, build: &dyn Fn(&Root)) -> Twin {
-    Twin::new(&format!("guard-{test}"), GUARD, GUARD_DIRS, &|r: &Root| {
+fn guard_steps<'a>(rec: &'a Recorded, test: &str, build: &dyn Fn(&Root)) -> Steps<'a> {
+    Steps::new(rec, &format!("guard-{test}"), GUARD, GUARD_DIRS, &|r: &Root| {
         guard_root(r);
         build(r);
     })
 }
 
-fn argv_log(t: &Twin) -> String {
-    t.rs.read_str("/.fake-argv")
+fn argv_log(t: &Steps) -> String {
+    t.r.read_str("/.fake-argv")
 }
 
-/// The cases of packaging/tests/test_heimdall_wifi_guard.py, as whole runs of both programs.
+/// The eight cases of the guard's first Python tests (each now also a test of its own in tests/cli_wifi_guard.rs), as whole
+/// runs.
 #[test]
-fn guard_cases_of_the_python_tests() {
-    let before = RUNS.with(Cell::get);
+fn guard_cases() {
+    let rec = Recorded::new("guard-cases");
     let o = root_opts();
     // an untrusted network: locked before the connection carries traffic, then the VPN
-    let mut t = guard_twin("untrusted-locks-then-vpn", &|r| {
+    let mut t = guard_steps(&rec, "untrusted-locks-then-vpn", &|r| {
         vpn_conf(r);
         on_wifi(r, "cafe-uuid", ROUTER);
         r.write("/srv/avahi-on", "");
     });
     t.step(&["pre-up", "wlan0", "cafe-uuid"], &o);
-    assert!(argv_log(&t).contains("nft [-f] [-]") && t.rs.read("/srv/table").is_some(), "locked: {}", argv_log(&t));
+    assert!(argv_log(&t).contains("nft [-f] [-]") && t.r.read("/srv/table").is_some(), "locked: {}", argv_log(&t));
     t.step(&["up", "wlan0", "cafe-uuid"], &o);
     let log = argv_log(&t);
     assert!(log.contains("nmcli [connection] [up] [vpn-uuid]") && !log.contains("[device] [disconnect]"), "{log}");
     assert!(log.contains("systemctl [stop] [avahi-daemon.socket] [avahi-daemon.service]"), "it announces itself: {log}");
     assert!(log.contains("[ipv4.dhcp-send-hostname] [no]"), "{log}");
-    assert!(t.rs.read_str("/run/heimdall-wifi-guard/last.json").contains("\"event\": \"vpn-up\""));
+    assert!(t.r.read_str("/run/heimdall-wifi-guard/last.json").contains("\"event\": \"vpn-up\""));
     // the VPN failing drops the Wi-Fi
-    let mut t = guard_twin("vpn-fails", &|r| {
+    let mut t = guard_steps(&rec, "vpn-fails", &|r| {
         vpn_conf(r);
         on_wifi(r, "cafe-uuid", ROUTER);
         r.write("/srv/vpn-fails", "");
@@ -533,9 +549,9 @@ fn guard_cases_of_the_python_tests() {
     t.step(&["pre-up", "wlan0", "cafe-uuid"], &o);
     t.step(&["up", "wlan0", "cafe-uuid"], &o);
     assert!(argv_log(&t).contains("nmcli [device] [disconnect] [wlan0]"));
-    assert!(t.rs.read_str("/run/heimdall-wifi-guard/last.json").contains("\"event\": \"dropped\""));
+    assert!(t.r.read_str("/run/heimdall-wifi-guard/last.json").contains("\"event\": \"dropped\""));
     // the VPN dropping later drops the Wi-Fi
-    let mut t = guard_twin("vpn-drops-later", &|r| {
+    let mut t = guard_steps(&rec, "vpn-drops-later", &|r| {
         vpn_conf(r);
         on_wifi(r, "cafe-uuid", ROUTER);
     });
@@ -543,9 +559,9 @@ fn guard_cases_of_the_python_tests() {
     t.step(&["up", "wlan0", "cafe-uuid"], &o);
     t.step(&["down", "wg-heimdall", "vpn-uuid"], &o);
     assert!(argv_log(&t).contains("nmcli [device] [disconnect] [wlan0]"));
-    assert!(t.rs.read_str("/run/heimdall-wifi-guard/last.json").contains("\"event\": \"dropped\""));
+    assert!(t.r.read_str("/run/heimdall-wifi-guard/last.json").contains("\"event\": \"dropped\""));
     // a trusted network is left alone, unless its router is another one
-    let mut t = guard_twin("trusted-unless-router-differs", &|r| {
+    let mut t = guard_steps(&rec, "trusted-unless-router-differs", &|r| {
         vpn_conf(r);
         trusted_home(r);
         on_wifi(r, "0e3f5a1c-2222-4333-8444-955566667777", ROUTER);
@@ -554,19 +570,19 @@ fn guard_cases_of_the_python_tests() {
     t.step(&["up", "wlan0", "0e3f5a1c-2222-4333-8444-955566667777"], &o);
     assert!(!argv_log(&t).contains("nft [-f]") && !argv_log(&t).contains("[connection] [up]"), "{}", argv_log(&t));
     // another router: not home any more; recognized by its password, so trusted, with every protection (the VPN too)
-    t.both(|r| on_wifi(r, "0e3f5a1c-2222-4333-8444-955566667777", STRANGER));
+    t.change(|r| on_wifi(r, "0e3f5a1c-2222-4333-8444-955566667777", STRANGER));
     t.step(&["up", "wlan0", "0e3f5a1c-2222-4333-8444-955566667777"], &o);
     assert!(argv_log(&t).contains("nft [-f] [-]") && argv_log(&t).contains("nmcli [connection] [up] [vpn-uuid]"));
-    assert!(t.rs.read_str("/run/heimdall-wifi-guard/last.json").contains("device list is paused"));
+    assert!(t.r.read_str("/run/heimdall-wifi-guard/last.json").contains("device list is paused"));
     // ... and with no password to recognize it by: untrusted
-    t.both(|r| {
+    t.change(|r| {
         r.write("/srv/key", "\n");
     });
     t.step(&["up", "wlan0", "0e3f5a1c-2222-4333-8444-955566667777"], &o);
-    assert!(t.rs.read_str("/run/heimdall-wifi-guard/last.json").contains("its router is different: treating it as untrusted"));
+    assert!(t.r.read_str("/run/heimdall-wifi-guard/last.json").contains("its router is different: treating it as untrusted"));
     // the real hardware address is replaced by one of the network's own, unless one was chosen
     for cloned in ["", "permanent", "preserve", "--", "  permanent  ", "random", "stable", "00:00:5E:00:53:5E"] {
-        let mut t = guard_twin(&format!("cloned-{}", cloned.trim()), &|r| {
+        let mut t = guard_steps(&rec, &format!("cloned-{}", cloned.trim()), &|r| {
             on_wifi(r, "cafe-uuid", ROUTER);
             r.write("/srv/cloned", format!("{cloned}\n"));
         });
@@ -575,19 +591,19 @@ fn guard_cases_of_the_python_tests() {
         assert_eq!(stable, matches!(cloned.trim(), "" | "permanent" | "preserve" | "--"), "{cloned:?}");
     }
     // no VPN: quiet (the quiet table, no lockdown), and told on every connection (the owner's choice)
-    let mut t = guard_twin("no-vpn", &|r| on_wifi(r, "cafe-uuid", ROUTER));
+    let mut t = guard_steps(&rec, "no-vpn", &|r| on_wifi(r, "cafe-uuid", ROUTER));
     t.step(&["pre-up", "wlan0", "cafe-uuid"], &o);
     t.step(&["up", "wlan0", "cafe-uuid"], &o);
-    assert!(t.rs.read("/srv/table").is_none() && t.rs.read("/srv/quiet").is_some(), "{}", argv_log(&t));
-    assert!(t.rs.read_str("/run/heimdall-wifi-guard/last.json").contains("no-vpn"));
-    t.both(|r| {
+    assert!(t.r.read("/srv/table").is_none() && t.r.read("/srv/quiet").is_some(), "{}", argv_log(&t));
+    assert!(t.r.read_str("/run/heimdall-wifi-guard/last.json").contains("no-vpn"));
+    t.change(|r| {
         r.write("/run/heimdall-wifi-guard/last.json", "{}");
     });
     t.step(&["up", "wlan0", "cafe-uuid"], &o);
-    assert!(t.rs.read_str("/run/heimdall-wifi-guard/last.json").contains("no-vpn"), "again on the next connection");
+    assert!(t.r.read_str("/run/heimdall-wifi-guard/last.json").contains("no-vpn"), "again on the next connection");
     // a trusted phone hotspot: no notices, every protection kept, its router's address new on each restart
     let phone = "1b4e28ba-2fa1-11d2-883f-0016d3cca427";
-    let mut t = guard_twin("trusted-hotspot", &|r| {
+    let mut t = guard_steps(&rec, "trusted-hotspot", &|r| {
         on_wifi(r, phone, "02:00:00:00:00:01");
         r.write("/srv/ssid", "Example-Phone\n");
         r.write("/srv/key", "sae\n");
@@ -598,30 +614,30 @@ fn guard_cases_of_the_python_tests() {
         );
     });
     for mac in ["02:00:00:00:00:01", "06:00:00:00:00:02"] {
-        t.both(|r| on_wifi(r, phone, mac));
+        t.change(|r| on_wifi(r, phone, mac));
         t.step(&["pre-up", "wlan0", phone], &o);
         t.step(&["up", "wlan0", phone], &o);
-        assert!(t.rs.read("/run/heimdall-wifi-guard/last.json").is_none(), "no notice on a trusted network");
-        assert!(t.rs.read("/srv/quiet").is_some() && argv_log(&t).contains("[connection.mdns] [no]"), "{}", argv_log(&t));
-        assert!(t.rs.read_str("/run/heimdall-wifi-guard/state.json").contains("\"level\": \"trusted\""));
+        assert!(t.r.read("/run/heimdall-wifi-guard/last.json").is_none(), "no notice on a trusted network");
+        assert!(t.r.read("/srv/quiet").is_some() && argv_log(&t).contains("[connection.mdns] [no]"), "{}", argv_log(&t));
+        assert!(t.r.read_str("/run/heimdall-wifi-guard/state.json").contains("\"level\": \"trusted\""));
     }
     t.step(&["down", "wlan0", phone], &o);
-    assert!(t.rs.read("/srv/quiet").is_some(), "the quiet table stays for the next network");
+    assert!(t.r.read("/srv/quiet").is_some(), "the quiet table stays for the next network");
     // with a VPN set up: it is used, and its dropping still drops the Wi-Fi
-    t.both(vpn_conf);
+    t.change(vpn_conf);
     t.step(&["pre-up", "wlan0", phone], &o);
     t.step(&["up", "wlan0", phone], &o);
-    assert!(argv_log(&t).contains("nmcli [connection] [up] [vpn-uuid]") && t.rs.read("/run/heimdall-wifi-guard/last.json").is_none());
+    assert!(argv_log(&t).contains("nmcli [connection] [up] [vpn-uuid]") && t.r.read("/run/heimdall-wifi-guard/last.json").is_none());
     t.step(&["down", "wg-heimdall", "vpn-uuid"], &o);
-    assert!(t.rs.read_str("/run/heimdall-wifi-guard/last.json").contains("\"event\": \"dropped\""));
+    assert!(t.r.read_str("/run/heimdall-wifi-guard/last.json").contains("\"event\": \"dropped\""));
     // the trusted name with a weaker lock: untrusted, and told why
-    t.both(|r| {
+    t.change(|r| {
         r.write("/srv/key", "wpa-psk\n");
     });
     t.step(&["up", "wlan0", phone], &o);
-    assert!(t.rs.read_str("/run/heimdall-wifi-guard/last.json").contains("not its lock (WPA2-Personal now)"));
+    assert!(t.r.read_str("/run/heimdall-wifi-guard/last.json").contains("not its lock (WPA2-Personal now)"));
     // home takes the quiet table away
-    t.both(|r| {
+    t.change(|r| {
         r.write(
             "/etc/heimdall/wifi-trusted.json",
             format!(r#"{{"{phone}": {{"ssid": "Example-Phone", "routers": ["{}"]}}}}"#, ROUTER.to_uppercase()),
@@ -629,29 +645,29 @@ fn guard_cases_of_the_python_tests() {
         on_wifi(r, phone, ROUTER);
     });
     t.step(&["up", "wlan0", phone], &o);
-    assert!(t.rs.read("/srv/quiet").is_none() && t.rs.read("/srv/table").is_none());
+    assert!(t.r.read("/srv/quiet").is_none() && t.r.read("/srv/table").is_none());
     // the rules allow only DHCP and the VPN; a WireGuard file is read
-    let mut t = guard_twin("ruleset", &|r| {
+    let mut t = guard_steps(&rec, "ruleset", &|r| {
         r.write(
             "/srv/wg.conf",
             "[Interface]\nPrivateKey = x\n[Peer]\nPublicKey = y\nEndpoint = 203.0.113.5:51820\n[Peer]\nendpoint=[2001:db8::5]:51820\n",
         );
     });
-    let (_, rs) = t.step(&["ruleset-check", "/srv/wg.conf"], &o);
+    let rs = t.step(&["ruleset-check", "/srv/wg.conf"], &o);
     assert!(rs.stdout.contains("policy drop;") && rs.stdout.contains("ip daddr 203.0.113.5 udp dport 51820 accept"), "{}", rs.stdout);
     assert!(rs.stdout.contains("ip6 daddr 2001:db8::5 udp dport 51820 accept") && rs.stdout.contains("oifname \"wg-heimdall\" accept"));
     assert!(!rs.stdout.contains("tcp"));
-    report("guard_cases_of_the_python_tests", before);
+    rec.finish();
 }
 
-/// Untrusted wired networks get the private profile (R19): what up, trust, untrust and status do on one, as whole runs of both.
+/// Untrusted wired networks get the private profile (R19): what up, trust, untrust and status do on one, as whole runs.
 #[test]
-fn guard_wired_as_python() {
-    let before = RUNS.with(Cell::get);
+fn guard_wired() {
+    let rec = Recorded::new("guard-wired");
     let o = root_opts();
     let last = "/run/heimdall-wifi-guard/last.json";
     // untrusted: the private profile and IPv6 privacy, a note once a day while the real address is in use; nothing of Wi-Fi's
-    let mut t = guard_twin("wired-untrusted", &|r| {
+    let mut t = guard_steps(&rec, "wired-untrusted", &|r| {
         vpn_conf(r);
         on_wired(r, ROUTER);
         r.write("/srv/avahi-on", "");
@@ -663,24 +679,24 @@ fn guard_wired_as_python() {
     assert!(log.contains("[802-3-ethernet.cloned-mac-address] [stable] [802-3-ethernet.generate-mac-address-mask] []"), "{log}");
     assert!(log.contains("[ipv6.ip6-privacy] [2] [ipv6.addr-gen-mode] [stable-privacy]"), "{log}");
     assert!(!log.contains("nft") && !log.contains("[connection] [up]") && !log.contains("avahi") && !log.contains("802-11"), "{log}");
-    assert!(t.rs.read("/run/heimdall-wifi-guard/state.json").is_none(), "Wi-Fi's state is not touched");
-    assert!(t.rs.read_str(last).contains("\"event\": \"wired\""), "{}", t.rs.read_str(last));
-    t.both(|r| {
+    assert!(t.r.read("/run/heimdall-wifi-guard/state.json").is_none(), "Wi-Fi's state is not touched");
+    assert!(t.r.read_str(last).contains("\"event\": \"wired\""), "{}", t.r.read_str(last));
+    t.change(|r| {
         r.write(last, "{}");
     });
     t.step(&["up", "eth0", WIRED], &o);
-    assert_eq!(t.rs.read_str(last), "{}", "once a day");
+    assert_eq!(t.r.read_str(last), "{}", "once a day");
     // its own address in use already: nothing to tell; a chosen address is kept
-    t.both(|r| {
+    t.change(|r| {
         let _ = std::fs::remove_file(r.host("/run/heimdall-wifi-guard/notes.json"));
         r.write("/srv/link", r#"[{"ifname":"eth0","address":"02:00:00:00:00:07","permaddr":"00:00:5e:00:53:07"}]"#);
         r.write("/srv/cloned", "random\n");
     });
     t.step(&["up", "eth0", WIRED], &o);
-    assert_eq!(t.rs.read_str(last), "{}");
+    assert_eq!(t.r.read_str(last), "{}");
     // other kinds of connection are not touched
     for kind in ["wireguard\n", "bridge\n", ""] {
-        let mut t = guard_twin(&format!("wired-kind-{}", kind.trim()), &|r| {
+        let mut t = guard_steps(&rec, &format!("wired-kind-{}", kind.trim()), &|r| {
             on_wired(r, ROUTER);
             r.write("/srv/ctype", kind);
         });
@@ -688,51 +704,51 @@ fn guard_wired_as_python() {
         assert!(!argv_log(&t).contains("[modify]"), "{kind:?}");
     }
     // trust: alone it is refused (nothing to stop); --home binds it to the router; --real-address gives the real address
-    let mut t = guard_twin("wired-trust", &|r| on_wired(r, ROUTER));
-    let (_, rs) = t.step(&["trust"], &o);
-    assert!(rs.stderr.contains("trust --home") && t.rs.read("/etc/heimdall/wifi-trusted.json").is_none(), "{}", rs.stderr);
+    let mut t = guard_steps(&rec, "wired-trust", &|r| on_wired(r, ROUTER));
+    let rs = t.step(&["trust"], &o);
+    assert!(rs.stderr.contains("trust --home") && t.r.read("/etc/heimdall/wifi-trusted.json").is_none(), "{}", rs.stderr);
     t.step(&["trust", "--home", "--uuid", "0e3f5a1c-2222-4333-8444-955566667777"], &o);
-    assert!(t.rs.read("/etc/heimdall/wifi-trusted.json").is_none());
+    assert!(t.r.read("/etc/heimdall/wifi-trusted.json").is_none());
     t.step(&["trust", "--home", "--uuid", WIRED], &o);
-    let file = t.rs.read_str("/etc/heimdall/wifi-trusted.json");
+    let file = t.r.read_str("/etc/heimdall/wifi-trusted.json");
     assert!(file.contains("\"wired\": true") && file.contains("\"name\": \"Wired connection 1\"") && !file.contains("ssid"), "{file}");
     assert!(!argv_log(&t).contains("permanent"));
     t.step(&["trust", "--home", "--real-address"], &o);
     assert!(argv_log(&t).contains("[802-3-ethernet.cloned-mac-address] [permanent] [ipv4.dhcp-send-hostname] [yes]"));
     // at home: left alone; elsewhere (another router): private again, and told the real address was used there
-    t.both(|r| {
+    t.change(|r| {
         let _ = std::fs::remove_file(r.host("/.fake-argv"));
     });
     t.step(&["up", "eth0", WIRED], &o);
-    assert!(!t.rs.read_str("/.fake-argv").contains("[modify]"), "{}", t.rs.read_str("/.fake-argv"));
-    t.both(|r| on_wired(r, STRANGER));
+    assert!(!t.r.read_str("/.fake-argv").contains("[modify]"), "{}", t.r.read_str("/.fake-argv"));
+    t.change(|r| on_wired(r, STRANGER));
     t.step(&["up", "eth0", WIRED], &o);
-    assert!(t.rs.read_str("/.fake-argv").contains("[802-3-ethernet.cloned-mac-address] [stable]"));
-    assert!(t.rs.read_str(last).contains("router is a different one"));
+    assert!(t.r.read_str("/.fake-argv").contains("[802-3-ethernet.cloned-mac-address] [stable]"));
+    assert!(t.r.read_str(last).contains("router is a different one"));
     // the router not answering: left as it is
-    t.both(|r| {
+    t.change(|r| {
         let _ = std::fs::remove_file(r.host("/.fake-argv"));
         r.write("/srv/neigh", "[]");
     });
     t.step(&["up", "eth0", WIRED], &o);
-    assert!(!t.rs.read_str("/.fake-argv").contains("[modify]"));
+    assert!(!t.r.read_str("/.fake-argv").contains("[modify]"));
     // status names it; untrust by its name puts the profile back to private
-    let (_, rs) = t.step(&["status"], &o);
+    let rs = t.step(&["status"], &o);
     assert!(rs.stdout.contains("  Wired connection 1: home (wired), router 00:00:5E:00:53:01"), "{}", rs.stdout);
     assert!(rs.stdout.contains("wired now: Wired connection 1, home; a hardware address of its own here: no"), "{}", rs.stdout);
-    let (_, rs) = t.step(&["untrust", "Wired connection 1"], &o);
+    let rs = t.step(&["untrust", "Wired connection 1"], &o);
     assert!(rs.stdout.contains("Wired connection 1 (wired): from the next connection on"), "{}", rs.stdout);
-    assert!(t.rs.read_str("/.fake-argv").contains(&format!("nmcli [connection] [modify] [{WIRED}] [ipv4.dhcp-send-hostname] [no]")));
+    assert!(t.r.read_str("/.fake-argv").contains(&format!("nmcli [connection] [modify] [{WIRED}] [ipv4.dhcp-send-hostname] [no]")));
     // with Wi-Fi up too, Wi-Fi comes first; the wired one by its UUID
-    let mut t = guard_twin("wired-and-wifi", &|r| {
+    let mut t = guard_steps(&rec, "wired-and-wifi", &|r| {
         on_wired(r, ROUTER);
         r.write("/srv/devices", "wlan0:wifi:connected:Cafe\neth0:ethernet:connected:Wired connection 1\n");
         r.write("/srv/con-uuid-wlan0", "cafe-uuid\n");
     });
-    let (_, rs) = t.step(&["trust", "--home", "--uuid", WIRED], &o);
+    let rs = t.step(&["trust", "--home", "--uuid", WIRED], &o);
     assert!(rs.stdout.contains("Home network (wired)"), "{} {}", rs.stdout, rs.stderr);
     t.step(&["trust"], &o);
-    let file = t.rs.read_str("/etc/heimdall/wifi-trusted.json");
+    let file = t.r.read_str("/etc/heimdall/wifi-trusted.json");
     assert!(file.contains("\"cafe-uuid\": {\n  \"ssid\": \"Cafe\""), "{file}");
     t.step(&["status"], &o);
     // odd entries: not wired ones, so not home
@@ -740,7 +756,7 @@ fn guard_wired_as_python() {
         .iter()
         .enumerate()
     {
-        let mut t = guard_twin(&format!("wired-odd-{n}"), &|r| {
+        let mut t = guard_steps(&rec, &format!("wired-odd-{n}"), &|r| {
             on_wired(r, ROUTER);
             r.write("/etc/heimdall/wifi-trusted.json", format!(r#"{{"{WIRED}": {e}, "x": 5}}"#));
         });
@@ -749,19 +765,19 @@ fn guard_wired_as_python() {
         t.step(&["status"], &o);
         t.step(&["untrust", WIRED], &o);
     }
-    report("guard_wired_as_python", before);
+    rec.finish();
 }
 
 #[test]
-fn guard_commands_as_python() {
-    let before = RUNS.with(Cell::get);
+fn guard_commands() {
+    let rec = Recorded::new("guard-commands");
     let o = root_opts();
     let user = Opts::user();
     // usage, and what needs root
-    let mut t = guard_twin("usage", &|_| {});
+    let mut t = guard_steps(&rec, "usage", &|_| {});
     for args in [&[][..], &["help"], &["pre-up", "wlan0"], &["untrust"], &["vpn-import"], &["up"], &["frobnicate", "x"]] {
-        let (py, _) = t.step(args, &o);
-        assert_eq!(py.code, 2);
+        let out = t.step(args, &o);
+        assert_eq!(out.code, 2);
     }
     for args in [
         &["trust"][..],
@@ -773,13 +789,13 @@ fn guard_commands_as_python() {
         &["pre-up", "wlan0", "u"],
         &["down", "a", "b", "c"],
     ] {
-        let (py, _) = t.step(args, &user);
-        assert_eq!(py.code, 1, "{args:?}");
+        let out = t.step(args, &user);
+        assert_eq!(out.code, 1, "{args:?}");
     }
     // status: nothing, then as root and as a user with networks, a VPN and the lockdown on
     t.step(&["status"], &user);
     t.step(&["status"], &o);
-    t.both(|r| {
+    t.change(|r| {
         vpn_conf(r);
         r.write(
             "/etc/heimdall/wifi-trusted.json",
@@ -790,43 +806,43 @@ fn guard_commands_as_python() {
     });
     t.step(&["status"], &o);
     t.step(&["status"], &user);
-    t.both(|r| on_wifi(r, "cafe-uuid", ROUTER));
+    t.change(|r| on_wifi(r, "cafe-uuid", ROUTER));
     t.step(&["status"], &o);
     // trust: the network on now, then again (no second copy), then a second router
-    let mut t = guard_twin("trust", &|r| {
+    let mut t = guard_steps(&rec, "trust", &|r| {
         on_wifi(r, "0e3f5a1c-2222-4333-8444-955566667777", ROUTER);
         r.write("/srv/ssid", "Home Sweet: Home\n");
         r.write("/srv/avahi-on", "");
     });
     t.step(&["trust"], &o);
     t.step(&["trust"], &o);
-    t.both(|r| on_wifi(r, "0e3f5a1c-2222-4333-8444-955566667777", "00:00:5e:00:53:02"));
+    t.change(|r| on_wifi(r, "0e3f5a1c-2222-4333-8444-955566667777", "00:00:5e:00:53:02"));
     t.step(&["trust"], &o);
     t.step(&["status"], &o);
     t.step(&["untrust", "nothing-by-that-name"], &o);
     t.step(&["untrust", "Home Sweet: Home"], &o);
     t.step(&["status"], &o);
     // trust when not on Wi-Fi, and when the router does not answer (five tries, a ping each)
-    let mut t = guard_twin("trust-refused", &|_| {});
+    let mut t = guard_steps(&rec, "trust-refused", &|_| {});
     t.step(&["trust"], &o);
-    t.both(|r| {
+    t.change(|r| {
         on_wifi(r, "0e3f5a1c-2222-4333-8444-955566667777", ROUTER);
         r.write("/srv/neigh", "[]");
     });
-    let (py, _) = t.step(&["trust", "--home"], &o);
-    assert!(py.stderr.contains("could not be read"), "{}", py.stderr);
-    t.both(|r| {
+    let out = t.step(&["trust", "--home"], &o);
+    assert!(out.stderr.contains("could not be read"), "{}", out.stderr);
+    t.change(|r| {
         r.write("/srv/neigh-later", format!(r#"[{{"dst":"192.0.2.1","lladdr":"{ROUTER}"}}]"#));
     });
     t.step(&["trust", "--home"], &o);
-    t.both(|r| {
+    t.change(|r| {
         r.write("/srv/modify-fails", "");
     });
     t.step(&["untrust", "0e3f5a1c-2222-4333-8444-955566667777"], &o);
     t.step(&["trust", "--home", "--real-address"], &o);
     // trust levels: home, home with the real address, by profile, refused locks; status with protections; untrust
     let phone = "1b4e28ba-2fa1-11d2-883f-0016d3cca427";
-    let mut t = guard_twin("trust-levels", &|r| {
+    let mut t = guard_steps(&rec, "trust-levels", &|r| {
         on_wifi(r, phone, ROUTER);
         r.write("/srv/ssid", "Example-Phone\n");
         r.write("/srv/key", "sae\n");
@@ -837,7 +853,7 @@ fn guard_commands_as_python() {
     for args in [&["trust", "--real-address"][..], &["trust", "--uuid", "other"], &["trust", "--uuid"], &["trust", "--uuid", phone]] {
         t.step(args, &o);
     }
-    t.both(|r| {
+    t.change(|r| {
         r.write(
             "/run/heimdall-wifi-guard/state.json",
             format!(r#"{{"wifi": "{phone}", "level": "trusted", "protections": {{"firewall": true, "not_announcing": true, "own_address": false, "no_name": true, "vpn": false}}}}"#),
@@ -850,13 +866,13 @@ fn guard_commands_as_python() {
     t.step(&["status"], &o);
     t.step(&["untrust", "Example-Phone"], &o);
     for key in ["\n", "owe\n", "none\n", "wpa-eap\n", "wpa-eap-suite-b-192\n", "something-new\n"] {
-        t.both(|r| {
+        t.change(|r| {
             r.write("/srv/key", key);
         });
-        let (py, _) = t.step(&["trust"], &o);
-        assert_eq!(py.code, 1, "{key:?}");
+        let out = t.step(&["trust"], &o);
+        assert_eq!(out.code, 1, "{key:?}");
     }
-    t.both(|r| {
+    t.change(|r| {
         r.write(
             "/etc/heimdall/wifi-trusted.json",
             r#"{"a": {"ssid": "x", "level": "trusted", "key_mgmt": ["sae"], "routers": "AB"}, "b": {"level": 5}, "c": [], "d": {}}"#,
@@ -871,15 +887,15 @@ fn guard_commands_as_python() {
     t.step(&["quiet-check"], &user);
     // vpn-import: endpoints by address and by name, CRLF line ends, the file private while NetworkManager reads it
     let wg = "[Interface]\r\nPrivateKey = cHJpdmF0ZQ==\r\nAddress = 10.2.0.2/32\r\n\r\n[Peer]\r\nPublicKey = cHVibGlj\r\nEndpoint = vpn.example:51820\r\n  ENDPOINT\t=  [2001:DB8:0:0:0:0:0:5]:443  # second\r\nEndpoint = 203.0.113.5:0051820\r\n";
-    let mut t = guard_twin("vpn-import", &|r| {
+    let mut t = guard_steps(&rec, "vpn-import", &|r| {
         r.write("/srv/wg.conf", wg);
         r.write("/srv/import-answer", "Connection 'wg-heimdall' (0e3f5a1c-1111-4222-8333-944455556666) successfully added.\n");
     });
     t.step(&["vpn-import", "/srv/wg.conf"], &o);
-    assert!(t.py.read_str("/srv/import-seen").starts_with("mode 600\n"), "{}", t.py.read_str("/srv/import-seen"));
-    assert!(t.py.read("/run/wg-heimdall.conf").is_none());
+    assert!(t.r.read_str("/srv/import-seen").starts_with("mode 600\n"), "{}", t.r.read_str("/srv/import-seen"));
+    assert!(t.r.read("/run/wg-heimdall.conf").is_none());
     t.step(&["status"], &o);
-    t.both(|r| {
+    t.change(|r| {
         r.write_mode("/run/wg-heimdall.conf", "left over\n", 0o644);
     });
     t.step(&["vpn-import", "/srv/wg.conf"], &o); // again: the old connection deleted first; a file left there made private
@@ -888,118 +904,118 @@ fn guard_commands_as_python() {
     t.step(&["vpn-remove"], &o);
     t.step(&["status"], &o);
     // vpn-import failing: no Endpoint, NetworkManager refusing the file, not naming the connection, a missing file
-    let mut t = guard_twin("vpn-import-fails", &|r| {
+    let mut t = guard_steps(&rec, "vpn-import-fails", &|r| {
         r.write("/srv/none.conf", "[Interface]\nPrivateKey = x\n");
         r.write("/srv/wg.conf", "[Peer]\nEndpoint = 203.0.113.5:51820\n");
         r.write("/srv/import-answer", "Connection 'wg-heimdall' successfully added.\n");
     });
     t.step(&["vpn-import", "/srv/none.conf"], &o);
     t.step(&["vpn-import", "/srv/wg.conf"], &o);
-    t.both(|r| {
+    t.change(|r| {
         r.write("/srv/import-fails", "");
     });
-    let (py, _) = t.step(&["vpn-import", "/srv/wg.conf"], &o);
-    assert!(py.stderr.starts_with("heimdall-wifi-guard: nmcli connection import: Error"), "{}", py.stderr);
+    let out = t.step(&["vpn-import", "/srv/wg.conf"], &o);
+    assert!(out.stderr.starts_with("heimdall-wifi-guard: nmcli connection import: Error"), "{}", out.stderr);
     t.step(&["vpn-import", "/srv/missing.conf"], &o);
     t.step(&["vpn-import", "/srv"], &o);
-    t.both(|r| {
+    t.change(|r| {
         std::fs::remove_file(r.host("/srv/import-fails")).unwrap();
         r.write("/srv/import-answer", "(0e3f5a1c-1111-4222-8333-944455556666)\n");
         r.write("/srv/modify-fails", "");
     });
     t.step(&["vpn-import", "/srv/wg.conf"], &o);
     // ruleset-check: the default endpoint, nft refusing the rules
-    let mut t = guard_twin("ruleset-check", &|_| {});
+    let mut t = guard_steps(&rec, "ruleset-check", &|_| {});
     t.step(&["ruleset-check"], &o);
-    t.both(|r| {
+    t.change(|r| {
         r.write("/srv/nft-fails", "");
     });
-    let (py, _) = t.step(&["ruleset-check"], &o);
-    assert_eq!(py.code, 1);
+    let out = t.step(&["ruleset-check"], &o);
+    assert_eq!(out.code, 1);
     t.step(&["ruleset-check", "/srv/missing.conf"], &o);
     // sign-in: nothing to do; the page signed into at once; the VPN failing after it
-    let mut t = guard_twin("sign-in", &|r| {
+    let mut t = guard_steps(&rec, "sign-in", &|r| {
         on_wifi(r, "cafe-uuid", ROUTER);
         r.mkdir("/run/heimdall-wifi-guard", 0o755);
     });
     t.step(&["sign-in"], &o);
-    t.both(vpn_conf);
+    t.change(vpn_conf);
     t.step(&["sign-in"], &o);
-    t.both(|r| {
+    t.change(|r| {
         r.write("/srv/vpn-fails", "");
     });
     t.step(&["sign-in"], &o);
-    t.both(|r| {
+    t.change(|r| {
         r.write("/srv/devices", "eth0:ethernet:connected:Wired\n");
     });
     t.step(&["sign-in"], &o);
     // sign-in with no folder for its flag yet: Python stops there
-    let mut t = guard_twin("sign-in-no-run", &|r| {
+    let mut t = guard_steps(&rec, "sign-in-no-run", &|r| {
         vpn_conf(r);
         on_wifi(r, "cafe-uuid", ROUTER);
     });
     t.step(&["sign-in"], &o);
     // down: of a trusted network (Avahi back on), of something else, of the VPN while signing in
-    let mut t = guard_twin("down", &|r| {
+    let mut t = guard_steps(&rec, "down", &|r| {
         vpn_conf(r);
         on_wifi(r, "cafe-uuid", ROUTER);
         r.write("/srv/avahi-on", "");
     });
     t.step(&["up", "wlan0", "cafe-uuid"], &o);
     t.step(&["down", "eth0", "other-uuid"], &o);
-    t.both(|r| {
+    t.change(|r| {
         r.write("/run/heimdall-wifi-guard/signing-in", "");
     });
     t.step(&["down", "wg-heimdall", "vpn-uuid"], &o);
-    t.both(|r| std::fs::remove_file(r.host("/run/heimdall-wifi-guard/signing-in")).unwrap());
+    t.change(|r| std::fs::remove_file(r.host("/run/heimdall-wifi-guard/signing-in")).unwrap());
     t.step(&["down", "eth0", "cafe-uuid"], &o);
     t.step(&["down", "wlan0", "cafe-uuid"], &o);
     // the lockdown refused by nft
-    let mut t = guard_twin("lock-fails", &|r| {
+    let mut t = guard_steps(&rec, "lock-fails", &|r| {
         vpn_conf(r);
         on_wifi(r, "cafe-uuid", ROUTER);
         r.write("/srv/nft-fails", "");
     });
-    let (py, _) = t.step(&["pre-up", "wlan0", "cafe-uuid"], &o);
-    assert!(py.stderr.starts_with("heimdall-wifi-guard: the lockdown could not be set: Error"), "{}", py.stderr);
+    let out = t.step(&["pre-up", "wlan0", "cafe-uuid"], &o);
+    assert!(out.stderr.starts_with("heimdall-wifi-guard: the lockdown could not be set: Error"), "{}", out.stderr);
     t.step(&["up", "wlan0", "cafe-uuid"], &o);
     // not Wi-Fi at all
-    let mut t = guard_twin("ethernet", &vpn_conf);
+    let mut t = guard_steps(&rec, "ethernet", &vpn_conf);
     t.step(&["pre-up", "eth0", "wired-uuid"], &o);
     t.step(&["up", "eth0", "wired-uuid"], &o);
     t.step(&["down", "eth0", "wired-uuid"], &o);
-    report("guard_commands_as_python", before);
+    rec.finish();
 }
 
-/// The fixes of the reviews of the trust levels, as whole runs of both programs: a late down beside the next connection, home
+/// The fixes of the reviews of the trust levels, as whole runs: a late down beside the next connection, home
 /// made trusted (closed up at once), unknown options, the saved password's fingerprint, ufw's allow rules, whether inbound
 /// devices are reported, and the note of a hotspot trusted before the levels.
 #[test]
-fn guard_trust_level_fixes_as_python() {
-    let before = RUNS.with(Cell::get);
+fn guard_trust_level_fixes() {
+    let rec = Recorded::new("guard-trust-levels");
     let o = root_opts();
     // a late down: NetworkManager does not wait for it, so it can run after the next connection's pre-up or up
-    let mut t = guard_twin("late-down", &|r| {
+    let mut t = guard_steps(&rec, "late-down", &|r| {
         vpn_conf(r);
         on_wifi(r, "cafe-uuid", ROUTER);
     });
     t.step(&["pre-up", "wlan0", "cafe-uuid"], &o);
     t.step(&["up", "wlan0", "cafe-uuid"], &o);
-    t.both(|r| {
+    t.change(|r| {
         r.write("/srv/devices", "wlan0:wifi:connecting (prepare):Other\n").write("/srv/con-uuid", "other-uuid\n");
     });
     t.step(&["pre-up", "wlan0", "other-uuid"], &o);
     t.step(&["down", "wlan0", "cafe-uuid"], &o);
-    assert!(t.rs.read("/srv/table").is_some(), "the next connection's lockdown stays: {}", argv_log(&t));
+    assert!(t.r.read("/srv/table").is_some(), "the next connection's lockdown stays: {}", argv_log(&t));
     t.step(&["up", "wlan0", "other-uuid"], &o);
     t.step(&["down", "wlan0", "cafe-uuid"], &o);
-    assert!(t.rs.read_str("/run/heimdall-wifi-guard/state.json").contains("\"wifi\": \"other-uuid\""));
-    t.both(|r| {
+    assert!(t.r.read_str("/run/heimdall-wifi-guard/state.json").contains("\"wifi\": \"other-uuid\""));
+    t.change(|r| {
         r.write("/srv/devices", "wlan0:wifi:connected:Other\n").write("/srv/con-uuid", "other-uuid\n");
     });
     t.step(&["down", "wlan0", "other-uuid"], &o); // a reconnect: the interface is connected again by now
-    assert!(t.rs.read_str("/run/heimdall-wifi-guard/state.json").contains("\"wifi\": \"other-uuid\""));
-    t.both(|r| {
+    assert!(t.r.read_str("/run/heimdall-wifi-guard/state.json").contains("\"wifi\": \"other-uuid\""));
+    t.change(|r| {
         r.write("/srv/devices", "eth0:ethernet:unavailable:--\n");
         r.write(
             "/run/heimdall-wifi-guard/state.json",
@@ -1007,10 +1023,10 @@ fn guard_trust_level_fixes_as_python() {
         );
     });
     t.step(&["down", "wlan0", "other-uuid"], &o); // a mark of long ago holds nothing up
-    assert!(t.rs.read("/srv/table").is_none());
+    assert!(t.r.read("/srv/table").is_none());
     // home (an entry from before the levels) made trusted: closed up now, and told to reconnect
     let phone = "1b4e28ba-2fa1-11d2-883f-0016d3cca427";
-    let mut t = guard_twin("home-to-trusted", &|r| {
+    let mut t = guard_steps(&rec, "home-to-trusted", &|r| {
         vpn_conf(r);
         on_wifi(r, phone, ROUTER);
         r.write("/srv/ssid", "Example-Phone\n");
@@ -1022,41 +1038,41 @@ fn guard_trust_level_fixes_as_python() {
         );
         r.write("/run/heimdall-wifi-guard/state.json", format!(r#"{{"wifi": "{phone}", "level": "home", "trusted": true}}"#));
     });
-    let (py, _) = t.step(&["trust"], &o);
+    let out = t.step(&["trust"], &o);
     assert!(
-        py.stdout.contains("Reconnect to it") && t.rs.read("/srv/quiet").is_some() && t.rs.read("/srv/avahi-on").is_none(),
+        out.stdout.contains("Reconnect to it") && t.r.read("/srv/quiet").is_some() && t.r.read("/srv/avahi-on").is_none(),
         "{}",
-        py.stdout
+        out.stdout
     );
     // unknown options: nothing changed
     for args in [&["trust", "--hom"][..], &["trust", "--home", "x"], &["trust", "--real-address", "--weird='q'"], &["trust", "-"]] {
-        let (py, _) = t.step(args, &o);
-        assert_eq!(py.code, 1, "{args:?}");
+        let out = t.step(args, &o);
+        assert_eq!(out.code, 1, "{args:?}");
     }
     // the saved password's fingerprint: trusted while it holds, untrusted (and told) when the profile has another password
-    let mut t = guard_twin("password", &|r| {
+    let mut t = guard_steps(&rec, "password", &|r| {
         on_wifi(r, phone, "02:00:00:00:00:01");
         r.write("/srv/ssid", "Example-Phone\n");
         r.write("/srv/psk", "a long made-up password\n");
     });
     t.step(&["trust"], &o);
-    assert!(!t.rs.read_str("/etc/heimdall/wifi-trusted-keys.json").contains("made-up"), "only a fingerprint is kept");
+    assert!(!t.r.read_str("/etc/heimdall/wifi-trusted-keys.json").contains("made-up"), "only a fingerprint is kept");
     t.step(&["pre-up", "wlan0", phone], &o);
     t.step(&["up", "wlan0", phone], &o);
-    t.both(|r| {
+    t.change(|r| {
         r.write("/srv/psk", "another password\n");
     });
     t.step(&["pre-up", "wlan0", phone], &o);
     t.step(&["up", "wlan0", phone], &o);
-    assert!(t.rs.read_str("/run/heimdall-wifi-guard/last.json").contains("its saved password changed"));
-    t.both(|r| {
+    assert!(t.r.read_str("/run/heimdall-wifi-guard/last.json").contains("its saved password changed"));
+    t.change(|r| {
         std::fs::remove_file(r.host("/srv/psk")).unwrap();
     });
     t.step(&["up", "wlan0", phone], &o); // a password the system no longer holds: not the trusted one either
     t.step(&["untrust", "Example-Phone"], &o);
     t.step(&["untrust", "Example-Phone"], &o);
     // ufw's own allow rules against what listens here; whether inbound devices are reported
-    let mut t = guard_twin("ufw-rules", &|r| {
+    let mut t = guard_steps(&rec, "ufw-rules", &|r| {
         on_wifi(r, "cafe-uuid", ROUTER);
         r.write("/srv/ufw-on", "");
         r.write("/etc/default/ufw", "IPV6=yes\nDEFAULT_INPUT_POLICY=\"DROP\"\n");
@@ -1067,8 +1083,8 @@ fn guard_trust_level_fixes_as_python() {
         );
     });
     t.step(&["up", "wlan0", "cafe-uuid"], &o);
-    assert!(t.rs.read_str("/run/heimdall-wifi-guard/state.json").contains("\"firewall\": true"));
-    t.both(|r| {
+    assert!(t.r.read_str("/run/heimdall-wifi-guard/state.json").contains("\"firewall\": true"));
+    t.change(|r| {
         r.write(
             "/etc/ufw/user.rules",
             "### tuple ### allow tcp 22 0.0.0.0/0 any 0.0.0.0/0 in\n### tuple ### route:allow tcp 8000 0.0.0.0/0 any 0.0.0.0/0 in\n",
@@ -1079,26 +1095,26 @@ fn guard_trust_level_fixes_as_python() {
         );
     });
     t.step(&["up", "wlan0", "cafe-uuid"], &o);
-    let (py, _) = t.step(&["status"], &o);
-    assert!(py.stdout.contains("the firewall lets in (a ufw rule allows them, and they listen here): tcp/22, tcp/8000"), "{}", py.stdout);
-    assert!(py.stdout.contains("devices reaching this computer: not reported: heimdalld is not running"), "{}", py.stdout);
-    t.both(|r| {
+    let out = t.step(&["status"], &o);
+    assert!(out.stdout.contains("the firewall lets in (a ufw rule allows them, and they listen here): tcp/22, tcp/8000"), "{}", out.stdout);
+    assert!(out.stdout.contains("devices reaching this computer: not reported: heimdalld is not running"), "{}", out.stdout);
+    t.change(|r| {
         r.write("/srv/heimdalld-on", "");
     });
     t.step(&["status"], &o);
-    t.both(|r| {
+    t.change(|r| {
         r.write("/srv/heimdalld-groups", "limbo-heimdall systemd-journal\n");
     });
-    let (py, _) = t.step(&["status"], &o);
-    assert!(py.stdout.contains("devices reaching this computer: reported"), "{}", py.stdout);
+    let out = t.step(&["status"], &o);
+    assert!(out.stdout.contains("devices reaching this computer: reported"), "{}", out.stdout);
     for conf in [r#"{"firewall": false}"#, r#"{"firewall": 1}"#, "[]", "{"] {
-        t.both(|r| {
+        t.change(|r| {
             r.write("/etc/heimdall/config.json", conf);
         });
         t.step(&["status"], &o);
     }
     // a hotspot trusted before the levels (home, bound to its router): its restarts are noted once a day
-    let mut t = guard_twin("legacy-hotspot", &|r| {
+    let mut t = guard_steps(&rec, "legacy-hotspot", &|r| {
         on_wifi(r, phone, "06:00:00:00:00:02");
         r.write("/srv/ssid", "Example-Phone\n");
         r.write(
@@ -1107,15 +1123,15 @@ fn guard_trust_level_fixes_as_python() {
         );
     });
     t.step(&["up", "wlan0", phone], &o);
-    assert!(t.rs.read_str("/run/heimdall-wifi-guard/last.json").contains("If it is a phone hotspot"));
-    t.both(|r| {
+    assert!(t.r.read_str("/run/heimdall-wifi-guard/last.json").contains("If it is a phone hotspot"));
+    t.change(|r| {
         std::fs::remove_file(r.host("/run/heimdall-wifi-guard/last.json")).unwrap();
         on_wifi(r, phone, "0a:00:00:00:00:03");
     });
     t.step(&["up", "wlan0", phone], &o);
-    assert!(t.rs.read("/run/heimdall-wifi-guard/last.json").is_none(), "said once today already");
+    assert!(t.r.read("/run/heimdall-wifi-guard/last.json").is_none(), "said once today already");
     // a trusted profile renamed to another network
-    t.both(|r| {
+    t.change(|r| {
         r.write(
             "/etc/heimdall/wifi-trusted.json",
             format!(r#"{{"{phone}": {{"ssid": "Example-Phone", "level": "trusted", "key_mgmt": "wpa-psk", "routers": []}}}}"#),
@@ -1123,9 +1139,9 @@ fn guard_trust_level_fixes_as_python() {
         r.write("/srv/ssid", "Example-Other\n");
     });
     t.step(&["up", "wlan0", phone], &o);
-    assert!(t.rs.read_str("/run/heimdall-wifi-guard/last.json").contains("now names another network (Example-Other)"));
+    assert!(t.r.read_str("/run/heimdall-wifi-guard/last.json").contains("now names another network (Example-Other)"));
     // ufw's rules as ufw writes them: a comment (docs/MESH.md's own rule), logging, an application rule, no direction
-    let mut t = guard_twin("ufw-written", &|r| {
+    let mut t = guard_steps(&rec, "ufw-written", &|r| {
         on_wifi(r, "cafe-uuid", ROUTER);
         r.write("/srv/ufw-on", "");
         r.write("/etc/default/ufw", "DEFAULT_INPUT_POLICY=\"DROP\"\n");
@@ -1137,15 +1153,15 @@ fn guard_trust_level_fixes_as_python() {
         );
     });
     t.step(&["up", "wlan0", "cafe-uuid"], &o);
-    let (py, _) = t.step(&["status"], &o);
-    assert!(py.stdout.contains("they listen here): tcp/22, tcp/2222, tcp/8931, udp/9"), "{}", py.stdout);
+    let out = t.step(&["status"], &o);
+    assert!(out.stdout.contains("they listen here): tcp/22, tcp/2222, tcp/8931, udp/9"), "{}", out.stdout);
     assert!(
         argv_log(&t).contains("nft [add] [element] [inet] [heimdall_wifi_quiet] [router4] [{ 192.0.2.1 }]"),
         "the router, once per connection"
     );
     assert!(argv_log(&t).contains("nft [flush] [set] [inet] [heimdall_wifi_quiet] [seen4]"), "the last network's senders forgotten");
     // discoverable: the owner's choice per network, at once on the network connected now, kept by trust and untrust
-    let mut t = guard_twin("discoverable", &|r| {
+    let mut t = guard_steps(&rec, "discoverable", &|r| {
         on_wifi(r, "cafe-uuid", ROUTER);
         r.write("/srv/avahi-on", "");
     });
@@ -1154,80 +1170,80 @@ fn guard_trust_level_fixes_as_python() {
     t.step(&["discoverable"], &Opts::user());
     t.step(&["discoverable", "on"], &Opts::user()); // root only
     t.step(&["discoverable", "on"], &o);
-    assert!(t.rs.read_str("/srv/quiet-rules").contains("heimdall quiet 4 discoverable") && t.rs.read("/srv/avahi-on").is_some());
+    assert!(t.r.read_str("/srv/quiet-rules").contains("heimdall quiet 4 discoverable") && t.r.read("/srv/avahi-on").is_some());
     t.step(&["up", "wlan0", "cafe-uuid"], &o);
-    let (py, _) = t.step(&["status"], &o);
-    assert!(py.stdout.contains("Cafe: untrusted, discoverable") && py.stdout.contains("discoverable here: yes"), "{}", py.stdout);
-    assert!(!t.rs.read_str("/run/heimdall-wifi-guard/last.json").contains("not announcing"));
+    let out = t.step(&["status"], &o);
+    assert!(out.stdout.contains("Cafe: untrusted, discoverable") && out.stdout.contains("discoverable here: yes"), "{}", out.stdout);
+    assert!(!t.r.read_str("/run/heimdall-wifi-guard/last.json").contains("not announcing"));
     t.step(&["trust"], &o);
     t.step(&["discoverable"], &o);
     t.step(&["untrust", "Cafe"], &o);
-    assert!(t.rs.read_str("/etc/heimdall/wifi-trusted.json").contains("\"discoverable\": true"));
-    let (py, _) = t.step(&["discoverable", "off", "--uuid", "cafe-uuid"], &o); // only a UUID as NetworkManager writes it
-    assert!(py.stderr.contains("is not a connection UUID"), "{}", py.stderr);
+    assert!(t.r.read_str("/etc/heimdall/wifi-trusted.json").contains("\"discoverable\": true"));
+    let out = t.step(&["discoverable", "off", "--uuid", "cafe-uuid"], &o); // only a UUID as NetworkManager writes it
+    assert!(out.stderr.contains("is not a connection UUID"), "{}", out.stderr);
     t.step(&["discoverable", "off"], &o);
-    assert!(!t.rs.read_str("/srv/quiet-rules").contains("discoverable") && t.rs.read("/srv/avahi-on").is_none());
+    assert!(!t.r.read_str("/srv/quiet-rules").contains("discoverable") && t.r.read("/srv/avahi-on").is_none());
     for args in [
         &["discoverable", "maybe"][..],
         &["discoverable", "on", "off"],
         &["discoverable", "on", "--uuid"],
         &["discoverable", "--uuid", "x", "x"],
     ] {
-        let (py, _) = t.step(args, &o);
-        assert_eq!(py.code, 1, "{args:?}");
+        let out = t.step(args, &o);
+        assert_eq!(out.code, 1, "{args:?}");
     }
-    t.both(|r| {
+    t.change(|r| {
         r.write("/srv/ssid", "\n"); // not a saved Wi-Fi profile
     });
-    let (py, _) = t.step(&["discoverable", "on", "--uuid", "0e3f5a1c-2222-4333-8444-955566667777"], &o);
-    assert!(py.stderr.contains("not a saved Wi-Fi network"), "{}", py.stderr);
+    let out = t.step(&["discoverable", "on", "--uuid", "0e3f5a1c-2222-4333-8444-955566667777"], &o);
+    assert!(out.stderr.contains("not a saved Wi-Fi network"), "{}", out.stderr);
     assert!(argv_log(&t).contains("[connection] [show] [uuid] [0e3f5a1c-2222-4333-8444-955566667777]"));
     for odd in ["0E3F5A1C-2222-4333-8444-955566667777", "0e3f5a1c-2222-4333-8444-95556666777", "", "0e3f5a1c-2222-4333-8444-9555666677770"]
     {
-        let (py, _) = t.step(&["discoverable", "--uuid", odd], &o);
-        assert_eq!(py.code, 1, "{odd:?}");
+        let out = t.step(&["discoverable", "--uuid", odd], &o);
+        assert_eq!(out.code, 1, "{odd:?}");
     }
     // kind: the owner's choice per trusted network, kept by trust, removed by home-router
-    let mut t = guard_twin("kind", &|r| on_wifi(r, "cafe-uuid", ROUTER));
+    let mut t = guard_steps(&rec, "kind", &|r| on_wifi(r, "cafe-uuid", ROUTER));
     t.step(&["pre-up", "wlan0", "cafe-uuid"], &o);
     t.step(&["up", "wlan0", "cafe-uuid"], &o);
-    let (py, _) = t.step(&["kind"], &o);
-    assert!(py.code == 1 && py.stderr.contains("is not a trusted network"), "{}", py.stderr);
+    let out = t.step(&["kind"], &o);
+    assert!(out.code == 1 && out.stderr.contains("is not a trusted network"), "{}", out.stderr);
     t.step(&["trust"], &o);
     t.step(&["kind"], &Opts::user());
     t.step(&["kind", "phone-hotspot"], &Opts::user()); // root only
-    let (py, _) = t.step(&["kind", "phone-hotspot"], &o);
-    assert!(py.stdout.contains("Cafe: kind phone-hotspot"), "{}", py.stdout);
+    let out = t.step(&["kind", "phone-hotspot"], &o);
+    assert!(out.stdout.contains("Cafe: kind phone-hotspot"), "{}", out.stdout);
     t.step(&["trust"], &o);
-    assert!(t.rs.read_str("/etc/heimdall/wifi-trusted.json").contains("\"kind\": \"phone-hotspot\""));
+    assert!(t.r.read_str("/etc/heimdall/wifi-trusted.json").contains("\"kind\": \"phone-hotspot\""));
     t.step(&["kind"], &Opts::user());
     t.step(&["kind", "home-router"], &o);
-    assert!(!t.rs.read_str("/etc/heimdall/wifi-trusted.json").contains("\"kind\""));
+    assert!(!t.r.read_str("/etc/heimdall/wifi-trusted.json").contains("\"kind\""));
     for args in [&["kind", "boat"][..], &["kind", "mesh", "other"], &["kind", "--uuid"], &["kind", "--uuid", "x"]] {
-        let (py, _) = t.step(args, &o);
-        assert_eq!(py.code, 1, "{args:?}");
+        let out = t.step(args, &o);
+        assert_eq!(out.code, 1, "{args:?}");
     }
     // untrust on the network connected now: closed up at once
-    let mut t = guard_twin("untrust-now", &|r| {
+    let mut t = guard_steps(&rec, "untrust-now", &|r| {
         on_wifi(r, "0e3f5a1c-2222-4333-8444-955566667777", ROUTER);
         trusted_home(r);
         r.write("/srv/ssid", "Home\n");
         r.write("/srv/avahi-on", "");
     });
     t.step(&["up", "wlan0", "0e3f5a1c-2222-4333-8444-955566667777"], &o);
-    assert!(t.rs.read("/srv/quiet").is_none());
-    let (py, _) = t.step(&["untrust", "Home"], &o);
+    assert!(t.r.read("/srv/quiet").is_none());
+    let out = t.step(&["untrust", "Home"], &o);
     assert!(
-        py.stdout.contains("Home is untrusted now") && t.rs.read("/srv/quiet").is_some() && t.rs.read("/srv/avahi-on").is_none(),
+        out.stdout.contains("Home is untrusted now") && t.r.read("/srv/quiet").is_some() && t.r.read("/srv/avahi-on").is_none(),
         "{}",
-        py.stdout
+        out.stdout
     );
-    report("guard_trust_level_fixes_as_python", before);
+    rec.finish();
 }
 
 #[test]
-fn guard_odd_input_as_python() {
-    let before = RUNS.with(Cell::get);
+fn guard_odd_input() {
+    let rec = Recorded::new("guard-odd-input");
     let o = root_opts();
     // the router's address: no route, a broken answer, a gateway that is not a string, a hardware address that is a number
     let routes = [
@@ -1249,7 +1265,7 @@ fn guard_odd_input_as_python() {
         ("not-utf8", "[{\"gateway\":\"192.0.2.1\"}]", "\u{0}"),
     ];
     for (n, route, neigh) in routes {
-        let mut t = guard_twin(&format!("route-{n}"), &|r| {
+        let mut t = guard_steps(&rec, &format!("route-{n}"), &|r| {
             vpn_conf(r);
             trusted_home(r);
             on_wifi(r, "0e3f5a1c-2222-4333-8444-955566667777", ROUTER);
@@ -1324,7 +1340,7 @@ fn guard_odd_input_as_python() {
         ),
     ];
     for (n, path, data) in files {
-        let mut t = guard_twin(n, &|r| {
+        let mut t = guard_steps(&rec, n, &|r| {
             vpn_conf(r);
             trusted_home(r);
             on_wifi(r, "0e3f5a1c-2222-4333-8444-955566667777", ROUTER);
@@ -1351,7 +1367,7 @@ fn guard_odd_input_as_python() {
         ("emoji", "\u{1f600}\u{200b}\n".as_bytes().to_vec()),
         ("latin1", b"caf\xe9\n".to_vec()),
     ] {
-        let mut t = guard_twin(&format!("ssid-{n}"), &|r| {
+        let mut t = guard_steps(&rec, &format!("ssid-{n}"), &|r| {
             on_wifi(r, "cafe-uuid", ROUTER);
             r.write("/srv/ssid", &ssid);
         });
@@ -1367,7 +1383,7 @@ fn guard_odd_input_as_python() {
         ("blank", "\n\n"),
         ("second", "eth0:ethernet:connected:Wired\nwlan1:wifi:connected:Two\n"),
     ] {
-        let mut t = guard_twin(&format!("devices-{n}"), &|r| {
+        let mut t = guard_steps(&rec, &format!("devices-{n}"), &|r| {
             vpn_conf(r);
             on_wifi(r, "cafe-uuid", ROUTER);
             r.write("/srv/devices", devices);
@@ -1391,7 +1407,7 @@ fn guard_odd_input_as_python() {
         ("v6-bad", "Endpoint = [1:::2]:1\n"),
         ("not-utf8", "Endpoint = 203.0.113.5:1 \u{fffd}\n"),
     ] {
-        let mut t = guard_twin(&format!("wg-{n}"), &|r| {
+        let mut t = guard_steps(&rec, &format!("wg-{n}"), &|r| {
             r.write("/srv/wg.conf", wg);
             if n == "not-utf8" {
                 r.write("/srv/wg.conf", b"Endpoint = 203.0.113.5:1 \xff\n");
@@ -1401,7 +1417,7 @@ fn guard_odd_input_as_python() {
         t.step(&["ruleset-check", "/srv/wg.conf"], &o);
         t.step(&["vpn-import", "/srv/wg.conf"], &o);
     }
-    report("guard_odd_input_as_python", before);
+    rec.finish();
 }
 
 // ---- heimdall-wifi-check

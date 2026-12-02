@@ -1,7 +1,8 @@
-//! `heimdall-wifi-guard` (packaging/net/heimdall-wifi-guard): trusted and untrusted Wi-Fi networks, and the VPN with a kill
-//! switch. NetworkManager's dispatcher calls `pre-up`, `up` and `down`; the owner calls `status`, `trust`, `untrust`,
-//! `vpn-import`, `vpn-remove`, `sign-in`, `ruleset-check`. Every step, file and tool call is the Python program's
-//! (`py.rs` carries Python's own rules where a file can hold anything).
+//! `heimdall-wifi-guard`: trusted and untrusted Wi-Fi networks, and the VPN with a kill switch. NetworkManager's dispatcher
+//! calls `pre-up`, `up` and `down`; the owner calls `status`, `trust`, `untrust`, `vpn-import`, `vpn-remove`, `sign-in`,
+//! `ruleset-check`. Every step, file and tool call is the one the Python program made, which this replaced (gone since
+//! HEI-72; what both did is recorded in testdata/wifitools, tests/cli_wifitools.rs); `py.rs` carries Python's own rules
+//! where a file can hold anything.
 
 use super::addr;
 use super::py::{self, Dict, Done, PyErr, PyResult, Val};
@@ -92,7 +93,7 @@ whatever network its cable is plugged into; one whose router keeps an address fo
 NetworkManager's dispatcher calls the rest (pre-up, up, down, vpn-down).
 "#;
 
-/// `pair-phone`'s help (only in the Rust guard: the main help stays the Python reference's).
+/// `pair-phone`'s help (newer than the port: the main help stays the one the Python program printed).
 const PAIR_DOC: &str = "heimdall-wifi-guard pair-phone HOTSPOT   pair the phone on the cable now with its Wi-Fi hotspot's network name:
                                         while it is on the cable, this computer leaves that hotspot alone (root)
 heimdall-wifi-guard pair-phone --undo    forget the pairing of the phone on the cable (root)

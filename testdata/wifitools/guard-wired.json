@@ -1,0 +1,261 @@
+[
+  {
+    "code": 0,
+    "step": "guard-wired-untrusted step 1 (pre-up eth0 5f0c1e2d-3333-4444-8555-666677778888)"
+  },
+  {
+    "argv": "nmcli [-g] [connection.type] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nnmcli [-g] [connection.id] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nip [-j] [link] [show] [dev] [eth0]\nnmcli [-g] [802-3-ethernet.cloned-mac-address] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nnmcli [connection] [modify] [5f0c1e2d-3333-4444-8555-666677778888] [ipv4.dhcp-send-hostname] [no] [ipv6.dhcp-send-hostname] [no] [ipv4.dhcp-client-id] [mac] [ipv6.dhcp-duid] [ll] [connection.llmnr] [no] [connection.mdns] [no] [802-3-ethernet.cloned-mac-address] [stable] [802-3-ethernet.generate-mac-address-mask] []\nnmcli [connection] [modify] [5f0c1e2d-3333-4444-8555-666677778888] [ipv6.ip6-privacy] [2] [ipv6.addr-gen-mode] [stable-privacy]\n",
+    "calls": "nmcli -g connection.type connection show 5f0c1e2d-3333-4444-8555-666677778888\nnmcli -g connection.id connection show 5f0c1e2d-3333-4444-8555-666677778888\nip -j link show dev eth0\nnmcli -g 802-3-ethernet.cloned-mac-address connection show 5f0c1e2d-3333-4444-8555-666677778888\nnmcli connection modify 5f0c1e2d-3333-4444-8555-666677778888 ipv4.dhcp-send-hostname no ipv6.dhcp-send-hostname no ipv4.dhcp-client-id mac ipv6.dhcp-duid ll connection.llmnr no connection.mdns no 802-3-ethernet.cloned-mac-address stable 802-3-ethernet.generate-mac-address-mask \nnmcli connection modify 5f0c1e2d-3333-4444-8555-666677778888 ipv6.ip6-privacy 2 ipv6.addr-gen-mode stable-privacy\n",
+    "code": 0,
+    "files": {
+      "/run/heimdall-wifi-guard/": "755 dir",
+      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"wired\",\n \"ssid\": \"Wired connection 1\",\n \"message\": \"Untrusted wired network: from the next connection on, this computer uses a hardware address of its own here and sends no name. Your home network, where the router keeps an address for this computer? sudo heimdall-wifi-guard trust --home --real-address\"\n}",
+      "/run/heimdall-wifi-guard/notes.json": "644 {\n \"wired 5f0c1e2d-3333-4444-8555-666677778888\": \"<TIME>\"\n}"
+    },
+    "step": "guard-wired-untrusted step 2 (up eth0 5f0c1e2d-3333-4444-8555-666677778888)"
+  },
+  {
+    "argv": "nmcli [-g] [connection.type] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nnmcli [-g] [connection.id] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nip [-j] [link] [show] [dev] [eth0]\nnmcli [-g] [802-3-ethernet.cloned-mac-address] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nnmcli [connection] [modify] [5f0c1e2d-3333-4444-8555-666677778888] [ipv4.dhcp-send-hostname] [no] [ipv6.dhcp-send-hostname] [no] [ipv4.dhcp-client-id] [mac] [ipv6.dhcp-duid] [ll] [connection.llmnr] [no] [connection.mdns] [no] [802-3-ethernet.cloned-mac-address] [stable] [802-3-ethernet.generate-mac-address-mask] []\nnmcli [connection] [modify] [5f0c1e2d-3333-4444-8555-666677778888] [ipv6.ip6-privacy] [2] [ipv6.addr-gen-mode] [stable-privacy]\n",
+    "calls": "nmcli -g connection.type connection show 5f0c1e2d-3333-4444-8555-666677778888\nnmcli -g connection.id connection show 5f0c1e2d-3333-4444-8555-666677778888\nip -j link show dev eth0\nnmcli -g 802-3-ethernet.cloned-mac-address connection show 5f0c1e2d-3333-4444-8555-666677778888\nnmcli connection modify 5f0c1e2d-3333-4444-8555-666677778888 ipv4.dhcp-send-hostname no ipv6.dhcp-send-hostname no ipv4.dhcp-client-id mac ipv6.dhcp-duid ll connection.llmnr no connection.mdns no 802-3-ethernet.cloned-mac-address stable 802-3-ethernet.generate-mac-address-mask \nnmcli connection modify 5f0c1e2d-3333-4444-8555-666677778888 ipv6.ip6-privacy 2 ipv6.addr-gen-mode stable-privacy\n",
+    "code": 0,
+    "step": "guard-wired-untrusted step 3 (up eth0 5f0c1e2d-3333-4444-8555-666677778888)"
+  },
+  {
+    "argv": "nmcli [-g] [connection.type] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nnmcli [-g] [connection.id] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nip [-j] [link] [show] [dev] [eth0]\nnmcli [-g] [802-3-ethernet.cloned-mac-address] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nnmcli [connection] [modify] [5f0c1e2d-3333-4444-8555-666677778888] [ipv4.dhcp-send-hostname] [no] [ipv6.dhcp-send-hostname] [no] [ipv4.dhcp-client-id] [mac] [ipv6.dhcp-duid] [ll] [connection.llmnr] [no] [connection.mdns] [no]\nnmcli [connection] [modify] [5f0c1e2d-3333-4444-8555-666677778888] [ipv6.ip6-privacy] [2] [ipv6.addr-gen-mode] [stable-privacy]\n",
+    "calls": "nmcli -g connection.type connection show 5f0c1e2d-3333-4444-8555-666677778888\nnmcli -g connection.id connection show 5f0c1e2d-3333-4444-8555-666677778888\nip -j link show dev eth0\nnmcli -g 802-3-ethernet.cloned-mac-address connection show 5f0c1e2d-3333-4444-8555-666677778888\nnmcli connection modify 5f0c1e2d-3333-4444-8555-666677778888 ipv4.dhcp-send-hostname no ipv6.dhcp-send-hostname no ipv4.dhcp-client-id mac ipv6.dhcp-duid ll connection.llmnr no connection.mdns no\nnmcli connection modify 5f0c1e2d-3333-4444-8555-666677778888 ipv6.ip6-privacy 2 ipv6.addr-gen-mode stable-privacy\n",
+    "code": 0,
+    "step": "guard-wired-untrusted step 4 (up eth0 5f0c1e2d-3333-4444-8555-666677778888)"
+  },
+  {
+    "argv": "nmcli [-g] [connection.type] [connection] [show] [vpn-uuid]\n",
+    "calls": "nmcli -g connection.type connection show vpn-uuid\n",
+    "code": 0,
+    "step": "guard-wired-kind-wireguard step 1 (up wg-heimdall vpn-uuid)"
+  },
+  {
+    "argv": "nmcli [-g] [connection.type] [connection] [show] [vpn-uuid]\n",
+    "calls": "nmcli -g connection.type connection show vpn-uuid\n",
+    "code": 0,
+    "step": "guard-wired-kind-bridge step 1 (up wg-heimdall vpn-uuid)"
+  },
+  {
+    "argv": "nmcli [-g] [connection.type] [connection] [show] [vpn-uuid]\n",
+    "calls": "nmcli -g connection.type connection show vpn-uuid\n",
+    "code": 0,
+    "step": "guard-wired-kind- step 1 (up wg-heimdall vpn-uuid)"
+  },
+  {
+    "argv": "nmcli [-t] [-f] [DEVICE,TYPE,STATE,CONNECTION] [device]\nnmcli [-t] [-f] [DEVICE,TYPE,STATE,CONNECTION] [device]\nnmcli [-g] [GENERAL.CON-UUID] [device] [show] [eth0]\nnmcli [-g] [connection.id] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\n",
+    "calls": "nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device\nnmcli -t -f DEVICE,TYPE,STATE,CONNECTION device\nnmcli -g GENERAL.CON-UUID device show eth0\nnmcli -g connection.id connection show 5f0c1e2d-3333-4444-8555-666677778888\n",
+    "code": 1,
+    "stderr": "Wired connection 1 is a wired network: trust alone changes nothing there (there are no notices to stop). Your home network: sudo heimdall-wifi-guard trust --home, with --real-address if its router keeps an address for this computer\n",
+    "step": "guard-wired-trust step 1 (trust)"
+  },
+  {
+    "argv": "nmcli [-t] [-f] [DEVICE,TYPE,STATE,CONNECTION] [device]\nnmcli [-t] [-f] [DEVICE,TYPE,STATE,CONNECTION] [device]\nnmcli [-g] [GENERAL.CON-UUID] [device] [show] [eth0]\nnmcli [-g] [connection.id] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\n",
+    "calls": "nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device\nnmcli -t -f DEVICE,TYPE,STATE,CONNECTION device\nnmcli -g GENERAL.CON-UUID device show eth0\nnmcli -g connection.id connection show 5f0c1e2d-3333-4444-8555-666677778888\n",
+    "code": 1,
+    "stderr": "the network connected now is not the one asked for: nothing changed\n",
+    "step": "guard-wired-trust step 2 (trust --home --uuid 0e3f5a1c-2222-4333-8444-955566667777)"
+  },
+  {
+    "argv": "nmcli [-t] [-f] [DEVICE,TYPE,STATE,CONNECTION] [device]\nnmcli [-t] [-f] [DEVICE,TYPE,STATE,CONNECTION] [device]\nnmcli [-g] [GENERAL.CON-UUID] [device] [show] [eth0]\nnmcli [-g] [connection.id] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nip [-j] [route] [show] [default] [dev] [eth0]\nip [-j] [neigh] [show] [192.0.2.1] [dev] [eth0]\n",
+    "calls": "nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device\nnmcli -t -f DEVICE,TYPE,STATE,CONNECTION device\nnmcli -g GENERAL.CON-UUID device show eth0\nnmcli -g connection.id connection show 5f0c1e2d-3333-4444-8555-666677778888\nip -j route show default dev eth0\nip -j neigh show 192.0.2.1 dev eth0\n",
+    "code": 0,
+    "files": {
+      "/etc/heimdall/wifi-trusted.json": "644 {\n \"5f0c1e2d-3333-4444-8555-666677778888\": {\n  \"name\": \"Wired connection 1\",\n  \"wired\": true,\n  \"level\": \"home\",\n  \"trusted_at\": \"<TIME>\",\n  \"routers\": [\n   \"00:00:5E:00:53:01\"\n  ]\n }\n}"
+    },
+    "stdout": "Home network (wired): Wired connection 1 (router 00:00:5E:00:53:01). The device list may look around here.\nThis computer still uses a hardware address of its own here and sends no name. If the router keeps an address for this computer: sudo heimdall-wifi-guard trust --home --real-address\n",
+    "step": "guard-wired-trust step 3 (trust --home --uuid 5f0c1e2d-3333-4444-8555-666677778888)"
+  },
+  {
+    "argv": "nmcli [-t] [-f] [DEVICE,TYPE,STATE,CONNECTION] [device]\nnmcli [-t] [-f] [DEVICE,TYPE,STATE,CONNECTION] [device]\nnmcli [-g] [GENERAL.CON-UUID] [device] [show] [eth0]\nnmcli [-g] [connection.id] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nip [-j] [route] [show] [default] [dev] [eth0]\nip [-j] [neigh] [show] [192.0.2.1] [dev] [eth0]\nnmcli [connection] [modify] [5f0c1e2d-3333-4444-8555-666677778888] [802-3-ethernet.cloned-mac-address] [permanent] [ipv4.dhcp-send-hostname] [yes] [ipv6.dhcp-send-hostname] [yes]\n",
+    "calls": "nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device\nnmcli -t -f DEVICE,TYPE,STATE,CONNECTION device\nnmcli -g GENERAL.CON-UUID device show eth0\nnmcli -g connection.id connection show 5f0c1e2d-3333-4444-8555-666677778888\nip -j route show default dev eth0\nip -j neigh show 192.0.2.1 dev eth0\nnmcli connection modify 5f0c1e2d-3333-4444-8555-666677778888 802-3-ethernet.cloned-mac-address permanent ipv4.dhcp-send-hostname yes ipv6.dhcp-send-hostname yes\n",
+    "code": 0,
+    "stdout": "Home network (wired): Wired connection 1 (router 00:00:5E:00:53:01). The device list may look around here.\nFrom the next connection on (nmcli connection up 5f0c1e2d-3333-4444-8555-666677778888), this computer uses its real hardware address and sends its name here. On another router (the same profile plugged in elsewhere) it goes back to one of its own.\n",
+    "step": "guard-wired-trust step 4 (trust --home --real-address)"
+  },
+  {
+    "argv": "nmcli [-g] [connection.type] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nnmcli [-g] [connection.id] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nip [-j] [route] [show] [default] [dev] [eth0]\nip [-j] [neigh] [show] [192.0.2.1] [dev] [eth0]\n",
+    "calls": "nmcli -g connection.type connection show 5f0c1e2d-3333-4444-8555-666677778888\nnmcli -g connection.id connection show 5f0c1e2d-3333-4444-8555-666677778888\nip -j route show default dev eth0\nip -j neigh show 192.0.2.1 dev eth0\n",
+    "code": 0,
+    "step": "guard-wired-trust step 5 (up eth0 5f0c1e2d-3333-4444-8555-666677778888)"
+  },
+  {
+    "argv": "nmcli [-g] [connection.type] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nnmcli [-g] [connection.id] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nip [-j] [route] [show] [default] [dev] [eth0]\nip [-j] [neigh] [show] [192.0.2.1] [dev] [eth0]\nip [-j] [link] [show] [dev] [eth0]\nnmcli [-g] [802-3-ethernet.cloned-mac-address] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nnmcli [connection] [modify] [5f0c1e2d-3333-4444-8555-666677778888] [ipv4.dhcp-send-hostname] [no] [ipv6.dhcp-send-hostname] [no] [ipv4.dhcp-client-id] [mac] [ipv6.dhcp-duid] [ll] [connection.llmnr] [no] [connection.mdns] [no] [802-3-ethernet.cloned-mac-address] [stable] [802-3-ethernet.generate-mac-address-mask] []\nnmcli [connection] [modify] [5f0c1e2d-3333-4444-8555-666677778888] [ipv6.ip6-privacy] [2] [ipv6.addr-gen-mode] [stable-privacy]\n",
+    "calls": "nmcli -g connection.type connection show 5f0c1e2d-3333-4444-8555-666677778888\nnmcli -g connection.id connection show 5f0c1e2d-3333-4444-8555-666677778888\nip -j route show default dev eth0\nip -j neigh show 192.0.2.1 dev eth0\nip -j link show dev eth0\nnmcli -g 802-3-ethernet.cloned-mac-address connection show 5f0c1e2d-3333-4444-8555-666677778888\nnmcli connection modify 5f0c1e2d-3333-4444-8555-666677778888 ipv4.dhcp-send-hostname no ipv6.dhcp-send-hostname no ipv4.dhcp-client-id mac ipv6.dhcp-duid ll connection.llmnr no connection.mdns no 802-3-ethernet.cloned-mac-address stable 802-3-ethernet.generate-mac-address-mask \nnmcli connection modify 5f0c1e2d-3333-4444-8555-666677778888 ipv6.ip6-privacy 2 ipv6.addr-gen-mode stable-privacy\n",
+    "code": 0,
+    "files": {
+      "/run/heimdall-wifi-guard/": "755 dir",
+      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"wired\",\n \"ssid\": \"Wired connection 1\",\n \"message\": \"This is your home network's wired profile, but the router is a different one: this computer used its real hardware address and name here. From the next connection on it uses one of its own; back home: sudo heimdall-wifi-guard trust --home --real-address\"\n}"
+    },
+    "step": "guard-wired-trust step 6 (up eth0 5f0c1e2d-3333-4444-8555-666677778888)"
+  },
+  {
+    "argv": "nmcli [-g] [connection.type] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nnmcli [-g] [connection.id] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nip [-j] [route] [show] [default] [dev] [eth0]\nip [-j] [neigh] [show] [192.0.2.1] [dev] [eth0]\nping [-c] [1] [-W] [1] [192.0.2.1]\nip [-j] [neigh] [show] [192.0.2.1] [dev] [eth0]\nping [-c] [1] [-W] [1] [192.0.2.1]\nip [-j] [neigh] [show] [192.0.2.1] [dev] [eth0]\nping [-c] [1] [-W] [1] [192.0.2.1]\nip [-j] [neigh] [show] [192.0.2.1] [dev] [eth0]\nping [-c] [1] [-W] [1] [192.0.2.1]\nip [-j] [neigh] [show] [192.0.2.1] [dev] [eth0]\nping [-c] [1] [-W] [1] [192.0.2.1]\n",
+    "calls": "nmcli -g connection.type connection show 5f0c1e2d-3333-4444-8555-666677778888\nnmcli -g connection.id connection show 5f0c1e2d-3333-4444-8555-666677778888\nip -j route show default dev eth0\nip -j neigh show 192.0.2.1 dev eth0\nping -c 1 -W 1 192.0.2.1\nip -j neigh show 192.0.2.1 dev eth0\nping -c 1 -W 1 192.0.2.1\nip -j neigh show 192.0.2.1 dev eth0\nping -c 1 -W 1 192.0.2.1\nip -j neigh show 192.0.2.1 dev eth0\nping -c 1 -W 1 192.0.2.1\nip -j neigh show 192.0.2.1 dev eth0\nping -c 1 -W 1 192.0.2.1\n",
+    "code": 0,
+    "step": "guard-wired-trust step 7 (up eth0 5f0c1e2d-3333-4444-8555-666677778888)"
+  },
+  {
+    "argv": "nmcli [-t] [-f] [DEVICE,TYPE,STATE,CONNECTION] [device]\nnmcli [-t] [-f] [DEVICE,TYPE,STATE,CONNECTION] [device]\nnmcli [-g] [GENERAL.CON-UUID] [device] [show] [eth0]\nnmcli [-g] [connection.id] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nip [-j] [link] [show] [dev] [eth0]\nsystemctl [is-active] [heimdall.service]\nnft [list] [table] [inet] [heimdall_wifi_guard]\nnft [list] [table] [inet] [heimdall_wifi_quiet]\n",
+    "calls": "nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device\nnmcli -t -f DEVICE,TYPE,STATE,CONNECTION device\nnmcli -g GENERAL.CON-UUID device show eth0\nnmcli -g connection.id connection show 5f0c1e2d-3333-4444-8555-666677778888\nip -j link show dev eth0\nsystemctl is-active heimdall.service\nnft list table inet heimdall_wifi_guard\nnft list table inet heimdall_wifi_quiet\n",
+    "code": 0,
+    "stdout": "networks you trust:\n  Wired connection 1: home (wired), router 00:00:5E:00:53:01\nVPN: not set up (heimdall-wifi-guard vpn-import FILE.conf)\nwired now: Wired connection 1, home; a hardware address of its own here: no\ndevices reaching this computer: not reported: heimdalld is not running\nlockdown: off\nquiet table: off\n",
+    "step": "guard-wired-trust step 8 (status)"
+  },
+  {
+    "argv": "nmcli [-g] [connection.interface-name] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nnmcli [-g] [802-3-ethernet.cloned-mac-address] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nnmcli [connection] [modify] [5f0c1e2d-3333-4444-8555-666677778888] [ipv4.dhcp-send-hostname] [no] [ipv6.dhcp-send-hostname] [no] [ipv4.dhcp-client-id] [mac] [ipv6.dhcp-duid] [ll] [connection.llmnr] [no] [connection.mdns] [no] [802-3-ethernet.cloned-mac-address] [stable] [802-3-ethernet.generate-mac-address-mask] []\nnmcli [connection] [modify] [5f0c1e2d-3333-4444-8555-666677778888] [ipv6.ip6-privacy] [2] [ipv6.addr-gen-mode] [stable-privacy]\nnmcli [-t] [-f] [DEVICE,TYPE,STATE,CONNECTION] [device]\n",
+    "calls": "nmcli -g connection.interface-name connection show 5f0c1e2d-3333-4444-8555-666677778888\nnmcli -g 802-3-ethernet.cloned-mac-address connection show 5f0c1e2d-3333-4444-8555-666677778888\nnmcli connection modify 5f0c1e2d-3333-4444-8555-666677778888 ipv4.dhcp-send-hostname no ipv6.dhcp-send-hostname no ipv4.dhcp-client-id mac ipv6.dhcp-duid ll connection.llmnr no connection.mdns no 802-3-ethernet.cloned-mac-address stable 802-3-ethernet.generate-mac-address-mask \nnmcli connection modify 5f0c1e2d-3333-4444-8555-666677778888 ipv6.ip6-privacy 2 ipv6.addr-gen-mode stable-privacy\nnmcli -t -f DEVICE,TYPE,STATE,CONNECTION device\n",
+    "code": 0,
+    "files": {
+      "/etc/heimdall/wifi-trusted.json": "644 {}"
+    },
+    "stdout": "no longer trusted: 1 network(s); from the next connection on they are untrusted\nWired connection 1 (wired): from the next connection on (nmcli connection up 5f0c1e2d-3333-4444-8555-666677778888) it uses a hardware address of its own and sends no name.\n",
+    "step": "guard-wired-trust step 9 (untrust Wired connection 1)"
+  },
+  {
+    "argv": "nmcli [-t] [-f] [DEVICE,TYPE,STATE,CONNECTION] [device]\nnmcli [-g] [GENERAL.CON-UUID] [device] [show] [wlan0]\nnmcli [-g] [802-11-wireless.ssid] [connection] [show] [cafe-uuid]\nnmcli [-t] [-f] [DEVICE,TYPE,STATE,CONNECTION] [device]\nnmcli [-g] [GENERAL.CON-UUID] [device] [show] [eth0]\nnmcli [-g] [connection.id] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nip [-j] [route] [show] [default] [dev] [eth0]\nip [-j] [neigh] [show] [192.0.2.1] [dev] [eth0]\n",
+    "calls": "nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device\nnmcli -g GENERAL.CON-UUID device show wlan0\nnmcli -g 802-11-wireless.ssid connection show cafe-uuid\nnmcli -t -f DEVICE,TYPE,STATE,CONNECTION device\nnmcli -g GENERAL.CON-UUID device show eth0\nnmcli -g connection.id connection show 5f0c1e2d-3333-4444-8555-666677778888\nip -j route show default dev eth0\nip -j neigh show 192.0.2.1 dev eth0\n",
+    "code": 0,
+    "files": {
+      "/etc/heimdall/wifi-trusted.json": "644 {\n \"5f0c1e2d-3333-4444-8555-666677778888\": {\n  \"name\": \"Wired connection 1\",\n  \"wired\": true,\n  \"level\": \"home\",\n  \"trusted_at\": \"<TIME>\",\n  \"routers\": [\n   \"00:00:5E:00:53:01\"\n  ]\n }\n}"
+    },
+    "stdout": "Home network (wired): Wired connection 1 (router 00:00:5E:00:53:01). The device list may look around here.\nThis computer still uses a hardware address of its own here and sends no name. If the router keeps an address for this computer: sudo heimdall-wifi-guard trust --home --real-address\n",
+    "step": "guard-wired-and-wifi step 1 (trust --home --uuid 5f0c1e2d-3333-4444-8555-666677778888)"
+  },
+  {
+    "argv": "nmcli [-t] [-f] [DEVICE,TYPE,STATE,CONNECTION] [device]\nnmcli [-g] [GENERAL.CON-UUID] [device] [show] [wlan0]\nnmcli [-g] [802-11-wireless.ssid] [connection] [show] [cafe-uuid]\nnmcli [-g] [802-11-wireless-security.key-mgmt] [connection] [show] [cafe-uuid]\nnmcli [-s] [-g] [802-11-wireless-security.psk] [connection] [show] [cafe-uuid]\nnft [list] [table] [inet] [heimdall_wifi_quiet]\nnft [-f] [-]\nsystemctl [is-active] [avahi-daemon.service]\nnmcli [-g] [802-11-wireless.cloned-mac-address] [connection] [show] [cafe-uuid]\nnmcli [connection] [modify] [cafe-uuid] [ipv4.dhcp-send-hostname] [no] [ipv6.dhcp-send-hostname] [no] [ipv4.dhcp-client-id] [mac] [ipv6.dhcp-duid] [ll] [connection.llmnr] [no] [connection.mdns] [no] [802-11-wireless.cloned-mac-address] [stable] [802-11-wireless.generate-mac-address-mask] []\nnmcli [connection] [modify] [cafe-uuid] [ipv6.ip6-privacy] [2] [ipv6.addr-gen-mode] [stable-privacy]\nnft [flush] [set] [inet] [heimdall_wifi_quiet] [router4]\nnft [flush] [set] [inet] [heimdall_wifi_quiet] [seen4]\nip [-j] [route] [show] [default] [dev] [wlan0]\nnft [add] [element] [inet] [heimdall_wifi_quiet] [router4] [{ 192.0.2.1 }]\n",
+    "calls": "nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device\nnmcli -g GENERAL.CON-UUID device show wlan0\nnmcli -g 802-11-wireless.ssid connection show cafe-uuid\nnmcli -g 802-11-wireless-security.key-mgmt connection show cafe-uuid\nnmcli -s -g 802-11-wireless-security.psk connection show cafe-uuid\nnft list table inet heimdall_wifi_quiet\nnft -f -\nsystemctl is-active avahi-daemon.service\nnmcli -g 802-11-wireless.cloned-mac-address connection show cafe-uuid\nnmcli connection modify cafe-uuid ipv4.dhcp-send-hostname no ipv6.dhcp-send-hostname no ipv4.dhcp-client-id mac ipv6.dhcp-duid ll connection.llmnr no connection.mdns no 802-11-wireless.cloned-mac-address stable 802-11-wireless.generate-mac-address-mask \nnmcli connection modify cafe-uuid ipv6.ip6-privacy 2 ipv6.addr-gen-mode stable-privacy\nnft flush set inet heimdall_wifi_quiet router4\nnft flush set inet heimdall_wifi_quiet seen4\nip -j route show default dev wlan0\nnft add element inet heimdall_wifi_quiet router4 { 192.0.2.1 }\n",
+    "code": 0,
+    "files": {
+      "/etc/heimdall/wifi-trusted-keys.json": "600 {}",
+      "/etc/heimdall/wifi-trusted.json": "644 {\n \"5f0c1e2d-3333-4444-8555-666677778888\": {\n  \"name\": \"Wired connection 1\",\n  \"wired\": true,\n  \"level\": \"home\",\n  \"trusted_at\": \"<TIME>\",\n  \"routers\": [\n   \"00:00:5E:00:53:01\"\n  ]\n },\n \"cafe-uuid\": {\n  \"ssid\": \"Cafe\",\n  \"level\": \"trusted\",\n  \"key_mgmt\": \"wpa-psk\",\n  \"trusted_at\": \"<TIME>\",\n  \"routers\": []\n }\n}",
+      "/run/heimdall-wifi-guard/": "755 dir",
+      "/run/heimdall-wifi-guard/state.json": "644 {}",
+      "/srv/quiet": "644 ",
+      "/srv/quiet-rules": "644 table inet heimdall_wifi_quiet {}\ndelete table inet heimdall_wifi_quiet\ntable inet heimdall_wifi_quiet {\n  comment \"heimdall quiet 4\"\n  set seen4 { type ipv4_addr; flags dynamic, timeout; timeout 1h; size 16384; }\n  set seen6 { type ipv6_addr; flags dynamic, timeout; timeout 1h; size 16384; }\n  set router4 { type ipv4_addr; size 16; }\n  chain in {\n    type filter hook input priority -10; policy accept;\n    iifname != \"wl*\" accept\n    ct state != new accept\n    fib daddr type != local accept\n    ip saddr != { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } accept\n    ip6 saddr != { fc00::/7, fe80::/10 } accept\n    meta l4proto != { tcp, udp, icmp, ipv6-icmp } accept\n    tcp flags & (syn | ack) != syn accept\n    icmp type != echo-request accept\n    icmpv6 type != echo-request accept\n    udp dport { 68, 546 } accept\n    ip saddr @seen4 accept\n    ip6 saddr @seen6 accept\n    ip saddr @router4 limit rate 30/minute log prefix \"heimdall-wifi-in-router: \" level info add @seen4 { ip saddr timeout 7d } accept\n    ip saddr @router4 accept\n    meta nfproto ipv4 limit rate 30/minute log prefix \"heimdall-wifi-in: \" level info add @seen4 { ip saddr }\n    meta nfproto ipv6 limit rate 30/minute log prefix \"heimdall-wifi-in: \" level info add @seen6 { ip6 saddr }\n  }\n  chain out {\n    type filter hook output priority 0; policy accept;\n    oifname != \"wl*\" accept\n    ip daddr != { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 224.0.0.0/4, 255.255.255.255 } accept\n    ip6 daddr != { fc00::/7, fe80::/10, ff00::/8 } accept\n    udp dport { 137, 138, 1714-1764, 1900, 3702, 5353, 5355, 17500, 21027, 27036, 57621 } counter drop\n    udp sport { 137, 138, 1714-1764, 1900, 3702, 5353, 5355, 17500, 21027, 27036, 57621 } counter drop\n    tcp dport { 1714-1764, 5355 } counter drop\n  }\n}\n"
+    },
+    "stdout": "Trusted Cafe (WPA2-Personal): no more notices that it is untrusted.\nProtections unchanged: the firewall, not announcing this computer, its own hardware address here, no computer name sent.\nAnyone who knows its password can make a copy of this network: a long password, and WPA3 if the network offers it, keeps it yours.\n",
+    "step": "guard-wired-and-wifi step 2 (trust)"
+  },
+  {
+    "argv": "nmcli [-t] [-f] [DEVICE,TYPE,STATE,CONNECTION] [device]\nnmcli [-g] [GENERAL.CON-UUID] [device] [show] [wlan0]\nnmcli [-g] [802-11-wireless.ssid] [connection] [show] [cafe-uuid]\nnmcli [-g] [802-11-wireless-security.key-mgmt] [connection] [show] [cafe-uuid]\nnmcli [-t] [-f] [DEVICE,TYPE,STATE,CONNECTION] [device]\nnmcli [-g] [GENERAL.CON-UUID] [device] [show] [eth0]\nnmcli [-g] [connection.id] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nip [-j] [link] [show] [dev] [eth0]\nsystemctl [is-active] [heimdall.service]\nnft [list] [table] [inet] [heimdall_wifi_guard]\nnft [list] [table] [inet] [heimdall_wifi_quiet]\n",
+    "calls": "nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device\nnmcli -g GENERAL.CON-UUID device show wlan0\nnmcli -g 802-11-wireless.ssid connection show cafe-uuid\nnmcli -g 802-11-wireless-security.key-mgmt connection show cafe-uuid\nnmcli -t -f DEVICE,TYPE,STATE,CONNECTION device\nnmcli -g GENERAL.CON-UUID device show eth0\nnmcli -g connection.id connection show 5f0c1e2d-3333-4444-8555-666677778888\nip -j link show dev eth0\nsystemctl is-active heimdall.service\nnft list table inet heimdall_wifi_guard\nnft list table inet heimdall_wifi_quiet\n",
+    "code": 0,
+    "stdout": "networks you trust:\n  Wired connection 1: home (wired), router 00:00:5E:00:53:01\n  Cafe: trusted (WPA2-Personal)\nVPN: not set up (heimdall-wifi-guard vpn-import FILE.conf)\nnow on: Cafe, trusted (WPA2-Personal)\nwired now: Wired connection 1, home; a hardware address of its own here: no\ndevices reaching this computer: not reported: heimdalld is not running\nlockdown: off\nquiet table: on, 15 discovery packet(s) held back since it was loaded\n",
+    "step": "guard-wired-and-wifi step 3 (status)"
+  },
+  {
+    "argv": "nmcli [-g] [connection.type] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nnmcli [-g] [connection.id] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nip [-j] [link] [show] [dev] [eth0]\nnmcli [-g] [802-3-ethernet.cloned-mac-address] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nnmcli [connection] [modify] [5f0c1e2d-3333-4444-8555-666677778888] [ipv4.dhcp-send-hostname] [no] [ipv6.dhcp-send-hostname] [no] [ipv4.dhcp-client-id] [mac] [ipv6.dhcp-duid] [ll] [connection.llmnr] [no] [connection.mdns] [no] [802-3-ethernet.cloned-mac-address] [stable] [802-3-ethernet.generate-mac-address-mask] []\nnmcli [connection] [modify] [5f0c1e2d-3333-4444-8555-666677778888] [ipv6.ip6-privacy] [2] [ipv6.addr-gen-mode] [stable-privacy]\n",
+    "calls": "nmcli -g connection.type connection show 5f0c1e2d-3333-4444-8555-666677778888\nnmcli -g connection.id connection show 5f0c1e2d-3333-4444-8555-666677778888\nip -j link show dev eth0\nnmcli -g 802-3-ethernet.cloned-mac-address connection show 5f0c1e2d-3333-4444-8555-666677778888\nnmcli connection modify 5f0c1e2d-3333-4444-8555-666677778888 ipv4.dhcp-send-hostname no ipv6.dhcp-send-hostname no ipv4.dhcp-client-id mac ipv6.dhcp-duid ll connection.llmnr no connection.mdns no 802-3-ethernet.cloned-mac-address stable 802-3-ethernet.generate-mac-address-mask \nnmcli connection modify 5f0c1e2d-3333-4444-8555-666677778888 ipv6.ip6-privacy 2 ipv6.addr-gen-mode stable-privacy\n",
+    "code": 0,
+    "files": {
+      "/run/heimdall-wifi-guard/": "755 dir",
+      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"wired\",\n \"ssid\": \"Wired connection 1\",\n \"message\": \"Untrusted wired network: from the next connection on, this computer uses a hardware address of its own here and sends no name. Your home network, where the router keeps an address for this computer? sudo heimdall-wifi-guard trust --home --real-address\"\n}",
+      "/run/heimdall-wifi-guard/notes.json": "644 {\n \"wired 5f0c1e2d-3333-4444-8555-666677778888\": \"<TIME>\"\n}"
+    },
+    "step": "guard-wired-odd-0 step 1 (up eth0 5f0c1e2d-3333-4444-8555-666677778888)"
+  },
+  {
+    "argv": "nmcli [-t] [-f] [DEVICE,TYPE,STATE,CONNECTION] [device]\nnmcli [-t] [-f] [DEVICE,TYPE,STATE,CONNECTION] [device]\nnmcli [-g] [GENERAL.CON-UUID] [device] [show] [eth0]\nnmcli [-g] [connection.id] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nip [-j] [link] [show] [dev] [eth0]\nsystemctl [is-active] [heimdall.service]\nnft [list] [table] [inet] [heimdall_wifi_guard]\nnft [list] [table] [inet] [heimdall_wifi_quiet]\n",
+    "calls": "nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device\nnmcli -t -f DEVICE,TYPE,STATE,CONNECTION device\nnmcli -g GENERAL.CON-UUID device show eth0\nnmcli -g connection.id connection show 5f0c1e2d-3333-4444-8555-666677778888\nip -j link show dev eth0\nsystemctl is-active heimdall.service\nnft list table inet heimdall_wifi_guard\nnft list table inet heimdall_wifi_quiet\n",
+    "code": 0,
+    "stdout": "networks you trust:\n  None: home, router 00:00:5E:00:53:01\nVPN: not set up (heimdall-wifi-guard vpn-import FILE.conf)\nwired now: Wired connection 1, untrusted; a hardware address of its own here: no\ndevices reaching this computer: not reported: heimdalld is not running\nlockdown: off\nquiet table: off\n",
+    "step": "guard-wired-odd-0 step 2 (status)"
+  },
+  {
+    "argv": "nmcli [-g] [802-11-wireless.cloned-mac-address] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nnmcli [connection] [modify] [5f0c1e2d-3333-4444-8555-666677778888] [ipv4.dhcp-send-hostname] [no] [ipv6.dhcp-send-hostname] [no] [ipv4.dhcp-client-id] [mac] [ipv6.dhcp-duid] [ll] [connection.llmnr] [no] [connection.mdns] [no] [802-11-wireless.cloned-mac-address] [stable] [802-11-wireless.generate-mac-address-mask] []\nnmcli [connection] [modify] [5f0c1e2d-3333-4444-8555-666677778888] [ipv6.ip6-privacy] [2] [ipv6.addr-gen-mode] [stable-privacy]\nnmcli [-t] [-f] [DEVICE,TYPE,STATE,CONNECTION] [device]\n",
+    "calls": "nmcli -g 802-11-wireless.cloned-mac-address connection show 5f0c1e2d-3333-4444-8555-666677778888\nnmcli connection modify 5f0c1e2d-3333-4444-8555-666677778888 ipv4.dhcp-send-hostname no ipv6.dhcp-send-hostname no ipv4.dhcp-client-id mac ipv6.dhcp-duid ll connection.llmnr no connection.mdns no 802-11-wireless.cloned-mac-address stable 802-11-wireless.generate-mac-address-mask \nnmcli connection modify 5f0c1e2d-3333-4444-8555-666677778888 ipv6.ip6-privacy 2 ipv6.addr-gen-mode stable-privacy\nnmcli -t -f DEVICE,TYPE,STATE,CONNECTION device\n",
+    "code": 0,
+    "files": {
+      "/etc/heimdall/wifi-trusted.json": "644 {\n \"x\": 5\n}"
+    },
+    "stdout": "no longer trusted: 1 network(s); from the next connection on they are untrusted\n",
+    "step": "guard-wired-odd-0 step 3 (untrust 5f0c1e2d-3333-4444-8555-666677778888)"
+  },
+  {
+    "argv": "nmcli [-g] [connection.type] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nnmcli [-g] [connection.id] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nip [-j] [link] [show] [dev] [eth0]\nnmcli [-g] [802-3-ethernet.cloned-mac-address] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nnmcli [connection] [modify] [5f0c1e2d-3333-4444-8555-666677778888] [ipv4.dhcp-send-hostname] [no] [ipv6.dhcp-send-hostname] [no] [ipv4.dhcp-client-id] [mac] [ipv6.dhcp-duid] [ll] [connection.llmnr] [no] [connection.mdns] [no] [802-3-ethernet.cloned-mac-address] [stable] [802-3-ethernet.generate-mac-address-mask] []\nnmcli [connection] [modify] [5f0c1e2d-3333-4444-8555-666677778888] [ipv6.ip6-privacy] [2] [ipv6.addr-gen-mode] [stable-privacy]\n",
+    "calls": "nmcli -g connection.type connection show 5f0c1e2d-3333-4444-8555-666677778888\nnmcli -g connection.id connection show 5f0c1e2d-3333-4444-8555-666677778888\nip -j link show dev eth0\nnmcli -g 802-3-ethernet.cloned-mac-address connection show 5f0c1e2d-3333-4444-8555-666677778888\nnmcli connection modify 5f0c1e2d-3333-4444-8555-666677778888 ipv4.dhcp-send-hostname no ipv6.dhcp-send-hostname no ipv4.dhcp-client-id mac ipv6.dhcp-duid ll connection.llmnr no connection.mdns no 802-3-ethernet.cloned-mac-address stable 802-3-ethernet.generate-mac-address-mask \nnmcli connection modify 5f0c1e2d-3333-4444-8555-666677778888 ipv6.ip6-privacy 2 ipv6.addr-gen-mode stable-privacy\n",
+    "code": 0,
+    "files": {
+      "/run/heimdall-wifi-guard/": "755 dir",
+      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"wired\",\n \"ssid\": \"Wired connection 1\",\n \"message\": \"Untrusted wired network: from the next connection on, this computer uses a hardware address of its own here and sends no name. Your home network, where the router keeps an address for this computer? sudo heimdall-wifi-guard trust --home --real-address\"\n}",
+      "/run/heimdall-wifi-guard/notes.json": "644 {\n \"wired 5f0c1e2d-3333-4444-8555-666677778888\": \"<TIME>\"\n}"
+    },
+    "step": "guard-wired-odd-1 step 1 (up eth0 5f0c1e2d-3333-4444-8555-666677778888)"
+  },
+  {
+    "argv": "nmcli [-t] [-f] [DEVICE,TYPE,STATE,CONNECTION] [device]\nnmcli [-t] [-f] [DEVICE,TYPE,STATE,CONNECTION] [device]\nnmcli [-g] [GENERAL.CON-UUID] [device] [show] [eth0]\nnmcli [-g] [connection.id] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nip [-j] [link] [show] [dev] [eth0]\nsystemctl [is-active] [heimdall.service]\nnft [list] [table] [inet] [heimdall_wifi_guard]\nnft [list] [table] [inet] [heimdall_wifi_quiet]\n",
+    "calls": "nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device\nnmcli -t -f DEVICE,TYPE,STATE,CONNECTION device\nnmcli -g GENERAL.CON-UUID device show eth0\nnmcli -g connection.id connection show 5f0c1e2d-3333-4444-8555-666677778888\nip -j link show dev eth0\nsystemctl is-active heimdall.service\nnft list table inet heimdall_wifi_guard\nnft list table inet heimdall_wifi_quiet\n",
+    "code": 0,
+    "stdout": "networks you trust:\n  Home: home\nVPN: not set up (heimdall-wifi-guard vpn-import FILE.conf)\nwired now: Wired connection 1, untrusted; a hardware address of its own here: no\ndevices reaching this computer: not reported: heimdalld is not running\nlockdown: off\nquiet table: off\n",
+    "step": "guard-wired-odd-1 step 2 (status)"
+  },
+  {
+    "argv": "nmcli [-g] [802-11-wireless.cloned-mac-address] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nnmcli [connection] [modify] [5f0c1e2d-3333-4444-8555-666677778888] [ipv4.dhcp-send-hostname] [no] [ipv6.dhcp-send-hostname] [no] [ipv4.dhcp-client-id] [mac] [ipv6.dhcp-duid] [ll] [connection.llmnr] [no] [connection.mdns] [no] [802-11-wireless.cloned-mac-address] [stable] [802-11-wireless.generate-mac-address-mask] []\nnmcli [connection] [modify] [5f0c1e2d-3333-4444-8555-666677778888] [ipv6.ip6-privacy] [2] [ipv6.addr-gen-mode] [stable-privacy]\nnmcli [-t] [-f] [DEVICE,TYPE,STATE,CONNECTION] [device]\n",
+    "calls": "nmcli -g 802-11-wireless.cloned-mac-address connection show 5f0c1e2d-3333-4444-8555-666677778888\nnmcli connection modify 5f0c1e2d-3333-4444-8555-666677778888 ipv4.dhcp-send-hostname no ipv6.dhcp-send-hostname no ipv4.dhcp-client-id mac ipv6.dhcp-duid ll connection.llmnr no connection.mdns no 802-11-wireless.cloned-mac-address stable 802-11-wireless.generate-mac-address-mask \nnmcli connection modify 5f0c1e2d-3333-4444-8555-666677778888 ipv6.ip6-privacy 2 ipv6.addr-gen-mode stable-privacy\nnmcli -t -f DEVICE,TYPE,STATE,CONNECTION device\n",
+    "code": 0,
+    "files": {
+      "/etc/heimdall/wifi-trusted.json": "644 {\n \"x\": 5\n}"
+    },
+    "stdout": "no longer trusted: 1 network(s); from the next connection on they are untrusted\n",
+    "step": "guard-wired-odd-1 step 3 (untrust 5f0c1e2d-3333-4444-8555-666677778888)"
+  },
+  {
+    "argv": "nmcli [-g] [connection.type] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nnmcli [-g] [connection.id] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nip [-j] [link] [show] [dev] [eth0]\nnmcli [-g] [802-3-ethernet.cloned-mac-address] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nnmcli [connection] [modify] [5f0c1e2d-3333-4444-8555-666677778888] [ipv4.dhcp-send-hostname] [no] [ipv6.dhcp-send-hostname] [no] [ipv4.dhcp-client-id] [mac] [ipv6.dhcp-duid] [ll] [connection.llmnr] [no] [connection.mdns] [no] [802-3-ethernet.cloned-mac-address] [stable] [802-3-ethernet.generate-mac-address-mask] []\nnmcli [connection] [modify] [5f0c1e2d-3333-4444-8555-666677778888] [ipv6.ip6-privacy] [2] [ipv6.addr-gen-mode] [stable-privacy]\n",
+    "calls": "nmcli -g connection.type connection show 5f0c1e2d-3333-4444-8555-666677778888\nnmcli -g connection.id connection show 5f0c1e2d-3333-4444-8555-666677778888\nip -j link show dev eth0\nnmcli -g 802-3-ethernet.cloned-mac-address connection show 5f0c1e2d-3333-4444-8555-666677778888\nnmcli connection modify 5f0c1e2d-3333-4444-8555-666677778888 ipv4.dhcp-send-hostname no ipv6.dhcp-send-hostname no ipv4.dhcp-client-id mac ipv6.dhcp-duid ll connection.llmnr no connection.mdns no 802-3-ethernet.cloned-mac-address stable 802-3-ethernet.generate-mac-address-mask \nnmcli connection modify 5f0c1e2d-3333-4444-8555-666677778888 ipv6.ip6-privacy 2 ipv6.addr-gen-mode stable-privacy\n",
+    "code": 0,
+    "files": {
+      "/run/heimdall-wifi-guard/": "755 dir",
+      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"wired\",\n \"ssid\": \"Wired connection 1\",\n \"message\": \"Untrusted wired network: from the next connection on, this computer uses a hardware address of its own here and sends no name. Your home network, where the router keeps an address for this computer? sudo heimdall-wifi-guard trust --home --real-address\"\n}",
+      "/run/heimdall-wifi-guard/notes.json": "644 {\n \"wired 5f0c1e2d-3333-4444-8555-666677778888\": \"<TIME>\"\n}"
+    },
+    "step": "guard-wired-odd-2 step 1 (up eth0 5f0c1e2d-3333-4444-8555-666677778888)"
+  },
+  {
+    "argv": "nmcli [-t] [-f] [DEVICE,TYPE,STATE,CONNECTION] [device]\nnmcli [-t] [-f] [DEVICE,TYPE,STATE,CONNECTION] [device]\nnmcli [-g] [GENERAL.CON-UUID] [device] [show] [eth0]\nnmcli [-g] [connection.id] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nip [-j] [link] [show] [dev] [eth0]\nsystemctl [is-active] [heimdall.service]\nnft [list] [table] [inet] [heimdall_wifi_guard]\nnft [list] [table] [inet] [heimdall_wifi_quiet]\n",
+    "calls": "nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device\nnmcli -t -f DEVICE,TYPE,STATE,CONNECTION device\nnmcli -g GENERAL.CON-UUID device show eth0\nnmcli -g connection.id connection show 5f0c1e2d-3333-4444-8555-666677778888\nip -j link show dev eth0\nsystemctl is-active heimdall.service\nnft list table inet heimdall_wifi_guard\nnft list table inet heimdall_wifi_quiet\n",
+    "code": 0,
+    "stdout": "networks you trust:\nVPN: not set up (heimdall-wifi-guard vpn-import FILE.conf)\nwired now: Wired connection 1, untrusted; a hardware address of its own here: no\ndevices reaching this computer: not reported: heimdalld is not running\nlockdown: off\nquiet table: off\n",
+    "step": "guard-wired-odd-2 step 2 (status)"
+  },
+  {
+    "argv": "nmcli [-g] [802-11-wireless.cloned-mac-address] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nnmcli [connection] [modify] [5f0c1e2d-3333-4444-8555-666677778888] [ipv4.dhcp-send-hostname] [no] [ipv6.dhcp-send-hostname] [no] [ipv4.dhcp-client-id] [mac] [ipv6.dhcp-duid] [ll] [connection.llmnr] [no] [connection.mdns] [no] [802-11-wireless.cloned-mac-address] [stable] [802-11-wireless.generate-mac-address-mask] []\nnmcli [connection] [modify] [5f0c1e2d-3333-4444-8555-666677778888] [ipv6.ip6-privacy] [2] [ipv6.addr-gen-mode] [stable-privacy]\nnmcli [-t] [-f] [DEVICE,TYPE,STATE,CONNECTION] [device]\n",
+    "calls": "nmcli -g 802-11-wireless.cloned-mac-address connection show 5f0c1e2d-3333-4444-8555-666677778888\nnmcli connection modify 5f0c1e2d-3333-4444-8555-666677778888 ipv4.dhcp-send-hostname no ipv6.dhcp-send-hostname no ipv4.dhcp-client-id mac ipv6.dhcp-duid ll connection.llmnr no connection.mdns no 802-11-wireless.cloned-mac-address stable 802-11-wireless.generate-mac-address-mask \nnmcli connection modify 5f0c1e2d-3333-4444-8555-666677778888 ipv6.ip6-privacy 2 ipv6.addr-gen-mode stable-privacy\nnmcli -t -f DEVICE,TYPE,STATE,CONNECTION device\n",
+    "code": 0,
+    "files": {
+      "/etc/heimdall/wifi-trusted.json": "644 {\n \"x\": 5\n}"
+    },
+    "stdout": "no longer trusted: 1 network(s); from the next connection on they are untrusted\n",
+    "step": "guard-wired-odd-2 step 3 (untrust 5f0c1e2d-3333-4444-8555-666677778888)"
+  },
+  {
+    "argv": "nmcli [-g] [connection.type] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nnmcli [-g] [connection.id] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nip [-j] [link] [show] [dev] [eth0]\nnmcli [-g] [802-3-ethernet.cloned-mac-address] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nnmcli [connection] [modify] [5f0c1e2d-3333-4444-8555-666677778888] [ipv4.dhcp-send-hostname] [no] [ipv6.dhcp-send-hostname] [no] [ipv4.dhcp-client-id] [mac] [ipv6.dhcp-duid] [ll] [connection.llmnr] [no] [connection.mdns] [no] [802-3-ethernet.cloned-mac-address] [stable] [802-3-ethernet.generate-mac-address-mask] []\nnmcli [connection] [modify] [5f0c1e2d-3333-4444-8555-666677778888] [ipv6.ip6-privacy] [2] [ipv6.addr-gen-mode] [stable-privacy]\n",
+    "calls": "nmcli -g connection.type connection show 5f0c1e2d-3333-4444-8555-666677778888\nnmcli -g connection.id connection show 5f0c1e2d-3333-4444-8555-666677778888\nip -j link show dev eth0\nnmcli -g 802-3-ethernet.cloned-mac-address connection show 5f0c1e2d-3333-4444-8555-666677778888\nnmcli connection modify 5f0c1e2d-3333-4444-8555-666677778888 ipv4.dhcp-send-hostname no ipv6.dhcp-send-hostname no ipv4.dhcp-client-id mac ipv6.dhcp-duid ll connection.llmnr no connection.mdns no 802-3-ethernet.cloned-mac-address stable 802-3-ethernet.generate-mac-address-mask \nnmcli connection modify 5f0c1e2d-3333-4444-8555-666677778888 ipv6.ip6-privacy 2 ipv6.addr-gen-mode stable-privacy\n",
+    "code": 0,
+    "files": {
+      "/run/heimdall-wifi-guard/": "755 dir",
+      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"wired\",\n \"ssid\": \"Wired connection 1\",\n \"message\": \"Untrusted wired network: from the next connection on, this computer uses a hardware address of its own here and sends no name. Your home network, where the router keeps an address for this computer? sudo heimdall-wifi-guard trust --home --real-address\"\n}",
+      "/run/heimdall-wifi-guard/notes.json": "644 {\n \"wired 5f0c1e2d-3333-4444-8555-666677778888\": \"<TIME>\"\n}"
+    },
+    "step": "guard-wired-odd-3 step 1 (up eth0 5f0c1e2d-3333-4444-8555-666677778888)"
+  },
+  {
+    "argv": "nmcli [-t] [-f] [DEVICE,TYPE,STATE,CONNECTION] [device]\nnmcli [-t] [-f] [DEVICE,TYPE,STATE,CONNECTION] [device]\nnmcli [-g] [GENERAL.CON-UUID] [device] [show] [eth0]\nnmcli [-g] [connection.id] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nip [-j] [link] [show] [dev] [eth0]\nsystemctl [is-active] [heimdall.service]\nnft [list] [table] [inet] [heimdall_wifi_guard]\nnft [list] [table] [inet] [heimdall_wifi_quiet]\n",
+    "calls": "nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device\nnmcli -t -f DEVICE,TYPE,STATE,CONNECTION device\nnmcli -g GENERAL.CON-UUID device show eth0\nnmcli -g connection.id connection show 5f0c1e2d-3333-4444-8555-666677778888\nip -j link show dev eth0\nsystemctl is-active heimdall.service\nnft list table inet heimdall_wifi_guard\nnft list table inet heimdall_wifi_quiet\n",
+    "code": 0,
+    "stdout": "networks you trust:\nVPN: not set up (heimdall-wifi-guard vpn-import FILE.conf)\nwired now: Wired connection 1, untrusted; a hardware address of its own here: no\ndevices reaching this computer: not reported: heimdalld is not running\nlockdown: off\nquiet table: off\n",
+    "step": "guard-wired-odd-3 step 2 (status)"
+  },
+  {
+    "argv": "nmcli [-g] [802-11-wireless.cloned-mac-address] [connection] [show] [5f0c1e2d-3333-4444-8555-666677778888]\nnmcli [connection] [modify] [5f0c1e2d-3333-4444-8555-666677778888] [ipv4.dhcp-send-hostname] [no] [ipv6.dhcp-send-hostname] [no] [ipv4.dhcp-client-id] [mac] [ipv6.dhcp-duid] [ll] [connection.llmnr] [no] [connection.mdns] [no] [802-11-wireless.cloned-mac-address] [stable] [802-11-wireless.generate-mac-address-mask] []\nnmcli [connection] [modify] [5f0c1e2d-3333-4444-8555-666677778888] [ipv6.ip6-privacy] [2] [ipv6.addr-gen-mode] [stable-privacy]\nnmcli [-t] [-f] [DEVICE,TYPE,STATE,CONNECTION] [device]\n",
+    "calls": "nmcli -g 802-11-wireless.cloned-mac-address connection show 5f0c1e2d-3333-4444-8555-666677778888\nnmcli connection modify 5f0c1e2d-3333-4444-8555-666677778888 ipv4.dhcp-send-hostname no ipv6.dhcp-send-hostname no ipv4.dhcp-client-id mac ipv6.dhcp-duid ll connection.llmnr no connection.mdns no 802-11-wireless.cloned-mac-address stable 802-11-wireless.generate-mac-address-mask \nnmcli connection modify 5f0c1e2d-3333-4444-8555-666677778888 ipv6.ip6-privacy 2 ipv6.addr-gen-mode stable-privacy\nnmcli -t -f DEVICE,TYPE,STATE,CONNECTION device\n",
+    "code": 0,
+    "files": {
+      "/etc/heimdall/wifi-trusted.json": "644 {\n \"x\": 5\n}"
+    },
+    "stdout": "no longer trusted: 1 network(s); from the next connection on they are untrusted\n",
+    "step": "guard-wired-odd-3 step 3 (untrust 5f0c1e2d-3333-4444-8555-666677778888)"
+  }
+]

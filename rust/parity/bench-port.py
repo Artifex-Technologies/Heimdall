@@ -42,6 +42,8 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 RUST_BIN = os.path.join(ROOT, "rust", "target", "release", "heimdalld-rs")
+# the Python helpers' paths in the old commit (--py-commit, read with git show): the guard's and the notifier's are no longer
+# in the tree (HEI-72), only in its history
 HELPERS = {"heimdall-wifi-check": "packaging/arch/heimdall-wifi-check", "heimdall-wifi-guard": "packaging/net/heimdall-wifi-guard",
            "heimdall-wifi-notify": "packaging/net/heimdall-wifi-notify"}
 OLD_COMMIT = "9cfdeca"  # main on 2026-11-11, before the switch: the Go daemon in charge, the Python helpers installed

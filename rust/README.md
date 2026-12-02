@@ -129,7 +129,8 @@ More accurate:
 More accurate:
 
 - The same output, files and calls as the Python programs: 493 runs in fake roots (check 64, guard 375, notify 54) and
-  36,988 parser cases against Python itself (about 296,000 more with other seeds).
+  36,988 parser cases against Python itself (about 296,000 more with other seeds). The guard's and the notifier's Python
+  programs went with HEI-72 (2026-12-01): their runs and answers are recorded (`testdata/wifitools`) and checked from there.
 - Found by the port, fixed in both: a network name ending in a backslash made the check say "not on Wi-Fi" and check nothing.
 - Found by the port, fixed in both: the check called a network trusted without the router remembered with it, so a
   stranger's copy of a trusted network escaped the daemon's router watch.
