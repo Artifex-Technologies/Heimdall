@@ -1,16 +1,25 @@
 # Several internet connections at once
 
 With more than one internet connection on at the same time (Wi-Fi and Ethernet, or either one and a phone over USB),
-`heimdall-multilink` spreads this computer's new connections over all of them. Each connection stays on the link it started
-on. Downloads that open many connections (a game store, a browser loading a page, a download manager, torrents) then use the
-links' combined speed. It is off until I switch it on, in Settings > Wi-Fi & Network > Several connections at once, or with
-`sudo heimdall-multilink on`.
+`heimdall-multilink` does one of two things:
+
+- **best** (the mode a new setup starts in): one link at a time, the better one. A link that is not a phone (Wi-Fi,
+  Ethernet) while it is good, the phone while it is not. When the Wi-Fi drops, loses packets or answers slowly, new
+  connections go through the phone and the connections stuck on the Wi-Fi are closed, so programs reconnect at once. It goes
+  back to the Wi-Fi only after a few minutes of good Wi-Fi. See [The better link](#the-better-link-best-mode).
+- **spread**: it spreads this computer's new connections over all the links. Each connection stays on the link it started
+  on. Downloads that open many connections (a game store, a browser loading a page, a download manager, torrents) then use
+  the links' combined speed.
+
+`sudo heimdall-multilink mode best|spread` switches between them. A config file from before best mode (no `mode` in it)
+keeps spreading. The feature is off until I switch it on, in Settings > Wi-Fi & Network > Several connections at once, or
+with `sudo heimdall-multilink on`.
 
 The idea comes from [net-merge](https://github.com/net-merge/net-merge) (MIT), which spreads connections through a TUN
 adapter. Nothing of its code is used. Here the kernel does the spreading with its own multipath routing, so no packet passes
 through a program. It costs nothing per packet: the service only checks the links and looks after the routing.
 
-## When it helps, and when it does not
+## When spreading helps, and when it does not
 
 - **The links must reach the internet by different ways**: two providers, or a provider and a phone's mobile data. Wi-Fi
   and Ethernet from the same router share that router's one internet line, so together they are no faster than either.
@@ -35,7 +44,8 @@ the service never changes it. Next to it, the service keeps its own rules and ta
 | 32002 | `from ADDRESS fwmark 0 lookup LINK` | a connection that has a link's address stays on that link. Connections already open never move, each health check tests its own link, and replies pass the kernel's reverse path check |
 | 32003 | `iif lo fwmark 0 lookup 7700000` | a new connection from a program on this computer takes the multipath default route |
 
-Table 7700000 holds one default route with a nexthop per working link, weighted. Each link also has a table of its own
+Table 7700000 holds one default route with a nexthop per working link, weighted (in best mode, one nexthop: the link in
+use). Each link also has a table of its own
 (7700000 plus its interface number) with only its default route. The kernel hashes each new connection's addresses and
 ports (`fib_multipath_hash_policy=1`, for IPv4 and IPv6) to pick a nexthop. That decides the connection's source address,
 and the source rule keeps the connection on that link from then on. While the service runs it also sets
@@ -91,6 +101,8 @@ default`), or in `/etc/heimdall/multilink.json` (`probe4`, `probe6`: "IP:port" l
 | data cap | at most this many MB a day or a month, counting everything the interface sends and receives while the service runs; past it the link is kept for backup only until the next day or month (`/var/lib/heimdall-multilink/usage.json`) |
 
 With fewer than two links set to use or backup, there is nothing to spread. The service then waits and changes nothing.
+In best mode it still closes the connections left on a link that just went away, when another link is there to reconnect
+over.
 
 ### DNS and the DNS block list
 
@@ -106,11 +118,72 @@ The feature never changes the firewall, the quiet table, the private hardware ad
 health checks through that network fail and it stays out of the route. Once the VPN is up, the feature pauses. A network
 should be marked trusted only for what `trust` means (fewer notices). Using it here changes nothing about that.
 
+## The better link (best mode)
+
+I made it for my laptop with an iPhone plugged in beside a poor Wi-Fi: the Wi-Fi dropped and reconnected over and over, and
+connections opened on it stayed on it and stalled. Best mode uses the Wi-Fi while it is good, moves to the phone when it
+is not, and keeps any data cap on the phone.
+
+Table 7700000's default route has exactly one nexthop, the link in use, chosen for each address family. Everything else
+under "How it works" stays: each link's own table and source rule (a connection keeps the link it started on, each health
+check tests its own link), and NetworkManager's routing is never changed.
+
+Which link is used:
+
+1. Only a link that has internet now (the health check) and is not set to off.
+2. A link set to use and within its data cap first. A link kept for backup only, or past its cap, only while no link set to
+   use has internet, as in spread mode. A poor Wi-Fi still has internet, so with the phone past its cap or kept for backup
+   the Wi-Fi stays in use.
+3. A good link before a poor one, a link that is not a phone before a phone, then NetworkManager's metric (Ethernet before
+   Wi-Fi).
+4. When the link in use and the best other one are both poor, it stays where it is: moving would only close connections
+   again.
+
+A link is poor when:
+
+| what | how it is seen |
+|---|---|
+| it has no internet | 3 failed health checks in a row |
+| it loses checks | 2 or more of its last 15 checks failed (30 seconds of checks) |
+| it answers much slower than the phone | its usual time to answer (the median of its recent checks) is more than twice the phone's and 80 ms more. Checks taken while the link carried over half the most it ever carried do not count: my own big download fills its queues, and must not push it off the link it is on |
+| it dropped | its carrier went, its IPv4 address or its default route was removed, or the interface went away (the netlink socket tells at once, each look at the links too) |
+| it flaps | it dropped and came back twice within `flap_secs` (300: 5 minutes) |
+
+It counts as good again after `recover_secs` (180: 3 minutes) with none of these. Both can be set in
+`/etc/heimdall/multilink.json`; the namespace test sets them short. Failed checks stay among the last 15 for 30 seconds,
+so a lossy Wi-Fi is back about 3.5 minutes after its last failed check.
+
+What counts as a phone (`src/kind.rs`, from `/sys/class/net`): an iPhone's USB link (driver `ipheth`), an Android phone's
+(`rndis_host`, or `cdc_ncm`/`cdc_ether` with the interface name Linux's USB gadget gives itself, "CDC Network Control Model
+(NCM)" or "CDC Ethernet Control Model (ECM)"; an adapter or a dock on those drivers names its interface itself), and a
+phone's Bluetooth tethering (`bnep*`). The config can say it by hand: `"links": {"usb0": {"phone": true}}` (or `false`). A
+mobile modem built into a laptop (`wwan`) does not count as a phone unless marked so.
+
+### Closing the connections left on a poor link
+
+When the service leaves a link that is poor or gone for another link, it closes the connections still on it: every
+connected TCP socket and connected UDP socket (QUIC) whose local address is that link's, except those to the link's own
+local network (its addresses' prefixes: a printer, a NAS, a game stream at home keep working). It asks the kernel with
+iproute2's `ss -K` (SOCK_DESTROY). The program gets "connection aborted" at once and reconnects, now over the new link,
+instead of waiting on a link that no longer answers. Connections in TIME-WAIT belong to no program and are left alone. The
+journal says how many were closed, and `status` shows the last switch.
+
+The kernel asks for CAP_NET_ADMIN only (the unit has it) and must be built with `CONFIG_INET_DIAG_DESTROY` (`zgrep
+INET_DIAG_DESTROY /proc/config.gz`; CachyOS's kernel is). Without it nothing is closed, and programs wait for their own
+timeouts as before.
+
+Leaving a good link closes nothing: back on the Wi-Fi, the connections on the phone stay until they end, and they count
+towards its cap while they last.
+
+Not moved: name lookups. Each link's DNS servers are still asked over that link (see "DNS and the DNS block list"), so a
+lookup sent to the poor Wi-Fi's server waits until the resolver tries another one.
+
 ## Commands
 
 ```
-heimdall-multilink status [--json]       what it does now (no password needed)
+heimdall-multilink status [--json]       what it does now (no password needed): in best mode the link in use and why
 sudo heimdall-multilink on | off
+sudo heimdall-multilink mode best|spread one link at a time, the better one; or new connections spread over all of them
 sudo heimdall-multilink set LINK use|backup|off [--share PERCENT|none] [--cap MB|none] [--per day|month]
 sudo heimdall-multilink new-links use|backup|off
 ```
@@ -145,7 +218,11 @@ A new phone link has the role in `new_links` (use, unless changed). For mobile d
 ## Tests
 
 - Unit tests (`cargo test -p heimdall-multilink --lib`): the config, the rules and routes worked out from the links, `ip`'s
-  JSON read back, the weights, share limits, health, data caps.
+  JSON read back, the weights, share limits, health, data caps. For best mode: the decision (`src/best.rs`: a good Wi-Fi
+  before the phone; a lossy, slow, dropped or flapping Wi-Fi moves to the phone and its connections are closed; back only
+  after `recover_secs` of good; a phone past its cap or kept for backup only while nothing else has internet; one link
+  changes nothing; two poor links stay put), what counts as a phone on a made-up sysfs, the words given to `ss -K`, and the
+  netlink messages that say a link went away.
 - `tests/netns.rs` runs the real service in a made-up network inside a user, network and mount namespace of its own
   (`unshare -rnm`). Two links lead through two "providers" to an "internet" namespace, shaped with `tc tbf` to 40 and
   10 Mbit/s. It proves, in IPv4 and IPv6:
@@ -156,7 +233,12 @@ A new phone link has the role in `new_links` (use, unless changed). For mobile d
   - a VPN (a tun device with the two half-default routes) pauses it with nothing of ours left, and it resumes after;
   - stopping it leaves the rules, the main table and the sysctls exactly as before;
   - after a SIGKILL, `restore` cleans up;
-  - with one link left it changes nothing.
+  - with one link left it changes nothing;
+  - best mode, with p2 marked as the phone: every new connection takes p1; with `tc netem` adding 40 % loss and 300 ms on p1
+    they take p2 within seconds, and a TCP connection and a UDP socket held on p1 get "connection aborted"; it is back on p1
+    only after `recover_secs` of good; p1 dropping and coming back twice keeps it on p2 until it stops flapping. Where the
+    kernel cannot close other programs' sockets the test says so and skips only that check; without `sch_netem` p1 drops
+    and comes back twice instead.
 
   The test never touches this computer's real network. CI runs it on every push.
 - In that test the service used about 0.1 % of one core while 40 Mbit/s of downloads went through it (a debug build,
