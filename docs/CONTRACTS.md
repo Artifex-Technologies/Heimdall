@@ -159,8 +159,9 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   hold stays; run it again) or not root, 2 for no such hold or a usage error. The records
   `/var/lib/heimdall-holds/holds.json` (root's, readable by all): `holds[]` with `id`, `provider`, `name`, `kind`,
   `reason`, `held`, `status` (`holding`, `held`, `released`), `released`, `steps[]` (`what`: `unit` with `unit`,
-  `enabled`, `active`, `stop`, `disable`; `process` (2026-12-02: a process outside any service, frozen with SIGSTOP and
-  continued on release) with `path`, `pid`, `unit` (the scope it ran in, `""` for none), `start` (`/proc/PID/stat` field
+  `enabled`, `active`, `stop`, `disable`; `process` (2026-12-02: a process outside any service, or in a user service since
+  HEI-94, frozen with SIGSTOP and continued on release) with `path`, `pid`, `unit` (the scope or user service it ran in,
+  `""` for none; one ending in `.service` is always a user service), `start` (`/proc/PID/stat` field
   22) and `boot` (`/proc/sys/kernel/random/boot_id`); `connections` with `path`, `pid`, `sockets`; `program` with `path`,
   `mode`, `uid`, `gid`, `sha256`; each with `done` and `error`). A reader shows a `what` it does not know as it is.
   `release` says for each frozen process `PATH (pid N): continued (SIGCONT)`, or why nothing was sent (`it has ended

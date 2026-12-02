@@ -3,9 +3,10 @@
 //!
 //! A hold, done by root (`heimdall-respond.service`, from the daemon's requests, `holds.rs`), only while switched on
 //! (`respond on`, which also enables and starts `heimdall-respond.path` where it is not):
-//! - the tool's services (the catalog's, and one whose main process is the tool) stopped and disabled;
-//! - its processes that run outside any service (started by hand, from a terminal, in a scope) frozen with SIGSTOP, each
-//!   recorded with its start time and the boot it ran in, so a release never continues another process given the same id;
+//! - the tool's system services (the catalog's, and one whose main process is the tool) stopped and disabled;
+//! - its processes that run outside any service (started by hand, from a terminal, in a scope) or in a user service (a
+//!   person's own: `systemd-run --user`, a user unit) frozen with SIGSTOP, each recorded with its start time and the boot it
+//!   ran in, so a release never continues another process given the same id;
 //! - its processes' connections and listening sockets cut (`ss -K`): that cannot be undone, and need not be;
 //! - its program moved into immunity's quarantine (`Store::hold`: kept with its fingerprint, mode and owner, never deleted;
 //!   never a file under /usr or of a package, which the package manager owns).
@@ -100,7 +101,7 @@ fn root() -> bool {
 pub struct Step {
     /// "unit", "process", "connections" or "program"
     pub what: String,
-    /// the service (for a frozen process: the scope it runs in, "" for none)
+    /// the service (for a frozen process: the scope or user service it runs in, "" for none)
     pub unit: String,
     /// `systemctl is-enabled` and `is-active` before the hold
     pub enabled: String,
@@ -377,21 +378,30 @@ pub fn cgroup_unit(text: &str) -> Option<String> {
 /// The innermost systemd unit a process runs in, from its cgroup: `0::/user.slice/user-1000.slice/session-2.scope` gives
 /// `session-2.scope`, a terminal's `.../user@1000.service/app.slice/app-foot-1.scope` the app's scope (not the person's
 /// service manager around it), a service's own subgroup the service. None at the top of the tree, in a slice only, or
-/// where the innermost unit's name is not one systemd writes (a group a person made and named). The unified tree's line
-/// is read, else a legacy tree's systemd line.
+/// where the innermost unit's name is not one systemd writes (a group a person made and named).
 pub fn innermost_unit(text: &str) -> Option<String> {
-    let path = text
-        .lines()
-        .find_map(|l| l.strip_prefix("0::"))
-        .or_else(|| text.lines().find_map(|l| l.split_once(":name=systemd:").map(|(_, p)| p)))?;
-    let unit = path.rsplit('/').find(|c| c.ends_with(".service") || c.ends_with(".scope"))?;
+    let unit = cgroup_path(text)?.rsplit('/').find(|c| c.ends_with(".service") || c.ends_with(".scope"))?;
     unit_ok(unit).then(|| unit.to_string())
 }
 
-/// Whether a process with this cgroup runs outside any service: in a scope (a login session, an app or terminal a person
-/// started, `systemd-run --scope`), or in no unit at all. Only such a process is frozen: a service is stopped instead.
-pub fn outside_service(text: &str) -> bool {
-    !innermost_unit(text).is_some_and(|u| u.ends_with(".service"))
+/// A process's place in the cgroup tree: the unified tree's line, else a legacy tree's systemd line.
+fn cgroup_path(text: &str) -> Option<&str> {
+    text.lines().find_map(|l| l.strip_prefix("0::")).or_else(|| text.lines().find_map(|l| l.split_once(":name=systemd:").map(|(_, p)| p)))
+}
+
+/// Whether a process with this cgroup is frozen by a hold rather than left to a service. Frozen: one outside any service
+/// (its innermost unit a scope, as a login session's, an app's or terminal's a person started, `systemd-run --scope`'s, or
+/// no unit at all), and one anywhere under a person's own service manager (`user@UID.service`), in a user service too
+/// (`systemd-run --user`, a user unit): that account starts and stops those itself, so stopping one would be no more
+/// lasting than freezing it, and a stopped transient service could not be started again by release (HEI-94). Left to its
+/// service: a process of a system service, which a hold stops when it is the tool's own; another program's keeps running.
+pub fn frozen_by_hold(text: &str) -> bool {
+    let user_manager = |c: &str| {
+        c.strip_prefix("user@")
+            .and_then(|r| r.strip_suffix(".service"))
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    };
+    cgroup_path(text).is_some_and(|p| p.split('/').any(user_manager)) || !innermost_unit(text).is_some_and(|u| u.ends_with(".service"))
 }
 
 /// A process's state letter and start time, from `/proc/PID/stat` (fields 3 and 22, counted after the last `)`: the name
@@ -463,13 +473,13 @@ pub fn protected(u: &str) -> bool {
     PROTECTED.iter().any(|p| u.starts_with(p))
 }
 
-/// A process of the tool that runs outside any service: frozen.
+/// A process of the tool that runs outside any service or in a user service: frozen.
 #[derive(Debug)]
 struct Loose {
     pid: i32,
     exe: String,
-    /// the scope it runs in ("" for none)
-    scope: String,
+    /// the scope or user service it runs in ("" for none)
+    unit: String,
     start: u64,
 }
 
@@ -517,19 +527,22 @@ fn find(p: &Provider, ev: &Evidence, ident: &mut Identifier) -> Found {
             f.units.push(u.clone());
         }
     }
-    // a process outside any service is frozen (its own service, if any, is stopped instead); one inside a service that is
-    // not stopped (a person's own, another program's) keeps running, and the journal says so
+    // a process outside any service or in a user service is frozen (`frozen_by_hold`); one in a system service is left to
+    // it: the tool's own is stopped, and another program's keeps running, which the journal says
     for (pid, exe) in &f.procs {
         let Ok(cg) = std::fs::read_to_string(format!("/proc/{pid}/cgroup")) else { continue };
-        if !outside_service(&cg) {
+        if !frozen_by_hold(&cg) {
             let u = innermost_unit(&cg).unwrap_or_default();
             if !units.contains(&u) {
-                f.left.push(format!("{} (pid {pid}) left running: it runs inside {u}, which Heimdall does not stop", plain(exe)));
+                f.left.push(format!(
+                    "{} (pid {pid}) left running: it runs inside the system service {u}, which Heimdall does not stop",
+                    plain(exe)
+                ));
             }
             continue;
         }
         let Some((_, start)) = stat_of(*pid) else { continue };
-        f.loose.push(Loose { pid: *pid, exe: exe.clone(), scope: innermost_unit(&cg).unwrap_or_default(), start });
+        f.loose.push(Loose { pid: *pid, exe: exe.clone(), unit: innermost_unit(&cg).unwrap_or_default(), start });
     }
     // a process's program only when that file is the tool itself: a script named like the tool runs an interpreter, which
     // is not the tool (its sockets are still closed)
@@ -737,8 +750,8 @@ fn hold(holds: &Holds, imm: &Store, p: &Provider, ev: &Evidence) -> Result<Outco
         }
     }
 
-    // 2. its processes outside any service: each recorded with its start time and this boot, then frozen (SIGSTOP); one
-    // frozen before and continued since (by its owner, with SIGCONT) is frozen again
+    // 2. its processes outside any service or in a user service: each recorded with its start time and this boot, then
+    // frozen (SIGSTOP); one frozen before and continued since (by its owner, with SIGCONT) is frozen again
     let boot = boot_id();
     let mut steps = Vec::new();
     for l in &found.loose {
@@ -759,7 +772,7 @@ fn hold(holds: &Holds, imm: &Store, p: &Provider, ev: &Evidence) -> Result<Outco
         }
         steps.push(Step {
             what: "process".into(),
-            unit: l.scope.clone(),
+            unit: l.unit.clone(),
             path: plain(&l.exe).into(),
             pid: l.pid as i64,
             start: l.start,
@@ -883,7 +896,7 @@ fn step_line(st: &Step) -> String {
         "process" => {
             let at = if st.unit.is_empty() { String::new() } else { format!(" in {}", st.unit) };
             let did = if st.done { "frozen (SIGSTOP); release continues it" } else { "not frozen" };
-            format!("{} (pid {}{at}, outside any service): {did}{failed}", st.path, st.pid)
+            format!("{} (pid {}{at}, {}): {did}{failed}", st.path, st.pid, process_place(&st.unit))
         }
         "connections" => format!(
             "{} (pid {}): {} connection(s) and listening socket(s) cut; that cannot be put back{failed}",
@@ -895,6 +908,15 @@ fn step_line(st: &Step) -> String {
             let at = if st.done { format!("in quarantine (sha256 {})", st.sha256) } else { "not moved".into() };
             format!("{} (mode {:04o}, owner {}:{}): {at}{failed}", st.path, st.mode, st.uid, st.gid)
         }
+    }
+}
+
+/// Where a frozen process ran, from the unit its step records: only a scope (or no unit) and a user service are frozen.
+fn process_place(unit: &str) -> &'static str {
+    if unit.ends_with(".service") {
+        "a user service"
+    } else {
+        "outside any service"
     }
 }
 
@@ -1254,8 +1276,8 @@ mod tests {
     }
 
     #[test]
-    fn only_a_process_outside_any_service_is_frozen() {
-        // (cgroup, its innermost unit, outside any service)
+    fn a_process_outside_any_service_or_in_a_user_service_is_frozen() {
+        // (cgroup, its innermost unit, frozen by a hold)
         let cases = [
             ("0::/user.slice/user-1000.slice/session-2.scope\n", Some("session-2.scope"), true),
             ("0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-foot-1234.scope\n", Some("app-foot-1234.scope"), true),
@@ -1266,17 +1288,29 @@ mod tests {
             ("", None, true),
             ("0::/system.slice/cloudflared.service\n", Some("cloudflared.service"), false),
             ("0::/system.slice/cloudflared.service/sub\n", Some("cloudflared.service"), false),
-            ("0::/user.slice/user-1000.slice/user@1000.service/app.slice/sunshine.service\n", Some("sunshine.service"), false),
             ("0::/user.slice/user-1000.slice/user@1000.service/init.scope\n", Some("init.scope"), true),
+            // a user service, whatever its name (HEI-94): a user unit, `systemd-run --user`'s, its own subgroup, a group a
+            // person made and named like a service in their own tree, root's own manager's
+            ("0::/user.slice/user-1000.slice/user@1000.service/app.slice/sunshine.service\n", Some("sunshine.service"), true),
+            ("0::/user.slice/user-1000.slice/user@1000.service/app.slice/run-u42.service\n", Some("run-u42.service"), true),
+            ("0::/user.slice/user-1000.slice/user@1000.service/app.slice/run-u42.service/sub\n", Some("run-u42.service"), true),
+            ("0::/user.slice/user-1000.slice/user@1000.service/my.slice/system.slice/x.service\n", Some("x.service"), true),
+            ("0::/user.slice/user-0.slice/user@0.service/app.slice/tunnel.service\n", Some("tunnel.service"), true),
+            ("0::/user.slice/user-1000.slice/user@1000.service\n", Some("user@1000.service"), true),
+            // a system service: a name with "user" in it, or a manager-like name that is none, is not a person's manager
+            ("0::/system.slice/user-backup.service\n", Some("user-backup.service"), false),
+            ("0::/system.slice/user@x.service/a.service\n", Some("a.service"), false),
+            ("0::/system.slice/user@.service/a.service\n", Some("a.service"), false),
             // a legacy tree: the systemd line
             ("12:pids:/user.slice\n1:name=systemd:/system.slice/frpc.service\n", Some("frpc.service"), false),
             ("1:name=systemd:/user.slice/user-1000.slice/session-3.scope\n", Some("session-3.scope"), true),
-            // a group a person made and named like a service (in their own tree): not a unit systemd writes, so frozen
+            ("1:name=systemd:/user.slice/user-1000.slice/user@1000.service/app.slice/run-u3.service\n", Some("run-u3.service"), true),
+            // a group a person made with a name systemd would not write: no unit, so frozen
             ("0::/user.slice/user-1000.slice/user@1000.service/app.slice/a b.service\n", None, true),
         ];
-        for (text, unit, outside) in cases {
+        for (text, unit, frozen) in cases {
             assert_eq!(innermost_unit(text).as_deref(), unit, "{text:?}");
-            assert_eq!(outside_service(text), outside, "{text:?}");
+            assert_eq!(frozen_by_hold(text), frozen, "{text:?}");
         }
     }
 

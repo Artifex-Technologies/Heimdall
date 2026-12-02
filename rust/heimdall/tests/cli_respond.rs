@@ -1,7 +1,8 @@
 //! `heimdalld respond run-requests|list|release` (HEI-14; Rust only, the Go heimdalld never had holds) in fake roots: a
 //! made-up tool with a service (a fake systemctl that keeps each unit's enabled and running state in /fake-units), a
 //! process of its own holding real sockets in the fake root's own process, network and cgroup namespaces (so it runs
-//! outside any service there, and is frozen), and its program outside the packages (a fake pacman). Every `ss -K` is a
+//! outside any service there, and is frozen; or, with a user service's cgroup file mounted over its own, in a user service,
+//! and is frozen too), and its program outside the packages (a fake pacman). Every `ss -K` is a
 //! fake that only records what it was asked; every signal goes to a process the test started in its own process
 //! namespace; nothing on this computer is stopped, frozen, cut or moved.
 
@@ -665,6 +666,104 @@ fn a_tool_outside_any_service_is_frozen_and_continued_on_release() {
     assert!(out.contains(&format!("/opt/ngrok/ngrok (pid {pid}): continued (SIGCONT)\n")), "{out}");
     assert!(out.ends_with("released hold 1: ngrok\n"), "{out}");
     assert_eq!(state_of(&r, "release"), "S", "running again");
+    assert_eq!(r.read("/opt/ngrok/ngrok").as_deref(), Some(&py[..]), "the program is back");
+}
+
+/// What a process in a user service reads as its cgroup (`systemd-run --user` names its units run-u*.service), and one in
+/// another program's system service. A test cannot make either for real: that takes the service managers, and a cgroup tree
+/// this account may write, which CI's runner does not give it. So the kernel's answer for each copy of the tool is replaced
+/// by a file mounted over its /proc/PID/cgroup, in the test's own mount and process namespaces; the processes, their
+/// signals and the records are real.
+const USER_SERVICE: &str = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/run-u42.service\n";
+const OTHER_SERVICE: &str = "0::/system.slice/backup-agent.service\n";
+
+#[test]
+fn a_tool_in_a_user_service_is_frozen_and_continued_on_release() {
+    let Some(py) = python() else {
+        eprintln!("a_tool_in_a_user_service_is_frozen_and_continued_on_release: skipped, no Python to run as the tool");
+        return;
+    };
+    let r = root("respond-user-service");
+    switch_on(&r);
+    r.write_mode("/opt/ngrok/ngrok", &py, 0o755);
+    r.write(
+        "/tmp/ngrok-request.json",
+        "{\"time\":\"2026-12-02T06:00:00Z\",\"provider\":\"ngrok\",\"signal\":\"iface\",\"reason\":\"seen by the test\"}",
+    );
+    r.write("/tmp/user.cgroup", USER_SERVICE);
+    r.write("/tmp/other.cgroup", OTHER_SERVICE);
+    // two copies of ngrok: one as a person's own service, one inside another program's system service
+    let mut setup = String::new();
+    for (var, which) in [("U", "user"), ("O", "other")] {
+        setup += &format!(
+            "chroot \"$R\" /opt/ngrok/ngrok -c 'import time; time.sleep(120)' </dev/null >/dev/null 2>>\"$R/tmp/tool.err\" &\n\
+             {var}=$!\n\
+             for i in $(seq 200); do [ \"$(cat \"$R/proc/${var}/comm\" 2>/dev/null)\" = ngrok ] && break; sleep 0.05; done\n\
+             mount --bind \"$R/tmp/{which}.cgroup\" \"$R/proc/${var}/cgroup\"\n\
+             echo \"${var}\" > \"$R/tmp/{which}.pid\"\n"
+        );
+    }
+    // approved: neither is touched
+    setup += "printf '{\"approved\": [\"ngrok\"]}\\n' > \"$R/etc/heimdall/remote-access-approved.json\"\n";
+    setup += NGROK_REQUEST;
+    setup += &step("approved", "respond run-requests");
+    setup += &state("approved", "U", "T");
+    // not approved: the copy in the user service is frozen, the other one keeps running
+    setup += "rm \"$R/etc/heimdall/remote-access-approved.json\"\n";
+    setup += NGROK_REQUEST;
+    setup += &step("hold", "respond run-requests");
+    setup += &state("hold", "U", "T");
+    setup += &state("other", "O", "T");
+    // a new heimdalld reads the record, and release continues the copy it froze
+    setup += &step("list", "respond list");
+    setup += &step("release", "respond release 1");
+    setup += &state("release", "U", "SR");
+    let o = r.run(&rust_bin(), &["respond", "list"], &Opts { pid: true, cgroup: true, setup, ..Opts::default() });
+    assert_eq!(o.code, 0, "{o:?}\n{}", r.read_str("/tmp/tool.err"));
+    let (user, other) = (r.read_str("/tmp/user.pid").trim().to_string(), r.read_str("/tmp/other.pid").trim().to_string());
+    assert!(user.parse::<u32>().is_ok_and(|p| p > 1) && other.parse::<u32>().is_ok_and(|p| p > 1), "{user:?} {other:?}");
+
+    let (code, out) = outcome(&r, "approved");
+    assert_eq!((code.as_str(), out.as_str()), ("0", "heimdalld respond: not holding ngrok: the owner approved it\n"));
+    assert_eq!(state_of(&r, "approved"), "S", "an approved tool keeps running in its user service");
+
+    let (code, out) = outcome(&r, "hold");
+    assert_eq!(code, "0", "{out}");
+    assert!(out.contains("heimdalld respond: hold 1: ngrok (tunnel): seen by the test\n"), "{out}");
+    let frozen = format!(
+        "heimdalld respond:   /opt/ngrok/ngrok (pid {user} in run-u42.service, a user service): frozen (SIGSTOP); release continues it\n"
+    );
+    assert!(out.contains(&frozen), "{out}");
+    let left = format!(
+        "heimdalld respond:   /opt/ngrok/ngrok (pid {other}) left running: it runs inside the system service backup-agent.service, which Heimdall does not stop\n"
+    );
+    assert!(out.contains(&left), "{out}");
+    assert_eq!(state_of(&r, "hold"), "T", "the copy in the user service is frozen");
+    assert_eq!(state_of(&r, "other"), "S", "another program's system service is left as it is");
+    assert!(!r.calls().lines().any(|l| l.starts_with("systemctl stop") || l.starts_with("systemctl disable")), "{}", r.calls());
+    let holds: serde_json::Value = serde_json::from_str(&r.read_str(HOLDS)).unwrap();
+    let steps = holds["holds"][0]["steps"].as_array().unwrap();
+    let st = &steps[0];
+    assert_eq!(
+        (st["what"].as_str(), st["unit"].as_str(), st["pid"].as_i64(), st["done"].as_bool()),
+        (Some("process"), Some("run-u42.service"), user.parse().ok(), Some(true)),
+        "{st}"
+    );
+    assert!(st["start"].as_u64().is_some_and(|s| s > 0) && st["boot"].as_str().is_some_and(|b| b.len() == 36), "{st}");
+    assert!(steps.iter().all(|s| s["pid"].as_i64() != other.parse().ok()), "nothing recorded of the other copy: {steps:?}");
+
+    let (_, list) = outcome(&r, "list");
+    assert!(
+        list.contains(&format!(
+            "  /opt/ngrok/ngrok (pid {user} in run-u42.service, a user service): frozen (SIGSTOP); release continues it\n"
+        )),
+        "{list}"
+    );
+    let (code, out) = outcome(&r, "release");
+    assert_eq!(code, "0", "{out}");
+    assert!(out.contains(&format!("/opt/ngrok/ngrok (pid {user}): continued (SIGCONT)\n")), "{out}");
+    assert!(out.ends_with("released hold 1: ngrok\n"), "{out}");
+    assert_eq!(state_of(&r, "release"), "S", "running again in its user service");
     assert_eq!(r.read("/opt/ngrok/ngrok").as_deref(), Some(&py[..]), "the program is back");
 }
 

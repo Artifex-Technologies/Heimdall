@@ -1,8 +1,8 @@
 //! Remote-access holds (HEI-14, phase 4 of docs/REMOTE_ACCESS.md): when switched on (`/etc/heimdall/remote-access-holds.json`,
 //! `auto_hold`), a critical alert about a remote-access tool the owner has not approved, or about a command-and-control
-//! implant, becomes a request the root unit (`heimdall-respond`) carries out: the tool's service stopped and disabled, its
-//! processes outside any service frozen, its connections cut, its program moved into quarantine. `heimdalld respond
-//! release` undoes it (`cli/respond.rs`).
+//! implant, becomes a request the root unit (`heimdall-respond`) carries out: the tool's system service stopped and disabled,
+//! its processes outside any service or in a user service frozen, its connections cut, its program moved into quarantine.
+//! `heimdalld respond release` undoes it (`cli/respond.rs`).
 //!
 //! - The daemon only asks. A request names the tool and what was seen (a program, a process); root decides again from the
 //!   built-in catalog, the owner's approvals and what it finds itself, so a request never makes it act on anything else.

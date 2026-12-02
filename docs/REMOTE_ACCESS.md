@@ -95,8 +95,8 @@ what undoes it:
 
 | Step, in this order | Recorded first | What release does |
 |---|---|---|
-| The tool's services stopped and disabled: the catalog's units for it, and a service whose main process is the tool | each unit's `systemctl is-enabled` and `is-active` | enables and starts again what was enabled and running, nothing else |
-| Its processes that run outside any service frozen (SIGSTOP): started by hand, from a terminal, in a login or app scope (2026-12-02) | each process's id, its start time (`/proc/PID/stat` field 22) and this boot's id | continues it (SIGCONT) only while that id still names the same process: the same boot and, read through a pidfd, the same start time. One that has ended, an id given to a new process, or a restart since leaves nothing to continue, and release says which |
+| The tool's system services stopped and disabled: the catalog's units for it, and a service whose main process is the tool | each unit's `systemctl is-enabled` and `is-active` | enables and starts again what was enabled and running, nothing else |
+| Its processes that run outside any service frozen (SIGSTOP): started by hand, from a terminal, in a login or app scope (2026-12-02); and those in a user service, a person's own (`systemd-run --user`, a user unit; HEI-94, 2026-12-02) | each process's id, its start time (`/proc/PID/stat` field 22) and this boot's id | continues it (SIGCONT) only while that id still names the same process: the same boot and, read through a pidfd, the same start time. One that has ended, an id given to a new process, or a restart since leaves nothing to continue, and release says which |
 | Its processes' connections and listening sockets closed (`ss -K`) | each socket, both ends | nothing: a closed connection cannot be opened again, and need not be; the tool makes new ones when it runs again |
 | Its program moved into quarantine, as immunity holds a file (`/var/lib/heimdall-immunity`, kept with its fingerprint; never deleted) | the path, mode and owner | puts it back exactly: the same bytes, mode, owner and time, never over a file that is there now |
 
@@ -156,14 +156,26 @@ A tool that is already held and comes back is held again into the same record, w
 first hold: that is what release puts back. A frozen process its owner continued (`kill -CONT`) is frozen again when the
 next alert about the tool asks.
 
-**Why freezing, and why only outside a service** (I decided 2026-12-02): a tool someone started by hand has no service
-to stop, so before this its sockets were closed and its program moved, but the process went on and could connect again.
-Freezing stops it where it is without ending it, so nothing it holds is lost and release lets it go on. A process inside a
-service is left to the service: the tool's own service is stopped instead, and a service Heimdall does not stop (a
-person's own, another program's) is not frozen from under its manager. Which processes are outside any service is read
-from each process's cgroup: its innermost unit is a scope (`session-2.scope`, a terminal's `app-...scope`, a
-`systemd-run --scope`), or there is none. Freezing goes through a pidfd and is checked against the start time first, so
-the signal reaches the process Heimdall identified as the tool and no other.
+**Why freezing, and where** (I decided 2026-12-02): a tool someone started by hand has no service to stop, so before this
+its sockets were closed and its program moved, but the process went on and could connect again. Freezing stops it where it
+is without ending it, so nothing it holds is lost and release lets it go on. Which processes are frozen is read from each
+process's cgroup:
+- **outside any service**: its innermost unit is a scope (`session-2.scope`, a terminal's `app-...scope`, a
+  `systemd-run --scope`), or there is none;
+- **in a user service** (HEI-94): anywhere under a person's own service manager (`user@UID.service`), a user unit or a
+  `systemd-run --user` one among them. That was the easiest way round a hold for someone using the account. Freezing beats
+  stopping the unit through that person's manager here: release continues the very process that was frozen, where a
+  stopped transient unit (`systemd-run --user`) is gone and could not be started again, and the manager may not even run any
+  more by then (the person logged out). Stopping would not last longer either: the account starts and stops its own units
+  as it likes. A frozen process is not ended, so its manager does not restart it (only a service with a watchdog,
+  `WatchdogSec=`, or a run-time limit, `RuntimeMaxSec=`, is ended by its manager while frozen, and with `Restart=` started
+  again);
+- **in a system service**, a process is left to the service: the tool's own service is stopped instead, and another
+  program's system service is not frozen from under its manager (the alert, and the journal line `left running: it runs
+  inside the system service ...`, say it).
+
+Freezing goes through a pidfd and is checked against the start time first, so the signal reaches the process Heimdall
+identified as the tool and no other.
 
 The Go daemon never had holds, and no detector, alert or explanation changed for them, so holds are Rust only, as
 `attack-layer` and `lan look` are (docs/RUST_CLI.md).
@@ -175,7 +187,10 @@ and its listening socket given to `ss -K`, its program moved) and released (the 
 program back byte for byte with its mode, owner and time); a script named like the tool has its sockets closed and its
 process frozen while its interpreter stays where it is; a tool started by hand (outside any service, in the fake root's own
 process and cgroup namespaces) is left running while approved, then frozen (state T), frozen again after its owner
-continued it, by a new heimdalld reading the record, and continued by release (state S); a release never continues a
+continued it, by a new heimdalld reading the record, and continued by release (state S); a tool in a user service (its
+cgroup file replaced by a user service's, in the test's own mount and process namespaces) is left running while approved,
+then frozen, its record read by a new heimdalld and continued by release, while a copy in another program's system service
+keeps running and is said; a release never continues a
 stopped process whose record has another start time or another boot, and says which, nor one that has ended; with the
 switch missing, off or unreadable nothing is done; an
 approved tool, a kernel module, an unknown tool and broken requests are never held; an implant is held although its id is
@@ -240,11 +255,14 @@ sudo heimdalld remote approve tailscale
   from one that feeds the terminal. A shell whose terminal is reached through a tunnel to this computer's own loopback
   address (`ssh -R`) is passed over, as an editor's local language server is.
 - Tailscale's version is not compared with its security advisories. A device that left the tailnet is not said.
-- Holds (phase 4): a frozen process can be continued by the account it runs as (`kill -CONT`); it is frozen again only
-  when a new alert about the tool asks. A tool running inside a service Heimdall does not stop (a person's own, or another
-  program's, as a cron job's) is not frozen and keeps running; its sockets are still closed. Someone with that account can
-  therefore keep a tool going by starting it as a service of their own (`systemd-run --user`).
-- Holds stop system services only: a person's own (`systemctl --user`, where Sunshine usually runs) is not stopped.
+- Holds (phase 4): a frozen process can be continued by the account it runs as (`kill -CONT`, or `systemctl --user kill
+  -s CONT` for a user service), and a user service restarted (`systemctl --user restart`, which ends the frozen process and
+  starts a new one; with its program moved into quarantine there is nothing to start, unless it is a package's, as
+  Sunshine's, or the account has another copy); either runs until a new alert about the tool asks, which freezes it again.
+  A tool running inside another program's system service (as a cron job's) is not frozen and keeps running; its sockets
+  are still closed.
+- Holds stop system services only: a person's own (`systemctl --user`, where Sunshine usually runs) is not stopped; its
+  processes of the tool are frozen instead (HEI-94).
 - A socket in another network namespace (a container's) is not closed. A UDP socket that is not connected is told to close
   but can stay bound until its program closes it.
 - A held service that is started again (by hand, or by a socket unit) is stopped again only when a new alert asks.
