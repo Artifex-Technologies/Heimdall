@@ -1,0 +1,9 @@
+[Unit]
+Description=Heimdall remote-access hold requests
+
+[Path]
+# heimdalld makes the folder (its own, 0700) with its first request; systemd watches for it until then
+DirectoryNotEmpty=/var/lib/heimdall/hold-requests
+
+[Install]
+WantedBy=multi-user.target

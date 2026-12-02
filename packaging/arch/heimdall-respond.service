@@ -1,0 +1,14 @@
+[Unit]
+Description=Heimdall -- hold a remote-access tool the owner has not approved (when holds are on)
+Documentation=https://github.com/Artifex-Technologies/Heimdall/blob/main/docs/REMOTE_ACCESS.md
+
+[Service]
+Type=oneshot
+# root: stopping and disabling a service, closing another program's sockets (ss -K) and moving its program into quarantine
+# need it. It acts only when /etc/heimdall/remote-access-holds.json switches holds on; a request only names the tool and what
+# was seen, and every request is checked again here against the built-in catalog and the owner's approvals.
+ExecStart=/usr/bin/heimdalld respond run-requests
+# a service that takes long to stop must not keep the next requests waiting for ever
+TimeoutStartSec=10min
+# Deliberately no Nice=, CPUWeight= or IOWeight= (as heimdall-contain.service): a tool someone uses to reach this computer is
+# held at once, even while a game and the model keep the computer busy.

@@ -29,6 +29,7 @@ pub mod gotext;
 pub mod gotime;
 pub mod governance;
 pub mod grants;
+pub mod holds;
 pub mod immunity;
 pub mod ipintel;
 pub mod maintenance;

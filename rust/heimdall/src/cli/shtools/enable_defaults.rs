@@ -9,11 +9,12 @@
 use super::coreutils::{say, warn};
 use std::process::{Command, Stdio};
 
-pub const UNITS: [&str; 8] = [
+pub const UNITS: [&str; 9] = [
     "heimdall.service",
     "heimdall-intel-update.timer",
     "heimdall-dns-blocklist.timer",
     "heimdall-contain.path",
+    "heimdall-respond.path",
     "heimdall-requests.path",
     "heimdall-inventory.timer",
     "heimdall-sarina-access.path",

@@ -139,6 +139,23 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
 - **Who:** Yggdrasil Settings and the security integration files (`held_release`, `held_confirm`).
 - **Where:** `rust/heimdall/src/cli/immunity.rs`.
 
+## Remote-access holds: `heimdalld respond` and `/etc/heimdall/remote-access-holds.json`
+
+- **What:** the switch `/etc/heimdall/remote-access-holds.json` (root-owned, `{"auto_hold": true}`; missing, unreadable or
+  anything else is off, the default). `heimdalld respond list` (any account; text: `automatic holds: on|off (...)`, then
+  `hold ID: NAME (TOOL), held TIME, STATE` and a line per step), exit 0, 1 when the records do not read. `sudo heimdalld
+  respond release ID|all`: exit 0 when released (or already), 1 when a step could not be undone (the hold stays; run it
+  again) or not root, 2 for no such hold or a usage error. The records `/var/lib/heimdall-holds/holds.json` (root's,
+  readable by all): `holds[]` with `id`, `provider`, `name`, `kind`, `reason`, `held`, `status` (`holding`, `held`,
+  `released`), `released`, `steps[]` (`what`: `unit` with `unit`, `enabled`, `active`, `stop`, `disable`; `connections`
+  with `path`, `pid`, `sockets`; `program` with `path`, `mode`, `uid`, `gid`, `sha256`; each with `done` and `error`). A
+  held program is in immunity's store with `source` `remote-access`. The daemon's requests in
+  `/var/lib/heimdall/hold-requests/` and `heimdalld respond run-requests` are internal. Rust only (2026-12-01).
+  [REMOTE_ACCESS.md](REMOTE_ACCESS.md), "Phase 4: holds".
+- **Who:** me, in a terminal; the root unit `heimdall-respond.path` / `.service`. Settings > Security does not read or
+  write it yet.
+- **Where:** `rust/heimdall/src/holds.rs`, `cli/respond.rs`.
+
 ## Limbo's event log (Heimdall reads)
 
 - **What:** Limbo's `events.jsonl` (spec: Limbo's `docs/EVENTS.md`: one JSON object per line with `time`, `kind`, `guest`

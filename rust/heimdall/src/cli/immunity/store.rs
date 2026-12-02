@@ -35,7 +35,8 @@ pub const INVENTORY_ROOTS: &[&str] = &[
     "/home/*/.config/systemd/user",
     "/home/*/.local/share/applications",
 ];
-const NEVER: &[&str] = &["/usr/", "/boot/", "/proc/", "/sys/", "/dev/", "/run/", "/var/lib/pacman/"];
+/// Where immunity never moves a file from (and a remote-access hold never quarantines a program from, `cli/respond.rs`).
+pub const NEVER: &[&str] = &["/usr/", "/boot/", "/proc/", "/sys/", "/dev/", "/run/", "/var/lib/pacman/"];
 const MIN_AGE: i64 = 24 * 3600 * 1_000_000_000;
 
 pub const SUSPECT: &str = "suspect";

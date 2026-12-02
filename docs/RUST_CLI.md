@@ -45,7 +45,7 @@ The same as the daemon's port:
 | Labyrinth `labyrinth-agent` | `heimdalld maintenance on --for 15m --reason ...`, `maintenance off|status` | the exit code |
 | Sarina `go/reverse/netmap.go` | `heimdalld origin IP...` | `IP  ORIGIN` lines (two spaces) |
 | `heimdall-intel-update` (until the switch; the port calls the checks in its own process) | `heimdalld ipdb-check FILE`, `heimdalld intel-check list|tracker|kernel ...` | the exit code |
-| units | `lan scan` (timer, 5 min), `immunity inventory` (timer, daily), `immunity run-requests` and `contain run-request` (path units) | the exit code, the journal |
+| units | `lan scan` (timer, 5 min), `immunity inventory` (timer, daily), `immunity run-requests`, `contain run-request` and `respond run-requests` (path units) | the exit code, the journal |
 | NetworkManager's dispatcher (`90-heimdall-wifi` starts `heimdall-wifi-check@UUID.service`, sandboxed, as heimdall) | `heimdall-wifi-check --uuid UUID` | nothing; the daemon reads its `results.jsonl` and `current.json`, the notification its `last.json` |
 | NetworkManager's dispatcher (`pre-up.d/50-heimdall-wifi-guard` waits for it; `50-heimdall-wifi-guard` starts it with `systemd-run`) | `heimdall-wifi-guard pre-up|up|down IFACE UUID` | nothing; it acts (nft, nmcli, systemctl) and writes its state and `last.json` |
 | me, in a terminal | `heimdall-wifi-guard status|trust|untrust|vpn-import|vpn-remove|sign-in|ruleset-check` | the text and exit code |
@@ -73,6 +73,7 @@ list (`/etc/heimdall/wifi-trusted.json`), which keeps its form.
 | trust, mesh, scan | `trust ...`, `scan`, `mesh ...` | **done** | `tests/cli_trust.rs`: 155 fixture cases (trust 96, mesh 59), 67 steps; `tests/cli_scan.rs`: 21 steps; `tests/cli_mesh.rs`: 44 steps; all against Go |
 | basics | `version`, `help`, unknown commands, `__write-as-owner` | **done** | `tests/cli.rs` against Go |
 | ATT&CK | `attack-layer` (2026-11-24, Rust only: the Go daemon never had it) | **done** | `src/cli/attacklayer.rs`: the Navigator layer's fields, every tag in it, docs/ATTACK_COVERAGE.md current |
+| remote-access holds | `respond list`, `respond release`, `respond run-requests` (2026-12-01, HEI-14, Rust only: the Go daemon never had holds, and no detector, alert or explanation changed for them) | **done** | `tests/cli_respond.rs`: 8 runs in fake roots (a hold and its release with a real process in the root's own namespaces, a script named like the tool, the switch off, approved and kernel tools, an implant, a package's program, unknown ids, not root); unit tests in `src/holds.rs` (which alerts ask, the request, the switch) and `src/cli/respond.rs` (records, `ss -K` words, cgroups, protected units) |
 
 ## lan
 

@@ -84,8 +84,76 @@ not repeating the known devices). The alerts are in the parity scenario `TestTai
 - A new tunnel interface nothing explains: **warning**.
 - One alert per tool and signal per hour.
 
-Nothing is stopped or removed in phase 1. Holding a tool (stop its service, cut its connections, quarantine the binary) comes
-later, behind its own switch, and only after the watch has run for a while without false alarms.
+Nothing is stopped or removed unless I switch holds on (phase 4, below).
+
+## Phase 4: holds (HEI-14)
+
+Off unless I switch it on. When it is on, a critical alert about a remote-access tool I have not approved, or about a
+command-and-control implant, makes Heimdall hold the tool: take it out of use at once, remove nothing, and let me put
+everything back with one command. Each step is written to `/var/lib/heimdall-holds/holds.json` before it is done, with
+what undoes it:
+
+| Step, in this order | Recorded first | What release does |
+|---|---|---|
+| The tool's services stopped and disabled: the catalog's units for it, and a service whose main process is the tool | each unit's `systemctl is-enabled` and `is-active` | enables and starts again what was enabled and running, nothing else |
+| Its processes' connections and listening sockets closed (`ss -K`) | each socket, both ends | nothing: a closed connection cannot be opened again, and need not be; the tool makes new ones when it runs again |
+| Its program moved into quarantine, as immunity holds a file (`/var/lib/heimdall-immunity`, kept with its fingerprint; never deleted) | the path, mode and owner | puts it back exactly: the same bytes, mode, owner and time, never over a file that is there now |
+
+**Who does what.** heimdalld runs unprivileged: on such an alert it only leaves a request in
+`/var/lib/heimdall/hold-requests/` (its own folder; one file per tool and process seen). The root unit
+`heimdall-respond.path` / `.service` runs `heimdalld respond run-requests`, which takes every request and, only while the
+switch is on, decides again by itself: the tool must be in the built-in catalog, not approved (an implant never can be),
+and not one of the kernel's own servers. A program a request names is held only when root itself recognises it as that
+tool, by its name or by the Go modules it is built from. A request can therefore never make root act on anything else.
+
+**Never held:**
+- A tool I approved (`sudo heimdalld remote approve ID`). Approving a tool that is held releases nothing by itself;
+  `heimdalld respond release` does.
+- The kernel's own servers (ksmbd, nfsd, ...): unloading a module is not one of the holds, so the alert is all there is.
+- Anything without a tool of the catalog: a reverse shell, a raw packet reader, an eBPF program, a startup entry in a
+  temporary or hidden folder, a tunnel interface nothing explains, a program that only contains a tool's code (a warning).
+- What Heimdall or the package manager needs: Heimdall's own services, systemd's, D-Bus, polkit, pacman's and the users'
+  service managers (`PROTECTED` in `rust/heimdall/src/cli/respond.rs`). A program under `/usr` or owned by a package is
+  left where it is (immunity never moves those either); `pacman -R` removes it, and its service is still stopped.
+- Anything during a maintenance window: its alerts are info then, so nothing asks.
+
+**Switching it on** (as root; missing, unreadable, or anything but `true` is off, which is the default):
+
+```
+echo '{ "auto_hold": true }' | sudo tee /etc/heimdall/remote-access-holds.json
+sudo systemctl enable --now heimdall-respond.path    # a new install enables it; one from before needs this once
+```
+
+Off, a request that still arrives is taken and ignored, with a line in the journal. Settings > Security does not show this
+switch yet.
+
+**Seeing and releasing holds:**
+
+```
+heimdalld respond list                # whether holds are on, then each hold: what was stopped, cut and moved, and why
+sudo heimdalld respond release 3      # put back what hold 3 stopped, disabled or moved
+sudo heimdalld respond release all
+```
+
+Each hold is said in a desktop notification and in the journal (`journalctl -u heimdall-respond`); the alert that caused it
+is in the alert log as always. Release puts the programs back first, then enables and starts the services that were. A
+release that cannot finish (something is at the program's place now) keeps the hold, and running it again finishes it. A
+program ClamAV knows as malware stays in quarantine (`sudo heimdalld immunity list`). A tool that is already held and
+comes back is held again into the same record, which keeps the state from before the first hold: that is what release
+puts back.
+
+The Go daemon never had holds, and no detector, alert or explanation changed for them, so holds are Rust only, as
+`attack-layer` and `lan look` are (docs/RUST_CLI.md).
+
+Tested (`rust/heimdall/tests/cli_respond.rs`, fake roots with a fake systemctl that keeps each unit's state, a fake `ss`
+and a fake pacman): a tool with an enabled, running service and a real process holding a connection and a listening socket
+in the fake root's own process and network namespaces is held (the unit stopped and disabled, both ends of its connection
+and its listening socket given to `ss -K`, its program moved) and released (the unit enabled and running again, the
+program back byte for byte with its mode, owner and time); a script named like the tool has its sockets closed while its
+interpreter stays where it is; with the switch missing, off or unreadable nothing is done; an
+approved tool, a kernel module, an unknown tool and broken requests are never held; an implant is held although its id is
+in the approvals file, and a file a forged request names is not taken for it; a program of a package is left; an unknown
+hold id and a user who is not root are refused.
 
 ## Approving a tool you installed yourself
 
@@ -138,4 +206,12 @@ sudo heimdalld remote approve tailscale
   from one that feeds the terminal. A shell whose terminal is reached through a tunnel to this computer's own loopback
   address (`ssh -R`) is passed over, as an editor's local language server is.
 - Tailscale's version is not compared with its security advisories. A device that left the tailnet is not said.
-- Heimdall reports a remote-access tool; it does not stop its service, cut its connections or quarantine its binary.
+- Holds (phase 4): a tool that runs outside a service keeps running. Its sockets are closed and its program is moved, but
+  the process goes on and can connect again; stopping or pausing a process is not one of the holds.
+- Holds stop system services only: a person's own (`systemctl --user`, where Sunshine usually runs) is not stopped.
+- A socket in another network namespace (a container's) is not closed. A UDP socket that is not connected is told to close
+  but can stay bound until its program closes it.
+- A held service that is started again (by hand, or by a socket unit) is stopped again only when a new alert asks.
+- A program that deleted itself after it started is not kept (its connections are still closed). Only a program that is
+  the tool itself is moved: a tool run as a script keeps its script and its interpreter (its sockets are still closed).
+- An alert's explanation does not say that a hold followed; the notification, the journal and `heimdalld respond list` do.

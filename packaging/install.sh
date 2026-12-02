@@ -98,6 +98,9 @@ i 644 $p/arch/heimdall-sarina-access.service    usr/lib/systemd/system/heimdall-
 # containment of a compromised AI agent: heimdalld asks, this root unit acts (off until /etc/heimdall/contain.json says so)
 i 644 $p/arch/heimdall-contain.path              usr/lib/systemd/system/heimdall-contain.path
 i 644 $p/arch/heimdall-contain.service           usr/lib/systemd/system/heimdall-contain.service
+# remote-access holds: heimdalld asks, this root unit acts (off until /etc/heimdall/remote-access-holds.json says so)
+i 644 $p/arch/heimdall-respond.path              usr/lib/systemd/system/heimdall-respond.path
+i 644 $p/arch/heimdall-respond.service           usr/lib/systemd/system/heimdall-respond.service
 # immunity: held files, release requests (proof-checked by root), the daily inventory of programs
 i 644 $p/arch/heimdall-requests.path             usr/lib/systemd/system/heimdall-requests.path
 i 644 $p/arch/heimdall-requests.service          usr/lib/systemd/system/heimdall-requests.service

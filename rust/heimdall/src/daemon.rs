@@ -9,7 +9,8 @@
 //!
 //! In charge (no `--shadow`, for the switch): the same, plus the API on `api_addr` and the Limbo responder (`response.rs`;
 //! never in shadow mode) with the Sarina advisory on a new hold (`advisor.rs`), the request to copy files Limbo held, and
-//! containment requests (`contain.rs`), and the mesh (`mesh.rs`). Trust (`trust.rs`) is watching, so it runs in both modes.
+//! containment requests (`contain.rs`), the remote-access hold requests (`holds.rs`, only when switched on), and the mesh
+//! (`mesh.rs`). Trust (`trust.rs`) is watching, so it runs in both modes.
 
 use crate::alert::{Alert, MultiSink, Ring, Sink, WriterSink};
 use crate::config::Config;
@@ -338,8 +339,11 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
     if !shadow {
         // a file Limbo held as malware is copied into immunity's store by the root unit (Go: takeHeld, outside the responder)
         engine_sink = Box::new(crate::immunity::TakeHeld { next: engine_sink, dir: crate::immunity::REQUEST_DIR.into(), log });
+        // a remote-access tool the owner has not approved asks the root unit to hold it (only when switched on in
+        // remote-access-holds.json; HEI-14, holds.rs)
+        engine_sink = Box::new(crate::holds::HoldTrigger::new(engine_sink, log));
         // a critical finding about the AI agents asks the root unit to contain them (only when switched on in contain.json);
-        // outermost, as Go's: engine -> contain.Trigger -> takeHeld -> Responder -> outputs
+        // outermost, as Go's: engine -> contain.Trigger -> (holds, Rust only) -> takeHeld -> Responder -> outputs
         engine_sink = Box::new(crate::contain::Trigger::new(
             engine_sink,
             crate::contain::CONFIG_PATH,
