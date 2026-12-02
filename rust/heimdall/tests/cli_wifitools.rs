@@ -655,7 +655,7 @@ fn notify_trust_button() {
 // ---- heimdall-wifi-guard
 
 fn root_opts() -> Opts {
-    Opts::default()
+    guard_opts()
 }
 
 fn guard_steps<'a>(rec: &'a Recorded, test: &str, build: &dyn Fn(&Root)) -> Steps<'a> {

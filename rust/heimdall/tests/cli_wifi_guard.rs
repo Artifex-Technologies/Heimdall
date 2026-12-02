@@ -1031,3 +1031,237 @@ fn wireguard_files_are_read() {
     let out = ok(&r, &["ruleset-check", "/srv/wg.conf"]);
     assert!(out.stdout.contains("ip daddr 203.0.113.1 udp dport 51820 accept"), "{}", out.stdout);
 }
+
+// ---- untrusted networks: TCP timestamps and Bluetooth; a saved hidden network (HEI-29)
+
+/// BlueZ with these adapters, each discoverable or not (/srv/bt-NAME, "true" or "false"), answering `busctl call` as BlueZ
+/// does; /srv/bluez-off: BlueZ is not running. The kernel's entry of a connection (hci0:12) sits beside the adapters.
+fn bluez(r: &Root, adapters: &[(&str, bool)]) {
+    for (a, on) in adapters {
+        r.mkdir(&format!("/sys/class/bluetooth/{a}"), 0o755);
+        r.write(&format!("/srv/bt-{a}"), if *on { "true" } else { "false" });
+    }
+    r.mkdir("/sys/class/bluetooth/hci0:12", 0o755);
+    recorder(
+        r,
+        "busctl",
+        r#"[ -e /srv/bluez-off ] && { echo 'Call failed: Destination does not exist' >&2; exit 1; }
+[ "$1" = --auto-start=no ] || { echo 'this would start BlueZ' >&2; exit 9; }
+a=${5#/org/bluez/}
+[ -e "/srv/bt-$a" ] || { echo 'Call failed: Unknown object' >&2; exit 1; }
+case "$7" in
+  Get) echo "v b $(cat "/srv/bt-$a")" ;;
+  Set) printf '%s' "${12}" > "/srv/bt-$a" ;;
+  *) exit 1 ;;
+esac
+"#,
+    );
+}
+
+/// Whether BlueZ has the adapter discoverable now ("true" or "false").
+fn bt(r: &Root, adapter: &str) -> String {
+    r.read_str(&format!("/srv/bt-{adapter}"))
+}
+
+/// net.ipv4.tcp_timestamps as the guard left it.
+fn timestamps(r: &Root) -> String {
+    r.read_str(TIMESTAMPS).trim().to_string()
+}
+
+/// A key of the guard's state (None: not there).
+fn kept(r: &Root, key: &str) -> Option<Value> {
+    state(r).get(key).cloned()
+}
+
+#[test]
+fn tcp_timestamps_steps() {
+    for (on, now, was, write, keep) in [
+        (true, "1\n", None, Some("0"), Some("1")),
+        (true, "2", None, Some("0"), Some("2")),
+        (true, "0", Some("1"), None, Some("1")), // a second untrusted connection, or the guard again after a crash
+        (true, "0", None, None, None),           // off by my own choice: nothing to put back
+        (true, "1", Some("2"), Some("0"), Some("1")), // set again by hand in between: that is what was there
+        (false, "0", Some("1"), Some("1"), None),
+        (false, "2", Some("1"), None, None), // set by hand while on the network: it stays
+        (false, "0", None, None, None),
+        (false, "1", None, None, None),
+        (true, "", None, None, None),           // unreadable: nothing changes
+        (false, "0", Some("1; x"), None, None), // a damaged state: nothing odd is written
+        (true, "0", Some("1000"), None, None),
+    ] {
+        assert_eq!(g::timestamps_step(on, now, was), (write.map(String::from), keep.map(String::from)), "{on} {now:?} {was:?}");
+    }
+}
+
+#[test]
+fn bluetooth_adapters_and_busctl_answers() {
+    for (name, want) in
+        [("hci0", true), ("hci12", true), ("hci0:12", false), ("hci", false), ("hcix", false), ("../hci0", false), ("hci123456", false)]
+    {
+        assert_eq!(g::is_adapter(name), want, "{name}");
+    }
+    for (out, want) in
+        [("v b true\n", Some(true)), ("v b false", Some(false)), ("v s \"true\"", None), ("b true", None), ("", None), ("v b true x", None)]
+    {
+        assert_eq!(g::busctl_bool(out), want, "{out:?}");
+    }
+}
+
+#[test]
+fn tcp_timestamps_are_off_on_an_untrusted_network_and_back_after_it() {
+    let r = system("timestamps");
+    no_vpn(&r);
+    // off before the untrusted network carries traffic (pre-up), and what it was kept
+    ok(&r, &["pre-up", "wlan0", "cafe-uuid"]);
+    assert_eq!((timestamps(&r), kept(&r, "tcp_timestamps_was")), ("0".into(), Some(json!("1"))));
+    // up, and the guard run again (a crash, a second connection): its own 0 is never kept as what was there
+    ok(&r, &["up", "wlan0", "cafe-uuid"]);
+    ok(&r, &["up", "wlan0", "cafe-uuid"]);
+    assert_eq!((timestamps(&r), kept(&r, "tcp_timestamps_was")), ("0".into(), Some(json!("1"))));
+    wifi(&r, "Cafe");
+    r.write("/srv/con-uuid", "cafe-uuid\n");
+    let text = ok(&r, &["status"]).stdout;
+    assert!(text.contains("TCP timestamps: off on this untrusted network (back to 1 when you leave it)"), "{text}");
+    // the network goes: back as it was, nothing kept
+    r.write("/srv/devices", "");
+    ok(&r, &["down", "wlan0", "cafe-uuid"]);
+    assert_eq!((timestamps(&r), kept(&r, "tcp_timestamps_was")), ("1".into(), None));
+    // a value I set by hand while on the network stays after it
+    r.write(TIMESTAMPS, "2\n");
+    ok(&r, &["up", "wlan0", "cafe-uuid"]);
+    assert_eq!((timestamps(&r), kept(&r, "tcp_timestamps_was")), ("0".into(), Some(json!("2"))));
+    r.write(TIMESTAMPS, "1\n");
+    ok(&r, &["down", "wlan0", "cafe-uuid"]);
+    assert_eq!((timestamps(&r), kept(&r, "tcp_timestamps_was")), ("1".into(), None));
+    // off by my own choice: nothing kept, and still off after the network
+    r.write(TIMESTAMPS, "0\n");
+    ok(&r, &["up", "wlan0", "cafe-uuid"]);
+    assert_eq!(kept(&r, "tcp_timestamps_was"), None);
+    ok(&r, &["down", "wlan0", "cafe-uuid"]);
+    assert_eq!(timestamps(&r), "0");
+}
+
+#[test]
+fn bluetooth_is_not_discoverable_on_an_untrusted_network() {
+    let r = system("bluetooth");
+    no_vpn(&r);
+    bluez(&r, &[("hci0", true), ("hci1", false)]);
+    ok(&r, &["up", "wlan0", "cafe-uuid"]);
+    assert_eq!((bt(&r, "hci0"), bt(&r, "hci1")), ("false".into(), "false".into()));
+    assert_eq!(kept(&r, "bluetooth_discoverable_was"), Some(json!(["hci0"])));
+    let argv = r.read_str("/.fake-argv");
+    let set = "busctl [--auto-start=no] [--timeout=5] [call] [org.bluez] [/org/bluez/hci0] [org.freedesktop.DBus.Properties] [Set] [ssv] [org.bluez.Adapter1] [Discoverable] [b] [false]";
+    assert!(argv.contains(set), "over D-Bus, never starting BlueZ: {argv}");
+    assert!(!argv.contains("hci0:12"), "a connection's entry is not an adapter: {argv}");
+    assert!(!argv.contains("[/org/bluez/hci1] [org.freedesktop.DBus.Properties] [Set]"), "not discoverable: left alone");
+    wifi(&r, "Cafe");
+    r.write("/srv/con-uuid", "cafe-uuid\n");
+    let text = ok(&r, &["status"]).stdout;
+    assert!(text.contains("Bluetooth: not discoverable on this untrusted network (hci0; discoverable again when you leave it)"), "{text}");
+    // the guard again (a second connection, or after a crash): hci0 is kept once, as discoverable
+    ok(&r, &["up", "wlan0", "cafe-uuid"]);
+    assert_eq!(kept(&r, "bluetooth_discoverable_was"), Some(json!(["hci0"])));
+    // the network goes: the adapter that was discoverable is again, the other one stays as it was
+    r.write("/srv/devices", "");
+    ok(&r, &["down", "wlan0", "cafe-uuid"]);
+    assert_eq!((bt(&r, "hci0"), bt(&r, "hci1")), ("true".into(), "false".into()));
+    assert_eq!(kept(&r, "bluetooth_discoverable_was"), None);
+    // BlueZ not running: it is not started, nothing is kept, and the guard does the rest as always
+    r.write("/srv/bluez-off", "");
+    let out = ok(&r, &["up", "wlan0", "cafe-uuid"]);
+    assert!(out.stderr.is_empty(), "{}", out.stderr);
+    assert_eq!(kept(&r, "bluetooth_discoverable_was"), None);
+    assert_eq!(note(&r)["event"], json!("no-vpn"));
+    // no Bluetooth adapter at all: BlueZ is not asked
+    let r = system("bluetooth-none");
+    no_vpn(&r);
+    ok(&r, &["up", "wlan0", "cafe-uuid"]);
+    assert!(!called(&r, "busctl"), "{}", r.calls());
+}
+
+#[test]
+fn only_untrusted_networks_change_tcp_timestamps_and_bluetooth() {
+    let r = system("public-levels");
+    no_vpn(&r);
+    bluez(&r, &[("hci0", true)]);
+    trusted(
+        &r,
+        json!({"phone-uuid": {"ssid": "Example-Phone", "level": "trusted", "key_mgmt": "wpa-psk", "routers": []},
+               "home-uuid": {"ssid": "Example-Home", "level": "home", "key_mgmt": "wpa-psk", "routers": [MAC]}}),
+    );
+    r.write("/srv/ssid-phone-uuid", "Example-Phone\n");
+    r.write("/srv/ssid-home-uuid", "Example-Home\n");
+    let both = |r: &Root| (timestamps(r), bt(r, "hci0"));
+    for uuid in ["phone-uuid", "home-uuid"] {
+        clear(&r);
+        ok(&r, &["pre-up", "wlan0", uuid]);
+        ok(&r, &["up", "wlan0", uuid]);
+        assert_eq!(both(&r), ("1".into(), "true".into()), "{uuid}");
+        assert!(!called(&r, "busctl"), "{uuid}: {}", r.calls());
+    }
+    // from an untrusted network to a trusted or home one (the untrusted one's down came late, or never): put back there
+    for uuid in ["phone-uuid", "home-uuid"] {
+        ok(&r, &["up", "wlan0", "cafe-uuid"]);
+        assert_eq!(both(&r), ("0".into(), "false".into()));
+        ok(&r, &["up", "wlan0", uuid]);
+        assert_eq!(both(&r), ("1".into(), "true".into()), "{uuid}");
+        assert_eq!((kept(&r, "tcp_timestamps_was"), kept(&r, "bluetooth_discoverable_was")), (None, None));
+    }
+    // trusting the untrusted network I am on puts both back at once; untrusting it turns them off again at once
+    wifi(&r, "Cafe");
+    r.write("/srv/con-uuid", "cafe-uuid\n");
+    ok(&r, &["up", "wlan0", "cafe-uuid"]);
+    ok(&r, &["trust"]);
+    assert_eq!(both(&r), ("1".into(), "true".into()));
+    ok(&r, &["untrust", "Cafe"]);
+    assert_eq!(both(&r), ("0".into(), "false".into()));
+    assert_eq!(kept(&r, "tcp_timestamps_was"), Some(json!("1")));
+}
+
+#[test]
+fn a_saved_hidden_network_is_told_once_per_profile() {
+    let r = system("hidden");
+    no_vpn(&r);
+    const HIDDEN: &str = "/run/heimdall-wifi-guard/hidden.json";
+    // a network that shows its name: nothing
+    ok(&r, &["up", "wlan0", "cafe-uuid"]);
+    assert!(r.read(HIDDEN).is_none());
+    // a hidden one, at any level (a hidden home network is called by name everywhere else): a notice of its own
+    trusted(&r, json!({"home-uuid": {"ssid": "Example Hidden", "level": "home", "key_mgmt": "wpa-psk", "routers": [MAC]}}));
+    r.write("/srv/hidden-home-uuid", "yes\n");
+    r.write("/srv/ssid-home-uuid", "Example Hidden\n");
+    ok(&r, &["up", "wlan0", "cafe-uuid"]);
+    ok(&r, &["up", "wlan0", "home-uuid"]);
+    let h = json_file(&r, HIDDEN);
+    assert_eq!((&h["event"], &h["uuid"], &h["ssid"]), (&json!("hidden"), &json!("home-uuid"), &json!("Example Hidden")));
+    let msg = h["message"].as_str().unwrap();
+    for part in ["wherever it goes", "pretend to be the network", "Let the router show its name", "forget it", "by hand"] {
+        assert!(msg.contains(part), "{part}: {msg}");
+    }
+    assert!(msg.len() <= 300, "the notifier shows 300 characters");
+    // the notifier shows it once per profile, however often the guard writes it again
+    recorder(&r, "notify-send", "exit 0\n");
+    let notify = || {
+        let o = Opts { setup: "chown -R 1000:1000 \"$R/home/owner\"".into(), ..Opts::user() };
+        let out = r.run_as("/usr/bin/heimdall-wifi-notify", &rust_bin(), &[], &o);
+        assert_eq!(out.code, 0, "{out:?}");
+    };
+    let shown = |name: &str| r.read_str("/.fake-argv").matches(&format!("[Hidden network saved: {name}]")).count();
+    notify();
+    assert_eq!(shown("Example Hidden"), 1, "{}", r.read_str("/.fake-argv"));
+    assert!(r.read_str("/.fake-argv").contains("[--] [Hidden network saved: Example Hidden] [This computer now calls"));
+    ok(&r, &["up", "wlan0", "home-uuid"]);
+    notify();
+    assert_eq!(shown("Example Hidden"), 1, "once per profile");
+    // another hidden profile is its own; on an untrusted network the connection's own note stays beside it
+    r.write("/srv/hidden-other-uuid", "yes\n");
+    r.write("/srv/ssid-other-uuid", "Example Lab\n");
+    std::fs::remove_file(r.host(LAST)).unwrap();
+    ok(&r, &["up", "wlan0", "other-uuid"]);
+    assert_eq!((&note(&r)["event"], &json_file(&r, HIDDEN)["uuid"]), (&json!("no-vpn"), &json!("other-uuid")));
+    notify();
+    assert_eq!((shown("Example Hidden"), shown("Example Lab")), (1, 1));
+    // what the notifier remembers names no network
+    let seen = r.read_str("/home/owner/.local/state/heimdall/wifi-notified.json");
+    assert!(seen.contains("\"hidden ") && !seen.contains("Example"), "{seen}");
+}

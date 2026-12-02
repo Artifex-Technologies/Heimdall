@@ -22,6 +22,15 @@ pub fn new_root(tag: &str) -> Root {
 
 pub const GUARD: &str = "heimdall-wifi-guard";
 pub const GUARD_DIRS: &[&str] = &["/etc/heimdall", "/run", "/srv"];
+/// The file standing in for /proc/sys/net/ipv4/tcp_timestamps in a guard's run (`guard_opts`).
+pub const TIMESTAMPS: &str = "/srv/net.ipv4.tcp_timestamps";
+
+/// How the guard is run in tests: as root, in a network namespace of its own, with /srv/net.ipv4.tcp_timestamps mounted over
+/// net.ipv4.tcp_timestamps. The guard writes that setting on untrusted networks (HEI-29); the mount keeps what it wrote from
+/// one run to the next, and the namespace keeps even a mount gone wrong away from this computer's own setting.
+pub fn guard_opts() -> Opts {
+    Opts { net: true, setup: format!("mount --bind \"$R{TIMESTAMPS}\" \"$R/proc/sys/net/ipv4/tcp_timestamps\""), ..Opts::default() }
+}
 
 /// The fakes the guard talks to; what they answer is in /srv (each scenario writes it).
 pub fn guard_root(r: &Root) {
@@ -29,6 +38,8 @@ pub fn guard_root(r: &Root) {
     r.mkdir("/sys/class/net/eth0", 0o755);
     r.mkdir("/etc/heimdall", 0o755);
     r.mkdir("/srv", 0o755);
+    // net.ipv4.tcp_timestamps as the guard sees it (`guard_opts` mounts this file over it): the kernel's default
+    r.write(TIMESTAMPS, "1\n");
     r.write("/etc/hosts", "127.0.0.1 localhost\n::1 localhost\n203.0.113.7 vpn.example\n2001:db8::7 vpn.example\n");
     recorder(
         r,
@@ -43,6 +54,7 @@ pub fn guard_root(r: &Root) {
   "-g 802-3-ethernet.cloned-mac-address connection show "*) cat /srv/cloned 2>/dev/null ;;
   "-g connection.type connection show "*) cat /srv/ctype 2>/dev/null ;;
   "-g connection.id connection show "*) if [ -e /srv/name ]; then cat /srv/name; else echo 'Wired connection 1'; fi ;;
+  "-g 802-11-wireless.hidden connection show "*) cat "/srv/hidden-$5" 2>/dev/null ;;
   "-g 802-11-wireless-security.key-mgmt connection show "*) if [ -e /srv/key ]; then cat /srv/key; else echo wpa-psk; fi ;;
   "-s -g 802-11-wireless-security.psk connection show "*) cat /srv/psk 2>/dev/null ;;
   "connection up "*) [ -e /srv/vpn-fails ] && exit 4; exit 0 ;;
@@ -151,5 +163,5 @@ pub fn trusted_home(r: &Root) {
 
 /// Runs the Rust guard in `r` as root (NetworkManager's dispatcher and `sudo` run it so).
 pub fn guard(r: &Root, args: &[&str]) -> Out {
-    r.run_as("/usr/bin/heimdall-wifi-guard", &super::rust_bin(), args, &Opts::default())
+    r.run_as("/usr/bin/heimdall-wifi-guard", &super::rust_bin(), args, &guard_opts())
 }

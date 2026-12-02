@@ -1,8 +1,9 @@
 //! `heimdall-wifi-notify`: shows Heimdall's verdict on the Wi-Fi network just joined
 //! (/run/heimdall-wifi/last.json, written by heimdall-wifi-check) and the Wi-Fi guard's events (/run/heimdall-wifi-guard/
-//! last.json) as desktop notifications. Unsafe and needs-care networks always get one; a safe network only the first time it
-//! is checked. Started by the user's heimdall-wifi-notify.path when either file changes; arguments are ignored. The notice of
-//! an untrusted network that needs care or is not safe has a "Trust this network" button (HEI-16, below).
+//! last.json, and hidden.json: a hidden network saved, once per profile) as desktop notifications. Unsafe and needs-care
+//! networks always get one; a safe network only the first time it is checked. Started by the user's heimdall-wifi-notify.path
+//! when one of these files changes; arguments are ignored. The notice of an untrusted network that needs care or is not safe
+//! has a "Trust this network" button (HEI-16, below).
 
 use super::guard::{is_uuid, lock_holds};
 use super::py::{self, Dict, Load, PyErr, PyResult, Val};
@@ -13,6 +14,8 @@ use std::time::Duration;
 
 const PUB: &str = "/run/heimdall-wifi/last.json";
 const GUARD: &str = "/run/heimdall-wifi-guard/last.json";
+/// The guard's notice that a hidden network is saved (HEI-29), shown once per profile.
+const HIDDEN: &str = "/run/heimdall-wifi-guard/hidden.json";
 
 /// `os.path.expanduser("~")` without the trailing slashes: $HOME, else the account's home folder; None when neither is
 /// known (Python then keeps "~/.local/state" as it is).
@@ -128,6 +131,21 @@ fn guard(seen: &mut Dict) -> PyResult<()> {
     Ok(())
 }
 
+/// The guard's notice that a hidden network is saved (HEI-29): the guard writes it each time such a profile comes up, and it is
+/// shown once for each profile (remembered in the seen file by a digest of the profile's UUID, not the network's name).
+fn hidden(seen: &mut Dict) -> PyResult<()> {
+    let Some(h) = read_dict(Path::new(HIDDEN))? else { return Ok(()) };
+    let uuid = py::str_of(h.get("uuid").unwrap_or(&py::s("")));
+    let key = format!("hidden {}", crate::cli::wifitools::sha16(&uuid));
+    if uuid.is_empty() || seen.get(&key).is_some_and(Val::truthy) {
+        return Ok(());
+    }
+    seen.set(&key, Val::Bool(true));
+    let ssid = name(h.get("ssid").unwrap_or(&py::s("")), 64, "Wi-Fi");
+    let msg = py::prefix(&py::str_of(h.get("message").unwrap_or(&py::s(""))), 300);
+    notify_send(&py::argv(&["-u", "normal", "-i", "network-wireless", "--", &format!("Hidden network saved: {ssid}"), &msg]))
+}
+
 fn write_seen(path: &Path, seen: &Dict) -> PyResult<()> {
     py::makedirs(Path::new(std::ffi::OsStr::from_bytes(py::dirname_bytes(path.as_os_str().as_bytes()))))?;
     py::write_text(path, &py::dumps(&Val::Dict(seen.clone()), None))
@@ -194,6 +212,7 @@ fn notify() -> PyResult<()> {
     let seen_p = seen_path();
     let mut seen = read_dict(&seen_p)?.unwrap_or_default();
     guard(&mut seen)?;
+    hidden(&mut seen)?;
     write_seen(&seen_p, &seen)?;
     let Some(r) = read_dict(Path::new(PUB))? else { return Ok(()) };
     let mut seen = read_dict(&seen_p)?.unwrap_or_default();

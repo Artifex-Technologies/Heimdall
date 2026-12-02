@@ -1,7 +1,8 @@
 # Trusting a Wi-Fi network
 
-Marking a network as trusted stops the "untrusted" notices on it. That is all it does. Every protection stays on, and Heimdall
-keeps reporting devices that try to reach this computer. Opening up for a home network is a separate choice.
+Marking a network as trusted stops the "untrusted" notices on it, and leaves alone the two settings that are for untrusted
+networks only (TCP timestamps and Bluetooth, below). That is all it does. Every protection stays on, and Heimdall keeps
+reporting devices that try to reach this computer. Opening up for a home network is a separate choice.
 
 All examples use made-up names.
 
@@ -9,13 +10,14 @@ All examples use made-up names.
 
 | Level | How you set it | What changes compared with untrusted |
 |---|---|---|
-| **untrusted** (every network you have not marked) | – | Nothing: all protections are on. The VPN connects if one is set up, and the Wi-Fi is dropped if it cannot. |
-| **trusted** | `sudo heimdall-wifi-guard trust` while on the network | **Notices only.** There are no "untrusted" or "no VPN" notices. Nothing is loosened: the firewall, not announcing this computer, its own hardware address for the network, no computer name sent, the router warning (unless the router is a phone hotspot, below), and the VPN if one is set up all stay. |
+| **untrusted** (every network you have not marked) | – | Nothing: all protections are on. The VPN connects if one is set up, and the Wi-Fi is dropped if it cannot. TCP timestamps are off and Bluetooth is not discoverable while it is connected. |
+| **trusted** | `sudo heimdall-wifi-guard trust` while on the network | **Notices only.** There are no "untrusted" or "no VPN" notices, and TCP timestamps and Bluetooth stay as they are (they are changed on untrusted networks only). Nothing is loosened: the firewall, not announcing this computer, its own hardware address for the network, no computer name sent, the router warning (unless the router is a phone hotspot, below), and the VPN if one is set up all stay. |
 | **home** | `sudo heimdall-wifi-guard trust --home` | Everything `trust` did before the levels: the device list (`heimdalld lan scan`), discovery (Avahi), no router watch and no VPN. Add `--real-address` to also send the computer's real hardware address and name there. |
 
 `sudo heimdall-wifi-guard untrust NAME` returns a network to untrusted. Its profile goes back to a private address with no
-name sent. On the network connected now it takes effect at once (the quiet table, Avahi off); the VPN and the private address
-apply from the next connection, and it says so. `heimdall-wifi-guard status` shows each network's level, what is in force on the current one, what that network
+name sent. On the network connected now it takes effect at once (the quiet table, Avahi off, TCP timestamps off, Bluetooth not
+discoverable); the VPN and the private address apply from the next connection, and it says so.
+`heimdall-wifi-guard status` shows each network's level, what is in force on the current one, what that network
 can still see, and whether devices reaching this computer are reported. `trust` takes only `--home`, `--real-address` and
 `--uuid UUID`; any other word stops it with nothing changed.
 
@@ -122,6 +124,62 @@ Wi-Fi and wired devices only, not bridges or VPNs) so a new profile has them fro
 them into each untrusted profile so a profile that set weaker values of its own gets them too. Home keeps them; they cost
 nothing there. Every made-up address is locally administered (the bit phones set); when the guard sets `stable` it also
 clears `generate-mac-address-mask`, so no maker's prefix is kept or borrowed.
+
+## On an untrusted network: TCP timestamps off, Bluetooth not discoverable
+
+On an untrusted Wi-Fi network (not trusted, not home) the guard changes two settings of the whole computer while the network
+is connected, and puts them back when it goes:
+
+- **TCP timestamps off** (`net.ipv4.tcp_timestamps = 0`, which covers TCP over IPv6 too). Every TCP connection otherwise
+  carries a clock of this computer's. With the kernel's default (1, since Linux 4.10) the clock starts at a random value, so it
+  no longer gives the uptime away (it does with the value 2), but its rate can still be measured and tells computers apart.
+  Without timestamps TCP loses a finer measure of round trips and the guard against wrapped sequence numbers on very fast
+  links; a public network comes nowhere near either. A network the guard knows is untrusted gets this in the synchronous
+  `pre-up`, before it carries any traffic; a trusted profile found changed (another lock or password) gets it at `up`.
+- **Bluetooth not discoverable.** Each Bluetooth adapter that BlueZ has discoverable is made not discoverable (its
+  `Discoverable` property, over D-Bus with `busctl`, which never starts BlueZ), at `up`. Devices this computer looks for
+  still pair; another device cannot find this computer by looking. With no adapter, or BlueZ not running, nothing is done.
+
+What each was is kept in `/run/heimdall-wifi-guard/state.json` before it is changed (`tcp_timestamps_was`, the value;
+`bluetooth_discoverable_was`, the adapters made not discoverable). Both are put back when the untrusted network goes, when a
+trusted or home network comes up instead (the untrusted one's `down` came late, or never), and when I trust the network I am
+on (`trust` takes effect at once); `untrust` on it changes both at once. A second untrusted connection, or the guard run again
+after a crash, finds them off already and keeps what was kept, so the guard's own "off" is never taken for what was there.
+TCP timestamps go back only while they are still 0: a value I set by hand in between stays, and if I keep them off myself,
+nothing is kept and they stay off. An adapter becomes discoverable again only if it was before and is not now; BlueZ's own
+discoverable timeout then counts again, as it did. The state is in /run, so after a restart both start from the system's own
+settings.
+
+Wired networks, and trusted and home Wi-Fi networks, are left as they are. `status` says what is in force on the network
+connected now:
+
+```
+TCP timestamps: off on this untrusted network (back to 1 when you leave it)
+Bluetooth: not discoverable on this untrusted network (hci0; discoverable again when you leave it)
+```
+
+Tests in `rust/heimdall/tests/cli_wifi_guard.rs`: `tcp_timestamps_are_off_on_an_untrusted_network_and_back_after_it`,
+`bluetooth_is_not_discoverable_on_an_untrusted_network`, `only_untrusted_networks_change_tcp_timestamps_and_bluetooth`, and
+the guard's own functions in `tcp_timestamps_steps` and `bluetooth_adapters_and_busctl_answers`. Every guard run in the tests
+has a network namespace of its own with a file mounted over `/proc/sys/net/ipv4/tcp_timestamps`, and a stand-in busctl
+answers as BlueZ does.
+
+## A saved hidden network
+
+A hidden network does not say its name, so NetworkManager finds it by asking for it by name: a computer that has one saved
+calls that name wherever it goes. Devices nearby can learn it, recognize this computer by it (whatever hardware address it
+uses), and set up a network of that name. When a Wi-Fi profile marked hidden (`802-11-wireless.hidden yes`) comes up, at any
+level, the guard says so in a notice of its own, `/run/heimdall-wifi-guard/hidden.json` (beside the connection's one note in
+`last.json`, which it never replaces), and `heimdall-wifi-notify` shows it once per profile: "Hidden network saved: NAME". The
+notifier remembers it by a digest of the profile's UUID, not by the network's name.
+
+What to do about it:
+- my own network: let the router show its name, then forget the hidden profile and join the network as usual;
+- anyone else's: forget it (`nmcli connection delete UUID`, or Forget in Settings) and join it by hand, typing its name, when I
+  am there.
+
+Test: `a_saved_hidden_network_is_told_once_per_profile` in `rust/heimdall/tests/cli_wifi_guard.rs` (the guard and the notifier
+together: a network with a name, a hidden one, the same one again, a second one).
 
 ## How a trusted network is recognized
 

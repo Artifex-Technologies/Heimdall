@@ -49,6 +49,18 @@ const PROTECTIONS: [(&str, &str); 5] = [
     ("no_name", "no computer name sent"),
     ("vpn", "the VPN"),
 ];
+/// net.ipv4.tcp_timestamps (it covers TCP over IPv6 too): off on untrusted Wi-Fi (HEI-29). A TCP timestamp is a clock this
+/// computer sends in every segment: its rate tells computers apart, and its value (with 2, or a kernel before 4.10) the uptime.
+const TCP_TIMESTAMPS: &str = "/proc/sys/net/ipv4/tcp_timestamps";
+/// The Bluetooth adapters the kernel knows (hci0, ...); BlueZ names its adapter objects after them (/org/bluez/hci0).
+const BLUETOOTH: &str = "/sys/class/bluetooth";
+/// In the state, while an untrusted network has them changed: TCP timestamps' value from before, the adapters made not
+/// discoverable (HEI-29).
+const TIMESTAMPS_WAS: &str = "tcp_timestamps_was";
+const BLUETOOTH_WAS: &str = "bluetooth_discoverable_was";
+/// The notice that a hidden network is saved, beside the connection's one note (last.json): the notifier shows it once per
+/// profile (HEI-29).
+const HIDDEN_NOTE: &str = "This computer now calls this network's name wherever it goes, so devices nearby can learn the name and pretend to be the network. Your own network? Let the router show its name. Otherwise forget it here, and join it by hand, typing its name, when you are there.";
 
 /// The Python program's docstring, printed (with a newline) for a missing or unknown command.
 pub const DOC: &str = r#"heimdall-wifi-guard: trusted and untrusted Wi-Fi networks, and the VPN with a kill switch.
@@ -58,7 +70,7 @@ Each Wi-Fi network is untrusted, trusted or home:
     address request (DHCP) and the VPN's own traffic (a small nftables table of its own, beside ufw; removed when you leave the
     network); once up, the VPN connects, and if it cannot, or drops later, the Wi-Fi is disconnected (no traffic ever goes out
     unprotected). With no VPN set up yet, untrusted networks are only made quiet (no lockdown, nothing dropped) and you are told,
-    once a day per network.
+    once a day per network. TCP timestamps are off there and Bluetooth is not discoverable; both are put back when you leave.
   - trusted (sudo heimdall-wifi-guard trust, while on it): no more "untrusted" notices, and that is all. Every protection stays:
     the firewall, not announcing this computer, its own hardware address for the network, no computer name sent, and the VPN if
     one is set up. A trusted network is recognized by its saved profile, its name and its lock (WPA2/WPA3-Personal): only a
@@ -472,6 +484,41 @@ pub fn kind_of(entry: Option<&Val>) -> &'static str {
 /// named in it). Home always is.
 pub fn discoverable_of(entry: Option<&Val>, ssid: &str) -> bool {
     matches!(entry, Some(Val::Dict(e)) if matches!(e.get("discoverable"), Some(Val::Bool(true))) && matches!(e.get("ssid"), Some(Val::Str(x)) if x == ssid))
+}
+
+/// TCP timestamps on an untrusted network (`on`) or after it, from the setting `now` and the value `kept` in the state from
+/// before the guard turned them off: (the value to write, the value to keep from now on). Turning them off keeps what they
+/// were; finding them off already (a second untrusted connection, the guard run again after a crash, or off by my own
+/// choice) changes nothing, so the guard's own 0 is never kept as what was there. Leaving puts the kept value back only while
+/// the setting is still 0: a value set in between stays. Anything but a small number is neither written nor kept.
+pub fn timestamps_step(on: bool, now: &str, kept: Option<&str>) -> (Option<String>, Option<String>) {
+    let number = |v: &str| !v.is_empty() && v.len() <= 3 && v.bytes().all(|b| b.is_ascii_digit());
+    let now = now.trim();
+    let kept = kept.filter(|k| number(k)).map(str::to_string);
+    if !number(now) {
+        return (None, kept); // unreadable: nothing changes
+    }
+    match (on, now == "0") {
+        (true, true) => (None, kept),
+        (true, false) => (Some("0".into()), Some(now.to_string())),
+        (false, true) => (kept, None),
+        (false, false) => (None, None),
+    }
+}
+
+/// A Bluetooth adapter's name as the kernel and BlueZ give it, "hci" and a number (it goes into a D-Bus object path; the
+/// kernel's connection entries, "hci0:12", are not adapters).
+pub fn is_adapter(name: &str) -> bool {
+    name.len() > 3 && name.len() <= 8 && name.starts_with("hci") && name[3..].bytes().all(|b| b.is_ascii_digit())
+}
+
+/// A boolean property as `busctl call ... org.freedesktop.DBus.Properties Get` prints it ("v b true"); None for anything else.
+pub fn busctl_bool(out: &str) -> Option<bool> {
+    match py::split_ws(out).as_slice() {
+        ["v", "b", "true"] => Some(true),
+        ["v", "b", "false"] => Some(false),
+        _ => None,
+    }
 }
 
 struct Guard {
@@ -1129,6 +1176,131 @@ impl Guard {
         Ok(py::strip(&self.out(&["nmcli", "-g", "802-11-wireless.ssid", "connection", "show", uuid])?).to_string())
     }
 
+    // ---- untrusted networks: TCP timestamps and Bluetooth; a saved hidden network (HEI-29)
+    //
+    // On an untrusted Wi-Fi network (not trusted, not home; Wi-Fi only, as the lockdown and the state are) TCP timestamps are
+    // off and no Bluetooth adapter is discoverable; when it goes, or the network connected now is trusted, both are put back
+    // as they were. What was there is kept in the state, so a run after a crash, or the next connection, never takes the
+    // guard's own "off" for it; the state is in /run, and a restart sets both afresh anyway.
+
+    /// One key of the state set, or removed (None).
+    fn state_key(&self, key: &str, v: Option<Val>) -> PyResult<()> {
+        py::makedirs(&self.run)?;
+        py::chmod(&self.run, 0o755)?;
+        let mut d = self.load(&self.state_path())?;
+        match v {
+            Some(v) => d.set(key, v),
+            None => {
+                d.pop(key);
+            }
+        }
+        self.save(&self.state_path(), &d, 0o644)
+    }
+
+    /// TCP timestamps off on an untrusted network (`on`), or back as they were (`timestamps_step`).
+    fn timestamps(&self, on: bool) -> PyResult<()> {
+        let st = self.load(&self.state_path())?;
+        let kept = match st.get(TIMESTAMPS_WAS) {
+            Some(Val::Str(v)) => Some(v.as_str()),
+            _ => None,
+        };
+        let now = std::fs::read_to_string(TCP_TIMESTAMPS).unwrap_or_default();
+        let (write, keep) = timestamps_step(on, &now, kept);
+        let write = || write.as_ref().map_or(Ok(()), |v| std::fs::write(TCP_TIMESTAMPS, v).map_err(|e| PyErr::os(&e, TCP_TIMESTAMPS)));
+        let keep = || if keep.as_deref() == kept { Ok(()) } else { self.state_key(TIMESTAMPS_WAS, keep.as_deref().map(py::s)) };
+        // what was there is kept before the setting changes, and forgotten after it is back: a run stopped in between
+        // never leaves the guard's 0 kept, or a value nobody puts back
+        if on {
+            keep()?;
+            write()
+        } else {
+            write()?;
+            keep()
+        }
+    }
+
+    /// The kernel's Bluetooth adapters (none: no Bluetooth here, and nothing is asked of BlueZ).
+    fn adapters(&self) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(BLUETOOTH)
+            .map(|d| d.flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|n| is_adapter(n)).collect())
+            .unwrap_or_default();
+        v.sort();
+        v
+    }
+
+    /// An adapter's Discoverable asked of BlueZ (`set` None) or set: over D-Bus with busctl, never starting BlueZ, at most 5
+    /// seconds. None when BlueZ is not running or did not answer; for a set, Some when it was done.
+    fn discoverable_bt(&self, adapter: &str, set: Option<bool>) -> Option<bool> {
+        let path = format!("/org/bluez/{adapter}");
+        let mut argv = vec!["busctl", "--auto-start=no", "--timeout=5", "call", "org.bluez", &path, "org.freedesktop.DBus.Properties"];
+        match set {
+            None => argv.extend(["Get", "ss", "org.bluez.Adapter1", "Discoverable"]),
+            Some(b) => argv.extend(["Set", "ssv", "org.bluez.Adapter1", "Discoverable", "b", if b { "true" } else { "false" }]),
+        }
+        let p = self.sh_t(&py::argv(&argv), 10, false).ok().filter(|p| p.code == 0)?;
+        match set {
+            None => busctl_bool(&p.stdout),
+            Some(b) => Some(b),
+        }
+    }
+
+    /// Untrusted (`on`): every discoverable adapter made not discoverable, each kept in the state first; otherwise the kept
+    /// ones that are still not discoverable made discoverable again (BlueZ's own timeout then applies, as it did), and
+    /// forgotten.
+    fn bluetooth(&self, on: bool) -> PyResult<()> {
+        let st = self.load(&self.state_path())?;
+        let mut kept: Vec<String> = match st.get(BLUETOOTH_WAS) {
+            Some(Val::List(l)) => l.iter().filter_map(Val::as_str).filter(|a| is_adapter(a)).map(str::to_string).collect(),
+            _ => Vec::new(),
+        };
+        if !on {
+            for a in &kept {
+                if self.discoverable_bt(a, None) == Some(false) {
+                    self.discoverable_bt(a, Some(true));
+                }
+            }
+            return if st.contains_key(BLUETOOTH_WAS) { self.state_key(BLUETOOTH_WAS, None) } else { Ok(()) };
+        }
+        for a in self.adapters() {
+            if self.discoverable_bt(&a, None) != Some(true) {
+                continue;
+            }
+            if !kept.contains(&a) {
+                kept.push(a.clone());
+                self.state_key(BLUETOOTH_WAS, Some(Val::List(kept.iter().map(|k| py::s(k)).collect())))?;
+            }
+            self.discoverable_bt(&a, Some(false));
+        }
+        Ok(())
+    }
+
+    /// Both for an untrusted network (`on`) or after it; never what stops the rest of the guard (said on standard error).
+    fn public(&self, on: bool) {
+        for (what, r) in [("TCP timestamps", self.timestamps(on)), ("Bluetooth", self.bluetooth(on))] {
+            if let Err(e) = r {
+                eprintln!("heimdall-wifi-guard: {what} on an untrusted network: {}", e.msg);
+            }
+        }
+    }
+
+    /// A saved hidden network: NetworkManager finds it by asking for it by name, so this computer calls that name wherever it
+    /// goes, and devices nearby can learn it and pose as the network. Said in a notice of its own (hidden.json, so the
+    /// connection's one note in last.json stays), each time the profile comes up; the notifier shows it once per profile.
+    fn hidden(&self, uuid: &str, ssid: &str) -> PyResult<()> {
+        if py::strip(&self.out(&["nmcli", "-g", "802-11-wireless.hidden", "connection", "show", uuid])?) != "yes" {
+            return Ok(());
+        }
+        py::makedirs(&self.run)?;
+        py::chmod(&self.run, 0o755)?;
+        let mut d = Dict::new();
+        d.set("time", py::s(&py::utc_stamp()));
+        d.set("event", py::s("hidden"));
+        d.set("uuid", py::s(uuid));
+        d.set("ssid", py::s(ssid));
+        d.set("message", py::s(HIDDEN_NOTE));
+        self.save(&self.run.join("hidden.json"), &d, 0o644)
+    }
+
     // ---- events from NetworkManager's dispatcher
 
     /// A note that would say the same thing on every connection: at most once a day (UTC) for each network.
@@ -1153,12 +1325,19 @@ impl Guard {
             return Ok(());
         }
         self.set_state(&[("pending", py::s(uuid)), ("pending_at", py::s(&py::utc_stamp()))])?; // coming up: see pending()
-        if level_of(self.entry(uuid)?.as_ref(), None, None, None) == "home" && self.pin_holds(uuid)? {
+        let named = level_of(self.entry(uuid)?.as_ref(), None, None, None);
+        if named == "home" && self.pin_holds(uuid)? {
             return self.unlock();
         }
         self.quiet_table(true, false)?; // before any traffic: this computer's discovery traffic stays in
         if vpn.truthy() {
             self.lock(&vpn)?; // before any traffic: only DHCP and the VPN may leave
+        }
+        if named == "untrusted" {
+            // before any traffic too (Bluetooth waits for up; a trusted entry is decided there)
+            if let Err(e) = self.timestamps(true) {
+                eprintln!("heimdall-wifi-guard: TCP timestamps on an untrusted network: {}", e.msg);
+            }
         }
         Ok(())
     }
@@ -1213,6 +1392,9 @@ impl Guard {
             return Ok(());
         }
         let ssid = self.ssid_of(uuid)?;
+        if let Err(e) = self.hidden(uuid, &ssid) {
+            eprintln!("heimdall-wifi-guard: the hidden network's notice: {}", e.msg);
+        }
         if self.phones("Wi-Fi up", || self.same_phone_wifi(iface, uuid, &ssid)) {
             return Ok(()); // the hotspot of the phone on the cable: taken down, nothing else to do for it
         }
@@ -1229,6 +1411,7 @@ impl Guard {
             self.unlock()?;
             self.quiet_table(false, false)?;
             self.quiet(uuid, false, false)?;
+            self.public(false);
             let p = self.protections(iface, uuid, false, true)?;
             return self.set_state(&[
                 ("wifi", py::s(uuid)),
@@ -1275,6 +1458,7 @@ impl Guard {
         self.quiet_table(true, disc)?;
         self.quiet(uuid, true, disc)?;
         self.quiet_router(iface)?;
+        self.public(level == "untrusted");
         let vpn = self.vpn()?;
         let mut p = self.protections(iface, uuid, false, disc)?;
         self.set_state(&[
@@ -1355,6 +1539,7 @@ impl Guard {
         if now.is_none() {
             self.quiet(uuid, false, false)?;
         }
+        self.public(false);
         self.set_state(&[
             ("wifi", Val::None),
             ("iface", Val::None),
@@ -1494,6 +1679,7 @@ impl Guard {
             let vpn_on = matches!(st.get("protections"), Some(Val::Dict(p)) if matches!(p.get("vpn"), Some(Val::Bool(true))));
             let p = self.protections(&iface, &uuid, vpn_on, home || disc)?;
             self.set_state(&[("level", py::s(level)), ("trusted", Val::Bool(home)), ("protections", Val::Dict(p))])?;
+            self.public(false); // TCP timestamps and Bluetooth as they were: for untrusted networks only
         }
         if !home {
             println!("Trusted {ssid} ({}): no more notices that it is untrusted.", lock_name(&key));
@@ -1636,6 +1822,7 @@ impl Guard {
             let vpn_on = matches!(st.get("protections"), Some(Val::Dict(p)) if matches!(p.get("vpn"), Some(Val::Bool(true))));
             let p = self.protections(&iface, &now, vpn_on, disc)?;
             self.set_state(&[("level", py::s("untrusted")), ("trusted", Val::Bool(false)), ("protections", Val::Dict(p))])?;
+            self.public(true);
         }
         if gone.is_empty() {
             println!("no trusted network by that name");
@@ -1975,6 +2162,18 @@ impl Guard {
                     }
                 }
                 println!("still visible to the network: {}", exposure(p));
+            }
+            if here {
+                if let Some(Val::Str(v)) = st.get(TIMESTAMPS_WAS) {
+                    println!("TCP timestamps: off on this untrusted network (back to {v} when you leave it)");
+                }
+                if let Some(Val::List(l)) = st.get(BLUETOOTH_WAS).filter(|v| v.truthy()) {
+                    let names: Vec<String> = l.iter().map(py::str_of).collect();
+                    println!(
+                        "Bluetooth: not discoverable on this untrusted network ({}; discoverable again when you leave it)",
+                        names.join(", ")
+                    );
+                }
             }
         }
         if let Some((wi, wu, wn)) = self.active_wired()?.filter(|w| !w.1.is_empty()) {

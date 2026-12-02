@@ -248,7 +248,10 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   (`heimdall-wifi-notify`, HEI-16) runs `pkexec /usr/bin/heimdall-wifi-guard trust --uuid UUID` (polkit's own default for
   pkexec, the administrator's password), UUID being `state.json`'s `wifi` while its `level` is `untrusted`.
   `/run/heimdall-wifi-guard/state.json` says whether a trusted network counts as trusted this time and which `protections`
-  are on (`discoverable` among them).
+  are on (`discoverable` among them); while an untrusted network has them changed (HEI-29) it also keeps what the guard puts
+  back: `tcp_timestamps_was` (net.ipv4.tcp_timestamps' value before, a string of digits) and `bluetooth_discoverable_was`
+  (the adapters made not discoverable, `["hci0"]`). `/run/heimdall-wifi-guard/hidden.json` (`time`, `event` "hidden",
+  `uuid`, `ssid`, `message`) is the notice that a hidden network is saved, read by `heimdall-wifi-notify` only.
   [WIFI_TRUST.md](WIFI_TRUST.md).
 - **Who:** Yggdrasil Settings (`packages/settings/src/wifitrust.rs`), the device list (reads the levels), `heimdall-wifi-notify`
   (the button: reads `state.json`'s `wifi` and `level`, runs `trust --uuid`).
