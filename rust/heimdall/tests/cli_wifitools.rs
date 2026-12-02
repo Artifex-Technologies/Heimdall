@@ -503,6 +503,155 @@ fn notify_send_that_hangs_is_killed_after_ten_seconds() {
     rec.finish();
 }
 
+/// HEI-16 (newer than the port): "Trust this network" on the notices of a network that needs care or is not safe. The
+/// notifier hands the notification to a unit of its own (systemd-run --user), which shows it with the button, waits for the
+/// answer and runs `pkexec /usr/bin/heimdall-wifi-guard trust --uuid UUID`; the network's name stays after "--" everywhere.
+#[test]
+fn notify_trust_button() {
+    let o = notify_opts();
+    let uuid = "0e3f5a1c-2222-4333-8444-955566667777";
+    let caution = r#"{"time": "t-button", "ssid": "--help", "verdict": "caution", "reasons": ["open network"]}"#;
+    let stamp = heimdall::cli::wifitools::sha16("\"t-button\"");
+    let state = |level: &str, wifi: &str| format!(r#"{{"wifi": "{wifi}", "iface": "wlan0", "level": "{level}", "trusted": false}}"#);
+    // the notifier's side: the guard's connection, untrusted, with a password
+    let mk = |tag: &str, public: &str, st: Option<String>, key: &str, run: &str| {
+        let r = new_root(&format!("notify-button-{tag}"));
+        notify_root(&r, Some(public), None, None);
+        if let Some(s) = st {
+            r.write("/run/heimdall-wifi-guard/state.json", s);
+        }
+        recorder(&r, "nmcli", &format!("printf '%s\\n' '{key}'\n"));
+        recorder(&r, "systemd-run", run);
+        r
+    };
+    let notifier = |r: &Root| r.run_as("/usr/bin/heimdall-wifi-notify", &rust_bin(), &[], &o);
+    let r = mk("start", caution, Some(state("untrusted", uuid)), "wpa-psk", "exit 0\n");
+    let out = notifier(&r);
+    assert_eq!(out.code, 0, "{out:?}");
+    let argv = r.read_str("/.fake-argv");
+    assert_eq!(
+        argv,
+        format!(
+            "nmcli [-g] [802-11-wireless-security.key-mgmt] [connection] [show] [uuid] [{uuid}]\n\
+             systemd-run [--user] [--quiet] [--collect] [--unit=heimdall-wifi-trust-{stamp}] [--] [/usr/bin/heimdall-wifi-notify] \
+             [trust-ask] [{uuid}] [{stamp}]\n"
+        ),
+        "the button's side started, nothing shown here"
+    );
+    assert!(r.read_str("/home/owner/.local/state/heimdall/wifi-notified.json").contains("\"last\": \"t-button\""), "remembered as shown");
+    // no user manager to start it: the notification without the button
+    let r = mk("no-manager", caution, Some(state("untrusted", uuid)), "wpa-psk", "echo 'Failed to connect to bus' >&2; exit 1\n");
+    assert_eq!(notifier(&r).code, 0);
+    let argv = r.read_str("/.fake-argv");
+    assert!(argv.ends_with("notify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on --help] [open network\nA VPN is a good idea here.]\n"), "{argv}");
+    // no button: a safe or protected verdict, a network the guard trusts (or home), no UUID or not one as NetworkManager writes
+    // it, a network without a password (the guard would refuse it), NetworkManager not answering, no state at all
+    let safe = r#"{"time": "t-safe", "ssid": "Cafe", "verdict": "safe", "reasons": []}"#;
+    let protected = r#"{"time": "t-prot", "ssid": "Cafe", "verdict": "protected", "reasons": []}"#;
+    let unsafe_ = r#"{"time": "t-unsafe", "ssid": "Cafe", "verdict": "unsafe", "reasons": ["x"]}"#;
+    for (tag, public, st, key) in [
+        ("safe", safe, Some(state("untrusted", uuid)), "wpa-psk"),
+        ("protected", protected, Some(state("untrusted", uuid)), "wpa-psk"),
+        ("trusted", unsafe_, Some(state("trusted", uuid)), "wpa-psk"),
+        ("home", caution, Some(state("home", uuid)), "sae"),
+        ("not-a-uuid", caution, Some(state("untrusted", "cafe-uuid")), "wpa-psk"),
+        ("uppercase", caution, Some(state("untrusted", &uuid.to_uppercase())), "wpa-psk"),
+        ("injected", caution, Some(state("untrusted", "0e3f5a1c-2222-4333-8444-95556666777$(x)")), "wpa-psk"),
+        ("no-wifi", unsafe_, Some(r#"{"wifi": null, "level": "untrusted"}"#.to_string()), "wpa-psk"),
+        ("open", caution, Some(state("untrusted", uuid)), ""),
+        ("owe", unsafe_, Some(state("untrusted", uuid)), "owe"),
+        ("enterprise", unsafe_, Some(state("untrusted", uuid)), "wpa-eap"),
+        ("no-state", caution, None, "wpa-psk"),
+        ("state-broken", caution, Some("{".to_string()), "wpa-psk"),
+    ] {
+        let r = mk(tag, public, st, key, "exit 0\n");
+        let out = notifier(&r);
+        assert_eq!(out.code, 0, "{tag}: {out:?}");
+        let argv = r.read_str("/.fake-argv");
+        assert!(!argv.contains("systemd-run") && !argv.contains("[-A]"), "{tag}: {argv}");
+        if !matches!(tag, "safe" | "protected") {
+            assert!(argv.contains("notify-send [-a] [Heimdall] [-u]"), "{tag}: shown as before: {argv}");
+        }
+    }
+    let r = mk("nmcli-fails", caution, Some(state("untrusted", uuid)), "wpa-psk", "exit 0\n");
+    recorder(&r, "nmcli", "echo 'Error: unknown connection' >&2; exit 10\n");
+    notifier(&r);
+    assert!(!r.read_str("/.fake-argv").contains("systemd-run"), "{}", r.read_str("/.fake-argv"));
+
+    // the button's side: the notification with the button (waiting for the answer), then the guard through pkexec, then
+    // what the guard said
+    let ask = |tag: &str, answer: &str, pkexec: &str, public: &str, args: &[&str]| {
+        let r = new_root(&format!("notify-ask-{tag}"));
+        notify_root(&r, Some(public), None, None);
+        recorder(&r, "notify-send", &format!("case \"$*\" in *trust=Trust*) printf '{answer}' ;; esac\nexit 0\n"));
+        recorder(&r, "pkexec", pkexec);
+        let out = r.run_as("/usr/bin/heimdall-wifi-notify", &rust_bin(), args, &o);
+        (out, r.read_str("/.fake-argv"))
+    };
+    let args = ["trust-ask", uuid, stamp.as_str()];
+    let trusted = "echo 'Trusted --help (WPA2-Personal): no more notices that it is untrusted.'; echo 'Protections unchanged.'\nexit 0\n";
+    let (out, argv) = ask("trust", "trust\\n", trusted, caution, &args);
+    assert_eq!(out.code, 0, "{out:?}");
+    assert_eq!(
+        argv,
+        format!(
+            "notify-send [-a] [Heimdall] [-A] [trust=Trust this network] [-u] [normal] [-i] [network-wireless] [--] [Be careful on --help] \
+             [open network\nA VPN is a good idea here.]\n\
+             pkexec [/usr/bin/heimdall-wifi-guard] [trust] [--uuid] [{uuid}]\n\
+             notify-send [-a] [Heimdall] [-u] [low] [-i] [network-wireless] [--] [Wi-Fi trusted: --help] \
+             [Trusted --help (WPA2-Personal): no more notices that it is untrusted.]\n"
+        )
+    );
+    // an unsafe network too, the critical notice with the button
+    let unsafe_b = r#"{"time": "t-button", "ssid": "Cafe", "verdict": "unsafe", "reasons": ["intercepted"]}"#;
+    let (_, argv) = ask("unsafe", "trust\\n", trusted, unsafe_b, &args);
+    assert!(
+        argv.starts_with("notify-send [-a] [Heimdall] [-A] [trust=Trust this network] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Wi-Fi is not safe: Cafe]"),
+        "{argv}"
+    );
+    // refused by the guard (no longer the network connected now): what it said
+    let refused = "echo 'the network connected now is not the one asked for: nothing changed' >&2\nexit 1\n";
+    let (_, argv) = ask("refused", "trust\\n", refused, caution, &args);
+    assert!(
+        argv.ends_with("notify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Wi-Fi not trusted: --help] [the network connected now is not the one asked for: nothing changed]\n"),
+        "{argv}"
+    );
+    // the password dialog closed (126), or the notification closed without the button: nothing more
+    let (_, argv) = ask("dismissed", "trust\\n", "exit 126\n", caution, &args);
+    assert!(argv.matches("notify-send [").count() == 1 && argv.contains("\npkexec ["), "{argv}");
+    let (_, argv) = ask("closed", "", trusted, caution, &args);
+    assert_eq!(argv.matches("notify-send [").count(), 1, "{argv}");
+    assert!(!argv.contains("pkexec"));
+    // a newer verdict by now (its own notification shows it), or another kind of verdict: nothing
+    let (_, argv) = ask("newer", "trust\\n", trusted, &caution.replace("t-button", "t-later"), &args);
+    assert_eq!(argv, "");
+    let (_, argv) = ask("safe-now", "trust\\n", trusted, &safe.replace("t-safe", "t-button"), &args);
+    assert_eq!(argv, "");
+    // only as the notifier starts it: a UUID as NetworkManager writes it and a stamp
+    let (st, upper) = (stamp.as_str(), stamp.to_uppercase());
+    for bad in [
+        &["trust-ask"][..],
+        &["trust-ask", "cafe-uuid", st],
+        &["trust-ask", uuid, "x"],
+        &["trust-ask", uuid, upper.as_str()],
+        &["trust-ask", uuid, st, "extra"],
+        &["trust-ask", "--uuid", uuid],
+    ] {
+        let (out, argv) = ask("bad-args", "trust\\n", trusted, caution, bad);
+        assert_eq!((out.code, argv.as_str()), (2, ""), "{bad:?}");
+    }
+
+    // both sides together: the notifier starts the button's side (a systemd-run that runs it), which asks and trusts
+    let r =
+        mk("together", caution, Some(state("untrusted", uuid)), "wpa-psk", "while [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n");
+    recorder(&r, "notify-send", "case \"$*\" in *trust=Trust*) echo trust ;; esac\nexit 0\n");
+    recorder(&r, "pkexec", trusted);
+    assert_eq!(notifier(&r).code, 0);
+    let argv = r.read_str("/.fake-argv");
+    assert!(argv.contains(&format!("pkexec [/usr/bin/heimdall-wifi-guard] [trust] [--uuid] [{uuid}]")), "{argv}");
+    assert!(argv.contains("[Wi-Fi trusted: --help]"), "{argv}");
+}
+
 // ---- heimdall-wifi-guard
 
 fn root_opts() -> Opts {

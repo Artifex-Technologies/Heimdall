@@ -159,6 +159,51 @@ The device list reads the same file: only an entry with no `level`, or with `"le
 gives the status `not_home`; any other value (empty, null, a number) counts as untrusted (`not_trusted`), as the guard and the
 check count it.
 
+## Trusting a network from its notification
+
+When the check says a Wi-Fi network I joined needs care ("Be careful on NAME") or is not safe ("Wi-Fi is not safe: NAME"), its
+notification has a **Trust this network** button (since 2026-12-01). It runs `pkexec /usr/bin/heimdall-wifi-guard trust --uuid
+UUID`, so it asks for the administrator's password, and it is the same `trust` as above: the "untrusted" notices stop, every
+protection stays. The guard trusts the network only while it is the one connected (`--uuid`), and refuses one without a
+password. After that, a second notification says what the guard said: "Wi-Fi trusted: NAME", or "Wi-Fi not trusted: NAME"
+with its reason. Closing the password dialog changes nothing, and nothing more is said.
+
+The button is there only where trusting makes sense, and otherwise the notification is the one it always was:
+
+- on the "needs care" and "not safe" notices, never on "Wi-Fi checked" or "Wi-Fi protected";
+- when the guard has the network as untrusted (not already trusted or home);
+- when the network's UUID is known: the guard's `/run/heimdall-wifi-guard/state.json` names the connection it brought up (the
+  check's `current.json` names it too, but that file is heimdall's alone), and it is used only when it is a UUID as
+  NetworkManager writes it, since it goes on a command line;
+- when the profile's lock can be trusted (WPA2/WPA3-Personal, asked of NetworkManager): an open, Enhanced Open, WEP or
+  enterprise network gets no button, as the guard would refuse it.
+
+The network's name is chosen by whoever runs the access point. It stays after `--` in every `notify-send` call and never goes
+on a command line of its own.
+
+`notify-send` waits until a notification with a button is answered or closed, while `heimdall-wifi-notify` is a oneshot unit
+that its path unit starts, and everything left in that unit is stopped when it ends. So the notifier hands this one notice to
+a unit of its own, `systemd-run --user --collect --unit=heimdall-wifi-trust-STAMP /usr/bin/heimdall-wifi-notify trust-ask
+UUID STAMP` (STAMP is a digest of the verdict's time), and is done. That unit shows the notice with the button, waits at most an
+hour for the answer, and runs pkexec when the button is pressed. Only the UUID and the stamp are on its command line. If the
+user manager cannot start it, the notice is shown without the button. If a newer verdict has come in by then, that unit shows
+nothing: the newer verdict has its own notice.
+
+To try it, on a WPA2 or WPA3 network I have not trusted:
+
+```
+heimdall-wifi-guard status                        # "now on: NAME, untrusted (WPA2-Personal)"
+nmcli connection up UUID                          # a new check; its notice has the button when it says "Be careful" or "not safe"
+systemctl --user list-units 'heimdall-wifi-trust-*'   # a notice waiting for its answer
+journalctl --user -u heimdall-wifi-notify -u 'heimdall-wifi-trust-*'
+heimdall-wifi-guard status                        # after the button: "NAME: trusted (WPA2-Personal)"
+```
+
+`sudo heimdall-wifi-guard untrust NAME` puts it back.
+
+Tests: `notify_trust_button` in `rust/heimdall/tests/cli_wifitools.rs` (fakes of nmcli, systemd-run, notify-send and pkexec:
+the arguments of each call, the cases without a button, the answers, both sides together).
+
 ## Only access points it has joined (every saved network)
 
 NetworkManager knows a saved Wi-Fi network by its name. Near another network of the same name (a café's, a friend's
@@ -426,7 +471,8 @@ answer that points at this computer itself (127.0.0.0/8, 0.0.0.0/8) is "bad" wit
 
 ## Known limitations
 
-- The Wi-Fi notification has no "Trust this network" button (Settings has the level selector).
+- The notification's button only trusts. Home, the real address and discoverable are Settings' choices (or `sudo
+  heimdall-wifi-guard trust --home`, `discoverable on`).
 - The quiet table is loaded when a connection comes up, not at boot, and Avahi is stopped on networks that are not home.
 - Devices that look up this computer, and new devices on trusted networks that are not home, are not reported.
 - The router's fingerprint does not include the DHCP option set (NetworkManager's dispatcher does not pass it), the router's

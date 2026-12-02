@@ -227,10 +227,14 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   `pkexec /usr/bin/heimdall-wifi-guard untrust UUID`, `heimdall-wifi-guard kind [--uuid UUID]` (prints `NAME: kind KIND`)
   and `pkexec ... kind KIND --uuid UUID`, `heimdall-wifi-guard discoverable --uuid UUID` (prints `NAME: discoverable
   on|on (home)|off`), changed by starting `heimdall-wifi-discoverable-on@UUID.service` / `-off@UUID.service` over systemd's
-  D-Bus (polkit's own default, the administrator's password). `/run/heimdall-wifi-guard/state.json` says whether a trusted
-  network counts as trusted this time and which `protections` are on (`discoverable` among them).
+  D-Bus (polkit's own default, the administrator's password). The Wi-Fi notification's "Trust this network" button
+  (`heimdall-wifi-notify`, HEI-16) runs `pkexec /usr/bin/heimdall-wifi-guard trust --uuid UUID` (polkit's own default for
+  pkexec, the administrator's password), UUID being `state.json`'s `wifi` while its `level` is `untrusted`.
+  `/run/heimdall-wifi-guard/state.json` says whether a trusted network counts as trusted this time and which `protections`
+  are on (`discoverable` among them).
   [WIFI_TRUST.md](WIFI_TRUST.md).
-- **Who:** Yggdrasil Settings (`packages/settings/src/wifitrust.rs`), the device list (reads the levels).
+- **Who:** Yggdrasil Settings (`packages/settings/src/wifitrust.rs`), the device list (reads the levels), `heimdall-wifi-notify`
+  (the button: reads `state.json`'s `wifi` and `level`, runs `trust --uuid`).
 - **Where:** `rust/heimdall/src/cli/wifitools/guard.rs`; its tests `rust/heimdall/tests/cli_wifi_guard.rs` and `cli_wifitools.rs` (the runs recorded in `testdata/wifitools`).
 
 ## Several connections at once: `heimdall-multilink`

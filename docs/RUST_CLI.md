@@ -49,7 +49,7 @@ The same as the daemon's port:
 | NetworkManager's dispatcher (`90-heimdall-wifi` starts `heimdall-wifi-check@UUID.service`, sandboxed, as heimdall) | `heimdall-wifi-check --uuid UUID` | nothing; the daemon reads its `results.jsonl` and `current.json`, the notification its `last.json` |
 | NetworkManager's dispatcher (`pre-up.d/50-heimdall-wifi-guard` waits for it; `50-heimdall-wifi-guard` starts it with `systemd-run`) | `heimdall-wifi-guard pre-up|up|down IFACE UUID` | nothing; it acts (nft, nmcli, systemctl) and writes its state and `last.json` |
 | me, in a terminal | `heimdall-wifi-guard status|trust|untrust|vpn-import|vpn-remove|sign-in|ruleset-check` | the text and exit code |
-| my session (`heimdall-wifi-notify.path`, a user unit) | `heimdall-wifi-notify` | nothing; it calls `notify-send` |
+| my session (`heimdall-wifi-notify.path`, a user unit) | `heimdall-wifi-notify` | nothing; it calls `notify-send`, or for the "Trust this network" button `systemd-run --user` with `heimdall-wifi-notify trust-ask UUID STAMP`, which calls `notify-send -A` and `pkexec /usr/bin/heimdall-wifi-guard trust --uuid UUID` (docs/WIFI_TRUST.md) |
 | units (timers, daily) | `heimdall-intel-update` (as heimdall), `heimdall-dns-blocklist update`, then `apply` as root | the exit code, the journal |
 | the pacman hook `heimdall-install.hook` (first install; LykanOS's image build), Labyrinth's `bootfinish` | `heimdall-enable-defaults [--force]` | the exit code |
 | NetworkManager's dispatcher (root, every connection event) | `91-heimdall-netid IFACE ACTION` | nothing; the daemon's router watch reads `/run/heimdall-net/netid.jsonl` |
