@@ -36,10 +36,16 @@ fn explained(mut a: Alert) -> Alert {
     a
 }
 
+/// Event fields that stay in memory: the detectors see them, no alert carries them into the log, the journal, the API or
+/// the mesh. A new connection's `name` is the name the program looked up (sources::dnsnames, HEI-47): the sites I visit.
+pub const MEMORY_ONLY: &[(&str, &str)] = &[("new_connection", "name")];
+
 impl Alert {
-    /// The alert for a finding, every text redacted (a detected secret must not travel into the log, journal or API).
+    /// The alert for a finding, every text redacted (a detected secret must not travel into the log, journal or API), the
+    /// memory-only fields left out.
     pub fn from_finding(f: &Finding) -> Alert {
-        let fields = f.event.fields.iter().map(|(k, v)| (k.clone(), redact_credentials(v))).collect();
+        let kept = |k: &str| !MEMORY_ONLY.contains(&(f.event.kind.as_str(), k));
+        let fields = f.event.fields.iter().filter(|(k, _)| kept(k)).map(|(k, v)| (k.clone(), redact_credentials(v))).collect();
         explained(Alert {
             time: Time::now(),
             detector_id: f.detector_id.clone(),
@@ -318,6 +324,19 @@ mod tests {
         assert_eq!(a.event_text, "aws AKIA…[redacted]");
         assert_eq!(a.summary, "AKIA…[redacted]");
         assert_eq!(a.fields["k"], "AKIA…[redacted]");
+    }
+
+    /// HEI-47: a new connection's looked-up name stays in memory; another event's `name` (a device on the network) is kept.
+    #[test]
+    fn leaves_memory_only_fields_out() {
+        let fields = Fields::from([("name".to_string(), "www.example.com".to_string()), ("remote_addr".to_string(), "192.0.2.10".into())]);
+        let e = Event { kind: "new_connection".into(), fields: fields.clone(), ..Default::default() };
+        let a = Alert::from_finding(&Finding::new("connection-watch", Severity::Info, "curl connected to 192.0.2.10:443".into(), &e));
+        assert!(!a.fields.contains_key("name") && !a.to_json().contains("example.com"), "{}", a.to_json());
+        assert_eq!(a.fields["remote_addr"], "192.0.2.10");
+        let e = Event { kind: "lan_device_changed".into(), fields, ..Default::default() };
+        let a = Alert::from_finding(&Finding::new("lan-watch", Severity::Info, "s".into(), &e));
+        assert_eq!(a.fields["name"], "www.example.com", "another event's name was dropped");
     }
 
     #[test]

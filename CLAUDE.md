@@ -80,7 +80,8 @@ updates that file in the same commit.
   (`/etc/heimdall/contained`); trust, origin, maintenance, scan-files; held-file release and confirm; the device list;
   wifi-health; Wi-Fi trust (`heimdall-wifi-guard`, `wifi-trusted.json`, `state.json`); heimdall-multilink;
   heimdall-net-gate; heimdall-fileguard and heimdall-strip; the private microphone and heimdall-scrub; `defaults-off`,
-  `security-tools` and `pkgscan-skip.d`; the macvendor crate; the mesh; ports 8930 and 8931.
+  `security-tools` and `pkgscan-skip.d`; names beside addresses (`heimdalld dns-names`); the macvendor crate; the mesh;
+  ports 8930 and 8931.
 - Used from others: Sarina's session files and service API (Sarina `docs/ECOSYSTEM.md` §4), its conversation markers
   (`/run/user/UID/labyrinth-sarina/conv-ID.session`, read so advisories wait); Limbo's `events.jsonl` and
   `control.sock` (Limbo docs/CONTRACTS.md, docs/EVENTS.md, docs/QUARANTINE.md); Yggdrasil's `yggdrasil-gametime status`.

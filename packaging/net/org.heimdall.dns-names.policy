@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- Settings > Security > Names beside addresses: `pkexec /usr/bin/heimdalld dns-names on|off`. pkexec picks this action
+     by the program and its first argument (exec.argv1), so only `heimdalld dns-names` gets it. An administrator's
+     password, remembered for a few minutes, as for Heimdall's other switches. Settings knows a Heimdall that has
+     `dns-names on|off` by this file. -->
+<policyconfig>
+  <vendor>Heimdall</vendor>
+  <action id="org.heimdall.dns-names">
+    <description>Change whether Heimdall reads the names of the addresses programs look up</description>
+    <message>Authentication is required to change whether Heimdall reads the DNS cache's query log (names beside addresses)</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/heimdalld</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">dns-names</annotate>
+  </action>
+</policyconfig>

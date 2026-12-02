@@ -5,6 +5,7 @@
 pub mod agent;
 pub mod bpfnet;
 pub mod crossview;
+pub mod dnsnames;
 pub mod files;
 pub mod fim;
 pub mod footholds;

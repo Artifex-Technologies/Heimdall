@@ -105,3 +105,27 @@ func TestFromFindingCopiesFields(t *testing.T) {
 		t.Fatal("expected FromFinding to stamp a non-zero time")
 	}
 }
+
+// HEI-47: a new connection's looked-up name stays in memory; another event's "name" (a device on the network) is kept.
+func TestFromFindingLeavesMemoryOnlyFieldsOut(t *testing.T) {
+	fields := map[string]string{"name": "www.example.com", "remote_addr": "192.0.2.10"}
+	for _, c := range []struct {
+		kind     string
+		wantName string
+	}{
+		{"new_connection", ""},
+		{"lan_device_changed", "www.example.com"},
+	} {
+		a := FromFinding(detect.Finding{DetectorID: "d", Severity: detect.SeverityInfo, Summary: "s", Event: detect.Event{Kind: c.kind, Fields: fields}})
+		b, err := json.Marshal(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a.Fields["name"] != c.wantName || a.Fields["remote_addr"] != "192.0.2.10" || (c.wantName == "" && strings.Contains(string(b), "example.com")) {
+			t.Errorf("%s: fields %v, JSON %s", c.kind, a.Fields, b)
+		}
+	}
+	if fields["name"] == "" {
+		t.Error("the event's own fields were changed")
+	}
+}

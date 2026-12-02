@@ -166,6 +166,9 @@ fn serve_api(
 
 /// Runs the daemon until SIGTERM or SIGINT. Exit code as the Go daemon's.
 pub fn run(cfg: Config, shadow: bool) -> i32 {
+    // names beside addresses (HEI-47, `heimdalld dns-names on`): the DNS cache's query log, handed over by systemd; taken
+    // first, before this process opens a descriptor of its own or starts a thread (the hand-over's variables are removed)
+    let dns_log = if shadow { None } else { sources::dnsnames::listened() };
     if shadow {
         if let Err(bad) = check_shadow(&cfg) {
             log("refusing to run in shadow mode beside the Go daemon:");
@@ -445,12 +448,27 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
         (0, _) => log("no threat lists yet (heimdall-intel-update fetches them)"),
         (n, e) => log(&format!("checking connections against {n} threat list(s), {e} entries")),
     }
+    // read on a thread of its own from here on: dnsmasq waits for every line it writes there
+    let mut names = None;
+    if let Some(fifo) = dns_log {
+        match sources::dnsnames::start(fifo, cfg.conn_watch) {
+            Ok(n) => {
+                names = n;
+                log("reading the DNS cache's query log: names beside addresses, in memory only (heimdalld dns-names)");
+            }
+            Err(e) => {
+                log(&format!("cannot read the DNS cache's query log: {e}"));
+                return 1;
+            }
+        }
+    }
     if cfg.conn_watch {
         log(&format!("logging connections per process (poll every {})", crate::gotext::duration(cfg.conn_poll_interval())));
         let mut cw = sources::net::ConnWatcher::new("/proc", &cfg.conn_state_path, &cfg.app_network_policy);
         cw.origins = Some(origins);
         cw.threats = Some(threats);
         cw.remote_access = Some(crate::remoteaccess::Identifier::new(crate::remoteaccess::Catalog::builtin()));
+        cw.names = names;
         tables.connections(cw, secs(cfg.conn_poll_interval()));
     }
     // the Wi-Fi results and the device list keep their offsets next to the results, in the Go daemon's folder; the shadow
@@ -675,6 +693,9 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
         dispatch(&mut eng, out);
     }
     drop((ring, incidents)); // for the API
+    if sources::dnsnames::failed() {
+        return 1; // the DNS log's reader stopped: systemd starts heimdalld again (Restart=on-failure)
+    }
     0
 }
 

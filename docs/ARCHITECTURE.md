@@ -510,8 +510,44 @@ contents, and it ignores loopback.
 - Seeing other users' processes needs `CAP_SYS_PTRACE` and `CAP_DAC_READ_SEARCH`, both read-only here:
   `packaging/arch/heimdall-connwatch.conf.example`. Without it connections are logged with the process shown as `unknown`.
 - Config: `conn_watch` (default true), `conn_poll_interval_seconds` (10), `conn_state_path`, `app_network_policy`.
-- Not covered: UDP (DNS, QUIC), connections that open and close between two polls (10 s), and which domain an address belongs to.
-  A packet capture (Wireshark/tcpdump, installed by hand) is the tool for those; Heimdall deliberately does not embed one.
+- Not covered: UDP (DNS, QUIC) and connections that open and close between two polls (10 s). A packet capture
+  (Wireshark/tcpdump, installed by hand) is the tool for those; Heimdall deliberately does not embed one.
+- Names beside addresses (HEI-47, `rust/heimdall/src/sources/dnsnames.rs`, after Zeek's DNS names; **off unless I switch it
+  on**: `sudo heimdalld dns-names on|off`, or Settings > Security): the answers the local DNS cache (NetworkManager's
+  dnsmasq, `dns=dnsmasq` in `heimdall-dns.conf`) logs with `log-queries` are read line by line (`reply` and `cached` lines;
+  a CNAME chain gives the name the program asked for; names checked to be DNS names, blocked names' 0.0.0.0 and loopback
+  left out), and each address is kept with its name in a map **in memory only**. A new destination's `new_connection`
+  event carries `name` when its address is in the map (a connection this computer accepted never does: nobody here looked
+  its client up). How long a name is kept: an answer no connection uses goes after 5 minutes (dnsmasq's log has no TTLs;
+  300 s is a common one); one a connection uses stays while a connection to that address is established and goes at the
+  first look (10 s) that finds none; never more than 4096 addresses (answers past the 5 minutes first, then the oldest one
+  no connection uses). The names are the sites I visit, so none reaches a file, the journal or the API: no alert carries
+  the event's `name` (`alert::MEMORY_ONLY`, Go's `memoryOnly`: the detectors see it, the alert log, the journal,
+  `/v1/alerts` and the mesh do not), the event's text does not say it, and `conn_state_path` keeps addresses only.
+- How the lines reach Heimdall (`rust/heimdall/src/cli/dnsnames.rs`): the switch is NetworkManager's drop-in
+  `/etc/systemd/system/NetworkManager.service.d/heimdall-dns-names.conf`. It wants `heimdall-dns-names.socket`, a FIFO
+  (`/run/heimdall-dns-names/queries`, root's, 0600, in a 0700 folder, 1 MiB) that systemd holds open and hands to
+  heimdalld (`Service=heimdall.service`), and starts NetworkManager after it. The socket writes dnsmasq's two lines
+  (`log-queries`, `log-facility=` the FIFO, in `/etc/NetworkManager/dnsmasq.d/heimdall-dns-names.conf`) when it starts and
+  removes them when it stops or fails, so dnsmasq never opens the FIFO while nothing holds it: it would wait for a reader
+  there forever, and every lookup with it. heimdalld reads the FIFO on a thread of its own that waits on nothing else and
+  drops answers the connection watch has not taken (at most 4096 between two looks); dnsmasq's other lines (its start,
+  its servers, its warnings) go back to the journal as `dnsmasq`, sent without waiting. The drop-in also filters the query
+  lines out of NetworkManager's journal (`LogFilterPatterns=~`, the same rule as the reader's): when the FIFO goes with
+  no reader left, dnsmasq says "log failed: Broken pipe" and logs to syslog instead, and those lines would carry the names.
+  systemd puts a unit's filters in force when the unit starts, so `on` restarts NetworkManager once (later only its DNS
+  cache). `off` takes the lines out and restarts the DNS cache before the socket stops, then restarts heimdalld without
+  the FIFO; a pacman hook runs `off` before Heimdall is removed. With the switch off nothing of this runs.
+- **The risk of the switch, plainly:** dnsmasq waits for every log line it writes (checked with dnsmasq 2.93: a FIFO held
+  but not read stops every lookup once the pipe is full, and SIGTERM does not end a dnsmasq waiting there). The FIFO
+  holds 1 MiB, some thousands of lookups. While heimdalld runs but does not read (frozen, stopped in a debugger), DNS
+  stops when that is full and goes on when it reads again; nothing on dnsmasq's side can bound the wait (it opens the
+  log path itself, blocking, and its `log-async` covers syslog only). What bounds it: the reader is its own thread, and
+  when it stops heimdalld stops too (non-zero), so systemd starts it again with the FIFO; while heimdalld does not run,
+  systemd starts it as soon as a line waits (the socket); when systemd gives up on it (the start limit), the socket fails,
+  the FIFO closes, and dnsmasq answers on with its log in syslog, where the filters keep the names out. To stop Heimdall
+  while the switch is on, stop the socket too (`systemctl stop heimdall-dns-names.socket heimdall.service`), or switch it
+  off first.
 
 ## Malware scanning (groundwork)
 

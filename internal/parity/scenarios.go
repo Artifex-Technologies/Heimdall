@@ -511,6 +511,8 @@ func translatorScenarios() []Scenario {
 		step(conn(map[string]string{"direction": "in", "local_port": "22", "blocked": "1", "app": "x"}), want("connection-watch", C).has("but firefox accepted a connection on port 22 from 5.0.0.10:")),
 		step(conn(map[string]string{"process": "sarina", "direction": "in", "local_port": "8899"}), want("connection-watch", C).has("accepted a connection on port 8899 from 5.0.0.10, off the machine")),
 		step(conn(map[string]string{"process": "ollama", "direction": "in", "local_port": "11434"}), want("connection-watch", W).has("its API is for this computer only")),
+		// HEI-47: the name the program looked up stays in memory; the alert keeps the address and leaves the name out
+		step(conn(map[string]string{"name": "www.example.com"}), want("connection-watch", I).lacks("example.com").fields(map[string]string{"name": "", "remote_addr": "5.0.0.10"})),
 	}}
 	mesh := Scenario{Name: "TestConnectionDetectorMeshPeer", Deps: Deps{MeshPeers: map[string]string{"100.64.0.2": "laptop"}}, Steps: []Step{
 		step(ev("", "new_connection", "", map[string]string{"process": "heimdalld", "remote_addr": "100.64.0.2", "remote_port": "8931"}), want("connection-watch", I).has("laptop")),

@@ -186,6 +186,11 @@ i 644 $p/net/dns-allow.txt                       etc/heimdall/dns-allow.txt
 i 644 $p/net/heimdall-dns-block.tmpfiles         usr/lib/tmpfiles.d/heimdall-dns.conf
 i 644 $p/net/units/heimdall-dns-blocklist.service usr/lib/systemd/system/heimdall-dns-blocklist.service
 i 644 $p/net/units/heimdall-dns-blocklist.timer  usr/lib/systemd/system/heimdall-dns-blocklist.timer
+# names beside addresses (heimdalld dns-names on|off, off unless switched on): the socket starts only when the switch's
+# NetworkManager drop-in wants it; Settings' switch through pkexec; off before Heimdall is removed
+i 644 $p/net/units/heimdall-dns-names.socket     usr/lib/systemd/system/heimdall-dns-names.socket
+i 644 $p/net/org.heimdall.dns-names.policy       usr/share/polkit-1/actions/org.heimdall.dns-names.policy
+i 644 $p/net/heimdall-dns-names-off.hook         usr/share/libalpm/hooks/heimdall-dns-names-off.hook
 
 # the desktop notification of Wi-Fi verdicts and guard events
 helper heimdall-wifi-notify

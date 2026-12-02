@@ -363,6 +363,9 @@ pub struct ConnWatcher {
     pub origins: Option<Resolver>,
     pub threats: Option<Lists>,
     pub remote_access: Option<Identifier>,
+    /// The names programs looked up (HEI-47, `super::dnsnames`): `name` on a new connection made from here, kept in memory
+    /// only.
+    pub names: Option<super::dnsnames::Names>,
     owned: HashMap<u64, Option<Owner>>,
 }
 
@@ -394,6 +397,7 @@ impl ConnWatcher {
             origins: None,
             threats: None,
             remote_access: None,
+            names: None,
             owned: HashMap::new(),
         }
     }
@@ -521,6 +525,10 @@ impl ConnWatcher {
             listening.entry(e.local_port).or_default().push(e.local);
         }
         let want: HashSet<u64> = entries.iter().map(|e| e.inode).collect();
+        if let Some(n) = &mut self.names {
+            // a name is kept while a connection to its address is established, and no longer
+            n.connections(&entries.iter().map(|e| e.remote).collect(), Instant::now());
+        }
         let owners = self.resolve(&want);
         let blocked = self.blocked_apps();
         let mut events = Vec::new();
@@ -555,6 +563,10 @@ impl ConnWatcher {
             if inbound {
                 f.insert("direction".into(), "in".into());
                 text = format!("{proc_} (pid {}) accepted a connection on port {} from {r}", ow.pid, e.local_port);
+            } else if let Some(name) = self.names.as_ref().and_then(|n| n.name(&e.remote)) {
+                // the name the program looked up: in the event only, never in its text (alerts drop it:
+                // alert::MEMORY_ONLY); a client that reached this computer was looked up by nobody here
+                f.insert("name".into(), name.to_owned());
             }
             if let Some(res) = &mut self.origins {
                 let og = res.lookup(&e.remote);
@@ -882,6 +894,99 @@ mod tests {
         let ev = poll(&mut w, &root_s);
         assert_eq!(ev.len(), 1);
         assert_eq!((ev[0].fields.get("direction"), ev[0].fields["remote_port"].as_str()), (None, "50002"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Every file under a folder with its contents.
+    fn files_under(dir: &std::path::Path, out: &mut BTreeMap<String, Vec<u8>>) {
+        for d in std::fs::read_dir(dir).unwrap().flatten() {
+            let p = d.path();
+            let t = d.file_type().unwrap();
+            if t.is_dir() {
+                files_under(&p, out);
+            } else if t.is_file() {
+                out.insert(p.to_string_lossy().into_owned(), std::fs::read(&p).unwrap());
+            } else {
+                out.insert(p.to_string_lossy().into_owned(), Vec::new());
+            }
+        }
+    }
+
+    /// HEI-47's acceptance: dnsmasq's answer lines and a connection in, the new-destination event carries the name the
+    /// program looked up; the event's text, the alert and every file leave it out; the name goes with the connection.
+    #[test]
+    fn a_new_destination_carries_the_name_looked_up() {
+        let root = fake_proc("names");
+        let mut before = BTreeMap::new();
+        files_under(std::path::Path::new(&root), &mut before);
+        let mut w = ConnWatcher::new(&root, "", "");
+        w.names = Some(looked_up());
+        let ev = poll(&mut w, &root);
+        assert_eq!(ev.len(), 2);
+        let (named, other) = (&ev[0], &ev[1]);
+        assert_eq!(named.fields["remote_addr"], "5.0.0.10");
+        assert_eq!(named.fields.get("name").map(String::as_str), Some("www.example.com"), "the event has no name");
+        assert!(!named.text.contains("example"), "the name is in the event's text: {}", named.text);
+        assert_eq!(other.fields.get("name"), None, "an address nobody looked up got a name");
+        let mut after = BTreeMap::new();
+        files_under(std::path::Path::new(&root), &mut after);
+        assert_eq!(before, after, "the fake root changed");
+        // the alert the connection watch raises for it leaves the name out
+        let mut d = crate::detect::simple::ConnectionDetector::default();
+        let mut seen = named.clone();
+        seen.fields.remove("learning"); // (as on any look after the first)
+        let found = crate::event::Detector::inspect(&mut d, &seen);
+        assert_eq!(found.len(), 1);
+        let a = crate::alert::Alert::from_finding(&found[0]);
+        assert!(!a.to_json().contains("example"), "the name reached the alert: {}", a.to_json());
+        // the learned destinations on disk are addresses only
+        let state = format!("{root}/state.json");
+        let mut w2 = ConnWatcher::new(&root, &state, "");
+        w2.names = Some(looked_up());
+        assert_eq!(poll(&mut w2, &root).len(), 2);
+        let saved = std::fs::read_to_string(&state).unwrap();
+        assert!(saved.contains("5.0.0.10") && !saved.contains("example"), "{saved}");
+        // the connection closes: its name is gone at the next look
+        std::fs::write(
+            format!("{root}/net/tcp"),
+            "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n",
+        )
+        .unwrap();
+        assert!(poll(&mut w, &root).is_empty());
+        assert_eq!(w.names.as_ref().unwrap().name(&"5.0.0.10".parse().unwrap()), None, "the name outlived its connection");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The map after a program looked up www.example.com and got 5.0.0.10 through a CNAME.
+    fn looked_up() -> super::super::dnsnames::Names {
+        let mut names = super::super::dnsnames::Names::default();
+        let mut p = super::super::dnsnames::Parser::default();
+        for l in [
+            "Dec  2 03:50:12 dnsmasq[812]: query[A] www.example.com from 127.0.0.1",
+            "Dec  2 03:50:12 dnsmasq[812]: forwarded www.example.com to 198.51.100.53",
+            "Dec  2 03:50:12 dnsmasq[812]: reply www.example.com is <CNAME>",
+            "Dec  2 03:50:12 dnsmasq[812]: reply edge.example.net is 5.0.0.10",
+        ] {
+            names.line(&mut p, l, Instant::now());
+        }
+        names
+    }
+
+    /// A client this computer accepted was looked up by nobody here: its connection carries no name, even when a program
+    /// here looked up a name that gave the same address.
+    #[test]
+    fn an_accepted_connection_carries_no_name() {
+        let root = fake_proc("names-in");
+        let tcp = std::fs::read_to_string(format!("{root}/net/tcp")).unwrap();
+        // 127.0.0.1:C000 listens: the connection from 5.0.0.10 on that port is one this computer accepted
+        let listen = "   2: 0100007F:C000 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 999 1 0000000000000000 20 4 30 10 -1\n";
+        std::fs::write(format!("{root}/net/tcp"), format!("{tcp}{listen}")).unwrap();
+        let mut w = ConnWatcher::new(&root, "", "");
+        w.names = Some(looked_up());
+        let ev = poll(&mut w, &root);
+        let accepted = ev.iter().find(|e| e.fields["remote_addr"] == "5.0.0.10").expect("the accepted connection");
+        assert_eq!(accepted.fields.get("direction").map(String::as_str), Some("in"));
+        assert_eq!(accepted.fields.get("name"), None, "an accepted connection got the name of a lookup");
         let _ = std::fs::remove_dir_all(&root);
     }
 

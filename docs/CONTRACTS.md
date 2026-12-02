@@ -43,7 +43,9 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   a `connection-watch` (or `remote-access`) alert on a connection this computer accepted carries `direction` `"in"`
   (absent for one made from here) and comes once per program, local port (`local_port`) and remote address, not once per
   client source port; its summary says "accepted a connection on port P from ADDR", and `remote_port` is the source port
-  of the first such connection only.
+  of the first such connection only. Since 2026-12-02 (HEI-47) no alert carries a `name` field from a `new_connection`
+  event (the name a program looked up, while `heimdalld dns-names` is on): it stays in the daemon's memory, out of the
+  alert log, the journal, `/v1/alerts` and the mesh; another event's `name` (a device) is kept as before.
 - **Waiting for the next alert** (2026-11-30, the Rust heimdalld only): `GET /v1/alerts/wait?after=N&timeout=S` answers
   `{"seq":M}`, the count of alerts raised since the daemon started. With `after` equal to the count now, it answers when
   an alert is raised or after `S` seconds (default 25, at most 60) with the count then; with another `after`, or none, at
@@ -189,6 +191,39 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   of 2026-12-01) it still writes the switch with `tee` and starts the path unit with `systemctl enable --now`.
 - **Where:** `rust/heimdall/src/holds.rs` (`write_switch`), `cli/respond.rs`;
   `packaging/arch/org.heimdall.respond.policy`.
+
+## Names beside addresses: `heimdalld dns-names` and NetworkManager's drop-in
+
+- **What:** the switch is `/etc/systemd/system/NetworkManager.service.d/heimdall-dns-names.conf` (root's, 0644; there is
+  on, missing is off, the default). `heimdalld dns-names` or `dns-names status` (any account): `names beside addresses:
+  on|off`, exit 0. `sudo heimdalld dns-names on` (2026-12-02): refused with exit 1 and nothing changed unless
+  NetworkManager answers on the bus with DNS mode `dnsmasq`; then the drop-in (`Wants=` and `After=`
+  `heimdall-dns-names.socket`, `LogFilterPatterns=~` for dnsmasq's query lines), `systemctl daemon-reload`, the socket
+  started (its `ExecStartPost` runs `heimdalld dns-names attach`, which writes
+  `/etc/NetworkManager/dnsmasq.d/heimdall-dns-names.conf`: `log-queries`, `log-facility=/run/heimdall-dns-names/queries`),
+  `heimdall.service` restarted (try-restart), then NetworkManager restarted where its control group does not carry the
+  filters yet (`user.journald_log_filter_patterns`), else only its DNS cache (`nmcli general reload dns-full`); the last
+  line `names beside addresses: on (PATH)`, or `... on (it was)` with nothing run when the drop-in, dnsmasq's file and the
+  socket are all in place; exit 0, 1 when nothing changed (not dnsmasq, no answer, the drop-in or the
+  socket failed: all undone) or a restart failed (on; dnsmasq logs into the FIFO from its next start). `sudo heimdalld
+  dns-names off`: the drop-in and dnsmasq's file removed, `daemon-reload`, the DNS cache restarted, the socket stopped,
+  `heimdall.service` try-restarted; `names beside addresses: off`, or `... off (it was)` with nothing run when nothing was
+  on; exit 0, 1 when a file stayed. `attach` (exit 1 while switched off) and `detach` are the socket's. Exit 2 for a usage
+  error, 1 for not root. The socket `heimdall-dns-names.socket` (`ListenFIFO=/run/heimdall-dns-names/queries`, 0600 in a
+  0700 folder, `PipeSize=1M`, `FileDescriptorName=dns-names`, `Service=heimdall.service`, no `[Install]`: only the drop-in
+  starts it). heimdalld takes the descriptor named `dns-names` (`LISTEN_FDNAMES`) and reads it while it runs; its
+  `new_connection` events for connections made from here carry `name` (memory only: see Alerts). dnsmasq's lines that are
+  not query lines go to the journal as `SYSLOG_IDENTIFIER=dnsmasq` from heimdall.service. polkit's action
+  `org.heimdall.dns-names` (`/usr/share/polkit-1/actions/org.heimdall.dns-names.policy`, `auth_admin_keep`) covers
+  `pkexec /usr/bin/heimdalld dns-names ...` and nothing else of heimdalld; its file is there exactly when `dns-names
+  on|off` is. The pacman hook `heimdall-dns-names-off.hook` runs `off` before Heimdall is removed. While on, DNS waits
+  whenever heimdalld runs but does not read and the FIFO is full ([ARCHITECTURE.md](ARCHITECTURE.md), "The risk of the
+  switch"). Rust only.
+- **Who:** me, in a terminal; Yggdrasil's Settings > Security reads the drop-in and, through pkexec, runs `heimdalld
+  dns-names on|off`; it shows the switch only where the policy file is.
+- **Where:** `rust/heimdall/src/cli/dnsnames.rs`, `rust/heimdall/src/sources/dnsnames.rs`;
+  `packaging/net/units/heimdall-dns-names.socket`, `packaging/net/org.heimdall.dns-names.policy`,
+  `packaging/net/heimdall-dns-names-off.hook`.
 
 ## Limbo's event log (Heimdall reads)
 

@@ -1,0 +1,11 @@
+# Before Heimdall is removed: names beside addresses off, so dnsmasq is never left told to log into a FIFO nothing holds
+# (it would wait for a reader at its next start, and every lookup with it). Nothing is done when it was off.
+[Trigger]
+Operation = Remove
+Type = Path
+Target = usr/bin/heimdalld
+
+[Action]
+Description = Switching off Heimdall's names beside addresses before Heimdall goes...
+When = PreTransaction
+Exec = /usr/bin/heimdalld dns-names off

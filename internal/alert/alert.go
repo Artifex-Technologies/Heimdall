@@ -48,6 +48,11 @@ func explained(a Alert) Alert {
 	return a
 }
 
+// memoryOnly are the event fields (by event kind) that stay in memory: the detectors see them, no alert carries them into the
+// log, the journal, the API or the mesh. A new connection's "name" is the name the program looked up (HEI-47, the Rust
+// daemon's sources/dnsnames.rs): the sites I visit.
+var memoryOnly = map[[2]string]bool{{"new_connection", "name"}: true}
+
 // FromFinding builds the alert. Every text it carries is redacted (credential-shaped pieces cut to their first 4
 // characters): alerts go to a log file, the journal and the local API, and a detected secret must not travel with them.
 func FromFinding(f detect.Finding) Alert {
@@ -55,6 +60,9 @@ func FromFinding(f detect.Finding) Alert {
 	if len(fields) > 0 {
 		fields = make(map[string]string, len(f.Event.Fields))
 		for k, v := range f.Event.Fields {
+			if memoryOnly[[2]string{f.Event.Kind, k}] {
+				continue
+			}
 			fields[k] = detect.RedactCredentials(v)
 		}
 	}

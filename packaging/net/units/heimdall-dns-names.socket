@@ -1,0 +1,19 @@
+[Unit]
+Description=Heimdall: the DNS cache's query log, read in memory for names beside addresses
+Documentation=https://github.com/Artifex-Technologies/Heimdall/blob/main/docs/ARCHITECTURE.md
+# Started only while names beside addresses is on (heimdalld dns-names on): NetworkManager's drop-in wants it and starts
+# after it, so the FIFO has a holder whenever dnsmasq opens it.
+
+[Socket]
+ListenFIFO=/run/heimdall-dns-names/queries
+FileDescriptorName=dns-names
+SocketMode=0600
+DirectoryMode=0700
+# some thousands of lookups' lines; dnsmasq waits when it is full
+PipeSize=1M
+RemoveOnStop=yes
+# heimdalld is handed the FIFO, and started whenever a line waits and it does not run
+Service=heimdall.service
+# dnsmasq's lines exist only while this holds the FIFO (ExecStopPost runs when the socket fails too)
+ExecStartPost=/usr/bin/heimdalld dns-names attach
+ExecStopPost=/usr/bin/heimdalld dns-names detach

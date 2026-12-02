@@ -102,10 +102,38 @@ class Layout(unittest.TestCase):
         # Settings' switch and Release: `pkexec /usr/bin/heimdalld respond ...` only (Settings looks for this file)
         self.assertEqual(found["org.heimdall.respond"],
                          ("org.heimdall.respond.policy", "/usr/bin/heimdalld", "respond", "auth_admin_keep", "no"))
+        # Settings' names beside addresses: `pkexec /usr/bin/heimdalld dns-names on|off` only
+        self.assertEqual(found["org.heimdall.dns-names"],
+                         ("org.heimdall.dns-names.policy", "/usr/bin/heimdalld", "dns-names", "auth_admin_keep", "no"))
         # no action covers every heimdalld command: one for heimdalld always names its first argument
         for action, (_, path, argv1, _, _) in found.items():
             if path == "/usr/bin/heimdalld":
                 self.assertIsNotNone(argv1, action)
+
+    def test_names_beside_addresses_start_only_when_switched_on(self):
+        """HEI-47: nothing of the feed runs with the package alone (no wants link, no [Install]: only the switch's drop-in
+        starts the socket); the socket holds the FIFO for heimdalld, writes dnsmasq's lines only while it holds it, and
+        the switch goes off before Heimdall is removed."""
+        d, r = install(True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(os.path.join(d, "usr/lib/systemd/system/heimdall-dns-names.socket")) as fh:
+            unit = fh.read()
+        for line in ("ListenFIFO=/run/heimdall-dns-names/queries", "FileDescriptorName=dns-names", "SocketMode=0600",
+                     "DirectoryMode=0700", "PipeSize=1M", "RemoveOnStop=yes", "Service=heimdall.service",
+                     "ExecStartPost=/usr/bin/heimdalld dns-names attach", "ExecStopPost=/usr/bin/heimdalld dns-names detach"):
+            self.assertRegex(unit, r"(?m)^" + line.replace(".", r"\.") + "$")
+        self.assertNotIn("[Install]", unit)
+        for root, _, files in os.walk(d):
+            if root.endswith(".wants"):
+                for f in files:
+                    self.assertNotIn("dns-names", f, os.path.join(root, f))
+        self.assertFalse(os.path.lexists(os.path.join(d, "etc/NetworkManager/dnsmasq.d/heimdall-dns-names.conf")))
+        self.assertFalse(os.path.lexists(os.path.join(d, "etc/systemd/system/NetworkManager.service.d")))
+        with open(os.path.join(d, "usr/share/libalpm/hooks/heimdall-dns-names-off.hook")) as fh:
+            hook = fh.read()
+        for line in ("Operation = Remove", "Type = Path", "Target = usr/bin/heimdalld", "When = PreTransaction",
+                     "Exec = /usr/bin/heimdalld dns-names off"):
+            self.assertRegex(hook, r"(?m)^" + line.replace(".", r"\.") + "$")
 
     def test_the_quiet_table_is_on_with_the_package_before_any_network(self):
         """HEI-17: the quiet table from power-on. On with the package, as the guard's dispatcher scripts are, so an upgrade
