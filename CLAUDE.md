@@ -118,8 +118,10 @@ packaging/net/, privacy/  NetworkManager dispatcher scripts, units, PipeWire/Wir
   A command it does not know is refused with the usage; nothing else is ever started for it (the hand-over to a Go
   heimdalld kept beside went on 2026-11-30).
 - Tests never touch this computer's real network, Wi-Fi or audio: fake roots, `unshare -rn` namespaces, synthetic audio.
-- The Wi-Fi helpers' Python programs (`packaging/net/`) are the reference `tests/cli_wifitools.rs` runs the ports against;
-  the old shell programs are the reference of `tests/cli_shtools.rs`.
+- `tests/cli_wifitools.rs` runs the Rust `heimdall-wifi-check` beside its Python reference (`packaging/arch/heimdall-wifi-check`,
+  kept for the test, never installed). The guard's and the notifier's Python programs went with HEI-72 (2026-12-01): their
+  scenarios check the port against recorded results (`testdata/wifitools/`; `HEIMDALL_GOLDEN=update` rewrites them after a
+  deliberate change, and the diff is reviewed). The old shell programs are the reference of `tests/cli_shtools.rs`.
 - Tooling trap: shell heredocs and scripted edits turn `\n` and `\u...` into real characters; use the editor for source
   with escapes, and never leave a raw invisible character in source (write it as an escape).
 - Versions: `VERSION` is Heimdall's own (1.0.0 since 2026-11-11); the package is `heimdall-git` `VERSION-<build>`
