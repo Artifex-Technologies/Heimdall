@@ -5,6 +5,7 @@
 //! link it started on. This program only looks after the routing: it checks each link, weighs them by what they carried,
 //! and keeps a set of rules and routes of its own (plan.rs) beside NetworkManager's, which it never changes.
 
+pub mod best;
 pub mod config;
 pub mod ipjson;
 pub mod kind;
