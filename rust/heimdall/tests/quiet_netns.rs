@@ -2,8 +2,9 @@
 //! throwaway network namespace (`unshare -rn`: an unprivileged user namespace with its own network, nothing reaches the
 //! real one), a veth pair whose receiving end is named like a Wi-Fi interface, and TCP SYNs written by hand onto the other
 //! end. The kernel's log of a namespace other than the first is not kept, so the log rules get a counter for the test
-//! (nothing else of the ruleset changes) and the counter says how often a rule logged. Skipped where nft, python3 or
-//! unprivileged user namespaces are missing.
+//! (nothing else of the ruleset changes) and the counter says how often a rule logged. The output chain the same way
+//! (HEI-17): the guard's own `boot` loads the table in the namespace while a stand-in Avahi keeps announcing out of the
+//! interface. Skipped where nft, python3 or unprivileged user namespaces are missing.
 
 use heimdall::cli::wifitools::guard::{quiet_ruleset, QUIET};
 use std::process::Command;
@@ -78,4 +79,118 @@ nft list ruleset
     let seen6: String = text.split("set seen6").nth(1).unwrap_or("").split('}').take(2).collect();
     assert!(seen6.contains("fe80::1") && !seen6.contains("2001:db8::5"), "{seen6}");
     assert!(text.contains(&format!("table inet {QUIET}")));
+}
+
+/// A stand-in for avahi-daemon: what it announces (a DNS answer from port 5353 to mDNS's groups, IPv4 and IPv6) out of one
+/// interface every 20 ms until it is stopped, and beside each a packet to a port that is not discovery's (it must get
+/// through: the sender is still sending, and what arrives is still counted). A packet the quiet table drops is refused to
+/// the sender (EPERM), and like a daemon it carries on. Arguments: interface, its IPv4 address.
+const AVAHI: &str = r#"
+import socket, sys, time
+ifname, addr = sys.argv[1], sys.argv[2]
+idx = socket.if_nametoindex(ifname)
+def sock(family, port):
+    s = socket.socket(family, socket.SOCK_DGRAM)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, ifname.encode())
+    if family == socket.AF_INET6:
+        s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+        s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_IF, idx)
+        s.bind(("::", port))
+    else:
+        s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(addr))
+        s.bind(("0.0.0.0", port))
+    return s
+v4, v6, other = sock(socket.AF_INET, 5353), sock(socket.AF_INET6, 5353), sock(socket.AF_INET, 40000)
+answer = bytes.fromhex("000084000000000100000000") + b"\x08computer\x05local\x00\x00\x01\x80\x01\x00\x00\x00\x78\x00\x04" + socket.inet_aton(addr)
+def send(s, data, to):
+    try:
+        s.sendto(data, to)
+    except PermissionError:
+        pass
+while True:
+    send(v4, answer, ("224.0.0.251", 5353))
+    send(v6, answer, ("ff02::fb", 5353, 0, idx))
+    send(other, b"x", ("224.0.0.251", 9))
+    time.sleep(0.02)
+"#;
+
+/// The UDP packets that arrive on an interface in half a second, by destination port: "mdns4 N mdns6 N other N".
+const COUNT: &str = r#"
+import socket, struct, sys, time
+s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3))
+s.bind((sys.argv[1], 0))
+s.settimeout(0.1)
+n = {"mdns4": 0, "mdns6": 0, "other": 0}
+end = time.time() + 0.5
+while time.time() < end:
+    try:
+        f = s.recv(2048)
+    except socket.timeout:
+        continue
+    kind = struct.unpack("!H", f[12:14])[0]
+    if kind == 0x0800 and f[23] == 17:
+        at = 14 + (f[14] & 15) * 4
+        port = struct.unpack("!H", f[at + 2:at + 4])[0]
+        if port == 5353:
+            n["mdns4"] += 1
+        elif port == 9:
+            n["other"] += 1
+    elif kind == 0x86DD and f[20] == 17 and struct.unpack("!H", f[56:58])[0] == 5353:
+        n["mdns6"] += 1
+print(" ".join(f"{k} {v}" for k, v in n.items()))
+"#;
+
+/// The counts COUNT printed on the line starting with `label`.
+fn counts(text: &str, label: &str) -> (u64, u64, u64) {
+    let line = text.lines().find(|l| l.starts_with(label)).unwrap_or_else(|| panic!("{label}: {text}"));
+    let n: Vec<u64> = line.split_whitespace().filter_map(|w| w.parse().ok()).collect();
+    (n[0], n[1], n[2])
+}
+
+#[test]
+fn what_a_running_avahi_announces_stays_in_once_the_guard_boots() {
+    if !usable() {
+        eprintln!("skipped: needs nft, python3 and unprivileged user namespaces (unshare -rn)");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("heimdall-quiet-boot-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("avahi.py"), AVAHI).unwrap();
+    std::fs::write(dir.join("count.py"), COUNT).unwrap();
+    // the guard as its unit starts it, by its own name
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_heimdalld-rs"), dir.join("heimdall-wifi-guard")).unwrap();
+    let script = r#"
+set -e
+cd "$1"
+ip link add wlq0 type veth peer name src0
+ip link set wlq0 up
+ip link set src0 up
+ip addr add 192.0.2.2/24 dev wlq0
+ip -6 addr add fe80::2/64 dev wlq0 nodad
+python3 -I avahi.py wlq0 192.0.2.2 &
+avahi=$!
+sleep 0.3
+echo "before $(python3 -I count.py src0)"
+./heimdall-wifi-guard boot
+echo "after $(python3 -I count.py src0)"
+kill -0 "$avahi" && echo "avahi still running"
+kill "$avahi"
+nft list table inet heimdall_wifi_quiet
+"#;
+    let out = Command::new("unshare").args(["-rn", "sh", "-c", script, "sh"]).arg(&dir).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{}\n{text}", String::from_utf8_lossy(&out.stderr));
+    // without the table everything the stand-in sends arrives on the network's side
+    let (m4, m6, other) = counts(&text, "before");
+    assert!(m4 > 0 && m6 > 0 && other > 0, "{text}");
+    // with it, mDNS stays in while the sender keeps sending, and what is not discovery still gets through
+    let (m4, m6, other) = counts(&text, "after");
+    assert_eq!((m4, m6), (0, 0), "{text}");
+    assert!(other > 0, "{text}");
+    assert!(text.contains("the quiet table is in place") && text.contains("avahi still running"), "{text}");
+    let drop = text.lines().find(|l| l.contains("udp dport {") && l.contains("drop")).expect("the drop rule");
+    assert!(!drop.contains("counter packets 0 "), "the table dropped them: {drop}");
 }

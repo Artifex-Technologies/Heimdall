@@ -1,0 +1,23 @@
+[Unit]
+Description=Heimdall -- this computer announces nothing on Wi-Fi from power-on (the quiet table, before any network)
+Documentation=file:///usr/share/doc/heimdall/WIFI_TRUST.md
+# Before NetworkManager brings a network up, and after the firewalls that load a whole ruleset at boot (an nftables.conf
+# starts with "flush ruleset"), so that they do not take the table away again. It needs the disks and nothing else.
+DefaultDependencies=no
+After=local-fs.target nftables.service ufw.service
+Before=NetworkManager.service network-pre.target shutdown.target
+Wants=network-pre.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/heimdall-wifi-guard boot
+# it loads one nftables table and writes no file
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+CapabilityBoundingSet=CAP_NET_ADMIN
+RestrictAddressFamilies=AF_NETLINK AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

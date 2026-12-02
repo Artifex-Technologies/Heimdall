@@ -128,17 +128,17 @@ order. `sudo heimdalld kernel-check` lists the holes per kernel.
 - **Where an address belongs.** Every remote address is named with its country and network from an offline IP database
   (IPinfo Lite or DB-IP Lite). Nothing is looked up online.
 - **Wi-Fi guard ([docs/WIFI_TRUST.md](docs/WIFI_TRUST.md)).** `heimdall-wifi-guard` keeps the computer quiet on every network
-  but home: no announcing (its own nftables table drops mDNS, LLMNR, SSDP, NetBIOS, WS-Discovery, KDE Connect, Syncthing,
-  Steam and Dropbox discovery out on Wi-Fi), no name sent, a hardware address of its own per network (the same each time, or
-  a new one each connection with `address random`), and a VPN with a kill switch if one is set up. `trust` marks a network
-  trusted: no more "untrusted" notices, every protection kept, recognized by
-  its password, so a phone hotspot stays trusted. `trust --home` is the separate choice to open up (device list, discovery, no
-  VPN); `discoverable on` lets the computer announce itself on one network whatever its level, every other protection kept. A
-  device on the network itself starting a connection to this computer, sending it a packet or pinging it over Wi-Fi is a
-  `lan-watch` warning on every network but home (with heimdalld's firewall watch on). On an untrusted network TCP timestamps
-  are off and Bluetooth is not discoverable, both put back afterwards, and without the VPN NetworkManager's plain-HTTP online
-  check runs at connect (a sign-in page is still found) and is off once the network is online, not every few minutes; a
-  saved hidden network, whose name the computer then calls everywhere, is told once.
+  but home: no announcing (its own nftables table, in place from power-on, drops mDNS, LLMNR, SSDP, NetBIOS, WS-Discovery,
+  KDE Connect, Syncthing, Steam and Dropbox discovery out on Wi-Fi, while Avahi keeps running), no name sent, a hardware
+  address of its own per network (the same each time, or a new one each connection with `address random`), and a VPN with a
+  kill switch if one is set up. `trust` marks a network trusted: no more "untrusted" notices, every protection kept,
+  recognized by its password, so a phone hotspot stays trusted. `trust --home` is the separate choice to open up (device
+  list, discovery, no VPN); `discoverable on` lets the computer announce itself on one network whatever its level, every
+  other protection kept. A device on the network itself starting a connection to this computer, sending it a packet or
+  pinging it over Wi-Fi is a `lan-watch` warning on every network but home (with heimdalld's firewall watch on). On an
+  untrusted network TCP timestamps are off and Bluetooth is not discoverable, both put back afterwards, and without the VPN
+  NetworkManager's plain-HTTP online check runs at connect (a sign-in page is still found) and is off once the network is
+  online, not every few minutes; a saved hidden network, whose name the computer then calls everywhere, is told once.
 - **No network before a sign-in ([docs/NET_GATE.md](docs/NET_GATE.md)).** One switch, changed with the administrator's
   password: with it off, no saved network (Wi-Fi or Ethernet) comes up from power-on until a person signs in, and networking
   goes off again when the last one signs out. `heimdall-net-gate` holds NetworkManager's own switch at boot and on every

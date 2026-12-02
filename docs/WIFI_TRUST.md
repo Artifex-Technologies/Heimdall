@@ -16,14 +16,14 @@ All examples use made-up names.
 | **home** | `sudo heimdall-wifi-guard trust --home` | Everything `trust` did before the levels: the device list (`heimdalld lan scan`), discovery (Avahi), no router watch and no VPN. Add `--real-address` to also send the computer's real hardware address and name there. |
 
 `sudo heimdall-wifi-guard untrust NAME` returns a network to untrusted. Its profile goes back to a private address with no
-name sent. On the network connected now it takes effect at once (the quiet table, Avahi off, TCP timestamps off, Bluetooth not
+name sent. On the network connected now it takes effect at once (the quiet table, TCP timestamps off, Bluetooth not
 discoverable, NetworkManager's online check off once it finds the network online); the VPN and the private address apply
 from the next connection, and it says so.
 `heimdall-wifi-guard status` shows each network's level, what is in force on the current one, what that network
 can still see, and whether devices reaching this computer are reported. `trust` takes only `--home`, `--real-address` and
 `--uuid UUID`; any other word stops it with nothing changed.
 
-Making a home network only trusted (`trust` on it) closes it up at once: the quiet table is loaded and Avahi is stopped. Its
+Making a home network only trusted (`trust` on it) closes it up at once: the quiet table is loaded. Its
 private hardware address, no name sent and the VPN apply from the next connection, so `trust` asks you to reconnect.
 
 The firewall (ufw) is never changed at any level. Heimdall only reads it: that it is on, that it drops incoming connections, and
@@ -153,8 +153,8 @@ connection up UUID`, or reconnect), as every hardware address does.
   alone would leave the IPv6 address the same on each connection. `address random` therefore also sets `connection.stable-id
   ${RANDOM}`, NetworkManager's new identity on each connection. A profile Settings made `random` gets the same from the guard
   when it comes up on any network but home (it applies from the connection after), and a profile that says anything but
-  `random` gets its own identity back the same way. An identity I set myself is kept. The DHCP client ID and DUID are made from the hardware
-  address in use already, so they are new each time too.
+  `random` gets its own identity back the same way. An identity I set myself is kept. The DHCP client ID and DUID are made
+  from the hardware address in use already, so they are new each time too.
 - **What it costs.** A sign-in page asks again on each connection, the router may hand out a new IP address each time, and a
   router that lists its devices sees a new device each time.
 - **Home with the real address** (`trust --home --real-address`) sends the real address and the computer's name there, so
@@ -516,7 +516,7 @@ Heimdall does not suggest a kind; it is always my choice.
 
 ## Discoverable: announcing on a network, whatever its level
 
-Not announcing (no Avahi, discovery traffic held back) is the default on every network but home. A network can be made
+Not announcing (discovery traffic held back by the quiet table) is the default on every network but home. A network can be made
 **discoverable** on its own, independent of its trust level:
 
 ```
@@ -524,10 +524,10 @@ heimdall-wifi-guard discoverable [--uuid UUID]            says whether it is (no
 sudo heimdall-wifi-guard discoverable on|off [--uuid UUID]   the network connected now, or the saved profile UUID
 ```
 
-On a discoverable network this computer announces itself: Avahi runs as it did, and the quiet table is loaded with its outgoing
-discovery drops left out (its comment then reads `heimdall quiet 4 discoverable`). Every other protection stays: the inbound
-log and alerts, ufw, the VPN and its lockdown, the router watch, its own hardware address there and no computer name in its
-address requests. On the network connected now it applies at once. Home is always discoverable.
+On a discoverable network this computer announces itself: what Avahi announces gets out, as the quiet table is loaded with its
+outgoing discovery drops left out (its comment then reads `heimdall quiet 4 discoverable`). Every other protection stays: the
+inbound log and alerts, ufw, the VPN and its lockdown, the router watch, its own hardware address there and no computer name in
+its address requests. On the network connected now it applies at once. Home is always discoverable.
 
 The choice is stored in the network's entry in `/etc/heimdall/wifi-trusted.json` (`"discoverable": true`). A network that is not
 trusted gets an entry of its own, `{"ssid": ..., "level": "untrusted", "discoverable": true}`, which counts as untrusted
@@ -580,10 +580,28 @@ interfaces only (`wl*`), so a wired network, and the desktop, are never affected
   and writes TCP SYNs onto a veth named like Wi-Fi; one from a link-local IPv6 sender is logged once (the second is
   remembered and passes), one from a global address not at all.
 
-The table is loaded in the synchronous `pre-up`, before the connection carries traffic. It stays in place when the network goes,
-ready for the next one, and is removed only when a home network comes up. `sudo heimdall-wifi-guard quiet-check` prints the
-table and checks it with `nft -c`. `status` (as root) shows how many discovery packets it held back. Avahi is still stopped
-on these networks, and is started again only when no Wi-Fi is connected. The table was loaded in a throwaway network namespace
+Since 2026-12-02 (HEI-17) the table is in place from power-on: `heimdall-wifi-quiet.service` runs `heimdall-wifi-guard
+boot` before NetworkManager brings any network up (and after a firewall that loads a whole ruleset at boot, such as an
+`nftables.conf` that starts with `flush ruleset`). Before any connection every Wi-Fi interface counts as not home, as the table
+has always matched every Wi-Fi interface: whatever announces this computer first after power-on, on whatever network, stays
+in. The unit is on with the package, as the guard's dispatcher scripts are, so an upgrade gets it too. The table is loaded again
+in the synchronous `pre-up` (when a home network took it away), before the connection carries traffic. It stays in place when
+the network goes, ready for the next one, and is removed only when a home network comes up. `sudo heimdall-wifi-guard
+quiet-check` prints the table and checks it with `nft -c`. `status` (as root) shows how many discovery packets it held back.
+
+**Avahi keeps running** on every network (since HEI-17; before, the guard stopped it on every network but home). The table
+holds back what it announces and answers on Wi-Fi, so stopping it only broke what uses it on this computer. The kernel refuses
+its packets to the network (`sendmsg`: Operation not permitted), and Avahi carries on. Avahi stopped by a guard from before
+this (`avahi_was_on` in `state.json`) is started again at the next connection. Wired networks see what Avahi announces, as
+they always did with only a wired network connected (the table is Wi-Fi's). At home, what Avahi announced in the seconds
+between the connection coming up and the guard's `up` taking the table away is not sent again; a device that asks for this
+computer gets its answer once the table is gone.
+`rust/heimdall/tests/quiet_netns.rs` runs `heimdall-wifi-guard boot` itself in a throwaway network namespace while a stand-in
+for Avahi keeps announcing out of a veth named like Wi-Fi: before, its mDNS (IPv4 and IPv6) arrives on the other end; after,
+none does, while the sender keeps running and a packet to a port that is not discovery's still arrives. The guard's own
+tests: `the_quiet_table_is_in_place_from_boot_and_avahi_keeps_running` in `cli_wifi_guard.rs`.
+
+The table was loaded in a throwaway network namespace
 on a real kernel and sent packets: a SYN, a UDP packet and a ping from a private address were logged; a lone ACK, the answers of
 a connection this computer made and packets from a public address were not; the discovery ports above were held back and DNS
 was not.
@@ -644,7 +662,6 @@ answer that points at this computer itself (127.0.0.0/8, 0.0.0.0/8) is "bad" wit
 
 - The notification's button only trusts. Home, the real address and discoverable are Settings' choices (or `sudo
   heimdall-wifi-guard trust --home`, `discoverable on`).
-- The quiet table is loaded when a connection comes up, not at boot, and Avahi is stopped on networks that are not home.
 - Devices that look up this computer, and new devices on trusted networks that are not home, are not reported.
 - The router's fingerprint does not include the DHCP option set (NetworkManager's dispatcher does not pass it), the router's
   admin certificate or SSH key, or the RA lifetimes.

@@ -1,8 +1,8 @@
 //! `heimdall-wifi-guard`: trusted and untrusted Wi-Fi networks, and the VPN with a kill switch. NetworkManager's dispatcher
-//! calls `pre-up`, `up` and `down`; the owner calls `status`, `trust`, `untrust`, `vpn-import`, `vpn-remove`, `sign-in`,
-//! `ruleset-check`. Every step, file and tool call is the one the Python program made, which this replaced (gone since
-//! HEI-72; what both did is recorded in testdata/wifitools, tests/cli_wifitools.rs); `py.rs` carries Python's own rules
-//! where a file can hold anything.
+//! calls `pre-up`, `up` and `down`, heimdall-wifi-quiet.service `boot`; the owner calls `status`, `trust`, `untrust`,
+//! `vpn-import`, `vpn-remove`, `sign-in`, `ruleset-check`. Every step, file and tool call is the one the Python program
+//! made, which this replaced (gone since HEI-72; what both did is recorded in testdata/wifitools, tests/cli_wifitools.rs);
+//! `py.rs` carries Python's own rules where a file can hold anything.
 
 use super::addr;
 use super::py::{self, Dict, Done, PyErr, PyResult, Val};
@@ -96,11 +96,12 @@ Each Wi-Fi network is untrusted, trusted or home:
   - home (sudo heimdall-wifi-guard trust --home): the device list (heimdalld lan scan), discovery (Avahi), no router watch and no
     VPN. It is also bound to the router's hardware address, as trust was before the levels. --real-address also sends the
     computer's real hardware address and name there.
-On every network except home, this computer does not announce itself: Avahi is stopped and Heimdall's own nftables table drops
-its discovery traffic on Wi-Fi (mDNS, LLMNR, SSDP, NetBIOS, WS-Discovery, KDE Connect, Syncthing, Steam and Dropbox discovery),
-the profile stops sending the computer's name and uses a hardware address of its own for the network. The same table logs (does
-not allow) each device on the network itself that starts a connection, sends a packet or pings this computer over Wi-Fi, once
-per device an hour: heimdalld reports it. The firewall (ufw) itself is never changed.
+On every network except home, this computer does not announce itself: Heimdall's own nftables table, in place from boot on,
+drops its discovery traffic on Wi-Fi (mDNS, LLMNR, SSDP, NetBIOS, WS-Discovery, KDE Connect, Syncthing, Steam and Dropbox
+discovery; Avahi keeps running, and what it announces stays in), the profile stops sending the computer's name and uses a
+hardware address of its own for the network. The same table logs (does not allow) each device on the network itself that
+starts a connection, sends a packet or pings this computer over Wi-Fi, once per device an hour: heimdalld reports it. The
+firewall (ufw) itself is never changed.
 Wired (Ethernet) networks are untrusted too, unless made home: their profile gets the same private settings (a made-up hardware
 address, no computer name, DHCP identifiers from that address, IPv6 privacy addresses). Nothing else changes on them (no
 lockdown, quiet table or VPN). A home wired network is bound to its router's hardware address, since a wired profile joins
@@ -121,7 +122,7 @@ whatever network its cable is plugged into; one whose router keeps an address fo
   heimdall-wifi-guard vpn-import FILE.conf      set up the VPN from a WireGuard file (from your Proton VPN account) (root)
   heimdall-wifi-guard vpn-remove                remove it (root)
   heimdall-wifi-guard sign-in                   on a network with a sign-in page: open it for 5 minutes, then the VPN (root)
-NetworkManager's dispatcher calls the rest (pre-up, up, down, online, vpn-down).
+NetworkManager's dispatcher calls the rest (pre-up, up, down, online, vpn-down), and heimdall-wifi-quiet.service boot.
 "#;
 
 /// `pair-phone`'s help (newer than the port: the main help stays the one the Python program printed).
@@ -1214,28 +1215,34 @@ impl Guard {
         Ok(d)
     }
 
-    /// on: the private profile, and not announcing (Avahi stopped, remembered) unless the network was made discoverable; off
-    /// (home, or no Wi-Fi any more): Avahi back if it ran.
-    fn quiet(&self, uuid: &str, on: bool, discoverable: bool) -> PyResult<()> {
-        let mut state = self.load(&self.state_path())?;
-        let mute = on && !discoverable;
-        if mute {
-            if py::strip(&self.out(&["systemctl", "is-active", "avahi-daemon.service"])?) == "active" {
-                state.set("avahi_was_on", Val::Bool(true));
-                self.sh(&["systemctl", "stop", "avahi-daemon.socket", "avahi-daemon.service"])?;
+    /// on (every network but home): the private profile, from the next connection on. Avahi keeps running (HEI-17): the quiet
+    /// table, in place from boot on (`boot`), keeps what it announces off Wi-Fi on every network but home and those made
+    /// discoverable, so stopping it only broke what uses it. One an older guard stopped (the state's avahi_was_on, kept in /run
+    /// until the next restart) is started again.
+    fn quiet(&self, uuid: &str, on: bool) -> PyResult<()> {
+        if let Some(was) = self.load(&self.state_path())?.get("avahi_was_on") {
+            if was.truthy() {
+                self.sh(&["systemctl", "start", "avahi-daemon.socket", "avahi-daemon.service"])?;
             }
-        } else if state.pop("avahi_was_on").is_some_and(|v| v.truthy()) {
-            self.sh(&["systemctl", "start", "avahi-daemon.socket", "avahi-daemon.service"])?;
+            self.state_key("avahi_was_on", None)?;
         }
         if on {
             self.private_profile(uuid, false, None)?;
         }
-        let kw: Vec<(&str, Val)> = state.0.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
-        self.set_state(&kw)?;
-        if !mute {
-            self.set_state(&[("avahi_was_on", Val::Bool(false))])?;
-        }
         Ok(())
+    }
+
+    /// `boot` (root; heimdall-wifi-quiet.service, before NetworkManager brings any network up): the quiet table in place on
+    /// every Wi-Fi interface before the first connection, as on every network but home, whatever starts announcing first
+    /// (HEI-17). A home network takes it away when it comes up, as before; nothing else is asked of anyone at boot.
+    fn boot(&self) -> PyResult<i32> {
+        self.root()?;
+        if self.quiet_table(true, false)? {
+            println!("the quiet table is in place: nothing announces this computer on Wi-Fi until a home network comes up");
+            return Ok(0);
+        }
+        eprintln!("heimdall-wifi-guard: the quiet table could not be loaded (sudo heimdall-wifi-guard quiet-check says why)");
+        Ok(1)
     }
 
     fn vpn(&self) -> PyResult<Val> {
@@ -1591,7 +1598,7 @@ impl Guard {
         if level == "home" {
             self.unlock()?;
             self.quiet_table(false, false)?;
-            self.quiet(uuid, false, false)?;
+            self.quiet(uuid, false)?;
             self.public(false);
             self.online(false);
             let p = self.protections(iface, uuid, false, true)?;
@@ -1638,7 +1645,7 @@ impl Guard {
         // discoverable: the owner let this computer announce itself here (not on a trusted profile found changed: told above)
         let disc = discoverable_of(entry.as_ref(), &ssid) && !(named != "untrusted" && level == "untrusted");
         self.quiet_table(true, disc)?;
-        self.quiet(uuid, true, disc)?;
+        self.quiet(uuid, true)?;
         self.quiet_router(iface)?;
         self.public(level == "untrusted");
         let vpn = self.vpn()?;
@@ -1720,10 +1727,8 @@ impl Guard {
             self.sh(&["nmcli", "connection", "down", &vu])?;
         }
         self.unlock()?;
-        // the quiet table stays, for the next network; Avahi comes back only when no Wi-Fi is connected any more
-        if now.is_none() {
-            self.quiet(uuid, false, false)?;
-        }
+        // the quiet table stays, for the next network
+        self.quiet(uuid, false)?;
         self.public(false);
         self.online(false);
         self.set_state(&[
@@ -1836,9 +1841,9 @@ impl Guard {
         self.save(&self.keys, &pins, 0o600)?;
         let vpn = self.vpn()?.truthy();
         if !home {
-            // in force now, not only from the next connection: the quiet table, Avahi off and the private profile
+            // in force now, not only from the next connection: the quiet table and the private profile
             self.quiet_table(true, disc)?;
-            self.quiet(&uuid, true, disc)?;
+            self.quiet(&uuid, true)?;
             self.quiet_router(&iface)?; // the table may be a fresh one: it learns this network's router again
         } else {
             if real {
@@ -1862,7 +1867,7 @@ impl Guard {
             }
             self.unlock()?;
             self.quiet_table(false, false)?;
-            self.quiet(&uuid, false, false)?;
+            self.quiet(&uuid, false)?;
         }
         let st = self.load(&self.state_path())?;
         if py::eq(st.get("wifi").unwrap_or(&Val::None), &py::s(&uuid)) {
@@ -2012,7 +2017,7 @@ impl Guard {
         if !now.is_empty() && gone.contains(&now) && py::eq(st.get("wifi").unwrap_or(&Val::None), &py::s(&now)) && !iface.is_empty() {
             let disc = discoverable_of(kept.get(&now), &ssid);
             self.quiet_table(true, disc)?;
-            self.quiet(&now, true, disc)?;
+            self.quiet(&now, true)?;
             self.quiet_router(&iface)?;
             let vpn_on = matches!(st.get("protections"), Some(Val::Dict(p)) if matches!(p.get("vpn"), Some(Val::Bool(true))));
             let p = self.protections(&iface, &now, vpn_on, disc)?;
@@ -2179,7 +2184,7 @@ impl Guard {
         if uuid == now && py::eq(st.get("wifi").unwrap_or(&Val::None), &py::s(&now)) && !iface.is_empty() && !home {
             let disc = discoverable_of(t.get(&uuid), &ssid);
             self.quiet_table(true, disc)?;
-            self.quiet(&uuid, true, disc)?;
+            self.quiet(&uuid, true)?;
             self.quiet_router(&iface)?; // a fresh table: it learns this network's router again
             let vpn_on = matches!(st.get("protections"), Some(Val::Dict(p)) if matches!(p.get("vpn"), Some(Val::Bool(true))));
             let p = self.protections(&iface, &uuid, vpn_on, disc)?;
@@ -2624,6 +2629,7 @@ fn dispatch(g: &Guard, a: &[String]) -> PyResult<i32> {
         "pair-phone" => g.pair_phone(&a[1..])?,
         "ruleset-check" => return g.ruleset_check(a.get(1).map(String::as_str)),
         "quiet-check" => return g.quiet_check(),
+        "boot" => return g.boot(),
         _ => {
             println!("{DOC}");
             return Ok(2);

@@ -142,6 +142,10 @@ helper heimdall-wifi-guard
 i 755 $p/net/dispatcher.d/50-heimdall-wifi-guard usr/lib/NetworkManager/dispatcher.d/50-heimdall-wifi-guard
 i 755 $p/net/dispatcher.d/pre-up.d/50-heimdall-wifi-guard usr/lib/NetworkManager/dispatcher.d/pre-up.d/50-heimdall-wifi-guard
 i 644 $p/net/heimdall-wifi-privacy.conf          usr/lib/NetworkManager/conf.d/heimdall-wifi-privacy.conf
+# the quiet table from power-on, before any network (HEI-17): on with the package, as the dispatcher scripts are, so an upgrade
+# gets it too
+i 644 $p/net/units/heimdall-wifi-quiet.service   usr/lib/systemd/system/heimdall-wifi-quiet.service
+l ../heimdall-wifi-quiet.service                 usr/lib/systemd/system/multi-user.target.wants/heimdall-wifi-quiet.service
 # Settings' "Discoverable" switch for a Wi-Fi network (heimdall-wifi-guard discoverable on|off --uuid UUID, as root)
 i 644 $p/net/units/heimdall-wifi-discoverable-on@.service  usr/lib/systemd/system/heimdall-wifi-discoverable-on@.service
 i 644 $p/net/units/heimdall-wifi-discoverable-off@.service usr/lib/systemd/system/heimdall-wifi-discoverable-off@.service

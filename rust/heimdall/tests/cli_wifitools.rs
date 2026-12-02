@@ -686,7 +686,8 @@ fn guard_cases() {
     t.step(&["up", "wlan0", "cafe-uuid"], &o);
     let log = argv_log(&t);
     assert!(log.contains("nmcli [connection] [up] [vpn-uuid]") && !log.contains("[device] [disconnect]"), "{log}");
-    assert!(log.contains("systemctl [stop] [avahi-daemon.socket] [avahi-daemon.service]"), "it announces itself: {log}");
+    // Avahi keeps running: the quiet table keeps what it announces in (HEI-17)
+    assert!(!log.contains("avahi") && t.r.read("/srv/avahi-on").is_some() && t.r.read("/srv/quiet").is_some(), "{log}");
     assert!(log.contains("[ipv4.dhcp-send-hostname] [no]"), "{log}");
     assert!(t.r.read_str("/run/heimdall-wifi-guard/last.json").contains("\"event\": \"vpn-up\""));
     // the VPN failing drops the Wi-Fi
@@ -1104,7 +1105,7 @@ fn guard_commands() {
         on_wifi(r, "cafe-uuid", ROUTER);
     });
     t.step(&["sign-in"], &o);
-    // down: of a trusted network (Avahi back on), of something else, of the VPN while signing in
+    // down: of a trusted network, of something else, of the VPN while signing in
     let mut t = guard_steps(&rec, "down", &|r| {
         vpn_conf(r);
         on_wifi(r, "cafe-uuid", ROUTER);
@@ -1189,7 +1190,7 @@ fn guard_trust_level_fixes() {
     });
     let out = t.step(&["trust"], &o);
     assert!(
-        out.stdout.contains("Reconnect to it") && t.r.read("/srv/quiet").is_some() && t.r.read("/srv/avahi-on").is_none(),
+        out.stdout.contains("Reconnect to it") && t.r.read("/srv/quiet").is_some() && t.r.read("/srv/avahi-on").is_some(),
         "{}",
         out.stdout
     );
@@ -1331,7 +1332,7 @@ fn guard_trust_level_fixes() {
     let out = t.step(&["discoverable", "off", "--uuid", "cafe-uuid"], &o); // only a UUID as NetworkManager writes it
     assert!(out.stderr.contains("is not a connection UUID"), "{}", out.stderr);
     t.step(&["discoverable", "off"], &o);
-    assert!(!t.r.read_str("/srv/quiet-rules").contains("discoverable") && t.r.read("/srv/avahi-on").is_none());
+    assert!(!t.r.read_str("/srv/quiet-rules").contains("discoverable") && t.r.read("/srv/avahi-on").is_some());
     for args in [
         &["discoverable", "maybe"][..],
         &["discoverable", "on", "off"],
@@ -1383,7 +1384,7 @@ fn guard_trust_level_fixes() {
     assert!(t.r.read("/srv/quiet").is_none());
     let out = t.step(&["untrust", "Home"], &o);
     assert!(
-        out.stdout.contains("Home is untrusted now") && t.r.read("/srv/quiet").is_some() && t.r.read("/srv/avahi-on").is_none(),
+        out.stdout.contains("Home is untrusted now") && t.r.read("/srv/quiet").is_some() && t.r.read("/srv/avahi-on").is_some(),
         "{}",
         out.stdout
     );

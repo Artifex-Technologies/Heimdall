@@ -80,6 +80,7 @@ class Layout(unittest.TestCase):
             ("usr/lib/systemd/user/heimdall-wifi-aps-ask.service", "ExecStart=/usr/bin/heimdall-wifi-aps ask"),
             ("usr/lib/systemd/system/heimdall-net-gate-boot.service", "ExecStart=/usr/bin/heimdall-net-gate boot"),
             ("usr/lib/systemd/system/heimdall-net-gate.service", "ExecStart=/usr/bin/heimdall-net-gate sync"),
+            ("usr/lib/systemd/system/heimdall-wifi-quiet.service", "ExecStart=/usr/bin/heimdall-wifi-guard boot"),
         ]:
             with open(os.path.join(d, f)) as fh:
                 self.assertIn(want, fh.read(), f)
@@ -105,6 +106,25 @@ class Layout(unittest.TestCase):
         for action, (_, path, argv1, _, _) in found.items():
             if path == "/usr/bin/heimdalld":
                 self.assertIsNotNone(argv1, action)
+
+    def test_the_quiet_table_is_on_with_the_package_before_any_network(self):
+        """HEI-17: the quiet table from power-on. On with the package, as the guard's dispatcher scripts are, so an upgrade
+        gets it too (the first-install hook runs once); before NetworkManager brings a network up, and after a firewall that
+        loads a whole ruleset at boot, which would take the table away again."""
+        d, r = install(True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        wants = os.path.join(d, "usr/lib/systemd/system/multi-user.target.wants/heimdall-wifi-quiet.service")
+        self.assertEqual(os.readlink(wants), "../heimdall-wifi-quiet.service")
+        self.assertTrue(os.path.isfile(wants))
+        with open(os.path.join(d, "usr/lib/systemd/system/heimdall-wifi-quiet.service")) as fh:
+            unit = fh.read()
+        self.assertRegex(unit, r"(?m)^Before=NetworkManager\.service network-pre\.target\b")
+        self.assertRegex(unit, r"(?m)^After=.*\bnftables\.service\b.*\bufw\.service\b")
+        self.assertRegex(unit, r"(?m)^DefaultDependencies=no$")
+        self.assertRegex(unit, r"(?m)^Type=oneshot$")
+        # nothing in it may keep nft from the real network's tables
+        self.assertNotRegex(unit, r"(?m)^PrivateNetwork=")
+        self.assertRegex(unit, r"(?m)^CapabilityBoundingSet=CAP_NET_ADMIN$")
 
     def test_the_network_gate_is_on_with_the_package(self):
         """An upgrade must get the gate's units too (the first-install hook runs once), and the gate is heimdalld."""

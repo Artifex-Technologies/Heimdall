@@ -227,7 +227,7 @@ fn trust_home_with_the_real_address_opens_up() {
     wifi(&r, "Example-Home");
     profile(&r, "Example-Home", "wpa-psk");
     r.write("/srv/quiet", "");
-    r.write(STATE, r#"{"avahi_was_on": true}"#);
+    r.write(STATE, r#"{"avahi_was_on": true}"#); // Avahi stopped by a guard from before HEI-17: started again
     ok(&r, &["trust", "--home", "--real-address"]);
     let e = &json_file(&r, TRUSTED)["phone-uuid"];
     assert_eq!((&e["level"], &e["routers"]), (&json!("home"), &json!([MAC])));
@@ -308,7 +308,7 @@ fn trusted_hotspot_is_quiet_but_keeps_its_protections() {
         assert!(r.read(LAST).is_none(), "no notice on a trusted network");
         assert_eq!(quiet(&r), Some(false), "the quiet table is in place");
         assert!(called(&r, "ipv4.dhcp-send-hostname no"), "still no name sent");
-        assert!(called(&r, "systemctl stop avahi-daemon") || r.read("/srv/avahi-on").is_none());
+        assert!(!called(&r, "avahi") && r.read("/srv/avahi-on").is_some(), "Avahi keeps running (HEI-17): {}", r.calls());
         let st = state(&r);
         assert_eq!((&st["level"], &st["trusted"]), (&json!("trusted"), &json!(false)));
         assert!(st["protections"].is_object());
@@ -376,16 +376,52 @@ fn home_takes_the_quiet_table_away_and_down_leaves_it() {
     assert_eq!(quiet(&r), Some(false), "loaded before an untrusted network carries traffic");
     ok(&r, &["up", "wlan0", "cafe-uuid"]);
     clear(&r);
-    r.write("/srv/devices", "wlan1:wifi:connected:Other\n"); // another Wi-Fi still up: Avahi stays off
+    r.write("/srv/devices", "wlan1:wifi:connected:Other\n"); // another Wi-Fi still up
     ok(&r, &["down", "wlan0", "cafe-uuid"]);
     assert_eq!(quiet(&r), Some(false), "left in place for the next network");
-    assert!(!called(&r, "systemctl start avahi"), "{}", r.calls());
     r.write("/srv/devices", "");
     ok(&r, &["up", "wlan0", "cafe-uuid"]);
-    clear(&r);
-    ok(&r, &["down", "wlan0", "cafe-uuid"]); // no Wi-Fi any more: Avahi comes back (the table still mutes it on Wi-Fi)
-    assert!(called(&r, "systemctl start avahi"), "{}", r.calls());
+    ok(&r, &["down", "wlan0", "cafe-uuid"]); // no Wi-Fi any more: the table stays, muting Wi-Fi for the next one
     assert_eq!(quiet(&r), Some(false));
+    assert!(!called(&r, "avahi") && r.read("/srv/avahi-on").is_some(), "Avahi keeps running (HEI-17): {}", r.calls());
+}
+
+#[test]
+fn the_quiet_table_is_in_place_from_boot_and_avahi_keeps_running() {
+    // heimdall-wifi-quiet.service at power-on, before NetworkManager brings any network up: the quiet table muting every
+    // Wi-Fi interface, and nothing asked of NetworkManager, Avahi or anyone else (HEI-17)
+    let r = system("boot");
+    let out = ok(&r, &["boot"]);
+    assert_eq!(calls(&r), ["nft list table inet heimdall_wifi_quiet", "nft -f -"]);
+    assert_eq!((quiet(&r), r.read_str("/srv/quiet-rules")), (Some(false), g::quiet_ruleset(false)));
+    assert!(out.stdout.contains("the quiet table is in place"), "{}", out.stdout);
+    assert!(r.read(STATE).is_none(), "nothing written");
+    // the unit again: in place already, nothing loaded
+    clear(&r);
+    ok(&r, &["boot"]);
+    assert_eq!(calls(&r), ["nft list table inet heimdall_wifi_quiet"]);
+    // the first network, untrusted: the table stays, Avahi keeps running (what it announces stays in)
+    no_vpn(&r);
+    ok(&r, &["pre-up", "wlan0", "cafe-uuid"]);
+    ok(&r, &["up", "wlan0", "cafe-uuid"]);
+    assert_eq!(quiet(&r), Some(false));
+    assert!(!called(&r, "avahi") && r.read("/srv/avahi-on").is_some(), "{}", r.calls());
+    assert!(state(&r).get("avahi_was_on").is_none());
+    // Avahi stopped by a guard from before HEI-17 (its note in /run, until the next restart): started again, the note gone
+    std::fs::remove_file(r.host("/srv/avahi-on")).unwrap();
+    set_state(&r, json!({"avahi_was_on": true}));
+    ok(&r, &["up", "wlan0", "cafe-uuid"]);
+    assert!(r.read("/srv/avahi-on").is_some() && state(&r).get("avahi_was_on").is_none(), "{}", r.calls());
+    // a home network still takes the table away when it comes up
+    trusted(&r, json!({"home-uuid": {"ssid": "Cafe", "routers": [MAC]}}));
+    ok(&r, &["up", "wlan0", "home-uuid"]);
+    assert_eq!(quiet(&r), None);
+    // not loaded: said, and the unit fails; not root: refused
+    r.write("/srv/nft-fails", "");
+    let out = guard(&r, &["boot"]);
+    assert_eq!((out.code, out.stderr.contains("could not be loaded")), (1, true), "{out:?}");
+    let out = r.run_as("/usr/bin/heimdall-wifi-guard", &rust_bin(), &["boot"], &Opts { root: false, ..guard_opts() });
+    assert_eq!((out.code, out.stderr.contains("this needs root")), (1, true), "{out:?}");
 }
 
 #[test]
@@ -511,7 +547,7 @@ fn trust_from_home_closes_up_now() {
     set_state(&r, json!({"wifi": "phone-uuid", "level": "home", "protections": {"not_announcing": false}}));
     let out = ok(&r, &["trust"]);
     assert_eq!(quiet(&r), Some(false), "the quiet table is loaded now, not at the next connection");
-    assert!(called(&r, "systemctl stop avahi-daemon"));
+    assert!(!called(&r, "avahi") && r.read("/srv/avahi-on").is_some(), "Avahi keeps running (HEI-17): {}", r.calls());
     assert!(calls(&r).iter().any(|c| c.contains("cloned-mac-address stable") && c.contains("dhcp-send-hostname no")), "{}", r.calls());
     assert_eq!(state(&r)["level"], json!("trusted"));
     assert_eq!(state(&r)["protections"]["not_announcing"], json!(true));
@@ -676,12 +712,11 @@ fn discoverable_is_the_owners_choice_per_network() {
     ok(&r, &["up", "wlan0", "phone-uuid"]); // untrusted, quiet
     assert_eq!(quiet(&r), Some(false));
     assert_eq!(ok(&r, &["discoverable"]).stdout.lines().last(), Some("Cafe: discoverable off"));
-    assert!(r.read("/srv/avahi-on").is_none(), "Avahi stopped on an untrusted network");
-    set_state(&r, json!({"avahi_was_on": true}));
+    assert!(!called(&r, "avahi") && r.read("/srv/avahi-on").is_some(), "Avahi keeps running (HEI-17): {}", r.calls());
     clear(&r);
-    ok(&r, &["discoverable", "on"]); // at once on the network connected now: discovery let out, Avahi back
+    ok(&r, &["discoverable", "on"]); // at once on the network connected now: discovery let out, Avahi's announcements too
     assert_eq!(quiet(&r), Some(true));
-    assert!(calls(&r).iter().any(|c| c == "systemctl start avahi-daemon.socket avahi-daemon.service"), "{}", r.calls());
+    assert!(!called(&r, "avahi") && r.read("/srv/avahi-on").is_some(), "Avahi keeps running (HEI-17): {}", r.calls());
     let remembered = json!({"phone-uuid": {"ssid": "Cafe", "level": "untrusted", "discoverable": true}});
     assert_eq!(json_file(&r, TRUSTED), remembered);
     let p = &state(&r)["protections"];
@@ -699,11 +734,10 @@ fn discoverable_is_the_owners_choice_per_network() {
     assert_eq!(quiet(&r), Some(true));
     ok(&r, &["untrust", "Cafe"]); // ... and so does untrusting
     assert_eq!(json_file(&r, TRUSTED), remembered);
-    r.write("/srv/avahi-on", "");
     refused(&r, &["discoverable", "off", "--uuid", "phone-uuid"]); // only a UUID as NetworkManager writes it
     ok(&r, &["discoverable", "off"]);
     assert_eq!(quiet(&r), Some(false));
-    assert!(called(&r, "systemctl stop avahi-daemon"));
+    assert!(!called(&r, "avahi") && r.read("/srv/avahi-on").is_some(), "Avahi keeps running (HEI-17): {}", r.calls());
     assert_eq!(json_file(&r, TRUSTED), json!({}), "nothing left to remember");
     for args in [&["discoverable", "maybe"][..], &["discoverable", "on", "off"], &["discoverable", "on", "--uuid"]] {
         refused(&r, args);
@@ -729,7 +763,7 @@ fn untrust_takes_effect_at_once() {
     assert_eq!(quiet(&r), None);
     let out = ok(&r, &["untrust", "Example-Phone"]);
     assert_eq!(quiet(&r), Some(false), "the quiet table now, not at the next connection");
-    assert!(called(&r, "systemctl stop avahi-daemon"));
+    assert!(!called(&r, "avahi") && r.read("/srv/avahi-on").is_some(), "Avahi keeps running (HEI-17): {}", r.calls());
     assert_eq!((&state(&r)["level"], &state(&r)["trusted"]), (&json!("untrusted"), &json!(false)));
     assert!(out.stdout.contains("Reconnect"), "{}", out.stdout);
 }
@@ -746,7 +780,8 @@ fn untrusted_network_locks_first_then_vpn() {
     assert!(locked_at <= vpn, "locked before the VPN");
     assert!(!called(&r, "nmcli device disconnect wlan0"));
     assert_eq!(note(&r)["event"], json!("vpn-up"));
-    assert!(called(&r, "systemctl stop avahi-daemon"), "it announces itself");
+    assert!(!called(&r, "avahi") && r.read("/srv/avahi-on").is_some(), "Avahi keeps running (HEI-17): {}", r.calls());
+    assert_eq!(quiet(&r), Some(false), "what it announces stays in");
     assert!(called(&r, "ipv4.dhcp-send-hostname no"));
 }
 
