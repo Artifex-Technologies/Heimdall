@@ -261,8 +261,13 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   `/run/heimdall-wifi-guard/state.json` says whether a trusted network counts as trusted this time and which `protections`
   are on (`discoverable` among them); while an untrusted network has them changed (HEI-29) it also keeps what the guard puts
   back: `tcp_timestamps_was` (net.ipv4.tcp_timestamps' value before, a string of digits) and `bluetooth_discoverable_was`
-  (the adapters made not discoverable, `["hci0"]`). `/run/heimdall-wifi-guard/hidden.json` (`time`, `event` "hidden",
-  `uuid`, `ssid`, `message`) is the notice that a hidden network is saved, read by `heimdall-wifi-notify` only.
+  (the adapters made not discoverable, `["hci0"]`). `/var/lib/heimdall-wifi-guard/kept.json` (root's;
+  `{"connectivity_check_was": true}`, gone when nothing is kept, HEI-26) is what the guard puts back that must outlive a
+  restart: NetworkManager's `ConnectivityCheckEnabled`, which the guard switches off over D-Bus on an untrusted network
+  without the VPN once it is online, and NetworkManager keeps across a restart. NetworkManager's dispatcher runs
+  `heimdall-wifi-guard online` (root) when its connectivity becomes `FULL`. `/run/heimdall-wifi-guard/hidden.json` (`time`,
+  `event` "hidden", `uuid`, `ssid`, `message`) is the notice that a hidden network is saved, read by `heimdall-wifi-notify`
+  only.
   [WIFI_TRUST.md](WIFI_TRUST.md).
 - **Who:** Yggdrasil Settings (`packages/settings/src/wifitrust.rs`), the device list (reads the levels), `heimdall-wifi-notify`
   (the button: reads `state.json`'s `wifi` and `level`, runs `trust --uuid`).

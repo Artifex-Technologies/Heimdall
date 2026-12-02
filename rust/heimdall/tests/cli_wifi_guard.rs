@@ -1172,11 +1172,11 @@ fn bluetooth_is_not_discoverable_on_an_untrusted_network() {
     assert!(out.stderr.is_empty(), "{}", out.stderr);
     assert_eq!(kept(&r, "bluetooth_discoverable_was"), None);
     assert_eq!(note(&r)["event"], json!("no-vpn"));
-    // no Bluetooth adapter at all: BlueZ is not asked
+    // no Bluetooth adapter at all: BlueZ is not asked (busctl asks NetworkManager about its online check, HEI-26)
     let r = system("bluetooth-none");
     no_vpn(&r);
     ok(&r, &["up", "wlan0", "cafe-uuid"]);
-    assert!(!called(&r, "busctl"), "{}", r.calls());
+    assert!(!called(&r, "org.bluez"), "{}", r.calls());
 }
 
 #[test]
@@ -1264,4 +1264,215 @@ fn a_saved_hidden_network_is_told_once_per_profile() {
     // what the notifier remembers names no network
     let seen = r.read_str("/home/owner/.local/state/heimdall/wifi-notified.json");
     assert!(seen.contains("\"hidden ") && !seen.contains("Example"), "{seen}");
+}
+
+// ---- NetworkManager's online check on an untrusted network (HEI-26)
+
+/// What the guard keeps across a restart: NetworkManager's check was on before it switched it off.
+const KEPT: &str = "/var/lib/heimdall-wifi-guard/kept.json";
+
+/// NetworkManager answering `busctl` as it does for its ConnectivityCheckEnabled (/srv/nm-check, "true" or "false"; a Set
+/// writes it, as NetworkManager keeps it, across a restart too); /srv/nm-off: NetworkManager is not running. `nmcli
+/// networking connectivity check` (the fake in tests/common/wifi.rs) notes a check made over the network in /srv/nm-checked,
+/// only while the check is on, and answers what /srv/nm-answer says ("full" without it).
+fn networkmanager(r: &Root, on: bool) {
+    r.write("/srv/nm-check", if on { "true" } else { "false" });
+    recorder(
+        r,
+        "busctl",
+        r#"[ -e /srv/nm-off ] && { echo 'Call failed: Destination does not exist' >&2; exit 1; }
+[ "$1" = --auto-start=no ] || { echo 'this would start NetworkManager' >&2; exit 9; }
+[ "$4 $5 $6 $9 ${10}" = 'org.freedesktop.NetworkManager /org/freedesktop/NetworkManager org.freedesktop.DBus.Properties org.freedesktop.NetworkManager ConnectivityCheckEnabled' ] || { echo 'Call failed: Unknown object' >&2; exit 1; }
+case "$7 $8 ${11}" in
+  'Get ss ') echo "v b $(cat /srv/nm-check)" ;;
+  'Set ssv b') printf '%s' "${12}" > /srv/nm-check ;;
+  *) exit 1 ;;
+esac
+"#,
+    );
+}
+
+/// Whether NetworkManager's check is on now ("true" or "false").
+fn nm(r: &Root) -> String {
+    r.read_str("/srv/nm-check")
+}
+
+/// The checks made over the network when the guard asked for one.
+fn asked(r: &Root) -> usize {
+    r.read_str("/srv/nm-checked").lines().count()
+}
+
+#[test]
+fn networkmanagers_online_check_runs_once_per_connection_on_an_untrusted_network() {
+    let r = system("online-check");
+    no_vpn(&r);
+    networkmanager(&r, true);
+    // each connection to an untrusted network: one check at connect, then off; back on when the network goes
+    for n in 1..=2 {
+        ok(&r, &["pre-up", "wlan0", "cafe-uuid"]);
+        assert_eq!(nm(&r), "true", "NetworkManager's own check at connect is a real one");
+        ok(&r, &["up", "wlan0", "cafe-uuid"]);
+        assert_eq!((nm(&r), asked(&r)), ("false".into(), n), "connection {n}");
+        assert_eq!(json_file(&r, KEPT), json!({"connectivity_check_was": true}));
+        // the guard again on the same connection (after a crash): nothing asked again
+        ok(&r, &["up", "wlan0", "cafe-uuid"]);
+        assert_eq!((nm(&r), asked(&r)), ("false".into(), n));
+        r.write("/srv/devices", "");
+        ok(&r, &["down", "wlan0", "cafe-uuid"]);
+        assert_eq!(nm(&r), "true");
+        assert!(r.read(KEPT).is_none(), "nothing left to put back");
+    }
+    let argv = r.read_str("/.fake-argv");
+    let off = "busctl [--auto-start=no] [--timeout=5] [call] [org.freedesktop.NetworkManager] [/org/freedesktop/NetworkManager] [org.freedesktop.DBus.Properties] [Set] [ssv] [org.freedesktop.NetworkManager] [ConnectivityCheckEnabled] [b] [false]";
+    assert!(argv.contains(off) && argv.contains("nmcli [networking] [connectivity] [check]"), "over D-Bus, never starting it: {argv}");
+    // a sign-in page: the check stays on (it is how NetworkManager, heimdall-wifi-check and the desktop find the page and
+    // see it passed) until NetworkManager says the computer is online (the dispatcher's connectivity-change: `online`)
+    for answer in ["portal", "limited"] {
+        r.write("/srv/nm-answer", format!("{answer}\n"));
+        ok(&r, &["pre-up", "wlan0", "cafe-uuid"]);
+        ok(&r, &["up", "wlan0", "cafe-uuid"]);
+        assert_eq!(nm(&r), "true", "{answer}");
+        assert!(r.read(KEPT).is_none(), "{answer}");
+        ok(&r, &["online"]);
+        assert_eq!(nm(&r), "false", "{answer}");
+        assert_eq!(json_file(&r, KEPT), json!({"connectivity_check_was": true}));
+        r.write("/srv/devices", "");
+        ok(&r, &["down", "wlan0", "cafe-uuid"]);
+        assert_eq!(nm(&r), "true");
+    }
+    std::fs::remove_file(r.host("/srv/nm-answer")).unwrap();
+    // status says it on the network
+    ok(&r, &["pre-up", "wlan0", "cafe-uuid"]);
+    ok(&r, &["up", "wlan0", "cafe-uuid"]);
+    wifi(&r, "Cafe");
+    r.write("/srv/con-uuid", "cafe-uuid\n");
+    let text = ok(&r, &["status"]).stdout;
+    let says = "NetworkManager's online check: off on this untrusted network once it was found online (on again when you leave it)";
+    assert!(text.contains(says), "{text}");
+    // switched off on the network: /run starts empty, NetworkManager kept its check off, kept.json says it was on. The next
+    // connection's pre-up puts it back, and its up checks once and switches it off again
+    r.write("/srv/devices", "");
+    std::fs::remove_dir_all(r.host("/run/heimdall-wifi-guard")).unwrap();
+    let before = asked(&r);
+    ok(&r, &["pre-up", "wlan0", "cafe-uuid"]);
+    assert_eq!(nm(&r), "true", "back on before the connection carries traffic");
+    assert!(r.read(KEPT).is_none());
+    // NetworkManager saying it is online while the connection is still coming up: its own up decides
+    ok(&r, &["online"]);
+    assert_eq!(nm(&r), "true");
+    ok(&r, &["up", "wlan0", "cafe-uuid"]);
+    assert_eq!((nm(&r), asked(&r)), ("false".into(), before + 1));
+    // ... and gets it back on a wired network, when that is the first connection after the restart
+    std::fs::remove_dir_all(r.host("/run/heimdall-wifi-guard")).unwrap();
+    r.write("/srv/ctype", "802-3-ethernet\n");
+    ok(&r, &["up", "eth0", "wired-uuid"]);
+    assert_eq!(nm(&r), "true");
+    assert!(r.read(KEPT).is_none());
+    // a wired connection beside an untrusted Wi-Fi network leaves the Wi-Fi's setting as it is
+    std::fs::remove_file(r.host("/srv/ctype")).unwrap();
+    ok(&r, &["up", "wlan0", "cafe-uuid"]);
+    r.write("/srv/ctype", "802-3-ethernet\n");
+    ok(&r, &["up", "eth0", "wired-uuid"]);
+    assert_eq!(nm(&r), "false");
+}
+
+#[test]
+fn networkmanagers_online_check_changes_only_on_untrusted_networks_without_the_vpn() {
+    let r = system("online-check-levels");
+    networkmanager(&r, true);
+    trusted(
+        &r,
+        json!({"phone-uuid": {"ssid": "Example-Phone", "level": "trusted", "key_mgmt": "wpa-psk", "routers": []},
+               "home-uuid": {"ssid": "Example-Home", "level": "home", "key_mgmt": "wpa-psk", "routers": [MAC]}}),
+    );
+    r.write("/srv/ssid-phone-uuid", "Example-Phone\n");
+    r.write("/srv/ssid-home-uuid", "Example-Home\n");
+    // with the VPN set up the lockdown keeps the check off the Wi-Fi (the VPN's own connection is checked through it, and
+    // sign-in waits for that check): NetworkManager's setting stays as it is, on every level, online or not
+    for uuid in ["cafe-uuid", "phone-uuid", "home-uuid"] {
+        clear(&r);
+        ok(&r, &["pre-up", "wlan0", uuid]);
+        ok(&r, &["up", "wlan0", uuid]);
+        ok(&r, &["online"]);
+        assert_eq!((nm(&r), asked(&r)), ("true".into(), 0), "{uuid}");
+        assert!(!called(&r, "busctl"), "{uuid}: {}", r.calls());
+    }
+    // trusted and home networks without the VPN: as it is too
+    no_vpn(&r);
+    for uuid in ["phone-uuid", "home-uuid"] {
+        clear(&r);
+        ok(&r, &["pre-up", "wlan0", uuid]);
+        ok(&r, &["up", "wlan0", uuid]);
+        ok(&r, &["online"]);
+        assert_eq!((nm(&r), asked(&r)), ("true".into(), 0), "{uuid}");
+        assert!(!called(&r, "busctl"), "{uuid}: {}", r.calls());
+    }
+    // from an untrusted network to a trusted or home one (the untrusted one's down came late, or never): back on there
+    for uuid in ["phone-uuid", "home-uuid"] {
+        ok(&r, &["up", "wlan0", "cafe-uuid"]);
+        assert_eq!(nm(&r), "false");
+        ok(&r, &["up", "wlan0", uuid]);
+        assert_eq!(nm(&r), "true", "{uuid}");
+        assert!(r.read(KEPT).is_none());
+    }
+    // trusting the untrusted network I am on puts it back at once; untrusting it checks once and switches it off at once
+    wifi(&r, "Cafe");
+    r.write("/srv/con-uuid", "cafe-uuid\n");
+    ok(&r, &["up", "wlan0", "cafe-uuid"]);
+    ok(&r, &["trust"]);
+    assert_eq!(nm(&r), "true");
+    let before = asked(&r);
+    ok(&r, &["untrust", "Cafe"]);
+    assert_eq!((nm(&r), asked(&r)), ("false".into(), before + 1));
+}
+
+#[test]
+fn networkmanagers_online_check_off_by_my_choice_or_not_answering() {
+    // off by my own choice: no check by the guard, nothing kept, and still off after the network
+    let r = system("online-check-mine");
+    no_vpn(&r);
+    networkmanager(&r, false);
+    ok(&r, &["pre-up", "wlan0", "cafe-uuid"]);
+    ok(&r, &["up", "wlan0", "cafe-uuid"]);
+    ok(&r, &["online"]);
+    assert_eq!((nm(&r), asked(&r)), ("false".into(), 0));
+    assert!(r.read(KEPT).is_none());
+    r.write("/srv/devices", "");
+    ok(&r, &["down", "wlan0", "cafe-uuid"]);
+    assert_eq!(nm(&r), "false");
+    // NetworkManager not answering: nothing changes, and the guard does the rest as always
+    let r = system("online-check-silent");
+    no_vpn(&r);
+    networkmanager(&r, true);
+    r.write("/srv/nm-off", "");
+    let out = ok(&r, &["up", "wlan0", "cafe-uuid"]);
+    assert!(out.stderr.is_empty(), "{}", out.stderr);
+    assert_eq!((nm(&r), asked(&r)), ("true".into(), 0));
+    assert!(r.read(KEPT).is_none());
+    assert_eq!(note(&r)["event"], json!("no-vpn"));
+    // `online` is the dispatcher's, as root
+    let out = r.run_as("/usr/bin/heimdall-wifi-guard", &rust_bin(), &["online"], &Opts { root: false, ..guard_opts() });
+    assert_eq!((out.code, out.stderr.contains("this needs root")), (1, true), "{out:?}");
+}
+
+#[test]
+fn networkmanagers_online_check_when_the_vpn_comes_or_goes() {
+    // the VPN set up while an untrusted network has the check off: sign-in puts it back first, as it waits for the check to
+    // see the sign-in done
+    let r = system("online-check-vpn");
+    networkmanager(&r, true);
+    no_vpn(&r);
+    wifi(&r, "Cafe");
+    r.write("/srv/con-uuid", "cafe-uuid\n");
+    ok(&r, &["up", "wlan0", "cafe-uuid"]);
+    assert_eq!(nm(&r), "false");
+    vpn_conf(&r);
+    ok(&r, &["sign-in"]);
+    assert_eq!(nm(&r), "true");
+    assert!(r.read(KEPT).is_none() && locked(&r));
+    // the VPN removed on an untrusted network: nothing holds the check back there any more, so once now, then off
+    let before = asked(&r);
+    ok(&r, &["vpn-remove"]);
+    assert_eq!((nm(&r), asked(&r)), ("false".into(), before + 1));
+    assert_eq!(json_file(&r, KEPT), json!({"connectivity_check_was": true}));
 }

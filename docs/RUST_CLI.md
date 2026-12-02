@@ -360,7 +360,9 @@ Proof:
   fake `/sys` with a Wi-Fi and a wired interface, an iPhone's USB link driven by `ipheth` among them), and the guard's own
   functions where the Python test called them (the trust level, the quiet table's and the lockdown's rules, ufw's rules
   and ports, WireGuard files). Newer than the port: HEI-29's six (TCP timestamps and Bluetooth on untrusted networks, a
-  saved hidden network), each guard run in a network namespace of its own with a file over `net.ipv4.tcp_timestamps`.
+  saved hidden network), each guard run in a network namespace of its own with a file over `net.ipv4.tcp_timestamps`, and
+  HEI-26's four (NetworkManager's online check on untrusted networks, with a stand-in busctl answering as NetworkManager
+  does).
 - `tests/wifitools_python.rs` sends seeded made-up input to heimdall-wifi-check's own functions and to Python's json, re,
   ipaddress, http.client and urllib (`rust/parity/harness/wifitools-oracle.py`, one process; nothing is looked up,
   getaddrinfo answers from a table) and to the port: 35,489 cases (nmcli lines and scan lists, the guard's split, the

@@ -21,7 +21,7 @@ pub fn new_root(tag: &str) -> Root {
 }
 
 pub const GUARD: &str = "heimdall-wifi-guard";
-pub const GUARD_DIRS: &[&str] = &["/etc/heimdall", "/run", "/srv"];
+pub const GUARD_DIRS: &[&str] = &["/etc/heimdall", "/run", "/srv", "/var/lib/heimdall-wifi-guard"];
 /// The file standing in for /proc/sys/net/ipv4/tcp_timestamps in a guard's run (`guard_opts`).
 pub const TIMESTAMPS: &str = "/srv/net.ipv4.tcp_timestamps";
 
@@ -64,6 +64,10 @@ pub fn guard_root(r: &Root) {
     if [ -e /srv/import-fails ]; then echo 'Error: failed to import: bad file' >&2; exit 1; fi ;;
   "connection modify "*) if [ -e /srv/modify-fails ]; then echo 'Error: unknown connection' >&2; exit 10; fi ;;
   "-t -f CONNECTIVITY general") if [ -e /srv/connectivity ]; then cat /srv/connectivity; else echo full; fi ;;
+  "networking connectivity check")
+    # a check over the network only while NetworkManager's check is on (/srv/nm-check, which a stand-in busctl answers
+    # from: tests/cli_wifi_guard.rs); with it off NetworkManager answers "full" without asking anyone
+    if [ "$(cat /srv/nm-check 2>/dev/null)" = true ]; then echo made >> /srv/nm-checked; cat /srv/nm-answer 2>/dev/null || echo full; else echo full; fi ;;
   *) exit 0 ;;
 esac
 "#,
