@@ -276,6 +276,31 @@ What ClamAV is not given, and why:
 Together those are most of a package's files by count (a manual page and dozens of translations for each program), and
 none of them is a program, a library or a script this computer runs.
 
+**Packages left out by rule** (2026-12-02, LYK-44). On a system full of security tools, some packages hold files ClamAV
+knows on purpose: an exploit framework's payloads, a tool's sample binaries. Each would be a critical alert, every time,
+and teach me to ignore the alert. So an OS (or I) can name packages the scan leaves out, in
+`/etc/heimdall/pkgscan-skip.d/*.conf`:
+
+```
+# one package name or pattern a line: * is any run of characters, ? one; # starts a comment
+metasploit
+lykan-*        # every package of a family
+```
+
+- Only files ending in `.conf` are read, in name order (a `.pacnew` or an editor's copy beside one is not).
+- A rule file counts only when it and the folder are root's and writable by root alone (no group or other write), and
+  the file is a plain file, not a link. Otherwise it is ignored and the journal says why at every scan that has packages
+  to scan: a rule anyone could write would hide any package from the scan. A line that is not a name or pattern (a
+  pattern of wildcards alone, `*`, is not one) is said and ignored; the file's other lines still count.
+- A package a rule names is never given to ClamAV and never silently dropped: the scan's summary line counts and names
+  each one (`scanned 37 package(s), ...; skipped 3 by rule: metasploit, responder, sqlmap`). It is not remembered as
+  scanned, so `heimdalld pkgscan list` does not show it, and taking the rule away lets its next version be scanned.
+- A rule is by name only: a package of the same name from anywhere (the AUR too) is left out as well. Name packages
+  exactly where a pattern is not needed.
+
+LykanOS ships `lykanos.conf` there with its security tools (the image's tool core and the tools of its `[lykanos]`
+repository). Labyrinth OS ships none: everything is scanned.
+
 **Without ClamAV** nothing is scanned: the run says so once in the journal (until ClamAV is there again) and lets the
 queue go.
 
@@ -290,8 +315,10 @@ Limits:
   have been started.
 - A package reinstalled at the same version is not scanned again (an AUR package rebuilt without a new version too), and
   a package scanned clean is not scanned again when ClamAV's signatures learn of it later.
-- On a computer full of security tools (LykanOS), exploit collections hold files ClamAV knows on purpose, and each would
-  be an alert. LykanOS ships Heimdall off (`defaults-off`), and this unit with it.
+- On a computer full of security tools (LykanOS), exploit collections hold files ClamAV knows on purpose. The packages
+  its rules list are left out (above), so a poisoned copy of one of them is not caught; a tool installed later that is
+  not listed is scanned and alerts like any package. LykanOS also ships Heimdall off (`defaults-off`), and this unit with
+  it.
 - It is switched on with the rest on a first install (`heimdall-enable-defaults`). A system installed before needs it once:
   `sudo systemctl enable --now heimdall-pkgscan.path`.
 

@@ -16,6 +16,11 @@
 //! of a package's files by count); files over 256 MiB (ClamAV's own per-file limit here); a package's files past 2 GiB in
 //! all; links, folders and anything else that is not a regular file. ClamAV gets at most an hour a run: a package it did
 //! not finish stays pending for the next run.
+//!
+//! Packages left out by rule (`SKIP_DIR`, a CONTRACT: an OS lists there the packages whose files ClamAV knows on purpose,
+//! as LykanOS does for its security tools): never given to ClamAV, never remembered as scanned, and each named in the
+//! run's summary. A rule file counts only when it and its folder are root's and writable by root alone; otherwise it is
+//! ignored with a warning, since a rule anyone could write would hide any package from the scan.
 
 use crate::cli::immunity::scan::ClamAv;
 use crate::gojson::{self, Value};
@@ -34,6 +39,11 @@ const USAGE: &str = "heimdalld pkgscan: ClamAV looks at the files of each packag
 
 /// Root's folder for the queue, the memory and the findings (0755: the daemon reads the findings).
 pub const DIR: &str = "/var/lib/heimdall-pkgscan";
+/// The rules that leave packages out of the scan: every `*.conf` file here, in name order, one package name or pattern a
+/// line (`*` any run of characters, `?` one), `#` starting a comment. docs/IMMUNITY.md, "Packages left out by rule".
+pub const SKIP_DIR: &str = "/etc/heimdall/pkgscan-skip.d";
+/// The most a rule file holds (a list of every package of a large system is far less).
+const MAX_RULE_FILE: u64 = 1 << 20;
 /// What the daemon reads (`sources::files::LinesSource::pkgscan`): one JSON object per file ClamAV knew.
 pub const FINDINGS: &str = "/var/lib/heimdall-pkgscan/findings.jsonl";
 
@@ -179,14 +189,15 @@ pub fn queue(dir: &str, input: &[u8]) -> i32 {
 
 // ---- the scan (the root unit)
 
-/// The files of one scan, under its folder.
+/// The files of one scan, under its folder, and the folder of its rules.
 pub struct Paths {
     pub dir: String,
+    pub skip_dir: String,
 }
 
 impl Paths {
     pub fn new(dir: &str) -> Paths {
-        Paths { dir: dir.trim_end_matches('/').to_string() }
+        Paths { dir: dir.trim_end_matches('/').to_string(), skip_dir: SKIP_DIR.into() }
     }
     fn at(&self, name: &str) -> String {
         format!("{}/{name}", self.dir)
@@ -393,6 +404,142 @@ pub fn select(paths: &[String], max_file: u64, max_package: u64) -> Selection {
         s.files.push(p.clone());
     }
     s
+}
+
+// ---- the packages left out by rule
+
+/// Whether `name` matches `pat`: `*` stands for any run of characters (none too), `?` for one, everything else for itself.
+pub fn glob_match(pat: &str, name: &str) -> bool {
+    let (p, n) = (pat.as_bytes(), name.as_bytes());
+    let (mut i, mut j) = (0, 0);
+    // where the last `*` was, and where the name stood when it was reached: on a mismatch the `*` takes one more character
+    let mut star: Option<(usize, usize)> = None;
+    while j < n.len() {
+        if i < p.len() && (p[i] == b'?' || p[i] == n[j]) {
+            i += 1;
+            j += 1;
+        } else if i < p.len() && p[i] == b'*' {
+            star = Some((i, j));
+            i += 1;
+        } else if let Some((si, sj)) = star {
+            i = si + 1;
+            j = sj + 1;
+            star = Some((si, sj + 1));
+        } else {
+            return false;
+        }
+    }
+    p[i..].iter().all(|&c| c == b'*')
+}
+
+/// A rule as a line may hold it: a package name's characters and the wildcards, with at least one character of a name (a
+/// pattern of wildcards alone would leave every package out).
+pub fn valid_pattern(p: &str) -> bool {
+    p.len() <= 256
+        && p.bytes().all(|c| c.is_ascii_alphanumeric() || b"@._+-*?".contains(&c))
+        && p.bytes().any(|c| !matches!(c, b'*' | b'?'))
+}
+
+/// The rules of one file's text: each valid line's pattern, and a warning for each line that is not one.
+pub fn parse_rules(text: &str, file: &str) -> (Vec<String>, Vec<String>) {
+    let (mut rules, mut warnings) = (Vec::new(), Vec::new());
+    for (i, line) in text.lines().enumerate() {
+        let rule = line.split('#').next().unwrap_or("").trim();
+        if rule.is_empty() {
+            continue;
+        }
+        if valid_pattern(rule) {
+            rules.push(rule.to_string());
+        } else {
+            warnings.push(format!(
+                "{file}:{}: {} is not a package name or pattern (letters, digits, @._+-, * and ?); ignored",
+                i + 1,
+                crate::gotext::quote(&rule.chars().take(80).collect::<String>())
+            ));
+        }
+    }
+    (rules, warnings)
+}
+
+/// Why a rule file or its folder does not count (None: it is root's and writable by root alone).
+fn not_trusted(m: &std::fs::Metadata) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    (m.uid() != 0 || m.mode() & 0o022 != 0)
+        .then(|| format!("it must be root's and writable by root alone (owner {}, mode {:04o})", m.uid(), m.mode() & 0o7777))
+}
+
+/// The packages left out by rule: each pattern, with the file it came from.
+#[derive(Debug, Default, PartialEq)]
+pub struct SkipRules {
+    pub rules: Vec<(String, String)>,
+}
+
+impl SkipRules {
+    /// The rules in `dir`, and a warning for each file, line or folder that does not count. No folder: no rules, nothing
+    /// said. Only `*.conf` files are read (a pacman `.pacnew` or an editor's copy beside one is not).
+    pub fn read(dir: &str) -> (SkipRules, Vec<String>) {
+        let mut out = SkipRules::default();
+        let mut warnings = Vec::new();
+        match std::fs::symlink_metadata(dir) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (out, warnings),
+            Err(e) => {
+                warnings.push(format!("{dir}: {e}; its rules are ignored"));
+                return (out, warnings);
+            }
+            Ok(m) if !m.is_dir() => {
+                warnings.push(format!("{dir} is not a folder; its rules are ignored"));
+                return (out, warnings);
+            }
+            Ok(m) => {
+                if let Some(why) = not_trusted(&m) {
+                    warnings.push(format!("{dir} is ignored: {why}"));
+                    return (out, warnings);
+                }
+            }
+        }
+        let mut names: Vec<String> = match std::fs::read_dir(dir) {
+            Ok(rd) => rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect(),
+            Err(e) => {
+                warnings.push(format!("{dir}: {e}; its rules are ignored"));
+                return (out, warnings);
+            }
+        };
+        names.retain(|n| n.ends_with(".conf") && !n.starts_with('.'));
+        names.sort();
+        for name in names {
+            let path = format!("{dir}/{name}");
+            let f = match crate::safefs::open_no_links(&path, rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::NONBLOCK, 0) {
+                Ok(f) => f,
+                Err(e) => {
+                    warnings.push(format!("{path} is ignored: {e}"));
+                    continue;
+                }
+            };
+            let why = match f.metadata() {
+                Ok(m) if !m.is_file() => Some("it is not a plain file".to_string()),
+                Ok(m) => not_trusted(&m),
+                Err(e) => Some(e.to_string()),
+            };
+            if let Some(why) = why {
+                warnings.push(format!("{path} is ignored: {why}"));
+                continue;
+            }
+            let mut b = Vec::new();
+            if let Err(e) = f.take(MAX_RULE_FILE).read_to_end(&mut b) {
+                warnings.push(format!("{path} is ignored: {e}"));
+                continue;
+            }
+            let (rules, w) = parse_rules(&String::from_utf8_lossy(&b), &path);
+            warnings.extend(w);
+            out.rules.extend(rules.into_iter().map(|r| (r, path.clone())));
+        }
+        (out, warnings)
+    }
+
+    /// Whether a rule leaves this package out.
+    pub fn matches(&self, name: &str) -> bool {
+        self.rules.iter().any(|(r, _)| glob_match(r, name))
+    }
 }
 
 /// What ClamAV said about one file.
@@ -619,6 +766,22 @@ pub fn run(p: &Paths, tools: &Tools) -> i32 {
     if gone + known_version > 0 {
         log(&format!("{gone} package(s) no longer installed and {known_version} already scanned at their version: not scanned again"));
     }
+    // the packages a rule leaves out: named in the summary, not scanned, not remembered (a rule taken away later lets the
+    // package's next version be scanned)
+    let mut by_rule: Vec<String> = Vec::new();
+    if !todo.is_empty() {
+        let (rules, warnings) = SkipRules::read(&p.skip_dir);
+        for w in &warnings {
+            log(w);
+        }
+        todo.retain(|n| {
+            let skip = rules.matches(n);
+            if skip {
+                by_rule.push(n.clone());
+            }
+            !skip
+        });
+    }
     let mut files_of: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let todo_refs: Vec<&String> = todo.iter().collect();
     match pacman_lines(&tools.pacman, "-Ql", &todo_refs) {
@@ -718,8 +881,10 @@ pub fn run(p: &Paths, tools: &Tools) -> i32 {
             return 1;
         }
     }
-    // what is left: installed, and not scanned at the version installed
-    pending.retain(|n| versions.contains_key(n) && !scanned.get(n).is_some_and(|s| Some(&s.version) == versions.get(n)));
+    // what is left: installed, not left out by rule, and not scanned at the version installed
+    pending.retain(|n| {
+        versions.contains_key(n) && !by_rule.contains(n) && !scanned.get(n).is_some_and(|s| Some(&s.version) == versions.get(n))
+    });
     if let Err(e) = write_scanned(&scanned_path, &scanned) {
         log(&format!("cannot remember the scanned packages in {scanned_path}: {e}"));
     }
@@ -736,6 +901,9 @@ pub fn run(p: &Paths, tools: &Tools) -> i32 {
     let mut summary = format!("scanned {done} package(s), {files} file(s): {found} finding(s)");
     if errors > 0 {
         summary += &format!(", {errors} file(s) ClamAV could not scan");
+    }
+    if !by_rule.is_empty() {
+        summary += &format!("; skipped {} by rule: {}", by_rule.len(), by_rule.join(", "));
     }
     if !skipped.is_empty() {
         summary += &format!("; not given to ClamAV: {}", skipped.join(", "));
@@ -886,6 +1054,72 @@ mod tests {
         assert!(finished, "{other}");
         assert!(matches!(v.get(&evil), Some(Verdict::Found(s)) if s.to_ascii_lowercase().contains("eicar")), "{v:?} {other}");
         assert_eq!(v.get(&clean), Some(&Verdict::Clean), "{other}");
+    }
+
+    #[test]
+    fn a_rule_is_a_name_or_a_pattern() {
+        // (pattern, name, matches)
+        let cases = [
+            ("metasploit", "metasploit", true),
+            ("metasploit", "metasploit-git", false),
+            ("metasploit", "xmetasploit", false),
+            ("lykan-*", "lykan-webaudit", true),
+            ("lykan-*", "lykan-", true),
+            ("lykan-*", "lykan", false),
+            ("*-git", "argus-git", true),
+            ("*-git", "argus-gitx", false),
+            ("python-*-git", "python-impacket-git", true),
+            ("a*b*c", "aXXbYYc", true),
+            ("a*b*c", "aXXbYY", false),
+            ("a*b", "abab", true),
+            ("hash?at", "hashcat", true),
+            ("hash?at", "hashat", false),
+            ("?", "x", true),
+        ];
+        for (pat, name, want) in cases {
+            assert_eq!(glob_match(pat, name), want, "{pat} {name}");
+        }
+        for ok in ["metasploit", "lykan-*", "*-git", "lib32-gcc-libs", "x@y_z+1.2", "hash?at"] {
+            assert!(valid_pattern(ok), "{ok}");
+        }
+        for bad in ["*", "**", "?*", "", "a b", "a/b", "[ab]", "a;b", &"a".repeat(257)] {
+            assert!(!valid_pattern(bad), "{bad}");
+        }
+        let (rules, warnings) = parse_rules(
+            "# LykanOS's tools\nmetasploit\n  sqlmap   # a comment after it\n\nlykan-*\n*\nrm -rf\n#only a comment\n",
+            "/etc/heimdall/pkgscan-skip.d/os.conf",
+        );
+        assert_eq!(rules, ["metasploit", "sqlmap", "lykan-*"]);
+        assert_eq!(
+            warnings,
+            [
+                "/etc/heimdall/pkgscan-skip.d/os.conf:6: \"*\" is not a package name or pattern (letters, digits, @._+-, * and ?); ignored",
+                "/etc/heimdall/pkgscan-skip.d/os.conf:7: \"rm -rf\" is not a package name or pattern (letters, digits, @._+-, * and ?); ignored",
+            ]
+        );
+    }
+
+    #[test]
+    fn rules_anyone_could_write_are_ignored() {
+        // as this account (not root), every rule file and folder made here is someone else's: none counts, each is said
+        if rustix::process::geteuid().is_root() {
+            return;
+        }
+        let d = tmp("rules");
+        assert_eq!(SkipRules::read(&format!("{d}/none")), (SkipRules::default(), Vec::<String>::new()), "no folder: no rules");
+        let dir = format!("{d}/skip.d");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(format!("{dir}/os.conf"), "evil\n").unwrap();
+        let (rules, warnings) = SkipRules::read(&dir);
+        assert!(rules.rules.is_empty() && !rules.matches("evil"));
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].starts_with(&format!("{dir} is ignored: it must be root's and writable by root alone (owner ")),
+            "{warnings:?}"
+        );
+        std::fs::write(format!("{d}/file"), "").unwrap();
+        let (_, warnings) = SkipRules::read(&format!("{d}/file"));
+        assert_eq!(warnings, [format!("{d}/file is not a folder; its rules are ignored")]);
     }
 
     #[test]

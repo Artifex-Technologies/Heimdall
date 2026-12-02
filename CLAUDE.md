@@ -79,8 +79,8 @@ updates that file in the same commit.
   fields); `/v1/review`; the grant gate; the advisory and the held-file analysis Heimdall asks of Sarina; containment
   (`/etc/heimdall/contained`); trust, origin, maintenance, scan-files; held-file release and confirm; the device list;
   wifi-health; Wi-Fi trust (`heimdall-wifi-guard`, `wifi-trusted.json`, `state.json`); heimdall-multilink;
-  heimdall-net-gate; heimdall-fileguard and heimdall-strip; the private microphone and heimdall-scrub; `defaults-off` and
-  `security-tools`; the macvendor crate; the mesh; ports 8930 and 8931.
+  heimdall-net-gate; heimdall-fileguard and heimdall-strip; the private microphone and heimdall-scrub; `defaults-off`,
+  `security-tools` and `pkgscan-skip.d`; the macvendor crate; the mesh; ports 8930 and 8931.
 - Used from others: Sarina's session files and service API (Sarina `docs/ECOSYSTEM.md` §4); Limbo's `events.jsonl` and
   `control.sock` (Limbo docs/CONTRACTS.md, docs/EVENTS.md, docs/QUARANTINE.md); Yggdrasil's `yggdrasil-gametime status`.
 

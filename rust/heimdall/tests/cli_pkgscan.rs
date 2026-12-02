@@ -245,3 +245,133 @@ fn only_root_queues_or_scans_and_a_link_is_not_followed() {
     assert!(q.stderr.contains("is not a folder"), "{q:?}");
     assert_eq!(std::fs::read_dir(r.host("/var/tmp/elsewhere")).unwrap().count(), 0);
 }
+
+const RULES: &str = "/etc/heimdall/pkgscan-skip.d";
+
+fn memo(r: &Root) -> serde_json::Value {
+    serde_json::from_str(&r.read_str("/var/lib/heimdall-pkgscan/scanned.json")).unwrap()
+}
+
+fn pending(r: &Root) -> serde_json::Value {
+    serde_json::from_str::<serde_json::Value>(&r.read_str("/var/lib/heimdall-pkgscan/pending.json")).unwrap()["packages"].clone()
+}
+
+#[test]
+fn a_package_a_rule_lists_is_skipped_counted_and_named() {
+    // (case, the rule file's text): evil left out by its name, by a pattern of each kind, among comments and other rules
+    let cases = [
+        ("by name", "# an OS's security tools: ClamAV knows their files on purpose\nevil\n"),
+        ("by a pattern", "ev*   # every package of the tool\n"),
+        ("by one character", "e?il\nnot-installed-*\n"),
+    ];
+    for (case, text) in cases {
+        let r = system("pkgscan-rule");
+        r.mkdir(RULES, 0o755);
+        r.write_mode(&format!("{RULES}/os.conf"), text, 0o644);
+        // a pacman copy and an editor's copy beside it are not rules
+        r.write_mode(&format!("{RULES}/os.conf.pacnew"), "clean\n", 0o644);
+        r.write_mode(&format!("{RULES}/os.conf~"), "clean\n", 0o644);
+        assert_eq!(queue(&r, "evil\nclean\n").code, 0, "{case}");
+        let out = scan(&r, Opts::default());
+        assert_eq!(out.code, 0, "{case}: {out:?}");
+        assert!(out.stderr.contains("scanned 1 package(s), 2 file(s): 0 finding(s); skipped 1 by rule: evil\n"), "{case}: {}", out.stderr);
+        assert!(!out.stderr.contains("ignored"), "{case}: nothing to warn about: {}", out.stderr);
+        // the package not listed is scanned; the listed one is neither given to ClamAV nor raised nor remembered
+        assert_eq!(r.read_str("/clamscan-list"), "/opt/clean/bin/clean\n/opt/clean/lib/libclean.so\n", "{case}");
+        assert!(findings(&r).is_empty(), "{case}");
+        let m = memo(&r);
+        assert_eq!((m["packages"]["clean"]["version"].as_str(), m["packages"]["evil"].is_null()), (Some("2.0-1"), true), "{case}");
+        assert_eq!(pending(&r), serde_json::json!([]), "{case}: not left pending either");
+        assert!(!r.calls().lines().any(|l| l.starts_with("pacman -Ql") && l.contains("evil")), "{case}: its files not even listed");
+    }
+
+    // every package left out: no ClamAV run at all, and still the summary
+    let r = system("pkgscan-rule-all");
+    r.mkdir(RULES, 0o755);
+    r.write_mode(&format!("{RULES}/a.conf"), "clean\n", 0o644);
+    r.write_mode(&format!("{RULES}/b.conf"), "evil\n", 0o644);
+    assert_eq!(queue(&r, "evil\nclean\n").code, 0);
+    let out = scan(&r, Opts::default());
+    assert_eq!(out.code, 0, "{out:?}");
+    assert!(out.stderr.contains("scanned 0 package(s), 0 file(s): 0 finding(s); skipped 2 by rule: clean, evil\n"), "{}", out.stderr);
+    assert_eq!(clamscan_runs(&r), 0);
+}
+
+#[test]
+fn a_rule_anyone_could_write_is_ignored_and_said() {
+    // (case, the rule file's mode, the folder's mode, what is said)
+    let cases = [
+        (
+            "a file anyone can write",
+            0o666,
+            0o755,
+            "/etc/heimdall/pkgscan-skip.d/os.conf is ignored: it must be root's and writable by root alone (owner 0, mode 0666)",
+        ),
+        (
+            "a file its group can write",
+            0o664,
+            0o755,
+            "/etc/heimdall/pkgscan-skip.d/os.conf is ignored: it must be root's and writable by root alone (owner 0, mode 0664)",
+        ),
+        (
+            "a folder anyone can write",
+            0o644,
+            0o777,
+            "/etc/heimdall/pkgscan-skip.d is ignored: it must be root's and writable by root alone (owner 0, mode 0777)",
+        ),
+    ];
+    for (case, file, dir, said) in cases {
+        let r = system("pkgscan-rule-open");
+        r.mkdir(RULES, 0o755);
+        r.write_mode(&format!("{RULES}/os.conf"), "evil\n", file);
+        std::fs::set_permissions(r.host(RULES), std::os::unix::fs::PermissionsExt::from_mode(dir)).unwrap();
+        assert_eq!(queue(&r, "evil\n").code, 0, "{case}");
+        let out = scan(&r, Opts::default());
+        assert_eq!(out.code, 0, "{case}: {out:?}");
+        assert!(out.stderr.contains(&format!("heimdalld pkgscan: {said}\n")), "{case}: {}", out.stderr);
+        assert!(
+            out.stderr.contains("scanned 1 package(s), 2 file(s): 1 finding(s); not given to ClamAV: ") && !out.stderr.contains("by rule"),
+            "{case}: scanned as if there were no rule: {}",
+            out.stderr
+        );
+        assert_eq!(findings(&r).len(), 1, "{case}: raised");
+    }
+
+    // a rule file of another account's, one that is a link to a root's file, and a line that is no rule: each said, the
+    // package scanned (another account exists here only where this computer gives the tests subordinate ids)
+    let r = system("pkgscan-rule-other");
+    r.mkdir(RULES, 0o755);
+    r.write_mode(&format!("{RULES}/a-user.conf"), "evil\n", 0o644);
+    r.write_mode("/etc/heimdall/elsewhere", "evil\n", 0o644);
+    r.symlink("../elsewhere", &format!("{RULES}/b-link.conf"));
+    r.write_mode(&format!("{RULES}/c-lines.conf"), "*\nclean\n", 0o644);
+    assert_eq!(queue(&r, "evil\nclean\n").code, 0);
+    let chown = format!("chown 1000:1000 \"$R{RULES}/a-user.conf\" 2>/dev/null || touch \"$R/tmp/no-other-account\"");
+    let out = scan(&r, Opts { setup: chown, ..Opts::default() });
+    assert_eq!(out.code, 0, "{out:?}");
+    if r.read("/tmp/no-other-account").is_none() {
+        assert!(
+            out.stderr.contains(&format!(
+                "{RULES}/a-user.conf is ignored: it must be root's and writable by root alone (owner 1000, mode 0644)\n"
+            )),
+            "{}",
+            out.stderr
+        );
+    }
+    assert!(out.stderr.contains(&format!("{RULES}/b-link.conf is ignored: open {RULES}/b-link.conf: ")), "{}", out.stderr);
+    assert!(
+        out.stderr.contains(&format!(
+            "{RULES}/c-lines.conf:1: \"*\" is not a package name or pattern (letters, digits, @._+-, * and ?); ignored\n"
+        )),
+        "{}",
+        out.stderr
+    );
+    if r.read("/tmp/no-other-account").is_none() {
+        assert!(
+            out.stderr.contains("scanned 1 package(s), 2 file(s): 1 finding(s); skipped 1 by rule: clean; not given"),
+            "{}",
+            out.stderr
+        );
+        assert_eq!(findings(&r).len(), 1);
+    }
+}

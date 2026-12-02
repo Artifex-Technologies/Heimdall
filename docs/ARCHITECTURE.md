@@ -521,7 +521,8 @@ switches its signature updates on, since 2026-11-05); without it the command say
   installed or upgraded) only queues the names in root's `/var/lib/heimdall-pkgscan/queue` and returns, so pacman never
   waits for ClamAV; root's `heimdall-pkgscan.path` / `.service` then scans the files with clamdscan or clamscan at idle
   priority, after any game, each package once per version, and the daemon raises a critical `package-malware` alert for
-  each file ClamAV knows. What is left out and why: [IMMUNITY.md](IMMUNITY.md), "Packages pacman installs".
+  each file ClamAV knows. What is left out and why: [IMMUNITY.md](IMMUNITY.md), "Packages pacman installs"; the packages
+  an OS's rules leave out (`/etc/heimdall/pkgscan-skip.d`, LykanOS's security tools) are named in each scan's summary.
 - **Not built:** sending suspicious unknowns to a Limbo guest, and the exclusions list in Settings.
 
 ## Limbo guests: lifecycle, network, exchange

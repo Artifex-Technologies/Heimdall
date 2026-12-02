@@ -350,14 +350,22 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   private microphone like every app.
 - **Where:** `rust/scrub`, `rust/scrub-ladspa`, `packaging/privacy/`.
 
-## What an OS sets for Heimdall: `defaults-off`, `security-tools`
+## What an OS sets for Heimdall: `defaults-off`, `security-tools`, `pkgscan-skip.d`
 
 - **What:** `/etc/heimdall/defaults-off` makes the install hook (`heimdall-enable-defaults`) leave Heimdall off
   (`--force` switches it on anyway); `/etc/heimdall/security-tools` lists the security tools whose activity the tool rules
   summarise instead of alerting on. [TOOL_RULES.md](TOOL_RULES.md), [STANDALONE.md](STANDALONE.md).
-- **Who:** LykanOS ships both; Labyrinth OS's first boot and LykanOS's image build run `heimdall-enable-defaults` (paths,
-  output and exit codes stable).
-- **Where:** `rust/heimdall/src/cli/shtools.rs` (enable-defaults), `toolrules.rs`.
+  `/etc/heimdall/pkgscan-skip.d/*.conf` (2026-12-02, LYK-44): the packages the package scan (`heimdalld pkgscan run`)
+  leaves out, one package name or pattern a line (`*` any run of characters, `?` one; letters, digits and `@._+-`
+  otherwise; at least one of those), `#` starting a comment; files read in name order, only those ending in `.conf`. A
+  file counts only when it and the folder are root's and writable by root alone, and it is a plain file (not a link);
+  otherwise the journal says `PATH is ignored: WHY` and the packages are scanned. A line that is no rule is said
+  (`FILE:LINE: "TEXT" is not a package name or pattern ...; ignored`). The scan's summary line ends its counts with
+  `; skipped N by rule: NAME, NAME` (each package named); such a package is not given to ClamAV, not remembered as
+  scanned and not left pending. [IMMUNITY.md](IMMUNITY.md), "Packages left out by rule".
+- **Who:** LykanOS ships `defaults-off`, `security-tools` and `pkgscan-skip.d/lykanos.conf`; Labyrinth OS's first boot
+  and LykanOS's image build run `heimdall-enable-defaults` (paths, output and exit codes stable).
+- **Where:** `rust/heimdall/src/cli/shtools.rs` (enable-defaults), `toolrules.rs`, `cli/pkgscan.rs` (`SkipRules`).
 
 ## Mesh (Heimdall to Heimdall)
 
