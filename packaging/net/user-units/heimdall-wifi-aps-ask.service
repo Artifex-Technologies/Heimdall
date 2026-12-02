@@ -1,0 +1,6 @@
+[Unit]
+Description=Ask before a saved Wi-Fi network joins through an access point it has never joined
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/heimdall-wifi-aps ask

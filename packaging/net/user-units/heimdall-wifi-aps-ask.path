@@ -1,0 +1,8 @@
+[Unit]
+Description=Ask before a saved Wi-Fi network joins through an access point it has never joined
+
+[Path]
+PathChanged=/run/heimdall-wifi-aps/ask
+
+[Install]
+WantedBy=default.target

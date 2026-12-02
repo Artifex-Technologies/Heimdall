@@ -153,6 +153,16 @@ l ../heimdall-net-gate-boot.service              usr/lib/systemd/system/multi-us
 l ../heimdall-net-gate.path                      usr/lib/systemd/system/multi-user.target.wants/heimdall-net-gate.path
 i 644 docs/NET_GATE.md                           usr/share/doc/heimdall/NET_GATE.md
 
+# a saved Wi-Fi network joins only through access points it has joined before (docs/WIFI_TRUST.md); on with the package, an
+# upgrade too, and asking through the user's notification ("Join it" needs the administrator's password)
+helper heimdall-wifi-aps
+i 644 $p/net/units/heimdall-wifi-aps.service     usr/lib/systemd/system/heimdall-wifi-aps.service
+l ../heimdall-wifi-aps.service                   usr/lib/systemd/system/multi-user.target.wants/heimdall-wifi-aps.service
+i 644 $p/net/user-units/heimdall-wifi-aps-ask.path    usr/lib/systemd/user/heimdall-wifi-aps-ask.path
+i 644 $p/net/user-units/heimdall-wifi-aps-ask.service usr/lib/systemd/user/heimdall-wifi-aps-ask.service
+l ../heimdall-wifi-aps-ask.path                  usr/lib/systemd/user/default.target.wants/heimdall-wifi-aps-ask.path
+i 644 $p/net/org.heimdall.wifi-aps.policy        usr/share/polkit-1/actions/org.heimdall.wifi-aps.policy
+
 # the DNS block list (NetworkManager's local DNS cache refuses malware, phishing and scam domains)
 # (usr/bin/heimdall-dns-blocklist: the link made beside heimdalld above)
 i 644 $p/net/heimdall-dns.conf                   usr/lib/NetworkManager/conf.d/heimdall-dns.conf

@@ -1,0 +1,26 @@
+[Unit]
+Description=Heimdall -- saved Wi-Fi networks join only through access points they have joined before
+Documentation=file:///usr/share/doc/heimdall/WIFI_TRUST.md
+After=NetworkManager.service dbus.service
+# NetworkManager restarting ends `nmcli device monitor` and with it this watch: it starts again, as often as that happens
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/heimdall-wifi-aps watch
+Restart=always
+RestartSec=5
+# /run/heimdall-wifi-aps: the network held now, kept when the watch restarts; readable for the user's notification
+RuntimeDirectory=heimdall-wifi-aps
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+# /var/lib/heimdall-wifi-aps: the access points learned (keyed hashes, any account may read them) and the key (root's)
+StateDirectory=heimdall-wifi-aps
+StateDirectoryMode=0755
+PrivateTmp=yes
+MemoryMax=32M
+
+[Install]
+WantedBy=multi-user.target

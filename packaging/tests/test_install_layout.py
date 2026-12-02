@@ -74,6 +74,8 @@ class Layout(unittest.TestCase):
             ("usr/lib/NetworkManager/dispatcher.d/50-heimdall-wifi-guard", "/usr/bin/heimdall-wifi-guard"),
             ("usr/lib/NetworkManager/dispatcher.d/pre-up.d/50-heimdall-wifi-guard", "/usr/bin/heimdall-wifi-guard pre-up"),
             ("usr/lib/systemd/user/heimdall-wifi-notify.service", "ExecStart=/usr/bin/heimdall-wifi-notify"),
+            ("usr/lib/systemd/system/heimdall-wifi-aps.service", "ExecStart=/usr/bin/heimdall-wifi-aps watch"),
+            ("usr/lib/systemd/user/heimdall-wifi-aps-ask.service", "ExecStart=/usr/bin/heimdall-wifi-aps ask"),
             ("usr/lib/systemd/system/heimdall-net-gate-boot.service", "ExecStart=/usr/bin/heimdall-net-gate boot"),
             ("usr/lib/systemd/system/heimdall-net-gate.service", "ExecStart=/usr/bin/heimdall-net-gate sync"),
         ]:

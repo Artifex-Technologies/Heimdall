@@ -160,6 +160,36 @@ The device list reads the same file: only an entry with no `level`, or with `"le
 gives the status `not_home`; any other value (empty, null, a number) counts as untrusted (`not_trusted`), as the guard and the
 check count it.
 
+## Only access points it has joined (every saved network)
+
+NetworkManager knows a saved Wi-Fi network by its name. Near another network of the same name (a café's, a friend's
+restaurant's) my laptop kept trying it: the password exchange failed again and again, and it asked me for the password.
+Since 2026-12-01 a saved network joins only through access points it has joined before (`heimdall-wifi-aps`, a small
+service that follows NetworkManager's device monitor):
+
+- **Learned by itself.** The access point a saved network joins (NetworkManager says "connected") becomes one of its own. A
+  network that has never joined anything joins as before and learns its first one then.
+- **Checked before the password.** When a saved network starts joining (NetworkManager's "prepare", before any password is
+  exchanged) through an access point it has never joined, one of its own in range is joined instead; with none in range the
+  join is stopped and I get a notification: "Join it" (the administrator's password) makes that access point the network's
+  own and joins it, "Not now" leaves it. While a network is held, its own access points are looked for every 30 seconds in
+  NetworkManager's last scan (no new scan is started), and it joins as soon as one is in range.
+- **Nothing about places is kept.** Each access point is kept as a keyed hash of its hardware address (HMAC-SHA256 with a key
+  of this computer's, `/var/lib/heimdall-wifi-aps/key`, root's alone), in `/var/lib/heimdall-wifi-aps/book`, so the file cannot be
+  looked up against maps of access points. Nothing is sent anywhere.
+- Roaming between access points while connected is NetworkManager's and the Wi-Fi chip's own and is not checked: the network
+  keeps the password exchange it passed.
+
+```
+heimdall-wifi-aps status [--json]      what each saved network has learned, and the one held now (any account)
+sudo heimdall-wifi-aps allow UUID      the held network joins through that access point, which is its own from now on
+sudo heimdall-wifi-aps forget UUID     the network forgets its access points; its next join learns again
+```
+
+Tests: `rust/heimdall/tests/cli_wifiaps.rs` (a stand-in NetworkManager: the first join learned, the same name through
+another access point held and asked, one of its own joined instead, "Join it", forget), the unit tests in
+`src/cli/wifiaps.rs` (the hash against RFC 4231, NetworkManager's terse lines, the decision).
+
 ## What Heimdall still tells you on a trusted network
 
 - **unsafe** (critical): any sign of an attack, at every level. That covers ARP spoofing, DNS answers that lead to a

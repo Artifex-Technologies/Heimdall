@@ -20,6 +20,7 @@ pub mod remote;
 pub mod scan;
 pub mod shtools;
 pub mod trust;
+pub mod wifiaps;
 pub mod wifihealth;
 pub mod wifitools;
 
@@ -69,6 +70,7 @@ pub fn tool(name: &str, args: &[String]) -> Option<i32> {
         "heimdall-dns-blocklist" => Some(shtools::dnsblock::main(args)),
         "heimdall-enable-defaults" => Some(shtools::enable_defaults::main(args)),
         "heimdall-net-gate" => Some(netgate::main(args)),
+        "heimdall-wifi-aps" => Some(wifiaps::main(args)),
         DISPATCHER_NETID => Some(shtools::netid::main(args)),
         "heimdall-wifi-check" => wifitools::wifi_check(args),
         "heimdall-wifi-guard" => wifitools::wifi_guard(args),
