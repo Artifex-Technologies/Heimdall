@@ -17,6 +17,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/Artifex-Technologies/Heimdall/internal/macvendor"
 )
 
 // Device is one device on a network, keyed by its hardware address.
@@ -239,6 +241,28 @@ func NameMoves(n *Network, ssid string, seen []Device, now time.Time) []NewDevic
 			}
 			out = append(out, NewDevice{Time: now, SSID: ssid, Device: d, Change: change, WasMAC: k.MAC, WasName: k.Name})
 			break
+		}
+	}
+	return out
+}
+
+// stillNew is the new devices less each phone, tablet or laptop back with a new private address (HEI-77): a private
+// hardware address new to the list that took the name of a private hardware address not seen in this scan (NameMoves'
+// "name_moved"). Its change line says so and heimdalld lists it as info; a new-device warning beside it would report one
+// device twice. A maker's address on either side, a name still in use ("name_shared") and a name nobody had stay new, as
+// before. Private is the locally administered bit of each address as written, what the alert judges by too.
+func stillNew(fresh []Device, moves []NewDevice) []Device {
+	private := func(mac string) bool { m, ok := macvendor.ParseMAC(mac); return ok && macvendor.IsLocal(m) }
+	readdressed := map[string]bool{}
+	for _, m := range moves {
+		if m.Change == "name_moved" && private(m.Device.MAC) && private(m.WasMAC) {
+			readdressed[m.Device.MAC] = true
+		}
+	}
+	var out []Device
+	for _, d := range fresh {
+		if !readdressed[d.MAC] {
+			out = append(out, d)
 		}
 	}
 	return out

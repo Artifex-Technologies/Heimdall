@@ -404,6 +404,29 @@ func TestRustFixture(t *testing.T) {
 	}
 	out["merge"] = merges
 
+	// stillNew (HEI-77): TestStillNew's cases, each a scan of the same list as Scan runs it (NameMoves, Merge, stillNew)
+	type pStillNew struct {
+		Name    string          `json:"name"`
+		Network json.RawMessage `json:"network"`
+		Seen    []Device        `json:"seen"`
+		Now     time.Time       `json:"now"`
+		Names   string          `json:"names"`
+		New     string          `json:"new"`
+	}
+	var stills []pStillNew
+	for _, c := range stillNewCases {
+		n := stillNewKnown()
+		before, _ := json.Marshal(n)
+		moves := NameMoves(n, "Home", c.seen, stillNewScan)
+		var nm []string
+		for _, x := range moves {
+			nm = append(nm, strings.Join([]string{x.Change, x.Device.MAC, x.WasMAC, x.WasName}, " "))
+		}
+		fresh, _ := json.Marshal(stillNew(n.Merge(c.seen, stillNewScan), moves))
+		stills = append(stills, pStillNew{c.name, before, c.seen, stillNewScan, strings.Join(nm, "|"), string(fresh)})
+	}
+	out["still_new"] = stills
+
 	// /proc/net/route and /proc/net/arp
 	dir := t.TempDir()
 	os.MkdirAll(filepath.Join(dir, "net"), 0o755)

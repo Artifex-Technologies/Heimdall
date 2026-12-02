@@ -315,6 +315,70 @@ func TestNameMoves(t *testing.T) {
 	}
 }
 
+// stillNewKnown is the list before each of stillNewCases: a phone and a laptop with private hardware addresses, a printer
+// with its maker's.
+func stillNewKnown() *Network {
+	n := &Network{UUID: "u", SSID: "Home"}
+	n.Merge([]Device{
+		{MAC: "06:00:00:00:00:40", IP: "192.0.2.40", Name: "Phone", Names: []string{"Phone"}, Kind: "phone", PrivateMAC: true},
+		{MAC: "0a:00:00:00:00:50", IP: "192.0.2.50", Name: "laptop-example", Names: []string{"laptop-example"}, Kind: "computer", PrivateMAC: true},
+		{MAC: "00:11:22:00:00:30", IP: "192.0.2.30", Name: "Office-Printer", Names: []string{"Office-Printer"}, Kind: "printer"},
+	}, time.Date(2026, 11, 16, 10, 0, 0, 0, time.UTC))
+	return n
+}
+
+// stillNewScan is when the scan of each of stillNewCases runs.
+var stillNewScan = time.Date(2026, 11, 16, 10, 5, 0, 0, time.UTC)
+
+// stillNewCases: the devices one scan sees, NameMoves' report ("change mac was_mac was_name", joined by "|") and the
+// hardware addresses that are still new devices (joined by " ").
+var stillNewCases = []struct {
+	name       string
+	seen       []Device
+	moves, new string
+}{
+	{"the phone back with a new private address", []Device{{MAC: "06:00:00:00:00:41", IP: "192.0.2.41", Name: "Phone", PrivateMAC: true}},
+		"name_moved 06:00:00:00:00:41 06:00:00:00:00:40 Phone", ""},
+	{"the laptop back, its new address in capitals", []Device{{MAC: "0E:00:00:00:00:51", IP: "192.0.2.51", Name: "LAPTOP-EXAMPLE", PrivateMAC: true}},
+		"name_moved 0E:00:00:00:00:51 0a:00:00:00:00:50 laptop-example", ""},
+	{"the phone still there under its old address", []Device{{MAC: "06:00:00:00:00:41", IP: "192.0.2.41", Name: "Phone", PrivateMAC: true},
+		{MAC: "06:00:00:00:00:40", IP: "192.0.2.40", Name: "Phone", PrivateMAC: true}},
+		"name_shared 06:00:00:00:00:41 06:00:00:00:00:40 Phone", "06:00:00:00:00:41"},
+	{"a private address taking the absent printer's name", []Device{{MAC: "02:00:00:00:00:77", IP: "192.0.2.77", Name: "Office-Printer", PrivateMAC: true}},
+		"name_moved 02:00:00:00:00:77 00:11:22:00:00:30 Office-Printer", "02:00:00:00:00:77"},
+	{"a maker's address taking the absent phone's name", []Device{{MAC: "00:11:22:00:00:41", IP: "192.0.2.41", Name: "Phone"}},
+		"name_moved 00:11:22:00:00:41 06:00:00:00:00:40 Phone", "00:11:22:00:00:41"},
+	{"a private address with a name nobody had", []Device{{MAC: "02:00:00:00:00:78", IP: "192.0.2.78", Name: "tablet-example", PrivateMAC: true}},
+		"", "02:00:00:00:00:78"},
+	{"a private address without a name", []Device{{MAC: "06:00:00:00:00:41", IP: "192.0.2.41", PrivateMAC: true}}, "", "06:00:00:00:00:41"},
+	{"the phone back and a visitor", []Device{{MAC: "02:00:00:00:00:78", IP: "192.0.2.78", Name: "tablet-example", PrivateMAC: true},
+		{MAC: "06:00:00:00:00:41", IP: "192.0.2.41", Name: "Phone", PrivateMAC: true}},
+		"name_moved 06:00:00:00:00:41 06:00:00:00:00:40 Phone", "02:00:00:00:00:78"},
+	{"a known laptop taking the absent phone's name is no new device anyway", []Device{{MAC: "0a:00:00:00:00:50", IP: "192.0.2.50", Name: "Phone", PrivateMAC: true}},
+		"name_moved 0a:00:00:00:00:50 06:00:00:00:00:40 Phone", ""},
+}
+
+// TestStillNew (HEI-77): a private hardware address new to the list that took the name of a private address not seen in
+// this scan is a phone, tablet or laptop back with a new address: its "name_moved" line is the one report, and it is not
+// recorded as a new device. A maker's address on either side, a name still in use, a name nobody had and no name stay new
+// devices. The Rust port runs the same cases from the fixture (TestRustFixture's "still_new"; rust/heimdall/tests/cli_lan.rs).
+func TestStillNew(t *testing.T) {
+	for _, c := range stillNewCases {
+		n := stillNewKnown()
+		moves := NameMoves(n, "Home", c.seen, stillNewScan)
+		var got, fresh []string
+		for _, x := range moves {
+			got = append(got, strings.Join([]string{x.Change, x.Device.MAC, x.WasMAC, x.WasName}, " "))
+		}
+		for _, d := range stillNew(n.Merge(c.seen, stillNewScan), moves) {
+			fresh = append(fresh, d.MAC)
+		}
+		if strings.Join(got, "|") != c.moves || strings.Join(fresh, " ") != c.new {
+			t.Errorf("%s: moves %q, new %q; want %q, %q", c.name, got, fresh, c.moves, c.new)
+		}
+	}
+}
+
 // TestTakeovers: a known device's address answered by a hardware address that answers for another address at the same time,
 // while the device that had it is gone, is reported; a device that only moved, a new device on a freed address, and the first
 // scan are not. The Rust port runs the same table (rust/heimdall/src/cli/lan/store.rs, takeovers).

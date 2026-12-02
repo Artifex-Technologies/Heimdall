@@ -34,7 +34,8 @@ this computer is listed by its address alone (the kernel learns hardware address
 namespaces: it lists the router and a TV that announces itself, and the bridge's transmit counter is the same before and
 after the look.
 
-The first scan of a network learns what is already there without alerting. After that, every new hardware address is recorded in `events.jsonl` and becomes a `lan-watch` warning (event kind `new_lan_device`).
+The first scan of a network learns what is already there without alerting. After that, every new hardware address is recorded in `events.jsonl` and becomes a `lan-watch` warning (event kind `new_lan_device`),
+except a phone, tablet or laptop back with a new private address (below).
 
 **A device taking another's address.** When an address that a known device had in the last scan now answers with another
 hardware address, that hardware address answers for a second address in the same scan, and the device that had it is not seen
@@ -42,7 +43,7 @@ anywhere, the scan records it (`change: "address_taken"` with `was_mac`, `was_na
 and heimdalld raises a critical `lan-watch` alert (event kind `lan_device_changed`). One device answering for two addresses
 while the owner of one is gone is what ARP spoofing a device looks like. A device that only moved to a new address, a new device
 given a freed address, and private (randomised) addresses that change are not reported this way (a new hardware address is the
-"new device" warning). Nothing is blocked.
+"new device" warning, or the name line below). Nothing is blocked.
 
 **A device taking another's name** (HEI-21). When a hardware address that never had a known device's name announces it, the
 scan records it once (`change: "name_moved"` when the device that had the name is not seen in that scan, `"name_shared"` when
@@ -52,6 +53,13 @@ private address from time to time and often keep one default name, and posing as
 maker's address (a printer, a TV, a speaker, a Raspberry Pi), it is a warning: a replaced device does this, and so does a
 device posing as another so that print jobs, casts or sign-ins meant for it come to it instead. Names are compared without
 regard to case. Each hardware address and name is reported once: afterwards the list keeps the name for it.
+
+**A device back with a new private address** (HEI-77). A private hardware address new to the list that takes the name of a
+private hardware address not seen in that scan (`name_moved`, both private) is the same phone, tablet or laptop with a new
+address: its `name_moved` line is the one report, the info above, and the scan writes no new-device line for it (no
+`new_lan_device` warning; `lan scan` does not count it as new). A new address that takes no absent private address's name
+(a name nobody had, or none yet), one beside the device that still has the name (`name_shared`), and a maker's address on
+either side are new devices as before.
 
 ## How it finds devices
 

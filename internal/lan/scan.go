@@ -248,10 +248,11 @@ func Scan(o Options) (Result, error) {
 	}
 
 	n := st.network(a.uuid, a.ssid)
-	if err := appendChanges(eventsPath, append(Takeovers(n, a.ssid, seen, now), NameMoves(n, a.ssid, seen, now)...)); err != nil {
+	moves := NameMoves(n, a.ssid, seen, now)
+	if err := appendChanges(eventsPath, append(Takeovers(n, a.ssid, seen, now), moves...)); err != nil {
 		o.Log("changed devices could not be recorded: %v", err)
 	}
-	fresh := n.Merge(seen, now)
+	fresh := stillNew(n.Merge(seen, now), moves)
 	if err := appendEvents(eventsPath, a.ssid, fresh, now); err != nil {
 		o.Log("new devices could not be recorded: %v", err)
 	}

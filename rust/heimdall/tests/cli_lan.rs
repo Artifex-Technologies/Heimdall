@@ -526,9 +526,12 @@ sleep 1
 #[test]
 fn lan_scan_on_a_made_up_network_as_go() {
     let trusted = r#"{"u1": {"ssid": "Home", "routers": ["02:00:00:00:00:01"]}}"#;
-    // a list from an earlier scan: the router and the thermostat known, so the TV and the computer are new
+    // a list from an earlier scan: the router and the thermostat known, and the TV under an earlier private address (not
+    // seen now), so the TV is back with a new private address (HEI-77: its change line, no new-device line) and the computer
+    // is new
     let before = r#"{"networks":[{"uuid":"u1","ssid":"Home","first_scan":"2026-11-01T10:00:00Z","last_scan":"2026-11-01T10:00:00Z","devices":[
 {"mac":"02:00:00:00:00:01","ip":"192.0.2.1","name":"router","kind":"router","first_seen":"2026-11-01T10:00:00Z","last_seen":"2026-11-01T10:00:00Z"},
+{"mac":"02:00:00:00:00:21","ip":"192.0.2.21","name":"Living TV","names":["Living TV"],"kind":"tv","private_mac":true,"first_seen":"2026-11-01T10:00:00Z","last_seen":"2026-11-01T10:00:00Z"},
 {"mac":"02:00:00:00:00:40","ip":"192.0.2.40","kind":"smart","first_seen":"2026-11-01T10:00:00Z","last_seen":"2026-11-01T10:00:00Z"}]}],
 "status":"scanned","status_uuid":"u1","status_time":"2026-11-01T10:00:00Z"}"#;
     let Some(go) = go_or_skip("lan-net") else { return };
@@ -554,12 +557,22 @@ fn lan_scan_on_a_made_up_network_as_go() {
         (a.join().unwrap(), b.join().unwrap())
     });
     assert_same("lan scan", &g, &r);
-    assert_eq!(g.stdout, "5 devices, 2 new\n", "{g:?}");
+    assert_eq!(g.stdout, "5 devices, 1 new\n", "{g:?}");
     for f in ["/var/lib/heimdall/lan/devices.json", "/var/lib/heimdall/lan/events.jsonl"] {
         assert_eq!(normalize(&rg.read_str(f)), normalize(&rr.read_str(f)), "{f}");
     }
     let dev = rg.read_str("/var/lib/heimdall/lan/devices.json");
     assert!(dev.contains("Living TV") && dev.contains("DESKTOP-ABC") && dev.contains("thermostat-7"), "{dev}");
+    // the TV's one line says its name moved; the computer's is the one new device
+    let ev = rg.read_str("/var/lib/heimdall/lan/events.jsonl");
+    let lines: Vec<&str> = ev.lines().collect();
+    assert_eq!(lines.len(), 2, "{ev}");
+    assert!(
+        lines[0].contains(r#""mac":"02:00:00:00:00:20""#)
+            && lines[0].contains(r#""change":"name_moved","was_mac":"02:00:00:00:00:21","was_name":"Living TV""#),
+        "{ev}"
+    );
+    assert!(lines[1].contains("DESKTOP-ABC") && !lines[1].contains(r#""change""#), "{ev}");
     // every question each binary asked, in any order
     let asked = |r: &Root| {
         let mut l: Vec<String> = r.read_str("/packets.log").lines().map(String::from).collect();
@@ -693,4 +706,25 @@ fn a_known_name_on_other_hardware_is_reported_once() {
     assert_eq!(store::name_moves(&n, &seen).len(), 1, "the first time");
     n.merge(seen.clone(), t(5));
     assert!(store::name_moves(&n, &seen).is_empty(), "once");
+}
+
+/// HEI-77, Go's TestStillNew on the fixture ("still_new"): a private hardware address new to the list that took the name of a
+/// private address not seen in this scan is a phone, tablet or laptop back with a new address, reported once by its
+/// "name_moved" line and not as a new device; a maker's address on either side, a name still in use, a name nobody had and no
+/// name stay new devices.
+#[test]
+fn a_device_back_with_a_new_private_address_is_not_new() {
+    let f = fixture();
+    let cases = arr(&f, "still_new");
+    assert!(cases.len() >= 9, "Go's cases: {}", cases.len());
+    for c in cases {
+        let mut n = store::Network::from_json(c["network"].to_string().as_bytes());
+        let seen = store::devices_from_json(c["seen"].to_string().as_bytes());
+        let now = heimdall::gotime::Time::parse_rfc3339(st(&c["now"])).unwrap();
+        let moves = store::name_moves(&n, &seen);
+        let nm: Vec<String> = moves.iter().map(|x| [x.change, &x.device.mac, &x.was_mac, &x.was_name].join(" ")).collect();
+        assert_eq!(nm.join("|"), st(&c["names"]), "{}", c["name"]);
+        let fresh = store::still_new(n.merge(seen, now), &moves);
+        assert_eq!(store::devices_to_json(&fresh), st(&c["new"]), "{}", c["name"]);
+    }
 }

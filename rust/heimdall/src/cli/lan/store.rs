@@ -502,6 +502,22 @@ pub fn name_moves(n: &Network, seen: &[Device]) -> Vec<Takeover> {
     out
 }
 
+/// Go: stillNew (HEI-77). The new devices less each phone, tablet or laptop back with a new private address: a private
+/// hardware address new to the list that took the name of a private hardware address not seen in this scan (name_moves'
+/// "name_moved"). Its change line says so and heimdalld lists it as info; a new-device warning beside it would report one
+/// device twice. A maker's address on either side, a name still in use and a name nobody had stay new. Private is the
+/// locally administered bit of each address as written, what the alert judges by too.
+pub fn still_new(fresh: Vec<Device>, moves: &[Takeover]) -> Vec<Device> {
+    use heimdall_macvendor::{is_local, parse_mac};
+    let private = |mac: &str| parse_mac(mac).is_some_and(|m| is_local(&m));
+    let readdressed: std::collections::HashSet<&str> = moves
+        .iter()
+        .filter(|m| m.change == "name_moved" && private(&m.device.mac) && private(&m.was_mac))
+        .map(|m| m.device.mac.as_str())
+        .collect();
+    fresh.into_iter().filter(|d| !readdressed.contains(d.mac.as_str())).collect()
+}
+
 /// Go: appendChanges. One line per known device's address taken over.
 pub fn append_changes(path: &str, ssid: &str, changes: &[Takeover], now: Time) -> Result<(), String> {
     use std::io::Write;
