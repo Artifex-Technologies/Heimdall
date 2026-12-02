@@ -44,7 +44,19 @@ pub fn guard_root(r: &Root) {
     recorder(
         r,
         "nmcli",
-        r#"case "$*" in
+        r#"# with /srv/nm, NetworkManager's profiles (HEI-28, `nm_connects` in tests/cli_wifi_guard.rs): `connection modify UUID` keeps
+# each setting in /srv/nm/UUID/SETTING, and `-g SETTING connection show UUID` answers from there first
+if [ -d /srv/nm ]; then
+  case "$1 $2" in
+    "connection modify")
+      [ -e /srv/modify-fails ] && { echo 'Error: unknown connection' >&2; exit 10; }
+      u=$3; shift 3; mkdir -p "/srv/nm/$u"
+      while [ $# -ge 2 ]; do printf '%s\n' "$2" > "/srv/nm/$u/$1"; shift 2; done
+      exit 0 ;;
+    "-g "*) if [ "$3 $4" = "connection show" ] && [ -e "/srv/nm/$5/$2" ]; then cat "/srv/nm/$5/$2"; exit 0; fi ;;
+  esac
+fi
+case "$*" in
   "-t -f DEVICE,TYPE,STATE,CONNECTION device") cat /srv/devices 2>/dev/null ;;
   "-g GENERAL.CON-UUID device show "*) if [ -e "/srv/con-uuid-$5" ]; then cat "/srv/con-uuid-$5"; else cat /srv/con-uuid 2>/dev/null; fi ;;
   "-g 802-11-wireless.ssid connection show "*) if [ -e "/srv/ssid-$5" ]; then cat "/srv/ssid-$5"; elif [ -e /srv/ssid ]; then cat /srv/ssid; else echo Cafe; fi ;;

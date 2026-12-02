@@ -1476,3 +1476,227 @@ fn networkmanagers_online_check_when_the_vpn_comes_or_goes() {
     assert_eq!((nm(&r), asked(&r)), ("false".into(), before + 1));
     assert_eq!(json_file(&r, KEPT), json!({"connectivity_check_was": true}));
 }
+
+// ---- a new hardware address each connection, the owner's choice per network (HEI-28)
+
+/// The adapters' own hardware address on the made-up computer.
+const PERMANENT: &str = "00:00:5e:00:53:42";
+const CAFE: &str = "0a1b2c3d-1111-4222-8333-444455556666";
+const LIBRARY: &str = "0a1b2c3d-7777-4888-8999-aaaabbbbcccc";
+
+/// A made-up hardware address from `seed`: locally administered and not a group address, as NetworkManager makes them.
+fn made_up(seed: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    seed.hash(&mut h);
+    let b = h.finish().to_be_bytes();
+    format!("{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}", (b[0] & 0xfc) | 2, b[1], b[2], b[3], b[4], b[5])
+}
+
+/// NetworkManager's profiles in /srv/nm (the fake nmcli keeps there what `connection modify` sets): two Wi-Fi networks, Cafe
+/// and Library, and the wired profile, none with a hardware address setting of its own.
+fn profiles(r: &Root) {
+    for (u, kind, key, name) in [
+        (CAFE, "802-11-wireless", "802-11-wireless.ssid", "Cafe"),
+        (LIBRARY, "802-11-wireless", "802-11-wireless.ssid", "Library"),
+        (WIRED, "802-3-ethernet", "connection.id", "Wired connection 1"),
+    ] {
+        r.mkdir(&format!("/srv/nm/{u}"), 0o777);
+        r.write(&format!("/srv/nm/{u}/connection.type"), format!("{kind}\n"));
+        r.write(&format!("/srv/nm/{u}/{key}"), format!("{name}\n"));
+    }
+}
+
+/// A profile's setting as NetworkManager keeps it ("": unset).
+fn setting(r: &Root, uuid: &str, key: &str) -> String {
+    r.read_str(&format!("/srv/nm/{uuid}/{key}")).trim().to_string()
+}
+
+/// NetworkManager bringing the profile `uuid` up on `iface`, before its dispatcher's pre-up: the hardware address from the
+/// profile's cloned-mac-address (random: a new one each connection; stable, or unset as heimdall-wifi-privacy.conf makes it:
+/// one made from the profile's identity, connection.stable-id, which is its UUID unless set and a new one each connection
+/// with `${RANDOM}`; permanent: the adapter's own; or one typed in), written where the fake `ip -j link` answers from.
+/// Returns that address and the IPv6 interface ID stable-privacy makes from the same identity.
+fn nm_connects(r: &Root, iface: &str, uuid: &str) -> (String, String) {
+    let n = r.read_str("/srv/nm-connects").len();
+    r.write("/srv/nm-connects", ".".repeat(n + 1));
+    let id = match setting(r, uuid, "connection.stable-id").as_str() {
+        "" => uuid.to_string(),
+        "${RANDOM}" => format!("random {n}"),
+        own => own.to_string(),
+    };
+    let dev = setting(r, uuid, "connection.type");
+    let mac = match setting(r, uuid, &format!("{dev}.cloned-mac-address")).as_str() {
+        "random" => made_up(&format!("connection {n}")),
+        "stable" | "" => made_up(&format!("stable {id}")),
+        "permanent" | "preserve" => PERMANENT.to_string(),
+        typed => typed.to_string(),
+    };
+    let link = if mac == PERMANENT {
+        json!([{ "ifname": iface, "address": mac }])
+    } else {
+        json!([{ "ifname": iface, "address": mac, "permaddr": PERMANENT }])
+    };
+    r.write("/srv/link", link.to_string());
+    (mac, made_up(&format!("ipv6 {iface} {id}")))
+}
+
+/// On the Wi-Fi network `uuid` now, as NetworkManager's device list says it.
+fn on(r: &Root, uuid: &str) {
+    wifi(r, &setting(r, uuid, "802-11-wireless.ssid"));
+    r.write("/srv/con-uuid", format!("{uuid}\n"));
+}
+
+/// One connection to a Wi-Fi network from start to end: NetworkManager's address, the dispatcher's pre-up and up, then down.
+/// The hardware address and IPv6 interface ID it had.
+fn visit(r: &Root, uuid: &str) -> (String, String) {
+    on(r, uuid);
+    let seen = nm_connects(r, "wlan0", uuid);
+    ok(r, &["pre-up", "wlan0", uuid]);
+    ok(r, &["up", "wlan0", uuid]);
+    r.write("/srv/devices", "");
+    ok(r, &["down", "wlan0", uuid]);
+    seen
+}
+
+/// One connection of the wired profile (left up).
+fn plug_in(r: &Root) -> (String, String) {
+    r.write("/srv/devices", "eth0:ethernet:connected:Wired connection 1\nwlan0:wifi:disconnected:--\n");
+    r.write("/srv/con-uuid", format!("{WIRED}\n"));
+    let seen = nm_connects(r, "eth0", WIRED);
+    ok(r, &["pre-up", "eth0", WIRED]);
+    ok(r, &["up", "eth0", WIRED]);
+    seen
+}
+
+#[test]
+fn address_mode_names_the_profiles_setting() {
+    for (value, mode) in [
+        ("random\n", "random"),
+        ("stable", "stable"),
+        ("stable-ssid", "stable"),
+        ("", "stable"), // NetworkManager's default, which heimdall-wifi-privacy.conf makes stable
+        ("--", "stable"),
+        ("permanent", "real"),
+        ("preserve", "real"),
+        ("02:1A:2B:3C:4D:5E", "typed"),
+    ] {
+        assert_eq!(g::address_mode(value), mode, "{value:?}");
+    }
+}
+
+#[test]
+fn a_new_address_each_connection_is_the_owners_choice_per_network() {
+    let r = system("address");
+    no_vpn(&r);
+    profiles(&r);
+    let cloned = |r: &Root, u: &str| setting(r, u, "802-11-wireless.cloned-mac-address");
+    // the default, unchanged: a made-up address of its own for the network, the same on each connection (the guard writes
+    // stable into the profile at the first)
+    let first = visit(&r, CAFE);
+    assert_eq!(cloned(&r, CAFE), "stable");
+    assert_eq!(visit(&r, CAFE), first);
+    assert_ne!(first.0, PERMANENT);
+    assert_eq!(ok(&r, &["address", "--uuid", CAFE]).stdout, "Cafe: address stable\n");
+    // a new one each connection, for the network connected now (root)
+    on(&r, CAFE);
+    let out = r.run_as("/usr/bin/heimdall-wifi-guard", &rust_bin(), &["address", "random"], &Opts { root: false, ..guard_opts() });
+    assert_eq!((out.code, out.stderr.contains("this needs root")), (1, true), "{out:?}");
+    clear(&r);
+    let out = ok(&r, &["address", "random"]);
+    assert!(out.stdout.starts_with("Cafe: a new made-up hardware address on each connection, from the next one on"), "{}", out.stdout);
+    let argv = r.read_str("/.fake-argv");
+    let set = format!("nmcli [connection] [modify] [{CAFE}] [802-11-wireless.cloned-mac-address] [random] [802-11-wireless.generate-mac-address-mask] [] [connection.stable-id] [${{RANDOM}}]\n");
+    assert!(argv.contains(&set), "the address, no maker's prefix kept, and a new identity each connection: {argv}");
+    assert_eq!(modify(&r, CAFE).len(), 1, "{}", r.calls());
+    let text = ok(&r, &["status"]).stdout;
+    assert!(text.contains("hardware address: random, a new made-up one each connection\n"), "{text}");
+    let out = r.run_as("/usr/bin/heimdall-wifi-guard", &rust_bin(), &["address"], &Opts { root: false, ..guard_opts() });
+    assert_eq!((out.code, out.stdout.as_str()), (0, "Cafe: address random\n"), "saying it needs no root: {out:?}");
+    // two connections, two addresses: the hardware address and the IPv6 interface ID made from the profile's identity
+    let (a, b) = (visit(&r, CAFE), visit(&r, CAFE));
+    assert!(a.0 != b.0 && a.1 != b.1, "{a:?} {b:?}");
+    assert!([&a.0, &b.0].iter().all(|m| **m != first.0 && *m != PERMANENT));
+    assert_eq!((cloned(&r, CAFE), setting(&r, CAFE, "connection.stable-id")), ("random".into(), "${RANDOM}".into()), "the guard keeps it");
+    // per network: another one keeps its own, the same each time
+    let lib = visit(&r, LIBRARY);
+    assert_eq!(visit(&r, LIBRARY), lib);
+    assert_ne!(lib.0, first.0);
+    // back to the same one each time, by UUID while another network is connected: the address it had before
+    on(&r, LIBRARY);
+    let out = ok(&r, &["address", "stable", "--uuid", CAFE]);
+    assert!(out.stdout.starts_with("Cafe: a made-up hardware address, the same on each connection to it"), "{}", out.stdout);
+    assert_eq!((cloned(&r, CAFE), setting(&r, CAFE, "connection.stable-id")), ("stable".into(), "".into()));
+    assert_eq!(cloned(&r, LIBRARY), "stable", "the network connected now is left as it was");
+    r.write("/srv/devices", "");
+    assert_eq!([visit(&r, CAFE), visit(&r, CAFE)], [first.clone(), first.clone()]);
+    // Settings' own "a new address every time" sets only the address: from its first connection the guard gives the profile a
+    // new identity each connection too; Settings' "the same every time" gets the profile's own identity back the same way
+    r.write(&format!("/srv/nm/{LIBRARY}/802-11-wireless.cloned-mac-address"), "random\n");
+    visit(&r, LIBRARY);
+    assert_eq!(setting(&r, LIBRARY, "connection.stable-id"), "${RANDOM}");
+    let (c, d) = (visit(&r, LIBRARY), visit(&r, LIBRARY));
+    assert!(c.0 != d.0 && c.1 != d.1, "{c:?} {d:?}");
+    r.write(&format!("/srv/nm/{LIBRARY}/802-11-wireless.cloned-mac-address"), "stable\n");
+    visit(&r, LIBRARY);
+    assert_eq!(setting(&r, LIBRARY, "connection.stable-id"), "");
+    assert_eq!(visit(&r, LIBRARY), lib);
+    // the choice is the profile's, whatever the level: trust and untrust keep it; home with the real address replaces it, and
+    // the address command does not take the real address away at home
+    ok(&r, &["address", "random", "--uuid", CAFE]);
+    on(&r, CAFE);
+    ok(&r, &["trust"]);
+    assert_eq!(cloned(&r, CAFE), "random");
+    ok(&r, &["untrust", "Cafe"]);
+    assert_eq!((cloned(&r, CAFE), setting(&r, CAFE, "connection.stable-id")), ("random".into(), "${RANDOM}".into()));
+    ok(&r, &["trust", "--home", "--real-address"]);
+    assert_eq!((cloned(&r, CAFE), setting(&r, CAFE, "connection.stable-id")), ("permanent".into(), "".into()));
+    clear(&r);
+    let out = refused(&r, &["address", "random"]);
+    assert!(out.stderr.contains("real hardware address") && out.stderr.contains("nothing changed"), "{}", out.stderr);
+    assert!(modify(&r, CAFE).is_empty() && cloned(&r, CAFE) == "permanent");
+    assert_eq!(ok(&r, &["address"]).stdout, "Cafe: address real\n");
+    ok(&r, &["untrust", "Cafe"]);
+    assert_eq!(cloned(&r, CAFE), "stable", "back to the default");
+    // a wired profile: the same command, NetworkManager's setting for Ethernet
+    let wired = |r: &Root| setting(r, WIRED, "802-3-ethernet.cloned-mac-address");
+    let plugged = plug_in(&r);
+    assert_eq!((wired(&r), plug_in(&r)), ("stable".into(), plugged.clone()), "the same on every network it joins, as before");
+    let out = ok(&r, &["address", "random"]); // no Wi-Fi connected: the wired one
+    assert!(out.stdout.starts_with("Wired connection 1 (wired): a new made-up hardware address on each connection"), "{}", out.stdout);
+    assert_eq!((wired(&r), setting(&r, WIRED, "connection.stable-id")), ("random".into(), "${RANDOM}".into()));
+    let (e, f) = (plug_in(&r), plug_in(&r));
+    assert!(e.0 != f.0 && e.1 != f.1 && e.0 != plugged.0, "{e:?} {f:?}");
+    let text = ok(&r, &["status"]).stdout;
+    assert!(text.contains("wired hardware address: random, a new made-up one each connection\n"), "{text}");
+    ok(&r, &["address", "stable", "--uuid", WIRED]);
+    assert_eq!([plug_in(&r), plug_in(&r)], [plugged.clone(), plugged.clone()]);
+    let text = ok(&r, &["status"]).stdout;
+    assert!(text.contains("wired hardware address: stable, made up, the same on every network this profile joins\n"), "{text}");
+    // refused, with nothing changed: words it does not know, a name that is not a UUID, a profile with no hardware address
+    // (a VPN), no network connected and none named, an iPhone's USB link (its address is the phone's)
+    let vpn = "0a1b2c3d-9999-4aaa-8bbb-ccccddddeeee";
+    r.mkdir(&format!("/srv/nm/{vpn}"), 0o777);
+    r.write(&format!("/srv/nm/{vpn}/connection.type"), "wireguard\n");
+    clear(&r);
+    for args in [
+        &["address", "sometimes"][..],
+        &["address", "random", "stable"],
+        &["address", "random", "--uuid", "Cafe"],
+        &["address", "--uuid", "0A1B2C3D-1111-4222-8333-444455556666"],
+        &["address", "random", "--uuid", vpn],
+    ] {
+        let out = refused(&r, args);
+        assert!(out.stderr.contains("nothing changed"), "{args:?}: {}", out.stderr);
+    }
+    r.write("/srv/devices", "");
+    assert!(refused(&r, &["address", "random"]).stderr.contains("not connected"));
+    r.mkdir("/sys/devices/usb1/1-2/1-2:1.2", 0o755);
+    r.mkdir("/sys/bus/usb/drivers/ipheth", 0o755);
+    r.symlink("/sys/bus/usb/drivers/ipheth", "/sys/devices/usb1/1-2/1-2:1.2/driver");
+    r.symlink("/sys/devices/usb1/1-2/1-2:1.2", "/sys/class/net/eth0/device");
+    r.write(&format!("/srv/nm/{WIRED}/connection.interface-name"), "eth0\n");
+    assert!(refused(&r, &["address", "random", "--uuid", WIRED]).stderr.contains("iPhone's USB link"));
+    assert!(!called(&r, "modify"), "{}", r.calls());
+    assert_eq!(wired(&r), "stable");
+}

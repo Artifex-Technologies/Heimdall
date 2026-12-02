@@ -41,6 +41,11 @@ const WIRED: &str = "802-3-ethernet";
 /// IPv6 privacy on every network but home: temporary addresses for the connections this computer makes (RFC 8981), and an
 /// interface ID that is not made from the hardware address (stable-privacy, RFC 7217: one of its own on each network).
 const PRIVATE_IPV6: [&str; 4] = ["ipv6.ip6-privacy", "2", "ipv6.addr-gen-mode", "stable-privacy"];
+/// A profile's identity to NetworkManager: its `stable` hardware address and its IPv6 interface ID (stable-privacy) are made
+/// from it (unset: the profile's UUID). `${RANDOM}` is a new one each connection, which the guard gives a profile whose
+/// hardware address is a new one each connection (`random`, HEI-28), so that its IPv6 address does not stay the same either.
+const STABLE_ID: &str = "connection.stable-id";
+const EACH_TIME: &str = "${RANDOM}";
 /// What the guard checks is in force on a network, and how status names it.
 const PROTECTIONS: [(&str, &str); 5] = [
     ("firewall", "the firewall drops connections in"),
@@ -111,6 +116,8 @@ whatever network its cable is plugged into; one whose router keeps an address fo
   heimdall-wifi-guard discoverable [on|off] [--uuid UUID]   may this computer announce itself there? (on/off: root)
   heimdall-wifi-guard kind [KIND] [--uuid UUID]  what kind of trusted network it is: home-router, mesh, phone-hotspot,
                                                 travel, other (setting it: root)
+  heimdall-wifi-guard address [random|stable] [--uuid UUID]   its made-up hardware address: a new one each connection
+                                                (random) or the same one each time (stable, the default) (setting it: root)
   heimdall-wifi-guard vpn-import FILE.conf      set up the VPN from a WireGuard file (from your Proton VPN account) (root)
   heimdall-wifi-guard vpn-remove                remove it (root)
   heimdall-wifi-guard sign-in                   on a network with a sign-in page: open it for 5 minutes, then the VPN (root)
@@ -241,6 +248,29 @@ pub fn ruleset(vpn: &Val) -> PyResult<String> {
 /// Whether a profile's cloned-mac-address setting means the real hardware address (unset, or "permanent"/"preserve").
 pub fn mac_is_real(value: &str) -> bool {
     matches!(py::strip(value), "" | "permanent" | "preserve" | "--")
+}
+
+/// The hardware address a profile's cloned-mac-address setting asks for, as `address` and `status` name it (HEI-28):
+/// "random" (a new made-up one each connection), "stable" (a made-up one, the same on each connection; unset is the default
+/// heimdall-wifi-privacy.conf sets, and what the guard writes on every network but home), "real", or "typed" (one typed in).
+pub fn address_mode(value: &str) -> &'static str {
+    match py::strip(value) {
+        "random" => "random",
+        "stable" | "stable-ssid" | "" | "--" => "stable",
+        "permanent" | "preserve" => "real",
+        _ => "typed",
+    }
+}
+
+/// What `address_mode` means, for `status`; `wired`: a wired profile, which joins whatever network its cable is plugged into.
+fn address_says(mode: &str, wired: bool) -> &'static str {
+    match (mode, wired) {
+        ("random", _) => "a new made-up one each connection",
+        ("stable", false) => "made up, the same on each connection to this network",
+        ("stable", true) => "made up, the same on every network this profile joins",
+        ("real", _) => "this computer's real hardware address",
+        _ => "one typed in",
+    }
 }
 
 /// Whether a profile's lock (its key management now) still lets it be trusted: a password every device must prove it knows,
@@ -1010,7 +1040,8 @@ impl Guard {
     /// From the next connection on: no computer name in address requests, DHCP identifiers made from the hardware address in
     /// use (the client ID and DHCPv6's DUID, not the machine-wide ones), no LLMNR or mDNS answers by the resolver, and not the
     /// real hardware address (one of its own for this network: locally administered, the mask that could keep a maker's prefix
-    /// cleared); an address chosen in Settings is kept. Then IPv6 privacy addresses in a call of their own (a profile
+    /// cleared); an address chosen in Settings, or with `address` (a new one each connection: random), is kept, and the
+    /// profile's identity follows it (`stable_id`). Then IPv6 privacy addresses in a call of their own (a profile
     /// NetworkManager refuses them for keeps the rest). `wired`: an Ethernet profile.
     fn private_profile(&self, uuid: &str, wired: bool, iface: Option<&str>) -> PyResult<()> {
         let dev = if wired { WIRED } else { WIFI };
@@ -1039,13 +1070,33 @@ impl Guard {
             None => String::new(),
         };
         // an iPhone's USB link keeps the address the phone gave it (`phone_link`)
-        if !(wired && self.phone_link(&iface)) && mac_is_real(&self.out(&["nmcli", "-g", &cloned, "connection", "show", uuid])?) {
+        let now = self.out(&["nmcli", "-g", &cloned, "connection", "show", uuid])?;
+        let made_stable = !(wired && self.phone_link(&iface)) && mac_is_real(&now);
+        if made_stable {
             args.extend([cloned.as_str(), "stable", mask.as_str(), ""]);
+        }
+        // Settings' "a new address every time" gets a new identity each connection too, from the next one on; any other
+        // address the profile's own identity back
+        let id = self.stable_id(uuid, !made_stable && address_mode(&now) == "random")?;
+        if let Some(id) = id {
+            args.extend([STABLE_ID, id]);
         }
         self.sh(&args)?;
         let mut v6 = vec!["nmcli", "connection", "modify", uuid];
         v6.extend(PRIVATE_IPV6);
         self.sh(&v6).map(|_| ())
+    }
+
+    /// What a profile's identity (connection.stable-id) must become now that its hardware address is (`each_time`) or is not a
+    /// new one each connection: `${RANDOM}` where it is unset, unset again where it is the guard's `${RANDOM}`. None: as it is
+    /// (an identity of the owner's own is kept).
+    fn stable_id(&self, uuid: &str, each_time: bool) -> PyResult<Option<&'static str>> {
+        let id = self.out(&["nmcli", "-g", STABLE_ID, "connection", "show", uuid])?;
+        Ok(match (each_time, py::strip(&id)) {
+            (true, "" | "--") => Some(EACH_TIME),
+            (false, EACH_TIME) => Some(""),
+            _ => None,
+        })
     }
 
     /// Whether this version of the quiet table is in place, as asked: muting discovery, or letting it out (discoverable).
@@ -1792,7 +1843,7 @@ impl Guard {
         } else {
             if real {
                 // at home the computer may use its own hardware address and name (routers show it, and reservations keep working)
-                self.sh(&[
+                let mut a = vec![
                     "nmcli",
                     "connection",
                     "modify",
@@ -1803,7 +1854,11 @@ impl Guard {
                     "yes",
                     "ipv6.dhcp-send-hostname",
                     "yes",
-                ])?;
+                ];
+                if let Some(id) = self.stable_id(&uuid, false)? {
+                    a.extend([STABLE_ID, id]); // its own identity, and IPv6 address, there too (`address random` before)
+                }
+                self.sh(&a)?;
             }
             self.unlock()?;
             self.quiet_table(false, false)?;
@@ -1879,7 +1934,7 @@ impl Guard {
         self.save(&self.trusted, &t, 0o644)?;
         if real {
             let cloned = format!("{WIRED}.cloned-mac-address");
-            self.sh(&[
+            let mut a = vec![
                 "nmcli",
                 "connection",
                 "modify",
@@ -1890,7 +1945,11 @@ impl Guard {
                 "yes",
                 "ipv6.dhcp-send-hostname",
                 "yes",
-            ])?;
+            ];
+            if let Some(id) = self.stable_id(uuid, false)? {
+                a.extend([STABLE_ID, id]); // its own identity, and IPv6 address, there too (`address random` before)
+            }
+            self.sh(&a)?;
         }
         println!("Home network (wired): {name} (router {mac}). The device list may look around here.");
         if real {
@@ -2136,6 +2195,102 @@ impl Guard {
         Ok(())
     }
 
+    /// `address [random|stable] [--uuid UUID]` (HEI-28): the made-up hardware address a Wi-Fi or wired network sees, the owner's
+    /// choice per network. stable (the default) is the same one on each connection to the network, so a sign-in page
+    /// remembers it; random is a new one each connection, so the network cannot tell one visit from the next. The choice is the
+    /// profile's own cloned-mac-address, the setting Settings' choice of hardware address writes and the guard keeps on every
+    /// network but home (`private_profile`), so there is no second copy to disagree with it; random also gives the profile a
+    /// new identity each connection (`stable_id`), the IPv6 interface ID's seed. From the next connection on. Without
+    /// random or stable it only says it (no root needed).
+    fn address(&self, args: &[String]) -> PyResult<()> {
+        let (mut want, mut uuid): (Option<&str>, Option<String>) = (None, None);
+        let mut i = 0;
+        while i < args.len() {
+            if args[i] == "--uuid" {
+                uuid = Some(args.get(i + 1).cloned().unwrap_or_default());
+                i += 2;
+                continue;
+            }
+            if !(args[i] == "random" || args[i] == "stable") || want.is_some() {
+                return Err(exit(format!(
+                    "address: unknown word {} (address [random|stable] [--uuid UUID]): nothing changed",
+                    py::repr_str(&args[i])
+                )));
+            }
+            want = Some(if args[i] == "random" { "random" } else { "stable" });
+            i += 1;
+        }
+        if let Some(u) = &uuid {
+            if !is_uuid(u) {
+                return Err(exit(format!("address: {} is not a connection UUID: nothing changed", py::repr_str(u))));
+            }
+        }
+        if want.is_some() {
+            self.root()?;
+        }
+        // the network connected now: Wi-Fi first, then wired (as trust)
+        let uuid = match uuid {
+            Some(u) => u,
+            None => match self.active_wifi()?.map(|w| w.1).filter(|u| !u.is_empty()) {
+                Some(u) => u,
+                None => self.active_wired()?.unwrap_or_default().1,
+            },
+        };
+        if uuid.is_empty() {
+            return Err(exit("not connected to Wi-Fi or a wired network: name the network with --uuid UUID"));
+        }
+        let wired = match self.connection_type(&uuid)?.as_str() {
+            WIFI => false,
+            WIRED => true,
+            _ => return Err(exit(format!("{uuid} is not a saved Wi-Fi or wired network: nothing changed"))),
+        };
+        let name = if wired { self.profile_name(&uuid)? } else { self.ssid_of(&uuid)? };
+        let dev = if wired { WIRED } else { WIFI };
+        let (cloned, mask) = (format!("{dev}.cloned-mac-address"), format!("{dev}.generate-mac-address-mask"));
+        let mode = address_mode(&self.out(&["nmcli", "-g", &cloned, "connection", "show", &uuid])?);
+        let Some(want) = want else {
+            println!("{name}: address {mode}");
+            return Ok(());
+        };
+        if mode == "real" && level_of(self.entry(&uuid)?.as_ref(), None, None, None) == "home" {
+            return Err(exit(format!(
+                "{name} is your home network, and this computer uses its real hardware address and name there (trust --home --real-address): nothing changed. For one of its own there: sudo heimdall-wifi-guard untrust {uuid}, then trust --home"
+            )));
+        }
+        if wired {
+            // its interface: the one it is up on now, or the one the profile names
+            let i = match self.active_wired()? {
+                Some((wi, wu, _)) if wu == uuid => wi,
+                _ => py::strip(&self.out(&["nmcli", "-g", "connection.interface-name", "connection", "show", &uuid])?).to_string(),
+            };
+            if self.phone_link(&i) {
+                return Err(exit(format!(
+                    "{name} is an iPhone's USB link: it keeps the address the phone gives it (a made-up one stops the connection): nothing changed"
+                )));
+            }
+        }
+        let mut a = vec!["nmcli", "connection", "modify", &uuid, &cloned, want, &mask, ""];
+        if let Some(id) = self.stable_id(&uuid, want == "random")? {
+            a.extend([STABLE_ID, id]);
+        }
+        let p = self.sh(&a)?;
+        if p.code != 0 {
+            let why = if p.stderr.is_empty() { &p.stdout } else { &p.stderr };
+            return Err(exit(format!("NetworkManager did not take it: {}", py::strip(why))));
+        }
+        let wired_note = if wired { " (wired)" } else { "" };
+        if want == "random" {
+            println!("{name}{wired_note}: a new made-up hardware address on each connection, from the next one on (nmcli connection up {uuid}). The network cannot tell one visit from the next; a sign-in page there asks again each time.");
+        } else if wired {
+            println!("{name} (wired): a made-up hardware address, the same on each connection, from the next one on (nmcli connection up {uuid}). It is the same on every network this profile joins.");
+        } else {
+            println!(
+                "{name}: a made-up hardware address, the same on each connection to it, from the next one on (nmcli connection up {uuid})."
+            );
+        }
+        Ok(())
+    }
+
     fn vpn_import(&self, path: &str) -> PyResult<()> {
         self.root()?;
         let b = std::fs::read(path).map_err(|e| PyErr::os(&e, path))?;
@@ -2288,6 +2443,8 @@ impl Guard {
                 _ => level_of(t.get(&uuid), Some(&ssid), Some(&key), None).to_string(),
             };
             println!("now on: {ssid}, {level} ({})", lock_name(&key));
+            let mode = address_mode(&self.out(&["nmcli", "-g", "802-11-wireless.cloned-mac-address", "connection", "show", &uuid])?);
+            println!("hardware address: {mode}, {}", address_says(mode, false));
             if let (true, Some(Val::Dict(p))) = (here, st.get("protections")) {
                 let parts: Vec<String> = PROTECTIONS
                     .iter()
@@ -2329,6 +2486,8 @@ impl Guard {
             };
             let own = if self.own_address(&wi)? { "yes" } else { "no" };
             println!("wired now: {wn}, {level}; a hardware address of its own here: {own}");
+            let mode = address_mode(&self.out(&["nmcli", "-g", "802-3-ethernet.cloned-mac-address", "connection", "show", &wu])?);
+            println!("wired hardware address: {mode}, {}", address_says(mode, true));
         }
         println!("devices reaching this computer: {}", self.inbound_watch()?);
         if unsafe { libc::geteuid() } == 0 {
@@ -2454,6 +2613,7 @@ fn dispatch(g: &Guard, a: &[String]) -> PyResult<i32> {
         "untrust" if a.len() > 1 => g.untrust(&a[1])?,
         "discoverable" => g.discoverable(&a[1..])?,
         "kind" => g.kind(&a[1..])?,
+        "address" => g.address(&a[1..])?,
         "vpn-import" if a.len() > 1 => g.vpn_import(&a[1])?,
         "vpn-remove" => g.vpn_remove()?,
         "sign-in" => g.sign_in()?,

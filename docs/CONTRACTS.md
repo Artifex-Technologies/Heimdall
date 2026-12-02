@@ -258,6 +258,12 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   D-Bus (polkit's own default, the administrator's password). The Wi-Fi notification's "Trust this network" button
   (`heimdall-wifi-notify`, HEI-16) runs `pkexec /usr/bin/heimdall-wifi-guard trust --uuid UUID` (polkit's own default for
   pkexec, the administrator's password), UUID being `state.json`'s `wifi` while its `level` is `untrusted`.
+  `heimdall-wifi-guard address [--uuid UUID]` (prints `NAME: address random|stable|real|typed`) and `sudo heimdall-wifi-guard
+  address random|stable [--uuid UUID]` (HEI-28) choose a Wi-Fi or wired network's made-up hardware address: a new one each
+  connection, or the same one each time (the default). The choice is kept only in the profile's own `cloned-mac-address`,
+  the setting Settings' choice of hardware address writes too; while it is `random` the guard keeps the profile's
+  `connection.stable-id` at `${RANDOM}` (so its IPv6 interface ID is new each connection too) and unsets it again when the
+  profile says anything else, at `address` and when a network but home comes up; a `stable-id` of my own is kept.
   `/run/heimdall-wifi-guard/state.json` says whether a trusted network counts as trusted this time and which `protections`
   are on (`discoverable` among them); while an untrusted network has them changed (HEI-29) it also keeps what the guard puts
   back: `tcp_timestamps_was` (net.ipv4.tcp_timestamps' value before, a string of digits) and `bluetooth_discoverable_was`

@@ -129,8 +129,9 @@ order. `sudo heimdalld kernel-check` lists the holes per kernel.
   (IPinfo Lite or DB-IP Lite). Nothing is looked up online.
 - **Wi-Fi guard ([docs/WIFI_TRUST.md](docs/WIFI_TRUST.md)).** `heimdall-wifi-guard` keeps the computer quiet on every network
   but home: no announcing (its own nftables table drops mDNS, LLMNR, SSDP, NetBIOS, WS-Discovery, KDE Connect, Syncthing,
-  Steam and Dropbox discovery out on Wi-Fi), no name sent, a hardware address of its own per network, and a VPN with a kill
-  switch if one is set up. `trust` marks a network trusted: no more "untrusted" notices, every protection kept, recognized by
+  Steam and Dropbox discovery out on Wi-Fi), no name sent, a hardware address of its own per network (the same each time, or
+  a new one each connection with `address random`), and a VPN with a kill switch if one is set up. `trust` marks a network
+  trusted: no more "untrusted" notices, every protection kept, recognized by
   its password, so a phone hotspot stays trusted. `trust --home` is the separate choice to open up (device list, discovery, no
   VPN); `discoverable on` lets the computer announce itself on one network whatever its level, every other protection kept. A
   device on the network itself starting a connection to this computer, sending it a packet or pinging it over Wi-Fi is a

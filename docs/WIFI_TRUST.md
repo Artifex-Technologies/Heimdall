@@ -83,7 +83,9 @@ that does not answer leaves the profile as it is.
 What this does not cover:
 - `stable` is per profile: the address is made from the profile's stable ID (its UUID unless set), so one wired profile shows
   the same made-up address on every network it joins. It hides the real address and its maker, but two networks can tell
-  it is the same computer. A profile per place (or `random` in Settings, a new address each connection) avoids that.
+  it is the same computer. `sudo heimdall-wifi-guard address random --uuid UUID` (or a new address every time in Settings)
+  gives the profile a new address on each connection, and a new IPv6 address with it (below, "A new hardware address each
+  connection"); a profile per place is the other way.
 - The first connection of a profile made before NetworkManager read the new defaults uses the real address (the notice says so).
 - The device list (`heimdalld lan scan`) looks around a home wired network as on Wi-Fi; the router watch, the check and the
   inbound alerts stay Wi-Fi only (a wired connection is judged within the connection, "A second router" below).
@@ -126,6 +128,54 @@ Wi-Fi and wired devices only, not bridges or VPNs) so a new profile has them fro
 them into each untrusted profile so a profile that set weaker values of its own gets them too. Home keeps them; they cost
 nothing there. Every made-up address is locally administered (the bit phones set); when the guard sets `stable` it also
 clears `generate-mac-address-mask`, so no maker's prefix is kept or borrowed.
+
+## A new hardware address each connection
+
+Every network but home sees a hardware address this computer made up for it, never its real one. By default (`stable`) it is
+the same on each connection to that network: a sign-in page remembers this computer, and the network can tell it is the same
+computer as the last time. Since 2026-12-02 (HEI-28) I can choose a new one on each connection instead, per network:
+
+```
+heimdall-wifi-guard address [--uuid UUID]               says it (no root needed): NAME: address random|stable|real|typed
+sudo heimdall-wifi-guard address random [--uuid UUID]   a new made-up address on each connection to this network
+sudo heimdall-wifi-guard address stable [--uuid UUID]   the same one on each connection again (the default)
+```
+
+Without `--uuid` it is the network connected now (Wi-Fi first, then wired). It applies from the next connection (`nmcli
+connection up UUID`, or reconnect), as every hardware address does.
+
+- **Where the choice is kept.** In the network's own NetworkManager profile: `802-11-wireless.cloned-mac-address` (wired:
+  `802-3-ethernet.cloned-mac-address`), `random` or `stable`, NetworkManager's own values and the setting Settings' choice of
+  hardware address writes, so there is no second copy to disagree with it. The guard keeps it at every level: it writes
+  `stable` only into a profile that would otherwise use the real address. `trust` and `untrust` keep it.
+- **Its IPv6 address changes with it.** NetworkManager makes a profile's IPv6 interface ID (`stable-privacy`, above) from the
+  profile's identity (`connection.stable-id`, its UUID unless set), not from the hardware address, so a new hardware address
+  alone would leave the IPv6 address the same on each connection. `address random` therefore also sets `connection.stable-id
+  ${RANDOM}`, NetworkManager's new identity on each connection. A profile Settings made `random` gets the same from the guard
+  when it comes up on any network but home (it applies from the connection after), and a profile that says anything but
+  `random` gets its own identity back the same way. An identity I set myself is kept. The DHCP client ID and DUID are made from the hardware
+  address in use already, so they are new each time too.
+- **What it costs.** A sign-in page asks again on each connection, the router may hand out a new IP address each time, and a
+  router that lists its devices sees a new device each time.
+- **Home with the real address** (`trust --home --real-address`) sends the real address and the computer's name there, so
+  `address` leaves it alone and says so (nothing changed); `untrust` gives the network a made-up address again (`stable`).
+  `trust --home --real-address` also gives the profile its own identity back, so its IPv6 address there stays the same.
+- **Wired** profiles take the same command (`802-3-ethernet.cloned-mac-address random`): one profile joins whatever network
+  its cable is plugged into, so `random` is what keeps two of those networks from telling it is the same computer. An
+  iPhone's USB link is refused: its address is the phone's (above, "Wired networks").
+
+`status` says it for the network connected now:
+
+```
+hardware address: random, a new made-up one each connection
+wired hardware address: stable, made up, the same on every network this profile joins
+```
+
+Tests in `rust/heimdall/tests/cli_wifi_guard.rs`: `a_new_address_each_connection_is_the_owners_choice_per_network` (a stand-in
+NetworkManager makes each connection's address from the profile as NetworkManager does: `random`, `stable` from the
+identity, `${RANDOM}`; two connections to a `random` network get two hardware addresses and two IPv6 interface IDs, a
+`stable` one the same twice, the default is unchanged; another network, Settings' own choice, trust, untrust and home with
+the real address, wired, the refusals) and `address_mode_names_the_profiles_setting`.
 
 ## On an untrusted network: TCP timestamps off, Bluetooth not discoverable
 
