@@ -124,8 +124,8 @@ echo '{ "auto_hold": true }' | sudo tee /etc/heimdall/remote-access-holds.json
 sudo systemctl enable --now heimdall-respond.path    # a new install enables it; one from before needs this once
 ```
 
-Off, a request that still arrives is taken and ignored, with a line in the journal. Settings > Security does not show this
-switch yet.
+Off, a request that still arrives is taken and ignored, with a line in the journal. Yggdrasil's Settings > Security shows
+the switch, every hold and its steps, and Release (Yggdrasil d5f6d51, 2026-12-02).
 
 **Seeing and releasing holds:**
 

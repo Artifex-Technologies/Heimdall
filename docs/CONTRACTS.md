@@ -152,8 +152,9 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   held program is in immunity's store with `source` `remote-access`. The daemon's requests in
   `/var/lib/heimdall/hold-requests/` and `heimdalld respond run-requests` are internal. Rust only (2026-12-01).
   [REMOTE_ACCESS.md](REMOTE_ACCESS.md), "Phase 4: holds".
-- **Who:** me, in a terminal; the root unit `heimdall-respond.path` / `.service`. Settings > Security does not read or
-  write it yet.
+- **Who:** me, in a terminal; the root unit `heimdall-respond.path` / `.service`; Yggdrasil's Settings > Security reads the
+  switch and the records file and, through pkexec, writes the switch, starts the path unit and runs `heimdalld respond
+  release` (2026-12-02).
 - **Where:** `rust/heimdall/src/holds.rs`, `cli/respond.rs`.
 
 ## Limbo's event log (Heimdall reads)
