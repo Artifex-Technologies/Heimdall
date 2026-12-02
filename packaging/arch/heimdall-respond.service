@@ -4,8 +4,8 @@ Documentation=https://github.com/Artifex-Technologies/Heimdall/blob/main/docs/RE
 
 [Service]
 Type=oneshot
-# root: stopping and disabling a service, closing another program's sockets (ss -K) and moving its program into quarantine
-# need it. It acts only when /etc/heimdall/remote-access-holds.json switches holds on; a request only names the tool and what
+# root: stopping and disabling a service, freezing another account's process (SIGSTOP), closing another program's sockets
+# (ss -K) and moving its program into quarantine need it. It acts only when /etc/heimdall/remote-access-holds.json switches holds on; a request only names the tool and what
 # was seen, and every request is checked again here against the built-in catalog and the owner's approvals.
 ExecStart=/usr/bin/heimdalld respond run-requests
 # a service that takes long to stop must not keep the next requests waiting for ever

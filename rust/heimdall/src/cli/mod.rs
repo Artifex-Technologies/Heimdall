@@ -146,7 +146,7 @@ Only in the Rust heimdalld:
   heimdalld respond list | on|off | release ID|all
                                     Holds on remote-access tools the owner has not approved (off unless switched on: on and
                                     off write /etc/heimdall/remote-access-holds.json, on starts heimdall-respond.path too):
-                                    what each stopped, cut or moved; release puts it back (root; docs/REMOTE_ACCESS.md).
+                                    what each stopped, froze, cut or moved; release puts it back (root; docs/REMOTE_ACCESS.md).
   heimdalld pkgscan queue | run | list
                                     ClamAV looks at the files of each package pacman installs or upgrades: the pacman hook
                                     queues the names, heimdall-pkgscan.service scans them at idle priority after any game

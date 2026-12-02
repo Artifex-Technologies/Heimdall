@@ -4,13 +4,16 @@
 //! A hold, done by root (`heimdall-respond.service`, from the daemon's requests, `holds.rs`), only while switched on
 //! (`respond on`, which also enables and starts `heimdall-respond.path` where it is not):
 //! - the tool's services (the catalog's, and one whose main process is the tool) stopped and disabled;
+//! - its processes that run outside any service (started by hand, from a terminal, in a scope) frozen with SIGSTOP, each
+//!   recorded with its start time and the boot it ran in, so a release never continues another process given the same id;
 //! - its processes' connections and listening sockets cut (`ss -K`): that cannot be undone, and need not be;
 //! - its program moved into immunity's quarantine (`Store::hold`: kept with its fingerprint, mode and owner, never deleted;
 //!   never a file under /usr or of a package, which the package manager owns).
 //!
 //! Each step is written to `/var/lib/heimdall-holds/holds.json` before it is done, with what undoes it: the unit's enabled
-//! and running state, the program's path, mode and owner. `release` puts back exactly that: the program first, then the
-//! services enabled and started again as they were. Approving the tool later releases nothing by itself.
+//! and running state, the frozen process, the program's path, mode and owner. `release` puts back exactly that: the program
+//! first, then the services enabled and started again as they were, then each frozen process continued (SIGCONT) when it
+//! is still that same process. Approving the tool later releases nothing by itself.
 //!
 //! Never held: an approved tool (an implant can never be approved), the kernel's own servers, a foothold or kernel signal
 //! without a tool of the catalog, and the services Heimdall or the package manager need (`PROTECTED`).
@@ -21,13 +24,14 @@ use crate::gotime::Time;
 use crate::holds::{self, Request};
 use crate::remoteaccess::{Catalog, Identifier, Provider};
 use crate::sources::net::{parse_proc_net, Socket};
+use rustix::process::Signal;
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::{Command, Stdio};
 
 const USAGE: &str = "heimdalld respond: hold a remote-access tool the owner has not approved, and undo it (see docs/REMOTE_ACCESS.md)
   heimdalld respond list                 the holds, and whether Heimdall holds by itself (/etc/heimdall/remote-access-holds.json)
   heimdalld respond on|off               switch automatic holds on or off (root; on starts heimdall-respond.path too)
-  heimdalld respond release ID|all       put back what a hold stopped, disabled or moved (root)
+  heimdalld respond release ID|all       put back what a hold stopped, froze, disabled or moved (root)
   heimdalld respond run-requests         carry out the daemon's requests (root; heimdall-respond.service runs it)
 ";
 
@@ -94,8 +98,9 @@ fn root() -> bool {
 /// One step of a hold, written before it is done.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Step {
-    /// "unit", "connections" or "program"
+    /// "unit", "process", "connections" or "program"
     pub what: String,
+    /// the service (for a frozen process: the scope it runs in, "" for none)
     pub unit: String,
     /// `systemctl is-enabled` and `is-active` before the hold
     pub enabled: String,
@@ -103,9 +108,13 @@ pub struct Step {
     /// what the hold does, so what release undoes
     pub stop: bool,
     pub disable: bool,
-    /// the program (and, for connections, the process)
+    /// the program (and, for a frozen process and connections, the process)
     pub path: String,
     pub pid: i64,
+    /// a frozen process's start time (`/proc/PID/stat` field 22, clock ticks after boot) and the boot it ran in
+    /// (`/proc/sys/kernel/random/boot_id`): together with the pid, that process and no other
+    pub start: u64,
+    pub boot: String,
     pub sockets: Vec<String>,
     pub mode: u32,
     pub uid: u32,
@@ -124,6 +133,8 @@ crate::go_struct!(Step {
     disable: "disable",
     path: "path",
     pid: "pid",
+    start: "start",
+    boot: "boot",
     sockets: "sockets",
     mode: "mode",
     uid: "uid",
@@ -184,6 +195,13 @@ impl Step {
                 put("active", s(&self.active));
                 put("stop", Value::Bool(self.stop));
                 put("disable", Value::Bool(self.disable));
+            }
+            "process" => {
+                put("path", s(&self.path));
+                put("pid", n(self.pid));
+                put("unit", s(&self.unit));
+                put("start", n(self.start));
+                put("boot", s(&self.boot));
             }
             "connections" => {
                 put("path", s(&self.path));
@@ -356,6 +374,83 @@ pub fn cgroup_unit(text: &str) -> Option<String> {
     None
 }
 
+/// The innermost systemd unit a process runs in, from its cgroup: `0::/user.slice/user-1000.slice/session-2.scope` gives
+/// `session-2.scope`, a terminal's `.../user@1000.service/app.slice/app-foot-1.scope` the app's scope (not the person's
+/// service manager around it), a service's own subgroup the service. None at the top of the tree, in a slice only, or
+/// where the innermost unit's name is not one systemd writes (a group a person made and named). The unified tree's line
+/// is read, else a legacy tree's systemd line.
+pub fn innermost_unit(text: &str) -> Option<String> {
+    let path = text
+        .lines()
+        .find_map(|l| l.strip_prefix("0::"))
+        .or_else(|| text.lines().find_map(|l| l.split_once(":name=systemd:").map(|(_, p)| p)))?;
+    let unit = path.rsplit('/').find(|c| c.ends_with(".service") || c.ends_with(".scope"))?;
+    unit_ok(unit).then(|| unit.to_string())
+}
+
+/// Whether a process with this cgroup runs outside any service: in a scope (a login session, an app or terminal a person
+/// started, `systemd-run --scope`), or in no unit at all. Only such a process is frozen: a service is stopped instead.
+pub fn outside_service(text: &str) -> bool {
+    !innermost_unit(text).is_some_and(|u| u.ends_with(".service"))
+}
+
+/// A process's state letter and start time, from `/proc/PID/stat` (fields 3 and 22, counted after the last `)`: the name
+/// before it may hold spaces and brackets).
+pub fn parse_stat(text: &str) -> Option<(char, u64)> {
+    let rest = &text[text.rfind(')')? + 1..];
+    let f: Vec<&str> = rest.split_ascii_whitespace().collect();
+    Some((f.first()?.chars().next()?, f.get(19)?.parse().ok()?))
+}
+
+fn stat_of(pid: i32) -> Option<(char, u64)> {
+    parse_stat(&String::from_utf8_lossy(&std::fs::read(format!("/proc/{pid}/stat")).ok()?))
+}
+
+/// This boot's id: a frozen process's record holds it, so a release after a restart never takes a new process with the
+/// same id and start time for it.
+fn boot_id() -> String {
+    std::fs::read_to_string("/proc/sys/kernel/random/boot_id").map(|s| s.trim().to_string()).unwrap_or_default()
+}
+
+/// What a signal to a recorded process came to.
+#[derive(Debug, PartialEq)]
+enum Signalled {
+    Sent,
+    /// it has ended (or waits, ended, for its parent)
+    Ended,
+    /// this computer has restarted since it was recorded
+    Restarted,
+    /// its id belongs to another process now
+    Other,
+}
+
+/// Sends `sig` to the process recorded as `pid`, `start` and `boot`, and to no other: the same boot, and, through a pidfd
+/// opened first, the same start time. An id is given to a new process once the old one has ended; the pidfd names whichever
+/// process held the id when it was opened, and the start time read after it says which one that is.
+fn signal_same(pid: i64, start: u64, boot: &str, sig: Signal) -> Result<Signalled, String> {
+    if boot_id() != boot {
+        return Ok(Signalled::Restarted);
+    }
+    let Some(raw) = i32::try_from(pid).ok().filter(|&p| p > 1) else { return Ok(Signalled::Other) };
+    let Some(p) = rustix::process::Pid::from_raw(raw) else { return Ok(Signalled::Other) };
+    let fd = match rustix::process::pidfd_open(p, rustix::process::PidfdFlags::empty()) {
+        Ok(fd) => fd,
+        Err(rustix::io::Errno::SRCH) => return Ok(Signalled::Ended),
+        Err(e) => return Err(format!("pidfd_open {pid}: {e}")),
+    };
+    match stat_of(raw) {
+        None => return Ok(Signalled::Ended),
+        Some((_, s)) if s != start => return Ok(Signalled::Other),
+        Some(('Z' | 'X', _)) => return Ok(Signalled::Ended),
+        Some(_) => {}
+    }
+    match rustix::process::pidfd_send_signal(&fd, sig) {
+        Ok(()) => Ok(Signalled::Sent),
+        Err(rustix::io::Errno::SRCH) => Ok(Signalled::Ended),
+        Err(e) => Err(format!("pidfd_send_signal {pid}: {e}")),
+    }
+}
+
 /// A unit name as systemd writes them (and nothing a command line could take for an option).
 pub fn unit_ok(u: &str) -> bool {
     !u.is_empty()
@@ -368,11 +463,22 @@ pub fn protected(u: &str) -> bool {
     PROTECTED.iter().any(|p| u.starts_with(p))
 }
 
+/// A process of the tool that runs outside any service: frozen.
+#[derive(Debug)]
+struct Loose {
+    pid: i32,
+    exe: String,
+    /// the scope it runs in ("" for none)
+    scope: String,
+    start: u64,
+}
+
 /// What of a tool there is to hold.
 #[derive(Default, Debug)]
 struct Found {
     procs: Vec<(i32, String)>,
     units: Vec<String>,
+    loose: Vec<Loose>,
     programs: Vec<String>,
     /// programs left where they are, and why (for the journal)
     left: Vec<String>,
@@ -404,12 +510,26 @@ fn find(p: &Provider, ev: &Evidence, ident: &mut Identifier) -> Found {
         }
         units.push(u);
     }
-    for u in units {
-        if protected(&u) {
+    for u in &units {
+        if protected(u) {
             f.left.push(format!("{u} left running: Heimdall or the package manager needs it"));
-        } else if !f.units.contains(&u) {
-            f.units.push(u);
+        } else if !f.units.contains(u) {
+            f.units.push(u.clone());
         }
+    }
+    // a process outside any service is frozen (its own service, if any, is stopped instead); one inside a service that is
+    // not stopped (a person's own, another program's) keeps running, and the journal says so
+    for (pid, exe) in &f.procs {
+        let Ok(cg) = std::fs::read_to_string(format!("/proc/{pid}/cgroup")) else { continue };
+        if !outside_service(&cg) {
+            let u = innermost_unit(&cg).unwrap_or_default();
+            if !units.contains(&u) {
+                f.left.push(format!("{} (pid {pid}) left running: it runs inside {u}, which Heimdall does not stop", plain(exe)));
+            }
+            continue;
+        }
+        let Some((_, start)) = stat_of(*pid) else { continue };
+        f.loose.push(Loose { pid: *pid, exe: exe.clone(), scope: innermost_unit(&cg).unwrap_or_default(), start });
     }
     // a process's program only when that file is the tool itself: a script named like the tool runs an interpreter, which
     // is not the tool (its sockets are still closed)
@@ -617,7 +737,49 @@ fn hold(holds: &Holds, imm: &Store, p: &Provider, ev: &Evidence) -> Result<Outco
         }
     }
 
-    // 2. the sockets of the tool's processes still running (a stopped service took its own with it)
+    // 2. its processes outside any service: each recorded with its start time and this boot, then frozen (SIGSTOP); one
+    // frozen before and continued since (by its owner, with SIGCONT) is frozen again
+    let boot = boot_id();
+    let mut steps = Vec::new();
+    for l in &found.loose {
+        let same = |s: &Step| s.what == "process" && s.pid == l.pid as i64 && s.start == l.start && s.boot == boot;
+        // (its program may be in quarantine by now: the record names it where it was)
+        if let Some(path) = existing.and_then(|i| hs[i].steps.iter().find(|s| same(s) && s.done)).map(|s| s.path.clone()) {
+            if stat_of(l.pid).is_some_and(|(state, _)| state != 'T') {
+                match signal_same(l.pid as i64, l.start, &boot, Signal::STOP) {
+                    Ok(Signalled::Sent) => said.push(format!("{path} (pid {}) was running again: frozen again", l.pid)),
+                    Ok(_) => {}
+                    Err(e) => said.push(format!("{path} (pid {}) was running again: {e}", l.pid)),
+                }
+            }
+            continue;
+        }
+        if existing.is_some_and(|i| hs[i].steps.iter().any(same)) {
+            continue;
+        }
+        steps.push(Step {
+            what: "process".into(),
+            unit: l.scope.clone(),
+            path: plain(&l.exe).into(),
+            pid: l.pid as i64,
+            start: l.start,
+            boot: boot.clone(),
+            ..Step::default()
+        });
+    }
+    if let Some((i, first)) = record(&mut hs, &mut at, steps) {
+        holds.save(&hs)?;
+        for st in &mut hs[i].steps[first..] {
+            match signal_same(st.pid, st.start, &st.boot, Signal::STOP) {
+                Ok(Signalled::Sent) => st.done = true,
+                Ok(Signalled::Other) => st.error = "its id belongs to another process now; nothing was sent".into(),
+                Ok(_) => st.error = "it ended before it was frozen".into(),
+                Err(e) => st.error = e,
+            }
+        }
+    }
+
+    // 3. the sockets of the tool's processes still running (a stopped service took its own with it)
     let tables = socket_tables();
     let (mut steps, mut cuts) = (Vec::new(), Vec::new());
     for (pid, exe) in &found.procs {
@@ -643,7 +805,7 @@ fn hold(holds: &Holds, imm: &Store, p: &Provider, ev: &Evidence) -> Result<Outco
         }
     }
 
-    // 3. the programs: path, mode and owner recorded, then moved into quarantine
+    // 4. the programs: path, mode and owner recorded, then moved into quarantine
     let mut steps = Vec::new();
     for path in &found.programs {
         let Ok(md) = std::fs::symlink_metadata(path) else { continue };
@@ -717,6 +879,11 @@ fn step_line(st: &Step) -> String {
                 did.push("disabled");
             }
             format!("{}: was {} and {}; {}{failed}", st.unit, or(&st.enabled, "unknown"), or(&st.active, "unknown"), did.join(" and "))
+        }
+        "process" => {
+            let at = if st.unit.is_empty() { String::new() } else { format!(" in {}", st.unit) };
+            let did = if st.done { "frozen (SIGSTOP); release continues it" } else { "not frozen" };
+            format!("{} (pid {}{at}, outside any service): {did}{failed}", st.path, st.pid)
         }
         "connections" => format!(
             "{} (pid {}): {} connection(s) and listening socket(s) cut; that cannot be put back{failed}",
@@ -881,7 +1048,8 @@ fn release(holds: &Holds, imm: &Store, which: &str) -> i32 {
 }
 
 /// Undoes one hold: the programs put back first (a service started again needs its program), then each service enabled and
-/// started again as it was. The hold stays until every step is undone, so a second release finishes what the first could not.
+/// started again as it was, then each frozen process continued (SIGCONT) while it is still the process that was frozen. The
+/// hold stays until every step is undone, so a second release finishes what the first could not.
 fn release_one(h: &mut Hold, imm: &Store) -> bool {
     let mut ok = true;
     let by = format!("heimdalld respond release {}", h.id);
@@ -916,6 +1084,21 @@ fn release_one(h: &mut Hold, imm: &Store) -> bool {
         }
         if !did.is_empty() {
             println!("{}: {} again", st.unit, did.join(" and "));
+        }
+    }
+    for st in h.steps.iter().filter(|s| s.what == "process" && s.done) {
+        let (path, pid) = (&st.path, st.pid);
+        match signal_same(pid, st.start, &st.boot, Signal::CONT) {
+            Ok(Signalled::Sent) => println!("{path} (pid {pid}): continued (SIGCONT)"),
+            Ok(Signalled::Ended) => println!("{path} (pid {pid}): it has ended since it was frozen; nothing to continue"),
+            Ok(Signalled::Restarted) => {
+                println!("{path} (pid {pid}): this computer has restarted since it was frozen; nothing to continue")
+            }
+            Ok(Signalled::Other) => println!("{path} (pid {pid}): that id belongs to another process now; nothing was sent"),
+            Err(e) => {
+                eprintln!("heimdalld respond: continuing {path} (pid {pid}): {e}");
+                ok = false;
+            }
         }
     }
     for st in h.steps.iter().filter(|s| s.what == "connections") {
@@ -1071,6 +1254,84 @@ mod tests {
     }
 
     #[test]
+    fn only_a_process_outside_any_service_is_frozen() {
+        // (cgroup, its innermost unit, outside any service)
+        let cases = [
+            ("0::/user.slice/user-1000.slice/session-2.scope\n", Some("session-2.scope"), true),
+            ("0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-foot-1234.scope\n", Some("app-foot-1234.scope"), true),
+            ("0::/user.slice/user-1000.slice/user@1000.service/app.slice/run-u7.scope\n", Some("run-u7.scope"), true),
+            ("0::/system.slice/docker-0a1b.scope\n", Some("docker-0a1b.scope"), true),
+            ("0::/\n", None, true),
+            ("0::/user.slice/user-1000.slice\n", None, true),
+            ("", None, true),
+            ("0::/system.slice/cloudflared.service\n", Some("cloudflared.service"), false),
+            ("0::/system.slice/cloudflared.service/sub\n", Some("cloudflared.service"), false),
+            ("0::/user.slice/user-1000.slice/user@1000.service/app.slice/sunshine.service\n", Some("sunshine.service"), false),
+            ("0::/user.slice/user-1000.slice/user@1000.service/init.scope\n", Some("init.scope"), true),
+            // a legacy tree: the systemd line
+            ("12:pids:/user.slice\n1:name=systemd:/system.slice/frpc.service\n", Some("frpc.service"), false),
+            ("1:name=systemd:/user.slice/user-1000.slice/session-3.scope\n", Some("session-3.scope"), true),
+            // a group a person made and named like a service (in their own tree): not a unit systemd writes, so frozen
+            ("0::/user.slice/user-1000.slice/user@1000.service/app.slice/a b.service\n", None, true),
+        ];
+        for (text, unit, outside) in cases {
+            assert_eq!(innermost_unit(text).as_deref(), unit, "{text:?}");
+            assert_eq!(outside_service(text), outside, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn the_state_and_start_time_are_read_past_the_name() {
+        let line = |name: &str, state: &str| {
+            format!("4242 ({name}) {state} 1 4242 4242 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 1 0 987654 12345678 200 18446744073709551615\n")
+        };
+        assert_eq!(parse_stat(&line("ngrok", "S")), Some(('S', 987654)));
+        assert_eq!(parse_stat(&line("a) T (b", "T")), Some(('T', 987654)), "a name with brackets and spaces");
+        assert_eq!(parse_stat(&line("x", "Z")), Some(('Z', 987654)));
+        assert_eq!(parse_stat("4242 (short) S 1 2 3"), None);
+        assert_eq!(parse_stat(""), None);
+        let me = stat_of(std::process::id() as i32).expect("this process's stat");
+        assert!(matches!(me.0, 'R' | 'S'), "{me:?}");
+        assert_eq!(stat_of(std::process::id() as i32).unwrap().1, me.1, "the start time stays");
+    }
+
+    #[test]
+    fn a_signal_reaches_the_recorded_process_and_no_other() {
+        // a child of this test only: stopped, continued, and never signalled once its record does not match
+        let mut child = Command::new("sleep").arg("30").stdin(Stdio::null()).spawn().expect("sleep");
+        let pid = child.id() as i32;
+        let (_, start) = stat_of(pid).unwrap();
+        let boot = boot_id();
+        assert!(!boot.is_empty());
+        let state = || stat_of(pid).map_or('?', |(s, _)| s);
+        let wait_for = |want: char| {
+            for _ in 0..400 {
+                if state() == want {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            false
+        };
+        assert_eq!(signal_same(pid as i64, start, &boot, Signal::STOP), Ok(Signalled::Sent));
+        assert!(wait_for('T'), "stopped: {}", state());
+        // another start time (the id given to a new process) or another boot: nothing is sent
+        assert_eq!(signal_same(pid as i64, start + 1, &boot, Signal::CONT), Ok(Signalled::Other));
+        assert_eq!(signal_same(pid as i64, start, "another-boot", Signal::CONT), Ok(Signalled::Restarted));
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert_eq!(state(), 'T', "still stopped");
+        assert_eq!(signal_same(pid as i64, start, &boot, Signal::CONT), Ok(Signalled::Sent));
+        assert!(wait_for('S'), "running again: {}", state());
+        // never the first process, never an id that cannot be one
+        assert_eq!(signal_same(1, start, &boot, Signal::CONT), Ok(Signalled::Other));
+        assert_eq!(signal_same(-5, start, &boot, Signal::CONT), Ok(Signalled::Other));
+        assert_eq!(signal_same(i64::MAX, start, &boot, Signal::CONT), Ok(Signalled::Other));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_eq!(signal_same(pid as i64, start, &boot, Signal::CONT), Ok(Signalled::Ended), "ended and collected");
+    }
+
+    #[test]
     fn what_heimdall_and_the_package_manager_need_is_protected() {
         for u in [
             "heimdall.service",
@@ -1140,6 +1401,16 @@ mod tests {
                     active: "active".into(),
                     stop: true,
                     disable: true,
+                    done: true,
+                    ..Step::default()
+                },
+                Step {
+                    what: "process".into(),
+                    unit: "session-2.scope".into(),
+                    path: "/opt/c".into(),
+                    pid: 41,
+                    start: 987_654,
+                    boot: "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0".into(),
                     done: true,
                     ..Step::default()
                 },

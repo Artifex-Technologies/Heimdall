@@ -165,6 +165,9 @@ pub struct Opts {
     pub net: bool,
     /// a process namespace of its own with its own /proc: the command sees (and can signal) only what runs in it
     pub pid: bool,
+    /// a cgroup namespace of its own: every process in it reads its cgroup as `0::/` (outside any service), wherever the
+    /// tests themselves run (a terminal's scope here, a runner's service in CI)
+    pub cgroup: bool,
     /// shell run inside the namespaces as root before the command (paths outside the root: $R is the root)
     pub setup: String,
     pub timeout: Duration,
@@ -178,6 +181,7 @@ impl Default for Opts {
             stdin: Vec::new(),
             net: false,
             pid: false,
+            cgroup: false,
             setup: String::new(),
             timeout: Duration::from_secs(60),
         }
@@ -395,6 +399,9 @@ impl Root {
         }
         if o.net {
             cmd.arg("--net");
+        }
+        if o.cgroup {
+            cmd.arg("--cgroup");
         }
         cmd.args(["sh", "-c", &script]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = cmd.spawn().expect("unshare");

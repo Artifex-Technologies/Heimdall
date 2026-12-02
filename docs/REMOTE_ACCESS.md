@@ -96,6 +96,7 @@ what undoes it:
 | Step, in this order | Recorded first | What release does |
 |---|---|---|
 | The tool's services stopped and disabled: the catalog's units for it, and a service whose main process is the tool | each unit's `systemctl is-enabled` and `is-active` | enables and starts again what was enabled and running, nothing else |
+| Its processes that run outside any service frozen (SIGSTOP): started by hand, from a terminal, in a login or app scope (2026-12-02) | each process's id, its start time (`/proc/PID/stat` field 22) and this boot's id | continues it (SIGCONT) only while that id still names the same process: the same boot and, read through a pidfd, the same start time. One that has ended, an id given to a new process, or a restart since leaves nothing to continue, and release says which |
 | Its processes' connections and listening sockets closed (`ss -K`) | each socket, both ends | nothing: a closed connection cannot be opened again, and need not be; the tool makes new ones when it runs again |
 | Its program moved into quarantine, as immunity holds a file (`/var/lib/heimdall-immunity`, kept with its fingerprint; never deleted) | the path, mode and owner | puts it back exactly: the same bytes, mode, owner and time, never over a file that is there now |
 
@@ -142,17 +143,27 @@ through pkexec gets it.
 **Seeing and releasing holds:**
 
 ```
-heimdalld respond list                # whether holds are on, then each hold: what was stopped, cut and moved, and why
-sudo heimdalld respond release 3      # put back what hold 3 stopped, disabled or moved
+heimdalld respond list                # whether holds are on, then each hold: what was stopped, frozen, cut and moved, and why
+sudo heimdalld respond release 3      # put back what hold 3 stopped, froze, disabled or moved
 sudo heimdalld respond release all
 ```
 
 Each hold is said in a desktop notification and in the journal (`journalctl -u heimdall-respond`); the alert that caused it
-is in the alert log as always. Release puts the programs back first, then enables and starts the services that were. A
-release that cannot finish (something is at the program's place now) keeps the hold, and running it again finishes it. A
-program ClamAV knows as malware stays in quarantine (`sudo heimdalld immunity list`). A tool that is already held and
-comes back is held again into the same record, which keeps the state from before the first hold: that is what release
-puts back.
+is in the alert log as always. Release puts the programs back first, then enables and starts the services that were, then
+continues the processes it froze. A release that cannot finish (something is at the program's place now) keeps the hold,
+and running it again finishes it. A program ClamAV knows as malware stays in quarantine (`sudo heimdalld immunity list`).
+A tool that is already held and comes back is held again into the same record, which keeps the state from before the
+first hold: that is what release puts back. A frozen process its owner continued (`kill -CONT`) is frozen again when the
+next alert about the tool asks.
+
+**Why freezing, and why only outside a service** (I decided 2026-12-02): a tool someone started by hand has no service
+to stop, so before this its sockets were closed and its program moved, but the process went on and could connect again.
+Freezing stops it where it is without ending it, so nothing it holds is lost and release lets it go on. A process inside a
+service is left to the service: the tool's own service is stopped instead, and a service Heimdall does not stop (a
+person's own, another program's) is not frozen from under its manager. Which processes are outside any service is read
+from each process's cgroup: its innermost unit is a scope (`session-2.scope`, a terminal's `app-...scope`, a
+`systemd-run --scope`), or there is none. Freezing goes through a pidfd and is checked against the start time first, so
+the signal reaches the process Heimdall identified as the tool and no other.
 
 The Go daemon never had holds, and no detector, alert or explanation changed for them, so holds are Rust only, as
 `attack-layer` and `lan look` are (docs/RUST_CLI.md).
@@ -161,8 +172,12 @@ Tested (`rust/heimdall/tests/cli_respond.rs`, fake roots with a fake systemctl t
 and a fake pacman): a tool with an enabled, running service and a real process holding a connection and a listening socket
 in the fake root's own process and network namespaces is held (the unit stopped and disabled, both ends of its connection
 and its listening socket given to `ss -K`, its program moved) and released (the unit enabled and running again, the
-program back byte for byte with its mode, owner and time); a script named like the tool has its sockets closed while its
-interpreter stays where it is; with the switch missing, off or unreadable nothing is done; an
+program back byte for byte with its mode, owner and time); a script named like the tool has its sockets closed and its
+process frozen while its interpreter stays where it is; a tool started by hand (outside any service, in the fake root's own
+process and cgroup namespaces) is left running while approved, then frozen (state T), frozen again after its owner
+continued it, by a new heimdalld reading the record, and continued by release (state S); a release never continues a
+stopped process whose record has another start time or another boot, and says which, nor one that has ended; with the
+switch missing, off or unreadable nothing is done; an
 approved tool, a kernel module, an unknown tool and broken requests are never held; an implant is held although its id is
 in the approvals file, and a file a forged request names is not taken for it; a program of a package is left; an unknown
 hold id and a user who is not root are refused. The switch: `respond on` enables the unit only where it is not enabled and
@@ -225,8 +240,10 @@ sudo heimdalld remote approve tailscale
   from one that feeds the terminal. A shell whose terminal is reached through a tunnel to this computer's own loopback
   address (`ssh -R`) is passed over, as an editor's local language server is.
 - Tailscale's version is not compared with its security advisories. A device that left the tailnet is not said.
-- Holds (phase 4): a tool that runs outside a service keeps running. Its sockets are closed and its program is moved, but
-  the process goes on and can connect again; stopping or pausing a process is not one of the holds.
+- Holds (phase 4): a frozen process can be continued by the account it runs as (`kill -CONT`); it is frozen again only
+  when a new alert about the tool asks. A tool running inside a service Heimdall does not stop (a person's own, or another
+  program's, as a cron job's) is not frozen and keeps running; its sockets are still closed. Someone with that account can
+  therefore keep a tool going by starting it as a service of their own (`systemd-run --user`).
 - Holds stop system services only: a person's own (`systemctl --user`, where Sunshine usually runs) is not stopped.
 - A socket in another network namespace (a container's) is not closed. A UDP socket that is not connected is told to close
   but can stay bound until its program closes it.

@@ -1,8 +1,9 @@
 //! `heimdalld respond run-requests|list|release` (HEI-14; Rust only, the Go heimdalld never had holds) in fake roots: a
 //! made-up tool with a service (a fake systemctl that keeps each unit's enabled and running state in /fake-units), a
-//! process of its own holding real sockets in the fake root's own process and network namespaces, and its program outside
-//! the packages (a fake pacman). Every `ss -K` is a fake that only records what it was asked; nothing on this computer is
-//! stopped, cut or moved.
+//! process of its own holding real sockets in the fake root's own process, network and cgroup namespaces (so it runs
+//! outside any service there, and is frozen), and its program outside the packages (a fake pacman). Every `ss -K` is a
+//! fake that only records what it was asked; every signal goes to a process the test started in its own process
+//! namespace; nothing on this computer is stopped, frozen, cut or moved.
 
 mod common;
 use common::*;
@@ -72,12 +73,13 @@ fn python() -> Option<Vec<u8>> {
 /// What the tool runs: it listens on 4040 and holds a connection to itself.
 const TOOL_PY: &str = "import socket,time\nl=socket.socket()\nl.bind(('127.0.0.1',4040))\nl.listen()\nc=socket.create_connection(('127.0.0.1',4040))\na,_=l.accept()\ntime.sleep(120)\n";
 
-/// Opts for a run with `command` (inside the root) started first in the root's own process and network namespaces; the
-/// run starts only once the tool's three sockets are there.
+/// Opts for a run with `command` (inside the root) started first in the root's own process, network and cgroup namespaces;
+/// the run starts only once the tool's three sockets are there.
 fn with_tool(command: &str) -> Opts {
     Opts {
         pid: true,
         net: true,
+        cgroup: true,
         setup: format!(
             "printf '%s' {} > \"$R/tmp/tool.py\"\n(cd \"$R\" && chroot \"$R\" {command} </dev/null >/dev/null 2>\"$R/tmp/tool.err\" &)\n\
              for i in $(seq 200); do [ \"$(grep -c ':0FC8 ' \"$R/proc/net/tcp\")\" -ge 3 ] && break; sleep 0.05; done\n",
@@ -129,12 +131,14 @@ fn a_hold_and_its_release_leave_the_service_and_the_program_as_they_were() {
         "\"status\": \"held\"",
         "\"enabled\": \"enabled\"",
         "\"active\": \"active\"",
+        "\"what\": \"process\"",
         "\"what\": \"connections\"",
         "\"mode\": 488",
         "\"what\": \"program\"",
     ] {
         assert!(holds.contains(want), "{want}\n{holds}");
     }
+    assert!(o.stderr.contains(", outside any service): frozen (SIGSTOP); release continues it\n"), "{}", o.stderr);
     let imm = r.read_str("/var/lib/heimdall-immunity/immunity.json");
     assert!(imm.contains("\"status\": \"held\"") && imm.contains("\"source\": \"remote-access\""), "{imm}");
 
@@ -146,6 +150,7 @@ fn a_hold_and_its_release_leave_the_service_and_the_program_as_they_were() {
         "hold 1: Cloudflare Tunnel (cloudflared), held ",
         "  why: seen by the test\n",
         "  cloudflared.service: was enabled and active; stopped and disabled\n",
+        ", outside any service): frozen (SIGSTOP); release continues it\n",
         "  /opt/cloudflared/cloudflared (pid ",
         "connection(s) and listening socket(s) cut; that cannot be put back\n",
         "  /opt/cloudflared/cloudflared (mode 0750, owner 0:0): in quarantine (sha256 ",
@@ -154,9 +159,11 @@ fn a_hold_and_its_release_leave_the_service_and_the_program_as_they_were() {
         assert!(l.stdout.contains(want), "{want}\n{}", l.stdout);
     }
 
-    // released: the program back, byte for byte, with its mode, owner and time; the service enabled and running again
-    let o = r.run(&rust_bin(), &["respond", "release", "1"], &Opts::default());
+    // released: the program back, byte for byte, with its mode, owner and time; the service enabled and running again; the
+    // frozen process ended with its namespace (in a namespace of its own, so no process of this computer is looked at)
+    let o = r.run(&rust_bin(), &["respond", "release", "1"], &Opts { pid: true, ..Opts::default() });
     assert_eq!(o.code, 0, "{o:?}");
+    assert!(o.stdout.contains(": it has ended since it was frozen; nothing to continue\n"), "{}", o.stdout);
     assert!(o.stdout.contains("/opt/cloudflared/cloudflared: put back (mode 0750, owner 0:0)\n"), "{}", o.stdout);
     assert!(o.stdout.contains("cloudflared.service: enabled and started again\n"), "{}", o.stdout);
     assert!(o.stdout.contains("the connections cut stay closed"), "{}", o.stdout);
@@ -168,11 +175,11 @@ fn a_hold_and_its_release_leave_the_service_and_the_program_as_they_were() {
     assert!(r.read_str(HOLDS).contains("\"status\": \"released\""));
     // again: already done, nothing touched
     let n = r.calls().lines().count();
-    let o = r.run(&rust_bin(), &["respond", "release", "1"], &Opts::default());
+    let o = r.run(&rust_bin(), &["respond", "release", "1"], &Opts { pid: true, ..Opts::default() });
     assert_eq!(o.code, 0, "{o:?}");
     assert!(o.stdout.starts_with("hold 1 was released on "), "{}", o.stdout);
     assert_eq!(r.calls().lines().count(), n);
-    let o = r.run(&rust_bin(), &["respond", "release", "all"], &Opts::default());
+    let o = r.run(&rust_bin(), &["respond", "release", "all"], &Opts { pid: true, ..Opts::default() });
     assert_eq!((o.code, o.stdout.as_str()), (0, "nothing is held\n"));
 }
 
@@ -198,6 +205,7 @@ fn a_script_named_like_the_tool_has_its_sockets_closed_but_keeps_its_interpreter
     assert!(r.read("/opt/tools/cloudflared").is_some());
     let holds = r.read_str(HOLDS);
     assert!(holds.contains("\"what\": \"connections\"") && !holds.contains("\"what\": \"program\""), "{holds}");
+    assert!(holds.contains("\"what\": \"process\"") && holds.contains("\"path\": \"/opt/py/python3\""), "the process is frozen: {holds}");
 }
 
 #[test]
@@ -302,14 +310,14 @@ fn a_command_and_control_implant_is_held_even_if_approved() {
     r.write(APPROVALS, "{\"approved\": [\"sliver\"]}\n");
     request(&r, "sliver-99999.json", "sliver", "connection:gomod", "99999", implant);
     request(&r, "sliver-99998.json", "sliver", "connection:gomod", "99998", "/opt/notes/readme");
-    let o = r.run(&rust_bin(), &["respond", "run-requests"], &Opts::default());
+    let o = r.run(&rust_bin(), &["respond", "run-requests"], &Opts { pid: true, ..Opts::default() });
     assert_eq!(o.code, 0, "{o:?}");
     assert!(o.stderr.contains("heimdalld respond: hold 1: Sliver implant (c2): seen by the test\n"), "{}", o.stderr);
     assert!(o.stderr.contains("  /opt/.updater/systemd-helper (mode 0700, owner 0:0): in quarantine (sha256 "), "{}", o.stderr);
     assert!(r.read(implant).is_none(), "the implant was moved");
     assert!(r.read("/opt/notes/readme").is_some(), "what is not the implant stays");
     assert!(!r.calls().lines().any(|l| l.starts_with("systemctl stop") || l.starts_with("ss ")), "{}", r.calls());
-    let o = r.run(&rust_bin(), &["respond", "release", "all"], &Opts::default());
+    let o = r.run(&rust_bin(), &["respond", "release", "all"], &Opts { pid: true, ..Opts::default() });
     assert_eq!(o.code, 0, "{o:?}");
     assert!(o.stdout.contains("/opt/.updater/systemd-helper: put back (mode 0700, owner 0:0)\n"), "{}", o.stdout);
     assert_eq!(r.read(implant).as_deref(), Some(&prog[..]));
@@ -326,7 +334,7 @@ fn a_program_of_a_package_is_left_where_it_is() {
         &format!("{REQUESTS}/chisel.json"),
         "{\"provider\":\"chisel\",\"signal\":\"foothold\",\"reason\":\"a unit points at it\",\"target\":\"/opt/pkgtool/chisel\"}",
     );
-    let o = r.run(&rust_bin(), &["respond", "run-requests"], &Opts::default());
+    let o = r.run(&rust_bin(), &["respond", "run-requests"], &Opts { pid: true, ..Opts::default() });
     assert_eq!(o.code, 0, "{o:?}");
     assert_eq!(
         o.stderr,
@@ -538,4 +546,172 @@ fn switching_off_writes_the_switch_and_leaves_the_unit_and_the_holds() {
     assert_eq!(o.code, 0, "{o:?}");
     assert_eq!(r.read_str(SWITCH), "{\"auto_hold\": false}\n");
     assert_eq!(std::fs::metadata(r.host("/etc/heimdall")).unwrap().mode() & 0o7777, 0o755);
+}
+
+/// A heimdalld command run inside the root from a run's setup, as `Root::run` runs one (as root, the same environment): its
+/// output kept in /tmp/NAME.out and its exit code in /tmp/NAME.code. Several commands then see one process namespace.
+fn step(name: &str, args: &str) -> String {
+    format!(
+        "(cd \"$R\" && chroot \"$R\" /usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/bin HOME=/root USER=root \
+         LANG=C.UTF-8 TZ=America/New_York HEIMDALL_YARA_CHECK=/nonexistent/heimdall-yara-check /usr/bin/heimdalld {args} \
+         </dev/null >\"$R/tmp/{name}.out\" 2>&1) && echo 0 >\"$R/tmp/{name}.code\" || echo $? >\"$R/tmp/{name}.code\"\n"
+    )
+}
+
+/// The state letter of the process whose id is in the shell variable `var` (T stopped, S sleeping, R running), kept in
+/// /tmp/NAME.state: the first of `want` seen within two seconds, else the last one read.
+fn state(name: &str, var: &str, want: &str) -> String {
+    format!(
+        "for i in $(seq 100); do s=$(sed -n 's/^State:[[:space:]]*\\([A-Za-z]\\).*/\\1/p' \"$R/proc/${var}/status\" 2>/dev/null); \
+         case \"{want}\" in *\"$s\"*) [ -n \"$s\" ] && break;; esac; sleep 0.02; done; echo \"$s\" > \"$R/tmp/{name}.state\"\n"
+    )
+}
+
+/// What a step left: (exit code, output).
+fn outcome(r: &Root, name: &str) -> (String, String) {
+    (r.read_str(&format!("/tmp/{name}.code")).trim().to_string(), r.read_str(&format!("/tmp/{name}.out")))
+}
+
+fn state_of(r: &Root, name: &str) -> String {
+    r.read_str(&format!("/tmp/{name}.state")).trim().to_string()
+}
+
+/// A request for ngrok, put in place from a run's setup.
+const NGROK_REQUEST: &str = "mkdir -p \"$R/var/lib/heimdall/hold-requests\"\n\
+     cp \"$R/tmp/ngrok-request.json\" \"$R/var/lib/heimdall/hold-requests/ngrok.json\"\n";
+
+#[test]
+fn a_tool_outside_any_service_is_frozen_and_continued_on_release() {
+    let Some(py) = python() else {
+        eprintln!("a_tool_outside_any_service_is_frozen_and_continued_on_release: skipped, no Python to run as the tool");
+        return;
+    };
+    let r = root("respond-freeze");
+    switch_on(&r);
+    // ngrok, started by hand (no service of it): a program outside the packages, sleeping
+    r.write_mode("/opt/ngrok/ngrok", &py, 0o755);
+    r.write(
+        "/tmp/ngrok-request.json",
+        "{\"time\":\"2026-12-02T06:00:00Z\",\"provider\":\"ngrok\",\"signal\":\"iface\",\"reason\":\"seen by the test\"}",
+    );
+    // (chroot runs the program in its own place: the id it was started with is the tool's)
+    let mut setup = String::from(
+        "chroot \"$R\" /opt/ngrok/ngrok -c 'import time; time.sleep(120)' </dev/null >/dev/null 2>\"$R/tmp/tool.err\" &\n\
+         T=$!\n\
+         for i in $(seq 200); do [ \"$(cat \"$R/proc/$T/comm\" 2>/dev/null)\" = ngrok ] && break; sleep 0.05; done\n\
+         echo \"$T\" > \"$R/tmp/tool.pid\"\n",
+    );
+    // approved: never touched
+    setup += "printf '{\"approved\": [\"ngrok\"]}\\n' > \"$R/etc/heimdall/remote-access-approved.json\"\n";
+    setup += NGROK_REQUEST;
+    setup += &step("approved", "respond run-requests");
+    setup += &state("approved", "T", "T");
+    // not approved: held, and the process frozen
+    setup += "rm \"$R/etc/heimdall/remote-access-approved.json\"\n";
+    setup += NGROK_REQUEST;
+    setup += &step("hold", "respond run-requests");
+    setup += &state("hold", "T", "T");
+    // its owner continues it; the next request finds it running and freezes it again, from the record a new heimdalld reads
+    setup += "kill -CONT \"$T\"\n";
+    setup += &state("continued", "T", "SR");
+    setup += NGROK_REQUEST;
+    setup += &step("again", "respond run-requests");
+    setup += &state("again", "T", "T");
+    setup += &step("list", "respond list");
+    // released: continued
+    setup += &step("release", "respond release 1");
+    setup += &state("release", "T", "SR");
+    let o = r.run(&rust_bin(), &["respond", "list"], &Opts { pid: true, cgroup: true, setup, ..Opts::default() });
+    assert_eq!(o.code, 0, "{o:?}\n{}", r.read_str("/tmp/tool.err"));
+    let pid = r.read_str("/tmp/tool.pid").trim().to_string();
+    assert!(pid.parse::<u32>().is_ok_and(|p| p > 1), "{pid:?}");
+
+    let (code, out) = outcome(&r, "approved");
+    assert_eq!((code.as_str(), out.as_str()), ("0", "heimdalld respond: not holding ngrok: the owner approved it\n"));
+    assert_eq!(state_of(&r, "approved"), "S", "an approved tool keeps running");
+
+    let (code, out) = outcome(&r, "hold");
+    assert_eq!(code, "0", "{out}");
+    assert!(out.contains("heimdalld respond: hold 1: ngrok (tunnel): seen by the test\n"), "{out}");
+    let frozen =
+        format!("heimdalld respond:   /opt/ngrok/ngrok (pid {pid}, outside any service): frozen (SIGSTOP); release continues it\n");
+    assert!(out.contains(&frozen), "{out}");
+    assert!(out.contains("heimdalld respond:   /opt/ngrok/ngrok (mode 0755, owner 0:0): in quarantine (sha256 "), "{out}");
+    assert_eq!(state_of(&r, "hold"), "T", "frozen");
+    let holds: serde_json::Value = serde_json::from_str(&r.read_str(HOLDS)).unwrap();
+    let st = &holds["holds"][0]["steps"][0];
+    assert_eq!((st["what"].as_str(), st["pid"].as_i64(), st["done"].as_bool()), (Some("process"), pid.parse().ok(), Some(true)), "{st}");
+    assert!(st["start"].as_u64().is_some_and(|s| s > 0) && st["boot"].as_str().is_some_and(|b| b.len() == 36), "{st}");
+    assert_eq!(st["unit"], "", "the namespace's top: no unit");
+
+    assert_eq!(state_of(&r, "continued"), "S");
+    let (code, out) = outcome(&r, "again");
+    assert_eq!(code, "0", "{out}");
+    assert!(out.contains(&format!("/opt/ngrok/ngrok (pid {pid}) was running again: frozen again\n")), "{out}");
+    assert_eq!(state_of(&r, "again"), "T", "frozen again");
+    let (_, list) = outcome(&r, "list");
+    assert!(
+        list.contains(&format!("  /opt/ngrok/ngrok (pid {pid}, outside any service): frozen (SIGSTOP); release continues it\n")),
+        "{list}"
+    );
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&r.read_str(HOLDS)).unwrap()["holds"][0]["steps"].as_array().unwrap().len(),
+        2,
+        "one process, one program: nothing recorded twice"
+    );
+
+    let (code, out) = outcome(&r, "release");
+    assert_eq!(code, "0", "{out}");
+    assert!(out.contains(&format!("/opt/ngrok/ngrok (pid {pid}): continued (SIGCONT)\n")), "{out}");
+    assert!(out.ends_with("released hold 1: ngrok\n"), "{out}");
+    assert_eq!(state_of(&r, "release"), "S", "running again");
+    assert_eq!(r.read("/opt/ngrok/ngrok").as_deref(), Some(&py[..]), "the program is back");
+}
+
+#[test]
+fn a_release_never_continues_a_process_that_is_not_the_one_frozen() {
+    let r = root("respond-reuse");
+    // stopped processes of the test's own, and records of them as a hold would write them: the right one, one with another
+    // start time (its id given to a new process), one from another boot, and one of a process that has ended
+    let setup = "sleep 120 </dev/null >/dev/null 2>&1 &\nS=$!\nkill -STOP \"$S\"\n\
+         sleep 120 </dev/null >/dev/null 2>&1 &\nG=$!\n\
+         start() { sed 's/.*) //' \"$R/proc/$1/stat\" | cut -d' ' -f20; }\n\
+         SS=$(start $S); GS=$(start $G)\nkill -KILL \"$G\"\nwait \"$G\" 2>/dev/null || true\n\
+         B=$(cat /proc/sys/kernel/random/boot_id)\n\
+         rec() { printf '{\"id\": \"%s\", \"provider\": \"ngrok\", \"name\": \"ngrok\", \"status\": \"held\", \"held\": \"2026-12-02T06:00:00Z\", \"steps\": [{\"what\": \"process\", \"path\": \"/opt/ngrok/ngrok\", \"pid\": %s, \"start\": %s, \"boot\": \"%s\", \"done\": true}]}' \"$1\" \"$2\" \"$3\" \"$4\"; }\n\
+         mkdir -p \"$R/var/lib/heimdall-holds\"\n\
+         { printf '{\"holds\": ['; rec 1 \"$S\" \"$((SS + 1))\" \"$B\"; printf ', '; rec 2 \"$S\" \"$SS\" 00000000-0000-0000-0000-000000000000; \
+         printf ', '; rec 3 \"$G\" \"$GS\" \"$B\"; printf ', '; rec 4 \"$S\" \"$SS\" \"$B\"; printf ']}\\n'; } > \"$R/var/lib/heimdall-holds/holds.json\"\n\
+         echo \"$S\" > \"$R/tmp/stopped.pid\"; echo \"$G\" > \"$R/tmp/ended.pid\"\n"
+        .to_string()
+        + &state("before", "S", "T")
+        + &step("others", "respond release 3")
+        + &step("others2", "respond release 2")
+        + &step("others1", "respond release 1")
+        + "sleep 0.2\n"
+        + &state("others", "S", "T")
+        + &step("right", "respond release 4")
+        + &state("right", "S", "SR");
+    let o = r.run(&rust_bin(), &["respond", "list"], &Opts { pid: true, setup, ..Opts::default() });
+    assert_eq!(o.code, 0, "{o:?}");
+    let (s, g) = (r.read_str("/tmp/stopped.pid").trim().to_string(), r.read_str("/tmp/ended.pid").trim().to_string());
+    assert_eq!(state_of(&r, "before"), "T");
+    // each said, and the hold released: nothing is left to undo
+    for (name, id, line) in [
+        ("others", 3, format!("/opt/ngrok/ngrok (pid {g}): it has ended since it was frozen; nothing to continue")),
+        ("others2", 2, format!("/opt/ngrok/ngrok (pid {s}): this computer has restarted since it was frozen; nothing to continue")),
+        ("others1", 1, format!("/opt/ngrok/ngrok (pid {s}): that id belongs to another process now; nothing was sent")),
+    ] {
+        let (code, out) = outcome(&r, name);
+        assert_eq!((code.as_str(), out.as_str()), ("0", format!("{line}\nreleased hold {id}: ngrok\n").as_str()), "{name}");
+    }
+    assert_eq!(state_of(&r, "others"), "T", "none of those three records continued the stopped process");
+    let (code, out) = outcome(&r, "right");
+    assert_eq!(
+        (code.as_str(), out.as_str()),
+        ("0", format!("/opt/ngrok/ngrok (pid {s}): continued (SIGCONT)\nreleased hold 4: ngrok\n").as_str())
+    );
+    assert_eq!(state_of(&r, "right"), "S", "the process frozen, and only it, is continued");
+    let list = &o.stdout;
+    assert!(list.contains("hold 4: ngrok (ngrok), held ") && list.matches(", released ").count() == 4, "{list}");
 }
