@@ -9,6 +9,7 @@
 //! - The session is closed on every path once it exists.
 //! - Every failure is a [`SarinaError`] with Go's stable code, message and remedy.
 //! - Loopback only: `sarina_url` must name localhost or a loopback address.
+//! - It waits while a conversation with Sarina is open (`Conversations`, HEI-42), unless the alert is critical.
 //!
 //! Plain HTTP/1.1 over loopback TCP, one request per connection (Go's client keeps connections open; the service sees the
 //! same requests).
@@ -473,6 +474,135 @@ impl Advisor for IfInstalled {
     }
 }
 
+/// The folder in each account's runtime folder (`$XDG_RUNTIME_DIR`) where Sarina's ask program keeps its conversations.
+pub const CONVERSATION_DIR: &str = "labyrinth-sarina";
+/// How long an advisory waits for a conversation at most, and how long after its last answer a marker still counts.
+pub const CONVERSATION_LONGEST: Duration = Duration::from_secs(600);
+
+/// Sarina's open conversations (HEI-42): an advisory waits while one is open, so it does not load the model someone is
+/// talking to; a critical alert's never waits (response.rs).
+///
+/// The marker is the ask program's (Sarina `packaging/voice/src/ask.rs`): `conv-ID.session` in each account's
+/// `$XDG_RUNTIME_DIR/labyrinth-sarina`, written after a conversation's first answer and removed by Yggdrasil's panel when
+/// the conversation ends; `conv-ID.session.last` is rewritten after every answer. Heimdall reads them under `/run/user`
+/// (the connection log's read-only CAP_DAC_READ_SEARCH lets it into other accounts' folders; without it no marker is seen
+/// and advisories are asked at once, as before). A marker counts while its newest answer is less than `longest` old, so one
+/// left behind (a crashed panel; the panel also keeps a closed conversation's marker for a follow-up) stops holding
+/// anything by itself.
+#[derive(Debug)]
+pub struct Conversations {
+    root: std::path::PathBuf,
+    dir: String,
+    /// The longest wait, and the age past which a marker no longer counts.
+    longest: Duration,
+    /// An eventfd: once written, every wait ends (the daemon is shutting down).
+    stop: std::os::fd::OwnedFd,
+}
+
+/// How a wait for the conversations ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Waited {
+    /// No conversation is open (any more).
+    Over,
+    /// Still open after the longest wait.
+    Longest,
+    /// `stop` was called.
+    Stopped,
+}
+
+impl Conversations {
+    /// `root` holds the accounts' runtime folders (`/run/user`), `dir` is the assistant's folder in each.
+    pub fn new(root: &str, dir: &str, longest: Duration) -> std::io::Result<Conversations> {
+        use rustix::event::EventfdFlags;
+        let stop = rustix::event::eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK)?;
+        Ok(Conversations { root: root.into(), dir: dir.into(), longest, stop })
+    }
+
+    /// The folders holding a marker that counts, and how long until the soonest of those markers stops counting.
+    fn open(&self) -> (Vec<std::path::PathBuf>, Duration) {
+        let now = std::time::SystemTime::now();
+        let modified = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+        let (mut dirs, mut soonest) = (Vec::new(), self.longest);
+        for account in std::fs::read_dir(&self.root).into_iter().flatten().flatten() {
+            let dir = account.path().join(&self.dir);
+            let mut here = false;
+            for f in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                let name = f.file_name();
+                let Some(name) = name.to_str().filter(|n| n.starts_with("conv-") && n.ends_with(".session")) else { continue };
+                let last = modified(&dir.join(name)).max(modified(&dir.join(format!("{name}.last"))));
+                // gone meanwhile: does not count; a time ahead of the clock counts as now
+                let Some(age) = last.map(|t| now.duration_since(t).unwrap_or_default()) else { continue };
+                if age < self.longest {
+                    here = true;
+                    soonest = soonest.min(self.longest - age);
+                }
+            }
+            if here {
+                dirs.push(dir);
+            }
+        }
+        (dirs, soonest)
+    }
+
+    /// Whether a conversation is open now.
+    pub fn is_open(&self) -> bool {
+        !self.open().0.is_empty()
+    }
+
+    /// Waits until no conversation is open, the longest wait has passed, or `stop` is called. It sleeps in poll(2) on inotify
+    /// watches of the folders that hold markers (a marker removed, the folder gone at a logout) and on the stop eventfd,
+    /// waking also when the soonest marker stops counting; it never looks again on a timer of its own. Without inotify it
+    /// does not wait.
+    pub fn wait(&self) -> Waited {
+        use crate::sources::inotify::{Inotify, Mask};
+        let until = std::time::Instant::now() + self.longest;
+        let Ok(ino) = Inotify::new() else { return Waited::Over };
+        let mut watched = std::collections::HashSet::new();
+        loop {
+            let (dirs, soonest) = self.open();
+            if dirs.is_empty() {
+                return Waited::Over;
+            }
+            let mut added = false;
+            for d in dirs {
+                if !watched.contains(&d) {
+                    // a folder that cannot be watched still ends the wait when its markers grow old or the longest wait passes
+                    let _ = ino.add(&d.to_string_lossy(), Mask::DELETE | Mask::MOVED_FROM | Mask::DELETE_SELF | Mask::MOVE_SELF);
+                    watched.insert(d);
+                    added = true;
+                }
+            }
+            if added {
+                continue; // look again now that the folders are watched: a marker removed before that is not missed
+            }
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return Waited::Longest;
+            }
+            let left = left.min(soonest);
+            let ts = rustix::event::Timespec { tv_sec: left.as_secs() as i64, tv_nsec: left.subsec_nanos() as i64 };
+            let ino_fd = ino.fd();
+            let mut fds = [
+                rustix::event::PollFd::new(&ino_fd, rustix::event::PollFlags::IN),
+                rustix::event::PollFd::new(&self.stop, rustix::event::PollFlags::IN),
+            ];
+            match rustix::event::poll(&mut fds, Some(&ts)) {
+                Ok(_) if !fds[1].revents().is_empty() => return Waited::Stopped,
+                Ok(_) | Err(rustix::io::Errno::INTR) => {}
+                Err(_) => return Waited::Over,
+            }
+            if ino.read().is_err() {
+                return Waited::Over;
+            }
+        }
+    }
+
+    /// Ends every wait, now and later (the daemon is shutting down).
+    pub fn stop(&self) {
+        let _ = rustix::io::write(&self.stop, &1u64.to_ne_bytes());
+    }
+}
+
 fn clip(b: &[u8], n: usize) -> &[u8] {
     &b[..b.len().min(n)]
 }
@@ -669,6 +799,89 @@ mod tests {
         assert_eq!(e, "sarina_url host \"192.0.2.7\" is not loopback; refusing (evidence would leave this machine)");
         assert!(Sarina::new("http://sarina.example:8899", "", "/tmp").is_err());
         assert_eq!(Sarina::new("127.0.0.1:8899", "", "/tmp").err().unwrap(), "sarina_url \"127.0.0.1:8899\" is not a URL");
+    }
+
+    /// HEI-42: which markers count (a fake /run/user with two accounts), and how a wait ends.
+    #[test]
+    fn conversations_and_the_wait_for_them() {
+        use std::time::{Instant, SystemTime};
+        let root = std::env::temp_dir().join(format!("heimdall-conv-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (a, b) = (root.join("1000/labyrinth-sarina"), root.join("1001/labyrinth-sarina"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        let aged = |p: &std::path::Path, secs: u64| {
+            std::fs::write(p, "s-1").unwrap();
+            let f = std::fs::File::options().write(true).open(p).unwrap();
+            f.set_modified(SystemTime::now() - Duration::from_secs(secs)).unwrap();
+        };
+        let conv = Conversations::new(&root.to_string_lossy(), CONVERSATION_DIR, Duration::from_secs(60)).unwrap();
+        // what is not a marker: the last turn's file alone, the panel's other files, another folder's
+        std::fs::write(a.join("conv-1.session.last"), "q\na").unwrap();
+        std::fs::write(a.join("speaking.pid"), "1").unwrap();
+        std::fs::write(a.join("timing.log"), "").unwrap();
+        std::fs::create_dir_all(root.join("1000/other")).unwrap();
+        std::fs::write(root.join("1000/other/conv-2.session"), "s-2").unwrap();
+        assert!(!conv.is_open());
+        assert_eq!(conv.wait(), Waited::Over, "nothing to wait for");
+        // a marker whose last answer is older than the longest wait is left behind (a crash, or a closed conversation)
+        aged(&b.join("conv-3.session"), 120);
+        assert!(!conv.is_open(), "a stale marker counts");
+        // a fresh .last beside an old marker: the conversation goes on
+        aged(&b.join("conv-3.session.last"), 0);
+        assert!(conv.is_open());
+        std::fs::remove_file(b.join("conv-3.session")).unwrap();
+        assert!(!conv.is_open(), "a .last without its marker counts");
+        // removed while waiting: the wait ends on inotify, long before the longest wait
+        aged(&a.join("conv-4.session"), 0);
+        let t = Instant::now();
+        let p = a.join("conv-4.session");
+        let rm = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            std::fs::remove_file(p).unwrap();
+        });
+        assert_eq!(conv.wait(), Waited::Over);
+        rm.join().unwrap();
+        assert!(t.elapsed() >= Duration::from_millis(200) && t.elapsed() < Duration::from_secs(20), "{:?}", t.elapsed());
+        // the account's runtime folder goes at a logout: the wait ends too
+        aged(&b.join("conv-5.session"), 0);
+        let gone = root.join("1001");
+        let rm = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            std::fs::remove_dir_all(gone).unwrap();
+        });
+        assert_eq!(conv.wait(), Waited::Over);
+        rm.join().unwrap();
+        // a marker that stays with no new answer stops counting when the longest wait has passed; one whose conversation
+        // goes on is still open then
+        aged(&a.join("conv-6.session"), 0);
+        let short = Conversations::new(&root.to_string_lossy(), CONVERSATION_DIR, Duration::from_millis(400)).unwrap();
+        let t = Instant::now();
+        assert_eq!(short.wait(), Waited::Over, "the marker grew old");
+        assert!(t.elapsed() >= Duration::from_millis(350), "{:?}", t.elapsed());
+        aged(&a.join("conv-6.session"), 0);
+        let t = Instant::now();
+        let renewed = a.join("conv-6.session.last");
+        let keep = std::thread::spawn(move || {
+            for _ in 0..6 {
+                std::thread::sleep(Duration::from_millis(100));
+                std::fs::write(&renewed, "q\na").unwrap();
+            }
+        });
+        assert_eq!(short.wait(), Waited::Longest, "answers kept it open");
+        keep.join().unwrap();
+        assert!(t.elapsed() >= Duration::from_millis(400) && t.elapsed() < Duration::from_secs(20), "{:?}", t.elapsed());
+        // stop ends a wait at once, and every later one
+        let conv = std::sync::Arc::new(conv);
+        let c2 = conv.clone();
+        let t = Instant::now();
+        let waiting = std::thread::spawn(move || c2.wait());
+        std::thread::sleep(Duration::from_millis(100));
+        conv.stop();
+        assert_eq!(waiting.join().unwrap(), Waited::Stopped);
+        assert_eq!(conv.wait(), Waited::Stopped);
+        assert!(t.elapsed() < Duration::from_secs(20));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

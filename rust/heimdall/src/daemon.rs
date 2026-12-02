@@ -300,6 +300,18 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
             }
         }
         let advising = advisor.is_some();
+        // an advisory waits while a conversation with Sarina is open (HEI-42); the accounts' runtime folders are read only
+        let conversations = if advising {
+            match crate::advisor::Conversations::new("/run/user", crate::advisor::CONVERSATION_DIR, crate::advisor::CONVERSATION_LONGEST) {
+                Ok(c) => Some(Arc::new(c)),
+                Err(e) => {
+                    log(&format!("Sarina advisories will not wait for a conversation: {e}"));
+                    None
+                }
+            }
+        } else {
+            None
+        };
         match sources::Inbox::new("limbo-responder") {
             Ok((inbox, outbox)) => {
                 let settings = crate::response::Settings {
@@ -313,6 +325,7 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
                     } else {
                         crate::response::Settings::default().backlog_threshold
                     },
+                    conversations,
                     ..Default::default()
                 };
                 let (r, h) = crate::response::Responder::new(

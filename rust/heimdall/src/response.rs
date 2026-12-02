@@ -14,6 +14,9 @@
 //! - On a new hold: Heimdall's own explanation, and (with `sarina_url`) Sarina's opinion (`advisor.rs`), at most 2
 //!   consultations at once (a third is `sarina_busy`, never queued behind a slow model); while requests back up, one
 //!   untrusted note on the backlog. Both are advisories a human reads; neither changes a hold.
+//! - While a conversation with Sarina is open (`advisor::Conversations`, HEI-42) an advisory waits for it to end, at most
+//!   `longest`, so it does not load the model someone is talking to; at most 4 wait (the next is `sarina_busy`). A critical
+//!   alert's advisory never waits. The backlog note is left for a later round.
 
 use crate::advisor::{self, Advisor};
 use crate::alert::{Alert, Sink};
@@ -389,6 +392,8 @@ pub struct Settings {
     pub backlog_threshold: usize,
     pub backlog_interval: Duration,
     pub tick: Duration,
+    /// Sarina's conversations: an advisory waits while one is open (HEI-42). None: never waits.
+    pub conversations: Option<Arc<advisor::Conversations>>,
 }
 
 impl Default for Settings {
@@ -400,6 +405,7 @@ impl Default for Settings {
             backlog_threshold: 4,
             backlog_interval: Duration::from_secs(60),
             tick: Duration::from_secs(1),
+            conversations: None,
         }
     }
 }
@@ -449,10 +455,14 @@ struct State {
     monitor: bool,
     /// Sarina consultations running (Go: slots, at most 2)
     advising: usize,
+    /// advisories waiting for a conversation with Sarina to end (HEI-42)
+    waiting: usize,
 }
 
 /// How many Sarina consultations may run at once (Go: maxAdvisories).
 const MAX_ADVISORIES: usize = 2;
+/// How many advisories may wait for a conversation with Sarina to end (each a thread asleep in poll).
+const MAX_WAITING: usize = 4;
 
 struct Shared {
     st: Mutex<State>,
@@ -679,6 +689,10 @@ impl Handle {
         let sh = &self.0;
         let mut st = lock(sh);
         st.closing = true;
+        // advisories waiting for a conversation with Sarina to end are not asked
+        if let Some(c) = &sh.cfg.conversations {
+            c.stop();
+        }
         let until = Instant::now() + grace;
         while st.busy > 0 || !st.pending.is_empty() {
             let left = until.saturating_duration_since(Instant::now());
@@ -828,36 +842,108 @@ fn call(sh: &Arc<Shared>, q: Req) {
     }
     // only the first alert for an incident asks Sarina; repeats just re-assert the hold
     if res.created && sh.advisor.is_some() {
-        let mut st = lock(sh);
-        if st.advising < MAX_ADVISORIES {
-            st.advising += 1;
-            st.busy += 1;
-            drop(st);
-            let (s2, id, a) = (sh.clone(), res.id.clone(), a.clone());
-            let spawned = std::thread::Builder::new().name("sarina-advice".into()).spawn(move || {
-                advise(&s2, &id, &a);
-                let mut st = lock(&s2);
-                st.advising -= 1;
-                st.busy -= 1;
-                s2.cv.notify_all();
-            });
-            if spawned.is_err() {
-                let mut st = lock(sh);
-                st.advising -= 1;
-                st.busy -= 1;
-            }
-        } else {
-            drop(st);
-            // never queued behind slow model calls; the human still has the evidence
-            sarina_failed(
-                sh,
-                &res.id,
-                &guest,
-                advisor::CODE_BUSY,
-                "skipped the Sarina advisory: other advisories are still running",
-                "wait for them to finish; the quarantine itself is unaffected",
-            );
+        // a critical alert's advisory never waits for a conversation with Sarina (HEI-42)
+        match sh.cfg.conversations.as_ref().filter(|c| rank(a.severity) < 3 && c.is_open()) {
+            Some(conv) => advise_after_conversation(sh, conv.clone(), &res.id, &guest, a),
+            None => advise_now(sh, &res.id, &guest, a),
         }
+    }
+}
+
+/// Asks Sarina on a thread of its own when a consultation slot is free; otherwise `sarina_busy`.
+fn advise_now(sh: &Arc<Shared>, id: &str, guest: &str, a: &Alert) {
+    let mut st = lock(sh);
+    if st.advising < MAX_ADVISORIES {
+        st.advising += 1;
+        st.busy += 1;
+        drop(st);
+        let (s2, id, a) = (sh.clone(), id.to_string(), a.clone());
+        let spawned = std::thread::Builder::new().name("sarina-advice".into()).spawn(move || {
+            advise(&s2, &id, &a);
+            let mut st = lock(&s2);
+            st.advising -= 1;
+            st.busy -= 1;
+            s2.cv.notify_all();
+        });
+        if spawned.is_err() {
+            let mut st = lock(sh);
+            st.advising -= 1;
+            st.busy -= 1;
+        }
+    } else {
+        drop(st);
+        busy(sh, id, guest);
+    }
+}
+
+/// Never queued behind slow model calls; the human still has the evidence.
+fn busy(sh: &Shared, id: &str, guest: &str) {
+    sarina_failed(
+        sh,
+        id,
+        guest,
+        advisor::CODE_BUSY,
+        "skipped the Sarina advisory: other advisories are still running",
+        "wait for them to finish; the quarantine itself is unaffected",
+    );
+}
+
+/// HEI-42: a conversation with Sarina is open, so the advisory waits on a thread of its own until it ends (or the longest
+/// wait passes, then it is asked anyway), and then takes a free consultation slot. Shutdown ends the wait with nothing
+/// asked. At most MAX_WAITING wait; the next is `sarina_busy`.
+fn advise_after_conversation(sh: &Arc<Shared>, conv: Arc<advisor::Conversations>, id: &str, guest: &str, a: &Alert) {
+    let mut st = lock(sh);
+    if st.waiting >= MAX_WAITING {
+        drop(st);
+        sarina_failed(
+            sh,
+            id,
+            guest,
+            advisor::CODE_BUSY,
+            &format!("skipped the Sarina advisory: {MAX_WAITING} advisories already wait for a conversation with Sarina to end"),
+            "the quarantine itself is unaffected; read its evidence in Settings > Security",
+        );
+        return;
+    }
+    st.waiting += 1;
+    st.busy += 1;
+    drop(st);
+    (sh.log)(&format!("sarina advisory for {id} waits: a conversation with Sarina is open"));
+    let (s2, id, guest, a) = (sh.clone(), id.to_string(), guest.to_string(), a.clone());
+    let spawned = std::thread::Builder::new().name("sarina-wait".into()).spawn(move || {
+        let since = Instant::now();
+        let waited = conv.wait();
+        let mut st = lock(&s2);
+        st.waiting -= 1;
+        let ask = waited != advisor::Waited::Stopped && !st.closing && st.advising < MAX_ADVISORIES;
+        if ask {
+            st.advising += 1;
+        }
+        let closing = st.closing || waited == advisor::Waited::Stopped;
+        drop(st);
+        let after = round_s(since.elapsed());
+        if ask {
+            (s2.log)(&match waited {
+                advisor::Waited::Longest => format!("sarina advisory for {id}: the conversation is still open after {after}; asking now"),
+                _ => format!("sarina advisory for {id}: asking now, after {after} (the conversation ended)"),
+            });
+            advise(&s2, &id, &a);
+        } else if closing {
+            (s2.log)(&format!("sarina advisory for {id} not asked: Heimdall is shutting down"));
+        } else {
+            busy(&s2, &id, &guest);
+        }
+        let mut st = lock(&s2);
+        if ask {
+            st.advising -= 1;
+        }
+        st.busy -= 1;
+        s2.cv.notify_all();
+    });
+    if spawned.is_err() {
+        let mut st = lock(sh);
+        st.waiting -= 1;
+        st.busy -= 1;
     }
 }
 
@@ -991,8 +1077,9 @@ fn monitor(sh: &Arc<Shared>) {
                 "check that Limbo is responding (systemctl status limbo, limbo_quarantine_timeout alerts); restrict the most severe guests by hand",
                 &[("backlog", backlog.len().to_string()), ("guests", guests.clone()), ("in_flight", running.to_string())],
             );
-            // one untrusted note from Sarina, only when a consultation slot is free (never waits for a model)
-            if sh.advisor.is_some() {
+            // one untrusted note from Sarina, only when a consultation slot is free (never waits for a model) and no
+            // conversation with Sarina is open (HEI-42: a later round asks, if requests still back up)
+            if sh.advisor.is_some() && !sh.cfg.conversations.as_ref().is_some_and(|c| c.is_open()) {
                 let mut summary = format!(
                     "{} quarantine requests waiting, {running} in flight (at most {MAX_QUARANTINES} run at once). Waiting, in service order:\n",
                     backlog.len()

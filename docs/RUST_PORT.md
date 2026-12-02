@@ -387,6 +387,9 @@ round fragmented the same heap and 16.6 MB stayed; the audit thread keeps its ow
   advisory off with a log line (Go would speak TLS to it; sarina-service listens on plain HTTP on loopback). A consultation
   in flight at shutdown runs to its end within the grace (Go cancels it and records a `sarina_unreachable` "context
   canceled" alert).
+- The Sarina advisory and the backlog note wait while a conversation with Sarina is open (HEI-42, 2026-12-02, made after
+  the switch in the Rust daemon only; docs/CONTRACTS.md, "the advisory on a new hold"). The Go reference asks at once; the
+  parity fixtures have no conversation open, so both give the same answers there.
 - The mesh listener answers one request per connection and serves at most 16 connections at once (Go: keep-alive, no cap);
   its request head may be 16 KiB (Go: 8 KiB). A peer's handshake is refused when its certificate's key is not ed25519 or not
   enrolled, as in Go; the certificate's other contents are not checked by either (Go's x509 parser refuses some malformed

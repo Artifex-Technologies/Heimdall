@@ -105,8 +105,19 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   a session with `tool_allowlist: []`, the alert framed as untrusted data, the reply attached to the quarantine as an
   advisory. Heimdall verifies the service reports 0 tools and sends nothing otherwise (an older service ignores the field).
   An advisory never changes a record's status. Uses Sarina's `POST /v1/sessions` and `/chat`.
-- **Who:** Sarina's service (`docs/ECOSYSTEM.md` §4c).
-- **Where:** `rust/heimdall/src/advisor.rs`.
+- **Waits for a conversation (HEI-42, 2026-12-02):** while a conversation with Sarina is open, an advisory (and the
+  backlog note) waits, so it does not load the model someone is talking to; a critical alert's advisory never waits.
+  Open means a file `conv-ID.session` in an account's `/run/user/UID/labyrinth-sarina/` (Sarina's ask program writes it
+  after a conversation's first answer and rewrites `conv-ID.session.last` after each answer; Yggdrasil's panel removes
+  the marker when the conversation ends) whose newest answer is less than 10 minutes old; while a conversation's first
+  question is answered there is no marker yet. Heimdall only reads these (names and times, never contents), with the
+  connection log's read-only `CAP_DAC_READ_SEARCH`; without it no marker is seen and nothing waits. The wait sleeps on
+  inotify; it ends when the marker goes, when it grows 10 minutes old, or after 10 minutes in any case (then Sarina is
+  asked anyway); at most 4 advisories wait (the next is `sarina_busy`), and a shutdown ends the waits with nothing
+  asked. The backlog note waits for a later round. Renaming the folder or the files is a contract change on Sarina's
+  side, the panel's and here.
+- **Who:** Sarina's service (`docs/ECOSYSTEM.md` §4c); Sarina's ask program and Yggdrasil's panel (the marker).
+- **Where:** `rust/heimdall/src/advisor.rs` (`Conversations`), `response.rs`.
 
 ## Heimdall asks Sarina: analysis of a held file
 

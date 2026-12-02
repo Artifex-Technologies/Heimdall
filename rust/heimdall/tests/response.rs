@@ -208,6 +208,7 @@ fn the_responder_asks_limbo_and_reports_as_go() {
                 .map_or(def.backlog_threshold, |n| n as usize),
             backlog_interval: ms("backlog_interval_ms", def.backlog_interval),
             tick: ms("tick_ms", def.tick),
+            conversations: None,
         };
         let sarina_seen: Arc<Mutex<Vec<String>>> = Arc::default();
         let advisor: Option<Box<dyn Advisor>> = c.get("sarina").filter(|v| !v.is_null()).map(|f| {
@@ -353,5 +354,134 @@ fn deep_answers_are_read_on_the_asking_threads() {
         let want = if n <= 10_000 { format!("503 Service Unavailable: {}", "[".repeat(200)) } else { "503 Service Unavailable".into() };
         assert!(e.msg.ends_with(&want), "{n}: {}", e.msg);
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// HEI-42: while a conversation with Sarina is open (a fresh `conv-ID.session` in a fake /run/user), the advisory on a new
+/// hold waits until the marker goes, and a critical alert's is asked at once; at most 4 wait and the next is `sarina_busy`;
+/// shutdown ends the waits with nothing asked; a marker that stays holds an advisory only the longest wait; the backlog
+/// note is not asked while a conversation is open.
+#[test]
+fn advisories_wait_while_a_conversation_with_sarina_is_open() {
+    use heimdall::advisor::{Conversations, CONVERSATION_DIR};
+    use std::time::Instant;
+    type Seen = Arc<Mutex<Vec<String>>>; // the requests a fake saw
+    let dir = std::env::temp_dir().join(format!("heimdall-resp-conv-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let talk = dir.join("run/1000").join(CONVERSATION_DIR);
+    std::fs::create_dir_all(&talk).unwrap();
+    let marker = talk.join("conv-1.session");
+    let run = dir.join("run").to_string_lossy().into_owned();
+    let alert = |detector: &str, severity: &str, kind: &str, guest: &str| {
+        let j = format!(
+            r#"{{"time":"2026-12-02T12:00:00Z","detector_id":"{detector}","severity":"{severity}","summary":"s","source":"limbo","event_kind":"{kind}","fields":{{"guest":"{guest}","reason":"scan"}}}}"#
+        );
+        Alert::from_json(j.as_bytes()).unwrap()
+    };
+    let scan = |guest: &str| alert("limbo-network", "warning", "net.anomaly", guest); // a hold whose advisory may wait
+    let start = |guest: &str| alert("limbo-guest", "critical", "guest.start", guest); // one whose advisory never waits
+                                                                                      // until `done` says so, 20 s at most (the threads answer in milliseconds)
+    let until = |what: &str, done: &dyn Fn() -> bool| {
+        let t = Instant::now();
+        while !done() {
+            assert!(t.elapsed() < Duration::from_secs(20), "{what}: not within 20 s");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let mut n = 0;
+    let mut responder = |limbo: Value, conv: Conversations, cfg: Settings| {
+        n += 1;
+        let sock = dir.join(format!("limbo{n}.sock")).to_string_lossy().into_owned();
+        let (limbo_seen, sarina_seen, out): (Seen, Seen, Lines) = Default::default();
+        fake(&sock, limbo, limbo_seen.clone());
+        let url = fake_sarina(serde_json::json!({}), sarina_seen.clone());
+        let mut s = Sarina::new(&url, "", "/var/lib/heimdall").unwrap();
+        s.retry_delay = Duration::from_millis(20);
+        let o2 = out.clone();
+        let (r, h) = Responder::new(
+            Box::new(out.clone()),
+            Box::new(Client { socket: sock }),
+            Some(Box::new(s)),
+            Settings { conversations: Some(Arc::new(conv)), ..cfg },
+            Box::new(move |a| o2.clone().write(&a).unwrap()),
+            Box::new(|_| {}),
+        );
+        (r, h, limbo_seen, sarina_seen, out)
+    };
+    let asked = |seen: &Seen| seen.lock().unwrap().iter().filter(|l| l.starts_with("POST /v1/sessions ")).count();
+    let advised = |seen: &Seen, id: &str, source: &str| {
+        seen.lock().unwrap().iter().any(|l| l.starts_with(&format!("POST /v1/quarantine/{id}/advisory {{\"source\":\"{source}\"")))
+    };
+    let limbo = serde_json::json!({"exists": "yes", "list": "[]"});
+    std::fs::write(&marker, "s-1").unwrap();
+
+    // a warning's advisory waits; a critical one's is asked meanwhile; the warning's once the marker goes
+    let conv = Conversations::new(&run, CONVERSATION_DIR, Duration::from_secs(60)).unwrap();
+    let (mut r, h, limbo_seen, sarina_seen, _) = responder(limbo.clone(), conv, Settings::default());
+    r.write(&scan("lab")).unwrap();
+    until("the hold and Heimdall's explanation", &|| advised(&limbo_seen, "q-lab", "heimdall"));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(asked(&sarina_seen), 0, "asked while a conversation is open");
+    r.write(&start("web")).unwrap();
+    until("the critical hold's advisory", &|| advised(&limbo_seen, "q-web", "sarina"));
+    assert_eq!(asked(&sarina_seen), 1);
+    assert!(!advised(&limbo_seen, "q-lab", "sarina"));
+    std::fs::remove_file(&marker).unwrap();
+    h.wait();
+    assert_eq!(asked(&sarina_seen), 2);
+    assert!(advised(&limbo_seen, "q-lab", "sarina"), "not asked after the conversation");
+
+    // at most 4 wait, the fifth is skipped as busy; shutdown ends the waits at once and nothing is asked
+    std::fs::write(&marker, "s-1").unwrap();
+    let conv = Conversations::new(&run, CONVERSATION_DIR, Duration::from_secs(60)).unwrap();
+    let (mut r, h, limbo_seen, sarina_seen, out) = responder(limbo.clone(), conv, Settings::default());
+    for g in ["w1", "w2", "w3", "w4", "w5"] {
+        r.write(&scan(g)).unwrap();
+    }
+    until("the five holds", &|| (1..=5).all(|i| advised(&limbo_seen, &format!("q-w{i}"), "heimdall")));
+    until("the busy alert", &|| out.0.lock().unwrap().iter().any(|a| a.contains("4 advisories already wait")));
+    let t = Instant::now();
+    assert!(h.shutdown(Duration::from_secs(10)), "waits not ended at shutdown");
+    assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+    assert_eq!(asked(&sarina_seen), 0);
+    let busy: Vec<String> = out.take().into_iter().filter(|a| a.contains("sarina_busy")).collect();
+    assert_eq!(busy.len(), 1, "{busy:?}");
+
+    // a marker that stays: asked after the longest wait (its .last kept fresh: the conversation goes on)
+    let conv = Conversations::new(&run, CONVERSATION_DIR, Duration::from_millis(500)).unwrap();
+    let (mut r, h, limbo_seen, sarina_seen, _) = responder(limbo.clone(), conv, Settings::default());
+    let last = talk.join("conv-1.session.last");
+    std::fs::write(&last, "q\na").unwrap();
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let s2 = stop.clone();
+    let keep = std::thread::spawn(move || {
+        while !s2.load(std::sync::atomic::Ordering::Relaxed) {
+            std::fs::write(&last, "q\na").unwrap();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    });
+    let t = Instant::now();
+    r.write(&scan("long")).unwrap();
+    h.wait();
+    assert!(t.elapsed() >= Duration::from_millis(500), "{:?}", t.elapsed());
+    assert_eq!(asked(&sarina_seen), 1);
+    assert!(advised(&limbo_seen, "q-long", "sarina"));
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    keep.join().unwrap();
+
+    // the backlog note is not asked while a conversation is open (Limbo slow: eight holds in flight, two waiting; every
+    // hold a repeat, so only the note would ask Sarina)
+    let slow = serde_json::json!({"exists": "yes", "list": "[]", "delay_ms": 500,
+        "reply": r#"{"record":{"id":"q-GUEST","guest":"GUEST","level":"restrict"},"created":false,"applied":true}"#});
+    let conv = Conversations::new(&run, CONVERSATION_DIR, Duration::from_secs(60)).unwrap();
+    let cfg =
+        Settings { backlog_threshold: 1, backlog_interval: Duration::from_secs(60), tick: Duration::from_millis(50), ..Default::default() };
+    let (mut r, h, _, sarina_seen, out) = responder(slow, conv, cfg);
+    for i in 0..10 {
+        r.write(&start(&format!("b{i}"))).unwrap();
+    }
+    h.wait();
+    assert!(out.take().iter().any(|a| a.contains("limbo_quarantine_backlog")), "no backlog");
+    assert_eq!(asked(&sarina_seen), 0, "the backlog note was asked during a conversation");
     let _ = std::fs::remove_dir_all(&dir);
 }
