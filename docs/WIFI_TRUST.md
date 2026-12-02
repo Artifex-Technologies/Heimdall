@@ -2,8 +2,8 @@
 
 Marking a network as trusted stops the "untrusted" notices on it. That is all it does. Every protection stays on, and
 Heimdall keeps reporting devices that try to reach this computer. Opening up for a home network is a separate choice. On
-every Wi-Fi network, whatever its level, TCP timestamps are off, Bluetooth is not discoverable and NetworkManager's online
-check runs once per connection (below).
+every Wi-Fi network, whatever its level, TCP timestamps are off and Bluetooth is not discoverable; on every one but home
+NetworkManager's online check runs once per connection (below).
 
 All examples use made-up names.
 
@@ -15,12 +15,14 @@ All examples use made-up names.
 | **trusted** | `sudo heimdall-wifi-guard trust` while on the network | **Notices only.** There are no "untrusted" or "no VPN" notices. Nothing is loosened: the firewall, not announcing this computer, its own hardware address for the network, no computer name sent, the router warning (unless the router is a phone hotspot, below), and the VPN if one is set up all stay. |
 | **home** | `sudo heimdall-wifi-guard trust --home` | Everything `trust` did before the levels: the device list (`heimdalld lan scan`), discovery (Avahi), no router watch and no VPN. Add `--real-address` to also send the computer's real hardware address and name there. |
 
-At every level, while the Wi-Fi network is connected, TCP timestamps are off and Bluetooth is not discoverable, and
-NetworkManager's online check runs at connect and is off once the network is online, not every few minutes (where the
-VPN's lockdown holds, on an untrusted or trusted network with the VPN set up, that check never leaves on the Wi-Fi and is
-left as it is). All three are put back when the network goes; the level changes none of them. I decided on 2026-12-02 to
-have them on trusted networks (the phone hotspot) and at home too, not on untrusted networks only as at first (HEI-29,
-HEI-26). Wired networks keep all three as they are.
+At every level, while the Wi-Fi network is connected, TCP timestamps are off and Bluetooth is not discoverable; both are put
+back when the network goes, and the level changes neither. On untrusted and trusted networks NetworkManager's online check
+also runs at connect and is off once the network is online, not every few minutes (where the VPN's lockdown holds, with the
+VPN set up, that check never leaves on the Wi-Fi and is left as it is); it is back when the network goes. I decided on
+2026-12-02 to have all three on trusted networks (the phone hotspot) and at home too, not on untrusted networks only as at
+first (HEI-29, HEI-26), and later that day that home keeps NetworkManager's online check as it is (HEI-93): with it off
+there, the network icon goes on saying online through an outage, and NetworkManager no longer moves the route to a link
+with internet (wired, the phone's cable). Wired networks keep all three as they are.
 
 `sudo heimdall-wifi-guard untrust NAME` returns a network to untrusted. Its profile goes back to a private address with no
 name sent. On the network connected now it takes effect at once (the quiet table); the VPN and the private address apply
@@ -45,8 +47,8 @@ changes there: the lockdown, the VPN, the quiet table and the check act on Wi-Fi
 
 On a **laptop**, even without a new command:
 - the quiet table is loaded on every Wi-Fi network but home, and its profile gets `connection.llmnr no` and `connection.mdns no`;
-- on every Wi-Fi network, trusted and home ones too (2026-12-02), TCP timestamps are off, Bluetooth is not discoverable and
-  NetworkManager's online check runs once per connection, all three back when the network goes;
+- on every Wi-Fi network, trusted and home ones too (2026-12-02), TCP timestamps are off and Bluetooth is not discoverable,
+  and on every one but home NetworkManager's online check runs once per connection, all back when the network goes;
 - the "no VPN" notice still comes on every connection to an untrusted network, as before (the owner's choice); a trusted
   network never shows it;
 - a home entry from before the levels whose router is a different one counts as trusted (it was untrusted). It keeps every
@@ -226,18 +228,18 @@ Bluetooth: not discoverable on this Wi-Fi network (hci0; discoverable again when
 
 Tests in `rust/heimdall/tests/cli_wifi_guard.rs`: `tcp_timestamps_are_off_on_an_untrusted_network_and_back_after_it`,
 `bluetooth_is_not_discoverable_on_an_untrusted_network`, `every_wifi_network_changes_tcp_timestamps_and_bluetooth` (a
-trusted phone hotspot and home, status there, from one network to another, trust and untrust, only `Discoverable` asked of
-BlueZ, a wired connection), and the guard's own functions in `tcp_timestamps_steps` and
-`bluetooth_adapters_and_busctl_answers`. Every guard run in the tests has a network namespace of its own with a file mounted
-over `/proc/sys/net/ipv4/tcp_timestamps`, and a stand-in busctl answers as BlueZ does.
+trusted phone hotspot and home, NetworkManager's check asked about on the first only, status there, from one network to
+another, trust and untrust, only `Discoverable` asked of BlueZ, a wired connection), and the guard's own functions in
+`tcp_timestamps_steps` and `bluetooth_adapters_and_busctl_answers`. Every guard run in the tests has a network namespace of
+its own with a file mounted over `/proc/sys/net/ipv4/tcp_timestamps`, and a stand-in busctl answers as BlueZ does.
 
-## On every Wi-Fi network: NetworkManager's online check once per connection
+## On untrusted and trusted Wi-Fi: NetworkManager's online check once per connection
 
 NetworkManager finds out whether a connection reaches the internet by fetching a page over plain HTTP (Arch Linux's
 `http://ping.archlinux.org/nm-check.txt`, its `[connectivity]` setting): when a connection comes up, and every 5 minutes
 after, on every network. Everyone on the network sees that request, and in it "an Arch Linux computer, active now", for as
-long as I am connected. Since 2026-12-02 (HEI-26, untrusted networks first, every level later that day), on a Wi-Fi network
-without the VPN's lockdown it runs at connect and is then switched off:
+long as I am connected. Since 2026-12-02 (HEI-26, untrusted networks first, trusted ones later that day), on an untrusted or
+trusted Wi-Fi network without the VPN's lockdown it runs at connect and is then switched off; home keeps it (below):
 
 - **At connect.** When the network comes up, the guard asks NetworkManager for one check (`nmcli networking connectivity
   check`). When it finds the network online (`full`), the guard switches NetworkManager's check off with its
@@ -254,13 +256,19 @@ without the VPN's lockdown it runs at connect and is then switched off:
   it lets nothing out on the Wi-Fi but the VPN, so the check's plain requests never leave there, and the VPN's own
   connection is checked through the VPN. `sign-in` (the network open for 5 minutes on a sign-in page, then the VPN) waits for
   that check to see the sign-in done, so it stays on, and `sign-in` puts it back first if it is off (the VPN set up while on
-  the network). `vpn-remove` on a Wi-Fi network checks once and switches it off at once. Home has no lockdown and uses no
-  VPN, so there the check runs once per connection whether a VPN is set up or not; `trust --home` on a network where the
-  lockdown held lifts it, checks once and switches the check off at once.
+  the network). `vpn-remove` on an untrusted or trusted Wi-Fi network checks once and switches it off at once.
+- **Home keeps it** (HEI-93). At home the guard leaves NetworkManager's check as NetworkManager has it (on, unless I switched
+  it off myself): it asks for no check, switches nothing and keeps nothing there, whether a VPN is set up or not, and
+  `online` and `vpn-remove` leave it too. On, the check shows an outage at home in the network icon (the router's line down),
+  and when the home network loses its internet NetworkManager moves the default route to a connection that has it (a cable,
+  the phone's); off, neither would happen. A network made home while connected (`trust --home`, also where the lockdown held
+  and is lifted) gets the check back if the guard had switched it off. One that stops being home while connected (`trust` or
+  `untrust` on it) has no lockdown until it reconnects, so the check runs once there and is switched off.
 - **Back as it was** when the network goes, and at the next connection's synchronous `pre-up`, so that each connection's own
-  check at connect is a real one. Moving from one Wi-Fi network to another (the first one's `down` came late, or never),
-  `trust` and `untrust` leave it as it is. It is switched on again only while it is still off. If I switched the check off
-  myself, the guard leaves it off, asks for no check and keeps nothing.
+  check at connect is a real one. Moving from one untrusted or trusted network to another (the first one's `down` came
+  late, or never), and `trust` and `untrust` between those two levels, leave it as it is; moving on to a home network puts
+  it back. It is switched on again only while it is still off. If I switched the check off myself, the guard leaves it
+  off, asks for no check and keeps nothing.
 - **Across a restart.** NetworkManager keeps a value set over D-Bus in its own
   `/var/lib/NetworkManager/NetworkManager-intern.conf`, so it survives a restart, while `/run` does not. The guard therefore
   keeps that the check was on in `/var/lib/heimdall-wifi-guard/kept.json` (`connectivity_check_was`): a laptop switched off
@@ -279,10 +287,10 @@ after it.
 What this does not cover:
 - The switch is NetworkManager's, for the whole computer: while a Wi-Fi network has it off, a connection beside it (wired, a
   phone's cable) is not checked either, and NetworkManager no longer moves the default route away from one of them that has
-  no internet (it adds 20000 to the route metric of a connection its check finds offline).
+  no internet (it adds 20000 to the route metric of a connection its check finds offline). Home keeps the check for this.
 - Once it is off, NetworkManager (and the desktop's network icon) goes on saying the computer is online if the network loses
-  its internet later: the router's line at home goes down, or the phone's hotspot runs out of mobile data. The next
-  connection checks again.
+  its internet later: a café's line goes down, or the phone's hotspot runs out of mobile data. The next connection checks
+  again. At home, where the check stays on, the icon shows it.
 - A network that never reaches the internet (`limited` or `none` to the end) is checked until it goes, as before: the check
   goes off only once the network is online.
 - NetworkManager's answer is the computer's as a whole, as before: beside a wired connection that reaches the internet, a
@@ -291,8 +299,9 @@ What this does not cover:
 Tests in `rust/heimdall/tests/cli_wifi_guard.rs`:
 `networkmanagers_online_check_runs_once_per_connection_on_an_untrusted_network` (two connections, the guard run again, a
 sign-in page and no internet yet until `online`, status, a restart on the network, then a wired connection first),
-`networkmanagers_online_check_changes_on_every_wifi_network_without_the_lockdown` (the levels, the VPN, from one network to
-another, trust and untrust, `trust --home` where the lockdown held),
+`networkmanagers_online_check_changes_on_untrusted_and_trusted_networks_and_never_at_home` (the levels, the VPN, home left
+alone with and without it, from one network to another, trust and untrust, a network made home while the check was off and
+where the lockdown held, home made trusted or untrusted while connected, vpn-remove at home),
 `networkmanagers_online_check_off_by_my_choice_or_not_answering` and `networkmanagers_online_check_when_the_vpn_comes_or_goes`
 (sign-in, vpn-remove): a stand-in busctl answers as NetworkManager does, and the stand-in nmcli counts the checks made over
 the network. The dispatcher script: `packaging/tests/test_wifi_guard_dispatcher.py`.

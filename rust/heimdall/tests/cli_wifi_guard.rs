@@ -1233,13 +1233,16 @@ fn every_wifi_network_changes_tcp_timestamps_and_bluetooth() {
         ok(r, &["down", "wlan0", uuid]);
     };
     // a trusted network (a phone hotspot) and home, as an untrusted one: TCP timestamps off before any traffic, Bluetooth not
-    // discoverable once up, what was there kept; both back as they were when the network goes
+    // discoverable once up, what was there kept; both back as they were when the network goes. NetworkManager's online check
+    // is asked about on the trusted one, never at home, which keeps it as it is (HEI-93)
     for uuid in ["phone-uuid", "home-uuid"] {
+        clear(&r);
         ok(&r, &["pre-up", "wlan0", uuid]);
         assert_eq!(timestamps(&r), "0", "{uuid}: before any traffic");
         ok(&r, &["up", "wlan0", uuid]);
         assert_eq!(both(&r), ("0".into(), "false".into()), "{uuid}");
         assert_eq!(kept_both(&r), (Some(json!("1")), Some(json!(["hci0"]))), "{uuid}");
+        assert_eq!(r.read_str("/.fake-argv").contains("[ConnectivityCheckEnabled]"), uuid != "home-uuid", "{uuid}");
         leave(&r, uuid);
         assert_eq!(both(&r), ("1".into(), "true".into()), "{uuid}");
         assert_eq!(kept_both(&r), (None, None), "{uuid}");
@@ -1451,7 +1454,7 @@ fn networkmanagers_online_check_runs_once_per_connection_on_an_untrusted_network
 }
 
 #[test]
-fn networkmanagers_online_check_changes_on_every_wifi_network_without_the_lockdown() {
+fn networkmanagers_online_check_changes_on_untrusted_and_trusted_networks_and_never_at_home() {
     let r = system("online-check-levels");
     networkmanager(&r, true);
     trusted(
@@ -1478,49 +1481,80 @@ fn networkmanagers_online_check_changes_on_every_wifi_network_without_the_lockdo
         assert_eq!(nm(r), "true", "{uuid}");
         assert!(r.read(KEPT).is_none(), "{uuid}");
     };
+    // left as NetworkManager has it: no check asked for, nothing switched, nothing kept, not even when NetworkManager says
+    // the computer is online
+    let untouched = |r: &Root, uuid: &str| {
+        clear(r);
+        let before = asked(r);
+        ok(r, &["pre-up", "wlan0", uuid]);
+        ok(r, &["up", "wlan0", uuid]);
+        ok(r, &["online"]);
+        assert_eq!((nm(r), asked(r)), ("true".into(), before), "{uuid}");
+        assert!(r.read(KEPT).is_none(), "{uuid}");
+        assert!(!called(r, "busctl"), "{uuid}: {}", r.calls());
+        leave(r, uuid);
+        assert_eq!(nm(r), "true", "{uuid}");
+    };
     // with the VPN set up the lockdown keeps the check off the Wi-Fi on untrusted and trusted networks (the VPN's own
     // connection is checked through it, and sign-in waits for that check): NetworkManager's setting stays as it is there
     for uuid in ["cafe-uuid", "phone-uuid"] {
-        clear(&r);
-        ok(&r, &["pre-up", "wlan0", uuid]);
-        ok(&r, &["up", "wlan0", uuid]);
-        ok(&r, &["online"]);
-        assert_eq!((nm(&r), asked(&r)), ("true".into(), 0), "{uuid}");
-        assert!(!called(&r, "busctl"), "{uuid}: {}", r.calls());
-        leave(&r, uuid);
+        untouched(&r, uuid);
     }
-    // home has no lockdown, the VPN set up or not; without the VPN no network has one
-    once(&r, "home-uuid");
+    // home has no lockdown, the VPN set up or not, and keeps NetworkManager's check as it is (HEI-93): on, it shows an outage
+    // and NetworkManager moves to a link that has internet
+    untouched(&r, "home-uuid");
+    // without the VPN untrusted and trusted networks have no lockdown: once, then off
     no_vpn(&r);
-    for uuid in ["cafe-uuid", "phone-uuid", "home-uuid"] {
+    for uuid in ["cafe-uuid", "phone-uuid"] {
         once(&r, uuid);
     }
-    // from one network to another without its down (it came late, or never), whatever their levels: still off
-    for uuid in ["cafe-uuid", "phone-uuid", "home-uuid", "cafe-uuid"] {
+    untouched(&r, "home-uuid");
+    // from one network to another without its down (it came late, or never): off on untrusted and trusted ones, back on at
+    // home, and asked for once more only where it was on
+    let mut checks = asked(&r);
+    for (uuid, off, check) in [("cafe-uuid", true, 1), ("home-uuid", false, 0), ("phone-uuid", true, 1), ("cafe-uuid", true, 0)] {
         ok(&r, &["up", "wlan0", uuid]);
-        assert_eq!(nm(&r), "false", "{uuid}");
-        assert_eq!(json_file(&r, KEPT), json!({"connectivity_check_was": true}), "{uuid}");
+        checks += check;
+        assert_eq!((nm(&r), asked(&r)), ((!off).to_string(), checks), "{uuid}");
+        assert_eq!(r.read(KEPT).is_some(), off, "{uuid}");
     }
-    // trusting the network I am on, or untrusting it, changes nothing and asks nothing
+    // trusting the untrusted network I am on, or untrusting it, changes nothing and asks nothing
     wifi(&r, "Cafe");
     r.write("/srv/con-uuid", "cafe-uuid\n");
     let before = asked(&r);
     ok(&r, &["trust"]);
     ok(&r, &["untrust", "Cafe"]);
     assert_eq!((nm(&r), asked(&r)), ("false".into(), before));
-    // making a network home where the lockdown held lifts it: the check goes out on the Wi-Fi now, so once, then off
+    // made home while the guard has the check off: back on, as home has it, and status says nothing about it
+    ok(&r, &["trust", "--home"]);
+    assert_eq!((nm(&r), asked(&r)), ("true".into(), before));
+    assert!(r.read(KEPT).is_none());
+    let text = ok(&r, &["status"]).stdout;
+    assert!(text.contains("now on: Cafe, home") && !text.contains("NetworkManager's online check"), "{text}");
+    // home no longer, while connected (trusted, or untrusted): no lockdown until it reconnects, so the check goes out on the
+    // Wi-Fi now: once, then off
+    for (cmd, level) in [(&["trust"][..], "trusted"), (&["untrust", "Cafe"], "untrusted")] {
+        ok(&r, &["trust", "--home"]);
+        assert_eq!(nm(&r), "true", "{level}");
+        let before = asked(&r);
+        ok(&r, cmd);
+        assert_eq!((nm(&r), asked(&r)), ("false".into(), before + 1), "{level}");
+        assert_eq!(state(&r)["level"], json!(level));
+    }
+    // made home where the lockdown held: home lifts it, and the check, left alone under the lockdown, stays on; removing the
+    // VPN at home asks nothing either
     leave(&r, "cafe-uuid");
     vpn_conf(&r);
     ok(&r, &["pre-up", "wlan0", "cafe-uuid"]);
     ok(&r, &["up", "wlan0", "cafe-uuid"]);
-    assert_eq!(nm(&r), "true");
+    assert_eq!((nm(&r), locked(&r)), ("true".into(), true));
     wifi(&r, "Cafe");
     let before = asked(&r);
     ok(&r, &["trust", "--home"]);
-    assert_eq!((nm(&r), asked(&r), locked(&r)), ("false".into(), before + 1, false));
-    let text = ok(&r, &["status"]).stdout;
-    let says = "NetworkManager's online check: off on this Wi-Fi network once it was found online (on again when you leave it)";
-    assert!(text.contains("now on: Cafe, home") && text.contains(says), "{text}");
+    assert_eq!((nm(&r), asked(&r), locked(&r)), ("true".into(), before, false));
+    ok(&r, &["vpn-remove"]);
+    assert_eq!((nm(&r), asked(&r)), ("true".into(), before));
+    assert!(r.read(KEPT).is_none());
 }
 
 #[test]

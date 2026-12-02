@@ -278,9 +278,10 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   of digits) and `bluetooth_discoverable_was` (the adapters made not discoverable, `["hci0"]`).
   `/var/lib/heimdall-wifi-guard/kept.json` (root's; `{"connectivity_check_was": true}`, gone when nothing is kept, HEI-26) is
   what the guard puts back that must outlive a restart: NetworkManager's `ConnectivityCheckEnabled`, which the guard switches
-  off over D-Bus on a Wi-Fi network without the VPN's lockdown once it is online (every level since 2026-12-02, untrusted only
-  before), and NetworkManager keeps across a restart. NetworkManager's dispatcher runs `heimdall-wifi-guard online` (root)
-  when its connectivity becomes `FULL`. `/run/heimdall-wifi-guard/hidden.json` (`time`,
+  off over D-Bus on an untrusted or trusted Wi-Fi network without the VPN's lockdown once it is online (trusted too since
+  2026-12-02), never at home (HEI-93: left as NetworkManager has it there, and put back when a network becomes home), and
+  NetworkManager keeps across a restart. NetworkManager's dispatcher runs `heimdall-wifi-guard online` (root) when its
+  connectivity becomes `FULL`. `/run/heimdall-wifi-guard/hidden.json` (`time`,
   `event` "hidden", `uuid`, `ssid`, `message`) is the notice that a hidden network is saved, read by `heimdall-wifi-notify`
   only.
   [WIFI_TRUST.md](WIFI_TRUST.md).

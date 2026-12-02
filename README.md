@@ -138,9 +138,11 @@ order. `sudo heimdalld kernel-check` lists the holes per kernel.
   other protection kept. A device on the network itself starting a connection to this computer, sending it a packet or
   pinging it over Wi-Fi is a `lan-watch` warning on every network but home (with heimdalld's firewall watch on). On every
   Wi-Fi network, trusted and home ones too, TCP timestamps are off and Bluetooth is not discoverable (paired devices still
-  connect), both put back afterwards, and where the VPN's lockdown does not hold NetworkManager's plain-HTTP online check runs
-  at connect (a sign-in page is still found) and is off once the network is online, not every few minutes; wired networks
-  keep all three as they are. A saved hidden network, whose name the computer then calls everywhere, is told once.
+  connect), both put back afterwards. On untrusted and trusted ones where the VPN's lockdown does not hold, NetworkManager's
+  plain-HTTP online check runs at connect (a sign-in page is still found) and is off once the network is online, not every few
+  minutes; home keeps it as it is (the network icon shows an outage, and NetworkManager moves to a link with internet), and
+  wired networks keep all three as they are. A saved hidden network, whose name the computer then calls everywhere, is told
+  once.
 - **No network before a sign-in ([docs/NET_GATE.md](docs/NET_GATE.md)).** One switch, changed with the administrator's
   password: with it off, no saved network (Wi-Fi or Ethernet) comes up from power-on until a person signs in, and networking
   goes off again when the last one signs out. `heimdall-net-gate` holds NetworkManager's own switch at boot and on every

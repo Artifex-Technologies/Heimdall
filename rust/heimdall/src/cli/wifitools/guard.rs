@@ -65,9 +65,9 @@ const BLUETOOTH: &str = "/sys/class/bluetooth";
 const TIMESTAMPS_WAS: &str = "tcp_timestamps_was";
 const BLUETOOTH_WAS: &str = "bluetooth_discoverable_was";
 /// NetworkManager on the system bus. Its online check (`[connectivity]`) fetches a page over plain HTTP when a connection
-/// comes up and every 5 minutes after, on every network: "an Arch Linux computer, active now". On a Wi-Fi network without the
-/// VPN's lockdown the guard switches it off with NetworkManager's ConnectivityCheckEnabled, the switch privacy panels use,
-/// once the check has found the network online (HEI-26).
+/// comes up and every 5 minutes after, on every network: "an Arch Linux computer, active now". On a Wi-Fi network other than
+/// home without the VPN's lockdown the guard switches it off with NetworkManager's ConnectivityCheckEnabled, the switch
+/// privacy panels use, once the check has found the network online (HEI-26, HEI-93).
 const NM: &str = "org.freedesktop.NetworkManager";
 const NM_PATH: &str = "/org/freedesktop/NetworkManager";
 /// In `kept.json`: NetworkManager's check was on before the guard switched it off. NetworkManager keeps a value set over D-Bus
@@ -102,9 +102,10 @@ hardware address of its own for the network. The same table logs (does not allow
 starts a connection, sends a packet or pings this computer over Wi-Fi, once per device an hour: heimdalld reports it. The
 firewall (ufw) itself is never changed.
 On every Wi-Fi network, home too: TCP timestamps are off and Bluetooth is not discoverable (paired devices and pairing from
-this computer keep working); both are put back when you leave. NetworkManager's online check (plain HTTP) runs at connect, to
-find a sign-in page, and is off once the network is online, not every few minutes; where the VPN's lockdown holds (untrusted
-and trusted networks with the VPN set up) that check stays off the Wi-Fi.
+this computer keep working); both are put back when you leave. On untrusted and trusted networks NetworkManager's online
+check (plain HTTP) runs at connect, to find a sign-in page, and is off once the network is online, not every few minutes;
+where the VPN's lockdown holds (the VPN set up) that check stays off the Wi-Fi. At home it stays on, as NetworkManager has
+it: the network icon then shows an outage, and NetworkManager moves to a link that has internet (a cable, the phone's).
 Wired (Ethernet) networks are untrusted too, unless made home: their profile gets the same private settings (a made-up hardware
 address, no computer name, DHCP identifiers from that address, IPv6 privacy addresses). Nothing else changes on them (no
 lockdown, quiet table or VPN; TCP timestamps, Bluetooth and the online check stay as they are). A home wired network is bound
@@ -452,6 +453,11 @@ pub fn ufw_allowed(services: &[String], rules: &[(String, String)]) -> Vec<Strin
 /// Whether the state is a Wi-Fi network's, connected now (or until its late down).
 fn on_wifi(st: &Dict) -> bool {
     st.get("wifi").is_some_and(Val::truthy)
+}
+
+/// Whether the state is a home network's: NetworkManager's online check is left as it is there (HEI-93).
+fn at_home(st: &Dict) -> bool {
+    matches!(st.get("level"), Some(Val::Str(l)) if l == "home")
 }
 
 /// The connection whose pre-up ran and whose up has not finished yet ("" for none); a mark older than `PENDING_FOR`
@@ -1373,18 +1379,23 @@ impl Guard {
     // ---- NetworkManager's online check on Wi-Fi (HEI-26)
     //
     // NetworkManager fetches its check page over plain HTTP when a connection comes up and every 5 minutes after, on every
-    // network: the network sees "an Arch Linux computer, active now" for as long as it is connected. On a Wi-Fi network
-    // without the lockdown (no VPN set up, or home, where the VPN is not used), whatever its level (untrusted since HEI-26,
-    // trusted and home too since 2026-12-02), the guard asks for one check at connect, and once the check finds the network
-    // online it is switched off. Until then (a sign-in page, no internet yet) it stays on: that check is how NetworkManager,
-    // heimdall-wifi-check and the desktop's sign-in notice find a sign-in page and see it passed; it goes off when
-    // NetworkManager says the computer is online (the dispatcher's connectivity-change, `online`). While it is off,
-    // NetworkManager counts every connection with a route as online, which is what the check had found. It is back as it was
-    // when the network goes, and at the next connection's pre-up (so that connection's own check at connect is a real one).
-    // Where the lockdown holds (the VPN set up, any network but home) the guard leaves it alone: the lockdown lets nothing
-    // out on the Wi-Fi but the VPN, so the check's plain requests never leave there, and the VPN's own connection is checked
-    // through it (`sign-in` waits for that check to see the sign-in done). The switch is NetworkManager's, for the whole
-    // computer; NetworkManager.conf is never touched.
+    // network: the network sees "an Arch Linux computer, active now" for as long as it is connected. On an untrusted or
+    // trusted Wi-Fi network without the lockdown (no VPN set up; untrusted since HEI-26, trusted too since 2026-12-02), the
+    // guard asks for one check at connect, and once the check finds the network online it is switched off. Until then (a
+    // sign-in page, no internet yet) it stays on: that check is how NetworkManager, heimdall-wifi-check and the desktop's
+    // sign-in notice find a sign-in page and see it passed; it goes off when NetworkManager says the computer is online (the
+    // dispatcher's connectivity-change, `online`). While it is off, NetworkManager counts every connection with a route as
+    // online, which is what the check had found. It is back as it was when the network goes, and at the next connection's
+    // pre-up (so that connection's own check at connect is a real one). Where the lockdown holds (the VPN set up, any
+    // network but home) the guard leaves it alone: the lockdown lets nothing out on the Wi-Fi but the VPN, so the check's
+    // plain requests never leave there, and the VPN's own connection is checked through it (`sign-in` waits for that check
+    // to see the sign-in done).
+    //
+    // At home the guard leaves it as NetworkManager has it (HEI-93): on, it shows an outage (the network icon) and lets
+    // NetworkManager move the route to a link with internet (wired, the phone's cable); off, it would do neither. A network
+    // made home while connected gets it back if the guard had switched it off; one that stops being home while connected
+    // has no lockdown until it reconnects, so the check goes out once there and then off. The switch is NetworkManager's,
+    // for the whole computer; NetworkManager.conf is never touched.
 
     fn kept_path(&self) -> PathBuf {
         self.lib.join("kept.json")
@@ -1428,11 +1439,11 @@ impl Guard {
         Ok(())
     }
 
-    /// Off (`off`: a Wi-Fi network without the lockdown): one check now, and the check switched off when it finds the
-    /// network online; on a sign-in page, or with no internet yet, it stays on until NetworkManager says so (`found_online`).
-    /// Found off already, by my own choice or by the guard on this connection (the guard run again), nothing changes and
-    /// nothing is asked. Otherwise (`off` false): back on if the guard switched it off, only while it is still off.
-    /// NetworkManager not answering changes nothing; what was kept stays for the next time.
+    /// Off (`off`: an untrusted or trusted Wi-Fi network without the lockdown): one check now, and the check switched off
+    /// when it finds the network online; on a sign-in page, or with no internet yet, it stays on until NetworkManager says
+    /// so (`found_online`). Found off already, by my own choice or by the guard on this connection (the guard run again),
+    /// nothing changes and nothing is asked. Otherwise (`off` false): back on if the guard switched it off, only while it
+    /// is still off. NetworkManager not answering changes nothing; what was kept stays for the next time.
     fn online_check(&self, off: bool) -> PyResult<()> {
         if !off {
             if !self.check_kept()? {
@@ -1461,13 +1472,12 @@ impl Guard {
         }
     }
 
-    /// `online` (root; NetworkManager's dispatcher, when it says the computer is online): a Wi-Fi network without the
-    /// lockdown that was not online at connect (a sign-in page, no internet yet) is now, and the check goes off there, as on
-    /// any other at connect. A connection still coming up is left to its own up.
+    /// `online` (root; NetworkManager's dispatcher, when it says the computer is online): an untrusted or trusted Wi-Fi
+    /// network without the lockdown that was not online at connect (a sign-in page, no internet yet) is now, and the check
+    /// goes off there, as on any other at connect. Home keeps it (HEI-93); a connection still coming up is left to its own up.
     fn found_online(&self) -> PyResult<()> {
         let st = self.load(&self.state_path())?;
-        let home = matches!(st.get("level"), Some(Val::Str(l)) if l == "home");
-        if !on_wifi(&st) || !pending(&st).is_empty() || (self.vpn()?.truthy() && !home) || self.nm_check(None) != Some(true) {
+        if !on_wifi(&st) || at_home(&st) || !pending(&st).is_empty() || self.vpn()?.truthy() || self.nm_check(None) != Some(true) {
             return Ok(());
         }
         self.check_off()
@@ -1573,9 +1583,9 @@ impl Guard {
     fn up(&self, iface: &str, uuid: &str) -> PyResult<()> {
         self.phones("release", || self.release().map(|_| false));
         if !self.is_wifi(iface) {
-            // NetworkManager's check back, unless a Wi-Fi network has it off now (the first connection after a restart may be a
-            // wired one)
-            if !self.load(&self.state_path()).is_ok_and(|st| on_wifi(&st)) {
+            // NetworkManager's check back, unless a Wi-Fi network other than home has it off now (the first connection after a
+            // restart may be a wired one)
+            if !self.load(&self.state_path()).is_ok_and(|st| on_wifi(&st) && !at_home(&st)) {
                 self.online(false);
             }
             if self.connection_type(uuid)? == WIRED {
@@ -1607,7 +1617,9 @@ impl Guard {
             self.quiet_table(false, false)?;
             self.quiet(uuid, false)?;
             self.public(true);
-            self.online(true); // no lockdown at home: NetworkManager's check would go out on the Wi-Fi every few minutes
+            // NetworkManager's check as NetworkManager has it (back if the guard had it off): at home it shows an outage and
+            // moves the route to a link with internet (HEI-93)
+            self.online(false);
             let p = self.protections(iface, uuid, false, true)?;
             return self.set_state(&[
                 ("wifi", py::s(uuid)),
@@ -1881,9 +1893,12 @@ impl Guard {
             let vpn_on = matches!(st.get("protections"), Some(Val::Dict(p)) if matches!(p.get("vpn"), Some(Val::Bool(true))));
             let p = self.protections(&iface, &uuid, vpn_on, home || disc)?;
             self.set_state(&[("level", py::s(level)), ("trusted", Val::Bool(home)), ("protections", Val::Dict(p))])?;
-            // TCP timestamps, Bluetooth and NetworkManager's check stay as every Wi-Fi network has them; home lifted the
-            // lockdown, so the check now goes out on the Wi-Fi: once, then off
+            // TCP timestamps and Bluetooth stay as every Wi-Fi network has them. NetworkManager's check: home's, as
+            // NetworkManager has it (back if the guard had it off, HEI-93); a network that was home has no lockdown until it
+            // reconnects, so the check goes out on the Wi-Fi: once, then off
             if home {
+                self.online(false);
+            } else if at_home(&st) {
                 self.online(true);
             }
         }
@@ -2031,9 +2046,13 @@ impl Guard {
             self.quiet_router(&iface)?;
             let vpn_on = matches!(st.get("protections"), Some(Val::Dict(p)) if matches!(p.get("vpn"), Some(Val::Bool(true))));
             let p = self.protections(&iface, &now, vpn_on, disc)?;
-            // TCP timestamps, Bluetooth and NetworkManager's check stay as every Wi-Fi network has them; the VPN, and its
-            // lockdown, apply from the next connection
+            // TCP timestamps and Bluetooth stay as every Wi-Fi network has them, and NetworkManager's check as a trusted
+            // network has it; the VPN, and its lockdown, apply from the next connection, so home's check (left on, HEI-93)
+            // goes out on the Wi-Fi now: once, then off
             self.set_state(&[("level", py::s("untrusted")), ("trusted", Val::Bool(false)), ("protections", Val::Dict(p))])?;
+            if at_home(&st) {
+                self.online(true);
+            }
         }
         if gone.is_empty() {
             println!("no trusted network by that name");
@@ -2354,8 +2373,10 @@ impl Guard {
             self.save(&self.conf, &conf, 0o644)?;
         }
         self.unlock()?;
-        // nothing holds NetworkManager's plain online check back on the Wi-Fi network connected now any more (HEI-26)
-        if on_wifi(&self.load(&self.state_path())?) {
+        // nothing holds NetworkManager's plain online check back on the Wi-Fi network connected now any more (HEI-26); home
+        // never had the lockdown, and keeps its check (HEI-93)
+        let st = self.load(&self.state_path())?;
+        if on_wifi(&st) && !at_home(&st) {
             self.online(true);
         }
         println!("VPN removed; untrusted networks are now only kept quiet");

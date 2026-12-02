@@ -1,7 +1,7 @@
 #!/bin/sh
 # Wi-Fi up: trusted or not, the VPN on untrusted networks (dropping the Wi-Fi if it fails). Down: undo, or (the VPN went down)
 # drop the untrusted Wi-Fi. Online (NetworkManager's check found the internet, after a sign-in page): its check goes off on a
-# Wi-Fi network without the VPN's lockdown. The work runs as its own job so NetworkManager is not kept waiting.
+# Wi-Fi network other than home without the VPN's lockdown. The work runs as its own job so NetworkManager is not kept waiting.
 if [ "$2" = connectivity-change ]; then
   [ "${CONNECTIVITY_STATE:-}" = FULL ] || exit 0
   exec systemd-run --quiet --no-block --collect --unit="heimdall-wifi-guard-online-$(date +%s%N)" \
