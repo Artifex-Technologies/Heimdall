@@ -7,6 +7,7 @@
 
 pub mod config;
 pub mod ipjson;
+pub mod kind;
 pub mod plan;
 pub mod probe;
 pub mod service;

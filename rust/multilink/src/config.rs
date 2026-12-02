@@ -1,13 +1,15 @@
 //! The owner's choices: `/etc/heimdall/multilink.json` (root's, readable by all: it holds no secret).
 //!
 //! ```json
-//! {"new_links": "use",
+//! {"mode": "best", "new_links": "use",
 //!  "links": {"wlan0": {"role": "use"},
-//!            "usb0":  {"role": "use", "share": 30, "data_cap_mb": 2000, "period": "month"}}}
+//!            "usb0":  {"role": "use", "share": 30, "data_cap_mb": 2000, "period": "month", "phone": true}}}
 //! ```
 //!
 //! A link is a network interface that has a default route in the main table (NetworkManager puts one there for every
-//! connection). Links are named by their interface, as NetworkManager and Settings show them.
+//! connection). Links are named by their interface, as NetworkManager and Settings show them. `mode` is best (one link at a
+//! time, the better one) or spread (new connections over all of them); a file without it is from before best mode existed
+//! and keeps spreading. Best mode's `recover_secs` and `flap_secs` are there for tests, which cannot wait minutes.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -41,6 +43,31 @@ impl Role {
     }
 }
 
+/// How the links are used (HEI-88).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    /// One link at a time, the better one: not a phone while one is good, a phone when no other link is.
+    Best,
+    /// New connections spread over every link (the feature's first behaviour).
+    Spread,
+}
+
+impl Mode {
+    pub fn parse(s: &str) -> Option<Mode> {
+        match s {
+            "best" => Some(Mode::Best),
+            "spread" => Some(Mode::Spread),
+            _ => None,
+        }
+    }
+    pub fn id(self) -> &'static str {
+        match self {
+            Mode::Best => "best",
+            Mode::Spread => "spread",
+        }
+    }
+}
+
 /// How long a data cap counts before it starts again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Period {
@@ -65,16 +92,19 @@ pub struct LinkConf {
     /// At most this much data (sent and received) per period; past it the link is kept for backup only.
     pub data_cap_mb: Option<u64>,
     pub period: Period,
+    /// Some: the owner says whether this link is a phone (kind.rs); None: told from sysfs.
+    pub phone: Option<bool>,
 }
 
 impl Default for LinkConf {
     fn default() -> Self {
-        LinkConf { role: Role::Use, share: None, data_cap_mb: None, period: Period::Month }
+        LinkConf { role: Role::Use, share: None, data_cap_mb: None, period: Period::Month, phone: None }
     }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
+    pub mode: Mode,
     /// The role of a link that is not in `links` (a phone plugged in for the first time).
     pub new_links: Role,
     pub links: BTreeMap<String, LinkConf>,
@@ -84,6 +114,10 @@ pub struct Config {
     pub probe6: Vec<String>,
     /// How often each link is checked, in milliseconds.
     pub probe_every_ms: u64,
+    /// Best mode: a link that was poor counts as good again after this long with nothing wrong.
+    pub recover_secs: u64,
+    /// Best mode: a link that dropped and came back twice within this long is poor.
+    pub flap_secs: u64,
 }
 
 pub const DEFAULT_PROBE4: [&str; 2] = ["1.1.1.1:443", "9.9.9.9:443"];
@@ -120,11 +154,15 @@ pub fn probe_list(v6: bool, list: &str) -> Result<Vec<String>, String> {
 impl Default for Config {
     fn default() -> Self {
         Config {
+            // a computer without the file yet starts in best mode; a file from before it keeps spreading (`parse`)
+            mode: Mode::Best,
             new_links: Role::Use,
             links: BTreeMap::new(),
             probe4: DEFAULT_PROBE4.iter().map(|s| s.to_string()).collect(),
             probe6: DEFAULT_PROBE6.iter().map(|s| s.to_string()).collect(),
             probe_every_ms: 2000,
+            recover_secs: 180,
+            flap_secs: 300,
         }
     }
 }
@@ -147,7 +185,11 @@ impl Config {
 
     pub fn parse(text: &str) -> Result<Config, String> {
         let v: serde_json::Value = serde_json::from_str(text).map_err(|e| format!("not JSON: {e}"))?;
-        let mut c = Config::default();
+        let mode = match v.get("mode") {
+            None => Mode::Spread,
+            Some(m) => m.as_str().and_then(Mode::parse).ok_or(format!("mode: {m} is not best or spread"))?,
+        };
+        let mut c = Config { mode, ..Config::default() };
         if let Some(r) = v.get("new_links").and_then(|r| r.as_str()) {
             c.new_links = Role::parse(r).ok_or(format!("new_links: unknown role {r}"))?;
         }
@@ -172,6 +214,10 @@ impl Config {
                     None | Some("month") => Period::Month,
                     Some(p) => return Err(format!("{name}: unknown period {p}")),
                 };
+                lc.phone = match l.get("phone") {
+                    None => None,
+                    Some(p) => Some(p.as_bool().ok_or(format!("{name}: phone must be true or false"))?),
+                };
                 c.links.insert(name.clone(), lc);
             }
         }
@@ -186,6 +232,12 @@ impl Config {
         }
         if let Some(ms) = v.get("probe_every_ms").and_then(|n| n.as_u64()) {
             c.probe_every_ms = ms.clamp(200, 60_000);
+        }
+        if let Some(s) = v.get("recover_secs").and_then(|n| n.as_u64()) {
+            c.recover_secs = s.clamp(1, 3600);
+        }
+        if let Some(s) = v.get("flap_secs").and_then(|n| n.as_u64()) {
+            c.flap_secs = s.clamp(1, 3600);
         }
         Ok(c)
     }
@@ -203,10 +255,13 @@ impl Config {
                     o["data_cap_mb"] = c.into();
                     o["period"] = l.period.id().into();
                 }
+                if let Some(p) = l.phone {
+                    o["phone"] = p.into();
+                }
                 (n.clone(), o)
             })
             .collect();
-        let mut v = serde_json::json!({"new_links": self.new_links.id(), "links": links});
+        let mut v = serde_json::json!({"mode": self.mode.id(), "new_links": self.new_links.id(), "links": links});
         if self.probe4 != Config::default().probe4 {
             v["probe4"] = self.probe4.clone().into();
         }
@@ -215,6 +270,12 @@ impl Config {
         }
         if self.probe_every_ms != Config::default().probe_every_ms {
             v["probe_every_ms"] = self.probe_every_ms.into();
+        }
+        if self.recover_secs != Config::default().recover_secs {
+            v["recover_secs"] = self.recover_secs.into();
+        }
+        if self.flap_secs != Config::default().flap_secs {
+            v["flap_secs"] = self.flap_secs.into();
         }
         v
     }
@@ -278,6 +339,42 @@ mod tests {
         assert_eq!(c.link("usb0").period, Period::Day);
         assert_eq!(c.link("eth9").role, Role::Backup);
         assert_eq!(Config::parse(&c.to_json().to_string()).unwrap(), c);
+    }
+
+    /// HEI-88: a file from before best mode keeps spreading; a computer with no file yet starts in best mode, and the key is
+    /// written from then on, so a file says which mode it is in.
+    #[test]
+    fn best_for_a_new_config_spread_for_a_file_without_the_key() {
+        assert_eq!(Config::default().mode, Mode::Best);
+        assert_eq!(Config::parse(r#"{"new_links":"use","links":{}}"#).unwrap().mode, Mode::Spread);
+        assert_eq!(Config::parse(r#"{"mode":"best"}"#).unwrap().mode, Mode::Best);
+        assert_eq!(Config::parse(r#"{"mode":"spread"}"#).unwrap().mode, Mode::Spread);
+        assert!(Config::parse(r#"{"mode":"fast"}"#).is_err());
+        let c = Config::default();
+        assert_eq!(c.to_json()["mode"], "best");
+        assert_eq!(Config::parse(&c.to_json().to_string()).unwrap(), c);
+        assert_eq!(Mode::parse("spread"), Some(Mode::Spread));
+        assert_eq!(Mode::parse("x"), None);
+    }
+
+    /// HEI-88: best mode's timings (short ones for the namespace test) and a link marked as a phone, or as not one, by hand.
+    #[test]
+    fn best_mode_timings_and_the_phone_mark() {
+        let c = Config::parse(
+            r#"{"mode":"best","recover_secs":6,"flap_secs":20,"links":{"p2":{"phone":true},"usb0":{"role":"backup","phone":false}}}"#,
+        )
+        .unwrap();
+        assert_eq!((c.recover_secs, c.flap_secs), (6, 20));
+        assert_eq!(c.link("p2").phone, Some(true));
+        assert_eq!(c.link("usb0").phone, Some(false));
+        assert_eq!(c.link("wlan0").phone, None);
+        assert_eq!(Config::parse(&c.to_json().to_string()).unwrap(), c);
+        let d = Config::parse("{}").unwrap();
+        assert_eq!((d.recover_secs, d.flap_secs), (180, 300));
+        assert!(d.to_json().get("recover_secs").is_none() && d.to_json().get("flap_secs").is_none());
+        let e = Config::parse(r#"{"recover_secs":0,"flap_secs":999999}"#).unwrap();
+        assert_eq!((e.recover_secs, e.flap_secs), (1, 3600));
+        assert!(Config::parse(r#"{"links":{"p2":{"phone":"yes"}}}"#).is_err());
     }
 
     #[test]
