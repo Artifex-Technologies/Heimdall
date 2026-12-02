@@ -90,7 +90,8 @@ ClamAV is the reference: the signatures the world shares. Immunity is what Heimd
 - **Held.** A suspicious file is moved into a root-only quarantine and ClamAV is asked at once. If ClamAV knows it, it is
   malware and stays held. If not, it is held and the owner is told. Heimdall also writes a report by reading the file, never
   running it: its kind, entropy, its ELF header for a program, the strings that stand out, and the first lines of a text file.
-  Sarina reads the report and gives the owner an analysis.
+  Sarina reads the report and gives the owner an analysis (one Heimdall asks for by itself waits while a conversation with
+  Sarina is open, ten minutes at most; one the owner asks for runs at once).
 - **Judged.** The owner can **Release** it (put back exactly as it was) or mark **It's malware**. Heimdall releases a file by
   itself only on proof that it was there before: the owner's signature, or its root-only daily **inventory** of the programs
   outside the packages, which must have seen exactly this file a day or more earlier. A request to release (from Sarina when a

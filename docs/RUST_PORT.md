@@ -390,6 +390,9 @@ round fragmented the same heap and 16.6 MB stayed; the audit thread keeps its ow
 - The Sarina advisory and the backlog note wait while a conversation with Sarina is open (HEI-42, 2026-12-02, made after
   the switch in the Rust daemon only; docs/CONTRACTS.md, "the advisory on a new hold"). The Go reference asks at once; the
   parity fixtures have no conversation open, so both give the same answers there.
+- A held file's analysis from the request queue (`sarina_analysis` "auto") waits the same way (HEI-96, 2026-12-02, the
+  Rust heimdalld only; docs/IMMUNITY.md, "Sarina's analysis"); one asked for by hand runs at once. The Go reference asks at
+  once; the parity runs have no conversation open.
 - The mesh listener answers one request per connection and serves at most 16 connections at once (Go: keep-alive, no cap);
   its request head may be 16 KiB (Go: 8 KiB). A peer's handshake is refused when its certificate's key is not ed25519 or not
   enrolled, as in Go; the certificate's other contents are not checked by either (Go's x509 parser refuses some malformed

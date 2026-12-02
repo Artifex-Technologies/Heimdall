@@ -474,6 +474,8 @@ impl Advisor for IfInstalled {
     }
 }
 
+/// The accounts' runtime folders, where the markers are looked for.
+pub const CONVERSATION_ROOT: &str = "/run/user";
 /// The folder in each account's runtime folder (`$XDG_RUNTIME_DIR`) where Sarina's ask program keeps its conversations.
 pub const CONVERSATION_DIR: &str = "labyrinth-sarina";
 /// How long an advisory waits for a conversation at most, and how long after its last answer a marker still counts.

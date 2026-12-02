@@ -83,8 +83,9 @@ updates that file in the same commit.
   `security-tools` and `pkgscan-skip.d`; names beside addresses (`heimdalld dns-names`); the macvendor crate; the mesh;
   ports 8930 and 8931.
 - Used from others: Sarina's session files and service API (Sarina `docs/ECOSYSTEM.md` §4), its conversation markers
-  (`/run/user/UID/labyrinth-sarina/conv-ID.session`, read so advisories wait); Limbo's `events.jsonl` and
-  `control.sock` (Limbo docs/CONTRACTS.md, docs/EVENTS.md, docs/QUARANTINE.md); Yggdrasil's `yggdrasil-gametime status`.
+  (`/run/user/UID/labyrinth-sarina/conv-ID.session`, read so advisories and queued held-file analyses wait); Limbo's
+  `events.jsonl` and `control.sock` (Limbo docs/CONTRACTS.md, docs/EVENTS.md, docs/QUARANTINE.md); Yggdrasil's
+  `yggdrasil-gametime status`.
 
 ## 5. Open work
 

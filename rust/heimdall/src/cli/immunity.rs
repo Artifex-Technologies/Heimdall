@@ -576,18 +576,38 @@ fn queue_sarina(e: &Val) {
     }
 }
 
-/// Go's `sarinaHeld`: a queued request, if the switch still allows it and the file still qualifies.
+/// Go's `sarinaHeld`: a queued request, if the switch still allows it and the file still qualifies. In the Rust heimdalld
+/// only (HEI-96) it first waits while a conversation with Sarina is open, as her advisories do (`advisor::Conversations`:
+/// the same marker, the same wait, 10 minutes at most), so the analysis does not load the model someone is talking to;
+/// the file is checked again afterwards (the owner may have asked by hand meanwhile). One asked for by hand (`analyze
+/// --sarina`) runs at once. No held file's analysis is urgent (it only adds evidence for the owner), so none skips the wait.
 fn sarina_held(st: &Store, sha: &str) {
     if heimdall_config().sarina_analysis_mode() != "auto" {
         eprintln!("heimdalld immunity: Sarina is not asked by herself (sarina_analysis is not \"auto\"): {sha}");
         return;
     }
-    let Ok(es) = st.load() else { return };
-    if let Some(e) = es.unwrap_or_default().iter().find(|e| s(e, "sha256") == sha) {
-        if new_unknown(e) {
-            ask_sarina(st, sha, "auto");
+    let qualifies = || st.load().ok().flatten().unwrap_or_default().iter().find(|e| s(e, "sha256") == sha).is_some_and(new_unknown);
+    if !qualifies() {
+        return;
+    }
+    use crate::advisor::{Conversations, Waited, CONVERSATION_DIR, CONVERSATION_LONGEST, CONVERSATION_ROOT};
+    if let Ok(conv) = Conversations::new(CONVERSATION_ROOT, CONVERSATION_DIR, CONVERSATION_LONGEST) {
+        if conv.is_open() {
+            println!("Sarina's analysis waits: a conversation with Sarina is open (10 minutes at most)");
+            let since = std::time::Instant::now();
+            let waited = conv.wait();
+            let after = since.elapsed().as_secs();
+            match waited {
+                Waited::Stopped => return,
+                Waited::Longest => println!("the conversation is still open after {after}s; asking Sarina now"),
+                Waited::Over => println!("asking Sarina now, after {after}s (the conversation ended)"),
+            }
+            if !qualifies() {
+                return;
+            }
         }
     }
+    ask_sarina(st, sha, "auto");
 }
 
 /// Go's `askSarina`: the switch, her presence and containment first; then lend, ask (reverse_engineer only), keep and show

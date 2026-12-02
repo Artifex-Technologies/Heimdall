@@ -564,9 +564,13 @@ impl StandIn {
         s.create = create.into();
         s.chat = chat.into();
     }
+    /// What it was sent since the last call.
+    fn take(&self) -> Vec<String> {
+        std::mem::take(&mut self.state.lock().unwrap().seen)
+    }
     /// What it was sent since the last call: the Go run's requests, then the Rust run's, which must be the same.
     fn take_same(&self, what: &str) -> Vec<String> {
-        let seen = std::mem::take(&mut self.state.lock().unwrap().seen);
+        let seen = self.take();
         assert!(seen.len() % 2 == 0, "{what}: {seen:#?}");
         let (g, r) = seen.split_at(seen.len() / 2);
         assert_eq!(g, r, "{what}: Go and Rust asked Sarina differently");
@@ -713,4 +717,85 @@ fn immunity_sarina_analysis_as_go() {
     let (g, _) = p.step(&["immunity", "analyze", "--sarina", &tool], &root);
     assert!(g.code == 1 && g.stderr.contains("contained"), "{g:?}");
     assert!(sarina.take_same("contained").is_empty());
+}
+
+/// HEI-96 (the Rust heimdalld only): the automatic analysis of a held file (a queued request, `sarina_analysis` "auto")
+/// waits while a conversation with Sarina is open, the marker in an account's runtime folder, and Sarina is asked once the
+/// marker goes; a marker whose last answer is over 10 minutes old holds nothing; an analysis asked for by hand runs at once
+/// during a conversation.
+#[test]
+fn the_automatic_analysis_waits_for_a_conversation() {
+    let r = Root::new("imm-sarina-conv");
+    system(&r);
+    let sarina = StandIn::start(vec![r.path.clone()]);
+    r.write(
+        "/etc/heimdall/config.json",
+        format!(
+            r#"{{"sarina_url":"http://127.0.0.1:{}","sarina_installed":"","sarina_cwd":"/var/lib/heimdall","sarina_analysis":"auto"}}"#,
+            sarina.port
+        ),
+    );
+    let root = Opts { setup: setup(), ..Opts::default() };
+    let done = r#"{"final_output":"A text file.","stop_reason":"completed"}"#;
+    let queued = |r: &Root| -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(r.host("/var/lib/heimdall-requests"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with("sarina-"))
+            .collect();
+        v.sort();
+        v
+    };
+    let out = r.run(&rust_bin(), &["immunity", "hold", "--reason", "odd download", "/home/owner/Downloads/notes.txt"], &root);
+    assert_eq!(out.code, 0, "{out:?}");
+    assert_eq!(queued(&r).len(), 1, "\"auto\" queues the new hold's analysis");
+    let marker = "/run/user/1000/labyrinth-sarina/conv-7.session";
+    r.write(marker, "s-7");
+
+    // a conversation is open: the queued analysis waits, and is asked once the panel removes the marker
+    sarina.script(r#"{"session_id":"s-1","tools":1}"#, done);
+    let out = std::thread::scope(|sc| {
+        let run = sc.spawn(|| r.run(&rust_bin(), &["immunity", "run-requests"], &root));
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        assert!(!run.is_finished(), "run-requests did not wait for the conversation");
+        assert!(sarina.take().is_empty(), "Sarina was asked during a conversation");
+        std::fs::remove_file(r.host(marker)).unwrap();
+        run.join().unwrap()
+    });
+    assert_eq!(out.code, 0, "{out:?}");
+    assert!(out.stdout.contains("Sarina's analysis waits: a conversation with Sarina is open"), "{out:?}");
+    assert!(out.stdout.contains("(the conversation ended)") && out.stdout.contains("Sarina's analysis: done"), "{out:?}");
+    assert_eq!(sarina.take().len(), 4, "asked once the conversation ended");
+
+    // by hand during a conversation: at once
+    let out = r.run(&rust_bin(), &["immunity", "hold", "--reason", "another", "/home/owner/Downloads/tool.sh"], &root);
+    assert_eq!(out.code, 0, "{out:?}");
+    let idx: serde_json::Value = serde_json::from_str(&r.read_str("/var/lib/heimdall-immunity/immunity.json")).unwrap();
+    let tool = idx.as_array().unwrap().iter().find(|e| e["original"] == "/home/owner/Downloads/tool.sh").unwrap()["sha256"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // (its own queued request is not run here: one analysis per run, and the others' requests are dropped)
+    for n in queued(&r) {
+        std::fs::remove_file(r.host(&format!("/var/lib/heimdall-requests/{n}"))).unwrap();
+    }
+    r.write(marker, "s-7");
+    sarina.script(r#"{"session_id":"s-2","tools":1}"#, done);
+    let since = std::time::Instant::now();
+    let out = r.run(&rust_bin(), &["immunity", "analyze", "--sarina", &tool], &root);
+    assert!(out.code == 0 && out.stdout.contains("Sarina's analysis: done") && !out.stdout.contains("waits"), "{out:?}");
+    assert!(since.elapsed() < std::time::Duration::from_secs(30));
+    assert_eq!(sarina.take().len(), 4);
+
+    // a marker left behind (its last answer over 10 minutes ago) holds nothing: the queued analysis is asked at once
+    let out = r.run(&rust_bin(), &["immunity", "hold", "--reason", "third", "/home/owner/Downloads/rule-me.bin"], &root);
+    assert_eq!(out.code, 0, "{out:?}");
+    assert_eq!(queued(&r).len(), 1);
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(11 * 60);
+    std::fs::File::options().write(true).open(r.host(marker)).unwrap().set_modified(old).unwrap();
+    sarina.script(r#"{"session_id":"s-3","tools":1}"#, done);
+    let out = r.run(&rust_bin(), &["immunity", "run-requests"], &root);
+    assert!(out.code == 0 && out.stdout.contains("Sarina's analysis: done") && !out.stdout.contains("waits"), "{out:?}");
+    assert_eq!(sarina.take().len(), 4);
 }

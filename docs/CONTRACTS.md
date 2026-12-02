@@ -133,8 +133,17 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   `sarina_analysis` on the held file's index entry (a YARA block in it is only a rule draft); never while Sarina is
   contained; one at a time. `sarina_analysis` in `/etc/heimdall/config.json` is the switch Settings shows.
   [IMMUNITY.md](IMMUNITY.md), "Sarina's analysis".
-- **Who:** Sarina (`reverse.rs`; `docs/ECOSYSTEM.md` §4d), Yggdrasil Settings (the switch).
-- **Where:** `rust/heimdall/src/cli/immunity/sarina.rs`, `immunity.rs`.
+- **Waits for a conversation (HEI-96, 2026-12-02, the Rust heimdalld):** a queued analysis (`sarina_analysis` "auto")
+  waits while a conversation with Sarina is open, exactly as the advisory on a new hold does (above: the same marker, the
+  same wait on inotify, 10 minutes at most, then Sarina is asked anyway); the file is checked again afterwards. It prints
+  `Sarina's analysis waits: a conversation with Sarina is open (10 minutes at most)`, then `asking Sarina now, after Ns
+  (the conversation ended)` or `the conversation is still open after Ns; asking Sarina now`. `analyze --sarina` (asked by
+  hand) never waits. No held file carries a severity, so none skips the wait. Root reads the markers (names and times
+  only).
+- **Who:** Sarina (`reverse.rs`; `docs/ECOSYSTEM.md` §4d), Yggdrasil Settings (the switch); Sarina's ask program and
+  Yggdrasil's panel (the conversation marker, since HEI-96).
+- **Where:** `rust/heimdall/src/cli/immunity/sarina.rs`, `immunity.rs` (`sarina_held`: the wait), `advisor.rs`
+  (`Conversations`).
 
 ## Containment: `/etc/heimdall/contained` and `heimdalld contain`
 
