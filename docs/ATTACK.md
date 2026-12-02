@@ -55,6 +55,7 @@ the daemon stays as light as before on a Raspberry Pi. A sub-technique's name is
 | `limbo-guest` (`guest.start`, `policy.remove`) | T1686 Disable or Modify System Firewall | A guest started with no firewall policy loaded first, or its policy removed while it runs. (ATT&CK 20 moved this from T1562.004 to T1686.) `image.rejected` and `gate.blocked` have no tag. |
 | `limbo-network` (`net.anomaly`, `reason=scan`) | T1046 Network Service Discovery | A guest refused many destinations in a short time. |
 | `limbo-exchange` (`exchange.held`) | T1570 Lateral Tool Transfer | A file leaving a guest for this computer matched a virus signature: a tool moving from one system to another. `exchange.fail` (the scanner failed) has no tag. |
+| `package-malware` (`package_malware`) | T1195.002 Supply Chain Compromise: Compromise Software Supply Chain | A file a package installed matched a ClamAV signature: malware arriving inside the software I install (a poisoned AUR package is how this has happened on Arch). The scan runs after the install, so it is noticed, not prevented. |
 
 The parity fixtures (`testdata/parity`) show the tags on the recorded alerts of every tagged row but `rmm` and `anonymizer`,
 in both languages, and `functions.json` checks every row of the map (a match and a near miss) in both.

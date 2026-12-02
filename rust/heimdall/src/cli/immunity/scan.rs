@@ -61,6 +61,16 @@ impl ClamAv {
         !self.bin.is_empty()
     }
 
+    /// The program chosen ("" when none).
+    pub fn bin(&self) -> &str {
+        &self.bin
+    }
+
+    /// Whether it is clamdscan, which hands the files to the clamd daemon (its signatures already loaded).
+    pub fn is_daemon(&self) -> bool {
+        self.bin.ends_with("clamdscan")
+    }
+
     fn args(&self) -> Vec<OsString> {
         let mut a: Vec<OsString> = vec!["--no-summary".into()];
         if self.bin.ends_with("clamdscan") {

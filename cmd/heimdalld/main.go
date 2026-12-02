@@ -192,6 +192,7 @@ func newDetectors(cfg config.Config) []detect.Detector {
 		detect.NewLimboExchangeDetector(),
 		detect.NewRemoteAccessDetector(remoteApprovals.Approved),
 		detect.NewCrossViewDetector(),
+		detect.NewPackageMalwareDetector(),
 	}
 }
 

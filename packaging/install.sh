@@ -109,6 +109,11 @@ i 644 $p/arch/heimdall-requests.service          usr/lib/systemd/system/heimdall
 i 644 $p/arch/heimdall-requests.tmpfiles         usr/lib/tmpfiles.d/heimdall-requests.conf
 i 644 $p/arch/heimdall-inventory.service         usr/lib/systemd/system/heimdall-inventory.service
 i 644 $p/arch/heimdall-inventory.timer           usr/lib/systemd/system/heimdall-inventory.timer
+# ClamAV over the files of each package pacman installs or upgrades: the hook queues the names, the root unit scans them at
+# idle priority after any game, and the daemon raises what ClamAV knew (docs/IMMUNITY.md, "Packages pacman installs")
+i 644 $p/arch/heimdall-pkgscan.hook              usr/share/libalpm/hooks/heimdall-pkgscan.hook
+i 644 $p/arch/heimdall-pkgscan.path              usr/lib/systemd/system/heimdall-pkgscan.path
+i 644 $p/arch/heimdall-pkgscan.service           usr/lib/systemd/system/heimdall-pkgscan.service
 i 644 docs/CONTAIN.md                            usr/share/doc/heimdall/CONTAIN.md
 i 644 docs/IMMUNITY.md                           usr/share/doc/heimdall/IMMUNITY.md
 i 644 docs/AUDITS.md                             usr/share/doc/heimdall/AUDITS.md

@@ -317,6 +317,17 @@ pub fn for_alert(detector: &str, kind: &str, severity: &str, fields: &Fields) ->
                 "Update the system (Agora > Updates, or sudo pacman -Syu). If no fix is out yet, the alert says what to avoid meanwhile."
                     .into();
         }
+        "package-malware" => {
+            t.what = format!(
+                "ClamAV knows a file an installed package put on this computer as malware: {} from package {}{} ({}).",
+                or_unknown(path, "a file"),
+                or_unknown(q("package"), "unknown"),
+                or_empty(c("version", 40), " "),
+                or_unknown(c("signature", 80), "a known signature")
+            );
+            t.done = "Heimdall recorded it and changed nothing: the package and its files are as they were installed.".into();
+            t.r#do = "Do not run anything from that package. See where it came from (pacman -Qi with its name: the AUR and downloaded packages are the usual way in) and remove it (sudo pacman -Rns with its name). If it is a package of Arch's own repositories, ClamAV may be wrong: update its signatures (sudo freshclam) and look again before removing what the system needs.".into();
+        }
         "kernel-vulnerability" => {
             t.what =
                 format!("A kernel installed on this computer has known security holes that a newer kernel fixes{}.", running_text(fields));

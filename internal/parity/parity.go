@@ -180,6 +180,7 @@ func Detectors(cfg config.Config, d Deps) []detect.Detector {
 		detect.NewLimboExchangeDetector(),
 		detect.NewRemoteAccessDetector(isApproved),
 		detect.NewCrossViewDetector(),
+		detect.NewPackageMalwareDetector(),
 	}
 }
 

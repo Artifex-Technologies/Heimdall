@@ -1,0 +1,28 @@
+[Unit]
+Description=Heimdall -- ClamAV scan of the files of packages pacman installed or upgraded
+Documentation=https://github.com/Artifex-Technologies/Heimdall/blob/main/docs/IMMUNITY.md
+# an AUR helper installs package after package, each its own transaction: no start limit, or a burst would fail the scan
+# until the next boot (the network gate's lesson, found in a virtual machine)
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+# root: some of a package's files are readable by root only, and the findings and the memory of what was scanned are
+# root's, so no other account can remove a finding before the daemon reads it. A package's files are read, never changed.
+ExecStart=/usr/bin/heimdalld pkgscan run
+# idle priority (the command sets the same for itself when run by hand): ClamAV gets the processor and the disk when
+# nothing else wants them. It also waits while a game runs, and gives ClamAV at most an hour a run.
+Nice=19
+IOSchedulingClass=idle
+CPUWeight=20
+# no memory cap: clamscan holds ClamAV's signatures (about 1-1.5 GB) while it runs; clamd, where it runs, holds them anyway
+# waiting through a long game is part of the job; this only ends a scan that hangs
+TimeoutStartSec=1d
+# the queue, the memory and the findings: /var/lib/heimdall-pkgscan, made by systemd if the path unit has not yet (root's;
+# 0755, so the daemon reads the findings; the queue inside it is 0700)
+StateDirectory=heimdall-pkgscan
+StateDirectoryMode=0755
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes

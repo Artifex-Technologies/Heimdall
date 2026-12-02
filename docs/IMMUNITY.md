@@ -233,6 +233,68 @@ that is much longer, and the daemon itself stays as light as it was. A check tak
 `yara-x-bin`). The image's recipe (Sarina `packaging/limbo/decompile`) installs from the official repositories, so it keeps
 `yara` until `yr` is packaged there.
 
+## Packages pacman installs (built 2026-12-02, HEI-34)
+
+ClamAV also looks at what pacman puts on this computer. A poisoned package (the AUR has had them) brings its malware in
+as root, past every place the downloads guard watches.
+
+1. **Queued, not scanned, in the transaction.** The hook `heimdall-pkgscan.hook` (after the transaction, every package
+   installed or upgraded, `NeedsTargets`) runs `heimdalld pkgscan queue`: the names go into a new file in
+   `/var/lib/heimdall-pkgscan/queue/` (root's, 0700; written under a dot name, synced, renamed into place) and the hook
+   returns. pacman never waits for ClamAV.
+2. **Scanned afterwards, at idle priority.** `heimdall-pkgscan.path` sees the folder is not empty and starts
+   `heimdall-pkgscan.service` (root; `Nice=19`, `IOSchedulingClass=idle`, and the command sets both for itself when run by
+   hand). It moves the names into `pending.json` and empties the queue, then waits while a game runs
+   (`yggdrasil-gametime status`, asked every 5 minutes as the long audits do; one journal line).
+3. pacman says each package's version and files (`pacman -Q`, `pacman -Ql`). A package already scanned at the version
+   installed (`scanned.json`) is not scanned again; one no longer installed is let go.
+4. Every package's files go to ClamAV in one run (`--file-list`): clamdscan with `--fdpass` where clamd's socket is there,
+   else clamscan, which then loads its signatures once for the whole list, with the same limits as heimdall-fileguard
+   (below). At most an hour a run: what ClamAV did not reach stays in `pending.json` for the next scan.
+5. A file ClamAV knows becomes a line in `findings.jsonl` (root's, readable by all) and in the journal. The daemon reads
+   that file once a minute and raises a **critical** `package-malware` alert naming the package, its version, the file
+   and the signature (ATT&CK T1195.002). "Heuristics.Limits.Exceeded.*" means not fully scanned (journal only), never a
+   finding. Then the package is remembered with its version and what was scanned, left out and found.
+
+Nothing is moved, deleted or stopped: a package's files belong to the package manager (as everywhere in immunity, a file
+an installed package owns is never held). The alert says what to do: see where the package came from (`pacman -Qi`) and
+remove it, unless ClamAV is wrong about a package of Arch's own repositories.
+
+What ClamAV is not given, and why:
+
+| Left out | Why |
+| --- | --- |
+| `/usr/share/doc`, `/usr/share/man`, `/usr/share/info`, `/usr/share/help`, `/usr/share/gtk-doc` | documentation and manual pages: shown by a viewer, never run |
+| `/usr/share/locale` | translations: looked up as text by the programs |
+| `/usr/share/icons` | icons: drawn, never run (an icon theme is thousands of files) |
+| `/usr/include` | C headers: read by a compiler, never run |
+| `/usr/lib/firmware` | device firmware: loaded into a device, never run by this computer's processor |
+| links, folders, anything else that is not a regular file | a link's file is scanned where it is (it belongs to a package too) |
+| a file over 256 MiB | ClamAV's own per-file limit here: it would stop at it anyway |
+| past the first 2 GiB of one package | one huge package cannot hold the scan for long; the count is in the journal |
+
+Together those are most of a package's files by count (a manual page and dozens of translations for each program), and
+none of them is a program, a library or a script this computer runs.
+
+**Without ClamAV** nothing is scanned: the run says so once in the journal (until ClamAV is there again) and lets the
+queue go.
+
+```
+heimdalld pkgscan list              what was scanned: package, version, files scanned and left out, findings (any account)
+sudo heimdalld pkgscan run          scan what is queued now (heimdall-pkgscan.service does this)
+```
+
+Limits:
+
+- It notices; it does not prevent. By the time the scan runs, the package's install script has run and its programs may
+  have been started.
+- A package reinstalled at the same version is not scanned again (an AUR package rebuilt without a new version too), and
+  a package scanned clean is not scanned again when ClamAV's signatures learn of it later.
+- On a computer full of security tools (LykanOS), exploit collections hold files ClamAV knows on purpose, and each would
+  be an alert. LykanOS ships Heimdall off (`defaults-off`), and this unit with it.
+- It is switched on with the rest on a first install (`heimdall-enable-defaults`). A system installed before needs it once:
+  `sudo systemctl enable --now heimdall-pkgscan.path`.
+
 ## Files I add, and ClamAV's limits
 
 Immunity is about what Heimdall holds. Files I add myself (a font in Settings, an archive Minos unpacks, a copy from a USB drive)

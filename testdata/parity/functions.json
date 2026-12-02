@@ -1293,6 +1293,39 @@
    }
   },
   {
+   "detector": "package-malware",
+   "severity": "info",
+   "fields": null,
+   "text": {
+    "what": "ClamAV knows a file an installed package put on this computer as malware: a file from package unknown (a known signature).",
+    "serious": "For your information; nothing needs doing.",
+    "done": "Heimdall recorded it and changed nothing: the package and its files are as they were installed.",
+    "do": "Do not run anything from that package. See where it came from (pacman -Qi with its name: the AUR and downloaded packages are the usual way in) and remove it (sudo pacman -Rns with its name). If it is a package of Arch's own repositories, ClamAV may be wrong: update its signatures (sudo freshclam) and look again before removing what the system needs."
+   }
+  },
+  {
+   "detector": "package-malware",
+   "severity": "warning",
+   "fields": null,
+   "text": {
+    "what": "ClamAV knows a file an installed package put on this computer as malware: a file from package unknown (a known signature).",
+    "serious": "Worth a look soon; nothing is broken yet.",
+    "done": "Heimdall recorded it and changed nothing: the package and its files are as they were installed.",
+    "do": "Do not run anything from that package. See where it came from (pacman -Qi with its name: the AUR and downloaded packages are the usual way in) and remove it (sudo pacman -Rns with its name). If it is a package of Arch's own repositories, ClamAV may be wrong: update its signatures (sudo freshclam) and look again before removing what the system needs."
+   }
+  },
+  {
+   "detector": "package-malware",
+   "severity": "critical",
+   "fields": null,
+   "text": {
+    "what": "ClamAV knows a file an installed package put on this computer as malware: a file from package unknown (a known signature).",
+    "serious": "Serious: look at it now.",
+    "done": "Heimdall recorded it and changed nothing: the package and its files are as they were installed.",
+    "do": "Do not run anything from that package. See where it came from (pacman -Qi with its name: the AUR and downloaded packages are the usual way in) and remove it (sudo pacman -Rns with its name). If it is a package of Arch's own repositories, ClamAV may be wrong: update its signatures (sudo freshclam) and look again before removing what the system needs."
+   }
+  },
+  {
    "detector": "something-new",
    "severity": "info",
    "fields": null,
@@ -1381,6 +1414,36 @@
     "serious": "Worth a look soon; nothing is broken yet.",
     "done": "Heimdall recorded it; nothing was changed on your computer.",
     "do": "Update the system (Agora \u003e Updates, or sudo pacman -Syu). If no fix is out yet, the alert says what to avoid meanwhile."
+   }
+  },
+  {
+   "detector": "package-malware",
+   "severity": "critical",
+   "fields": {
+    "package": "evil",
+    "path": "/opt/evil/bin/evil",
+    "signature": "Eicar-Signature",
+    "version": "1.0-1"
+   },
+   "text": {
+    "what": "ClamAV knows a file an installed package put on this computer as malware: “/opt/evil/bin/evil” from package “evil” 1.0-1 (Eicar-Signature).",
+    "serious": "Serious: look at it now.",
+    "done": "Heimdall recorded it and changed nothing: the package and its files are as they were installed.",
+    "do": "Do not run anything from that package. See where it came from (pacman -Qi with its name: the AUR and downloaded packages are the usual way in) and remove it (sudo pacman -Rns with its name). If it is a package of Arch's own repositories, ClamAV may be wrong: update its signatures (sudo freshclam) and look again before removing what the system needs."
+   }
+  },
+  {
+   "detector": "package-malware",
+   "severity": "critical",
+   "fields": {
+    "path": "/opt/x\n\u001b[2J",
+    "signature": "SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS"
+   },
+   "text": {
+    "what": "ClamAV knows a file an installed package put on this computer as malware: “/opt/x [2J” from package unknown (SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS…).",
+    "serious": "Serious: look at it now.",
+    "done": "Heimdall recorded it and changed nothing: the package and its files are as they were installed.",
+    "do": "Do not run anything from that package. See where it came from (pacman -Qi with its name: the AUR and downloaded packages are the usual way in) and remove it (sudo pacman -Rns with its name). If it is a package of Arch's own repositories, ClamAV may be wrong: update its signatures (sudo freshclam) and look again before removing what the system needs."
    }
   },
   {
@@ -2133,7 +2196,8 @@
   "limbo-network",
   "limbo-exchange",
   "remote-access",
-  "crossview"
+  "crossview",
+  "package-malware"
  ],
  "origins": [
   {
@@ -5871,6 +5935,27 @@
     "names": null
    },
    {
+    "detector": "package-malware",
+    "kind": "package_malware",
+    "fields": null,
+    "ids": [
+     "T1195.002"
+    ],
+    "names": [
+     {
+      "id": "T1195.002",
+      "name": "Supply Chain Compromise: Compromise Software Supply Chain"
+     }
+    ]
+   },
+   {
+    "detector": "package-malware",
+    "kind": "package_malware_not",
+    "fields": null,
+    "ids": null,
+    "names": null
+   },
+   {
     "detector": "injection-phrase",
     "kind": "",
     "fields": null,
@@ -6075,6 +6160,13 @@
    },
    {
     "detector": "grant-request",
+    "kind": "",
+    "fields": null,
+    "ids": null,
+    "names": null
+   },
+   {
+    "detector": "package-malware",
     "kind": "",
     "fields": null,
     "ids": null,

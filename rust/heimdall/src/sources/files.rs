@@ -103,6 +103,44 @@ pub fn wifi_line(line: &[u8]) -> Option<Event> {
     })
 }
 
+/// Where the daemon keeps how far it read the package scan's findings.
+const PKGSCAN_OFFSET: &str = "pkgscan-findings.offset";
+
+#[derive(Default)]
+struct PkgFinding {
+    time: String,
+    package: String,
+    version: String,
+    path: String,
+    signature: String,
+}
+crate::go_struct!(PkgFinding { time: "time", package: "package", version: "version", path: "path", signature: "signature" });
+
+/// One line of the package scan's findings (`heimdalld pkgscan run`) as an event: a file of an installed package that
+/// ClamAV knows. Each value is shown as it is, cut and stripped of control characters (a path comes from a package).
+pub fn pkgscan_line(line: &[u8]) -> Option<Event> {
+    let r = gojson::unmarshal(line, PkgFinding::default()).ok()?;
+    if r.package.is_empty() || r.path.is_empty() || r.signature.is_empty() {
+        return None;
+    }
+    let time = Time::parse_rfc3339(&r.time).unwrap_or_else(Time::now);
+    let (package, version, path, signature) =
+        (sanitize(&r.package, true), sanitize(&r.version, true), sanitize(&r.path, true), sanitize(&r.signature, true));
+    Some(Event {
+        source: "package-scan".into(),
+        session_id: String::new(),
+        time,
+        kind: "package_malware".into(),
+        text: format!("{path} (package {package} {version}): {signature}"),
+        fields: Fields::from([
+            ("package".to_string(), package),
+            ("version".to_string(), version),
+            ("path".to_string(), path),
+            ("signature".to_string(), signature),
+        ]),
+    })
+}
+
 #[derive(Default)]
 struct Device {
     mac: String,
@@ -243,10 +281,22 @@ impl LinesSource {
         LinesSource::new("lan", format!("{dir}/events.jsonl"), format!("{dir}/events.offset"), lan_line, 15, "device list")
     }
 
+    /// The files ClamAV knew in packages pacman installed (HEI-34: `heimdalld pkgscan run`, root's, writes them). The
+    /// folder is root's, so the offset is kept in the daemon's own (`state_dir`). Looked at once a minute: a scan takes
+    /// minutes, and the alert may come a minute after it.
+    pub fn pkgscan(path: &str, state_dir: &str) -> LinesSource {
+        let offset = format!("{}/{PKGSCAN_OFFSET}", state_dir.trim_end_matches('/'));
+        LinesSource::new("pkgscan", path.into(), offset, pkgscan_line, 60, "package scan findings")
+    }
+
     /// Shadow mode: the offset is kept in `state_dir` (the shadow daemon's own folder; the results' folder is the Go daemon's
     /// and read-only to it), starting from the Go daemon's offset the first time, so old lines are not raised again.
     pub fn offset_in(mut self, state_dir: &str) -> LinesSource {
-        let file = if self.name == "wifi" { "wifi-results.offset" } else { "lan-events.offset" };
+        let file = match self.name {
+            "wifi" => "wifi-results.offset",
+            "pkgscan" => PKGSCAN_OFFSET,
+            _ => "lan-events.offset",
+        };
         self.offset_path = format!("{}/{file}", state_dir.trim_end_matches('/'));
         self
     }
@@ -300,6 +350,7 @@ impl Source for LinesSource {
 #[cfg(test)]
 mod lines_tests {
     use super::*;
+    use std::io::Write;
     use std::os::unix::fs::PermissionsExt;
 
     fn tmp(name: &str) -> String {
@@ -319,6 +370,36 @@ mod lines_tests {
 
     fn logs(out: &[Msg]) -> usize {
         out.iter().filter(|m| matches!(m, Msg::Log(_))).count()
+    }
+
+    #[test]
+    fn package_scan_findings_are_raised_once_with_the_offset_in_the_daemons_folder() {
+        let root = tmp("pkgscan");
+        let (dir, own) = (format!("{root}/pkgscan"), format!("{root}/heimdall"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&own).unwrap();
+        let f = format!("{dir}/findings.jsonl");
+        let line = |p: &str| {
+            format!("{{\"time\":\"2026-12-02T10:00:00Z\",\"package\":\"evil\",\"version\":\"1.0-1\",\"path\":\"{p}\",\"signature\":\"Eicar-Signature\"}}\n")
+        };
+        std::fs::write(&f, line("/opt/evil/bin/evil") + "{\"package\":\"x\"}\nnot json\n").unwrap();
+        let mut s = LinesSource::pkgscan(&f, &own);
+        let mut out = Vec::new();
+        s.run(Instant::now(), &mut out);
+        let ev: Vec<&Event> = out.iter().filter_map(|m| if let Msg::Event(e) = m { Some(e) } else { None }).collect();
+        assert_eq!(ev.len(), 1, "a line without a path or signature, and one that is not JSON, are no events");
+        assert_eq!((ev[0].kind.as_str(), ev[0].source.as_str()), ("package_malware", "package-scan"));
+        assert_eq!((ev[0].f("package"), ev[0].f("version"), ev[0].f("path")), ("evil", "1.0-1", "/opt/evil/bin/evil"));
+        assert_eq!(ev[0].f("signature"), "Eicar-Signature");
+        assert!(std::fs::metadata(format!("{own}/pkgscan-findings.offset")).is_ok());
+        // a new line only; a fresh source (the daemon restarted) starts at the kept offset
+        std::fs::OpenOptions::new().append(true).open(&f).unwrap().write_all(line("/opt/evil/bin/\\u001b[2Jtwo").as_bytes()).unwrap();
+        let mut s = LinesSource::pkgscan(&f, &own);
+        let mut out = Vec::new();
+        s.run(Instant::now(), &mut out);
+        let ev: Vec<&Event> = out.iter().filter_map(|m| if let Msg::Event(e) = m { Some(e) } else { None }).collect();
+        assert_eq!(ev.len(), 1);
+        assert_eq!(ev[0].f("path"), "/opt/evil/bin/?[2Jtwo", "control characters are not passed on");
     }
 
     #[test]

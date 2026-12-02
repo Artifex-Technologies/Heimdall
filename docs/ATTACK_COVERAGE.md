@@ -7,13 +7,14 @@ and the gap list are in [ATTACK.md](ATTACK.md).
 
 **A tag says what a Heimdall detector looks for, never that the technique is covered: it does not mean Heimdall would catch every use of it (docs/ATTACK.md).**
 
-ATT&CK Enterprise 20.1: 22 of its 511 Linux and Windows techniques and sub-techniques are named by a detector. The same map as
+ATT&CK Enterprise 20.1: 23 of its 511 Linux and Windows techniques and sub-techniques are named by a detector. The same map as
 an ATT&CK Navigator layer: `heimdalld attack-layer > heimdall-layer.json`, then Navigator's "Open Existing Layer".
 
 ## Initial Access
 
 | Technique | Watched by |
 | --- | --- |
+| T1195.002 Supply Chain Compromise: Compromise Software Supply Chain | `package-malware (package_malware)` |
 | T1200 Hardware Additions | `lan-watch (new_lan_device)` |
 
 ## Execution

@@ -250,6 +250,37 @@ impl Detector for PackageVulnerabilityDetector {
     }
 }
 
+/// HEI-34: a file an installed package put on this computer that ClamAV knows (root's `heimdalld pkgscan run` writes the
+/// findings, `sources::files::pkgscan_line` reads them). Always critical: the file is on this computer, installed as root.
+#[derive(Default)]
+pub struct PackageMalwareDetector;
+
+impl Detector for PackageMalwareDetector {
+    fn id(&self) -> &'static str {
+        "package-malware"
+    }
+    fn inspect(&mut self, e: &Event) -> Vec<Finding> {
+        if e.kind != "package_malware" {
+            return Vec::new();
+        }
+        let f = |k| e.f(k);
+        one(
+            self.id(),
+            Severity::Critical,
+            format!(
+                "{}, installed by package {} {}, is known to ClamAV as {}: do not run it; see where the package came from (pacman -Qi {}) and remove it (sudo pacman -Rns {}), unless ClamAV is wrong about a package of Arch's own repositories",
+                f("path"),
+                f("package"),
+                f("version"),
+                f("signature"),
+                f("package"),
+                f("package")
+            ),
+            e,
+        )
+    }
+}
+
 /// An installed kernel with known holes a newer kernel fixes.
 #[derive(Default)]
 pub struct KernelVulnerabilityDetector;

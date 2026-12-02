@@ -107,6 +107,7 @@ Never moved: anything under `/usr`, `/boot`, `/proc`, `/sys`, `/dev` or `/run`, 
 | --- | --- |
 | `package-vulnerability` | An installed package version with a known vulnerability (Arch's security tracker, daily), with the fixed version and the update command |
 | `kernel-vulnerability` | An installed kernel with known holes that a newer kernel fixes (the kernel CVE team's records from osv.dev, and CISA's list of vulnerabilities exploited in the wild, weekly). Critical only for an exploited hole in the running kernel |
+| `package-malware` | A file a package pacman installed or upgraded that ClamAV knows (the package scan: a pacman hook queues the names, a root unit scans the files after the transaction, at idle priority and after any game; [docs/IMMUNITY.md](docs/IMMUNITY.md)); critical, with the package, its version, the file and the signature |
 | `hardening` | A setting that leaves a known kind of hole open where closing it costs nothing noticeable (a world-writable `/dev/kvm`, nested KVM, a few kernel settings, an SSH server that takes passwords, Bluetooth without address privacy), with the exact fix; critical only for the SSHole build of sshd (CVE-2026-123158). Nothing is changed by itself |
 
 `GET /v1/audit` answers what is open right now. Sarina's security advisor reads it and proposes the fixes to the owner in
@@ -204,6 +205,7 @@ TIFF, PDF, Office, OpenDocument, ZIP, MP3, FLAC and WAV by its own code, videos 
 | `heimdalld run --config PATH` | The daemon (what `heimdall.service` starts) |
 | `heimdalld scan --config PATH` | Scan once, print findings, exit 1 on any |
 | `heimdalld scan-files [--state F] PATH...` | ClamAV scan of files or folders, as the calling user |
+| `heimdalld pkgscan queue\|run\|list` | ClamAV over the files of each package pacman installs or upgrades (the hook queues, `heimdall-pkgscan.service` scans; docs/IMMUNITY.md) |
 | `heimdalld trust init\|status\|mode\|sign\|forget\|restore\|verify\|watch` | The signed list of the agents' behaviour files |
 | `heimdalld contain status\|now\|emergency\|evidence\|release` | Containment |
 | `heimdalld immunity hold\|release\|release-if-proven\|add\|confirm\|list\|forget\|check\|inventory\|take-limbo` | Quarantine and immunity |

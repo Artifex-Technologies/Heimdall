@@ -154,7 +154,7 @@ func AllFunctions() Functions {
 	ids := []string{"injection-phrase", "credential-shape", "invisible-unicode", "permission-escalation", "session-burst", "file-integrity",
 		"maintenance-window", "resource-pressure", "network-exposure", "connection-watch", "inbound", "package-vulnerability",
 		"kernel-vulnerability", "hardening", "wifi-safety", "lan-watch", "baseline-drift", "limbo-guest", "limbo-network", "limbo-exchange", "integration",
-		"remote-access", "crossview", "tool-rules", "agent-baseline", "rule-draft", "incident", "grant-request", "something-new"}
+		"remote-access", "crossview", "tool-rules", "agent-baseline", "rule-draft", "incident", "grant-request", "package-malware", "something-new"}
 	for _, id := range ids {
 		for _, sev := range []string{"info", "warning", "critical"} {
 			f.Explain = append(f.Explain, ExplainCase{Detector: id, Severity: sev, Text: explain.For(id, "", sev, nil)})
@@ -168,6 +168,9 @@ func AllFunctions() Functions {
 		{"file-integrity", "critical", map[string]string{"path": "/etc/new", "new_hash": "2"}},
 		{"package-vulnerability", "warning", map[string]string{"package": "openssl", "installed": "3.0.1", "fixed": "3.0.2"}},
 		{"package-vulnerability", "warning", map[string]string{"package": "x", "installed": "1"}},
+		// HEI-34: a file ClamAV knows in an installed package
+		{"package-malware", "critical", map[string]string{"package": "evil", "version": "1.0-1", "path": "/opt/evil/bin/evil", "signature": "Eicar-Signature"}},
+		{"package-malware", "critical", map[string]string{"path": "/opt/x\n\x1b[2J", "signature": strings.Repeat("S", 100)}},
 		{"limbo-network", "critical", map[string]string{"guest": "lab", "reason": "host_probe"}},
 		{"limbo-network", "warning", map[string]string{"reason": "ipv6"}},
 		{"limbo-network", "info", map[string]string{"guest": "lab"}},

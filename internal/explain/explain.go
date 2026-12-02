@@ -120,6 +120,10 @@ func For(detector, kind, severity string, fields map[string]string) Text {
 	case "package-vulnerability":
 		t.What = "An installed package has a known security hole: " + orUnknown(quoted(fields, "package"), "a package") + versionText(fields) + "."
 		t.Do = "Update the system (Agora > Updates, or sudo pacman -Syu). If no fix is out yet, the alert says what to avoid meanwhile."
+	case "package-malware":
+		t.What = "ClamAV knows a file an installed package put on this computer as malware: " + orUnknown(path, "a file") + " from package " + orUnknown(quoted(fields, "package"), "unknown") + orEmpty(clean(fields["version"], 40), " ") + " (" + orUnknown(clean(fields["signature"], 80), "a known signature") + ")."
+		t.Done = "Heimdall recorded it and changed nothing: the package and its files are as they were installed."
+		t.Do = "Do not run anything from that package. See where it came from (pacman -Qi with its name: the AUR and downloaded packages are the usual way in) and remove it (sudo pacman -Rns with its name). If it is a package of Arch's own repositories, ClamAV may be wrong: update its signatures (sudo freshclam) and look again before removing what the system needs."
 	case "kernel-vulnerability":
 		t.What = "A kernel installed on this computer has known security holes that a newer kernel fixes" + runningText(fields) + "."
 		t.Do = "Update (Agora > Updates) and restart into the new kernel. A hole in a kernel you are not running matters only when you start it."

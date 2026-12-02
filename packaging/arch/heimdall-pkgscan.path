@@ -1,0 +1,13 @@
+[Unit]
+Description=Heimdall -- packages pacman installed, waiting for a ClamAV scan
+
+[Path]
+# the pacman hook (heimdall-pkgscan.hook) leaves one list of names per transaction here; root's alone
+DirectoryNotEmpty=/var/lib/heimdall-pkgscan/queue
+MakeDirectory=yes
+DirectoryMode=0700
+# and no trigger limit on the watch (see heimdall-pkgscan.service)
+TriggerLimitIntervalSec=0
+
+[Install]
+WantedBy=multi-user.target

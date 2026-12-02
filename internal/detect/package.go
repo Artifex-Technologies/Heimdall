@@ -33,3 +33,22 @@ func (d *PackageVulnerabilityDetector) Inspect(e Event) []Finding {
 	}
 	return []Finding{{DetectorID: d.ID(), Severity: sev, Summary: what + ": " + todo, Event: e}}
 }
+
+// PackageMalwareDetector turns "package_malware" events (HEI-34: a file an installed package put on this computer that ClamAV
+// knows, found by the Rust heimdalld's package scan, root's heimdall-pkgscan.service) into critical findings. Go has the
+// detector, not the scan.
+type PackageMalwareDetector struct{}
+
+func NewPackageMalwareDetector() *PackageMalwareDetector { return &PackageMalwareDetector{} }
+
+func (d *PackageMalwareDetector) ID() string { return "package-malware" }
+
+func (d *PackageMalwareDetector) Inspect(e Event) []Finding {
+	if e.Kind != "package_malware" {
+		return nil
+	}
+	f := e.Fields
+	summary := fmt.Sprintf("%s, installed by package %s %s, is known to ClamAV as %s: do not run it; see where the package came from (pacman -Qi %s) and remove it (sudo pacman -Rns %s), unless ClamAV is wrong about a package of Arch's own repositories",
+		f["path"], f["package"], f["version"], f["signature"], f["package"], f["package"])
+	return []Finding{{DetectorID: d.ID(), Severity: SeverityCritical, Summary: summary, Event: e}}
+}

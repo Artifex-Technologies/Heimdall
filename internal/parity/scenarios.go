@@ -431,6 +431,9 @@ func translatorScenarios() []Scenario {
 		step(ev("host-packages", "vulnerable_package", "", map[string]string{"package": "openssl", "installed": "3.0.1", "fixed": "3.0.2", "severity": "Critical", "advisory": "ASA-1", "cves": "CVE-1"}), want("package-vulnerability", C)),
 		step(ev("host-packages", "vulnerable_package", "", map[string]string{"package": "x", "installed": "1", "severity": "High", "no_fix": "true"}), want("package-vulnerability", W).has("no fixed version yet")),
 		step(ev("host-packages", "vulnerable_package", "", map[string]string{"package": "y", "severity": "Low"}), want("package-vulnerability", I)),
+		// HEI-34: the package scan's findings
+		step(ev("package-scan", "package_malware", "/opt/evil/bin/evil (package evil 1.0-1): Eicar-Signature", map[string]string{"package": "evil", "version": "1.0-1", "path": "/opt/evil/bin/evil", "signature": "Eicar-Signature"}), want("package-malware", C).has("pacman -Rns evil")),
+		step(ev("package-scan", "package_scanned", "", map[string]string{"package": "clean"}), want("package-malware")),
 		step(ev("", "vulnerable_kernel", "", map[string]string{"kernel": "6.1", "running": "true", "exploited": "CVE-9", "count": "3", "same_line": "1", "high": "2", "worst": "CVE-9", "worst_score": "9.8", "worst_summary": "bad", "line_fix": "6.1.9", "fixed": "6.2"}), want("kernel-vulnerability", C)),
 		step(ev("", "vulnerable_kernel", "", map[string]string{"kernel": "6.0", "running": "false", "count": "2", "same_line": "2"}), want("kernel-vulnerability", I)),
 		step(ev("", "vulnerable_kernel", "", map[string]string{"kernel": "6.0", "running": "true", "count": "2", "same_line": "0"}), want("kernel-vulnerability", W)),

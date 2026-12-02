@@ -9,7 +9,7 @@
 use super::coreutils::{say, warn};
 use std::process::{Command, Stdio};
 
-pub const UNITS: [&str; 9] = [
+pub const UNITS: [&str; 10] = [
     "heimdall.service",
     "heimdall-intel-update.timer",
     "heimdall-dns-blocklist.timer",
@@ -19,6 +19,7 @@ pub const UNITS: [&str; 9] = [
     "heimdall-inventory.timer",
     "heimdall-sarina-access.path",
     "heimdall-lan-scan.timer",
+    "heimdall-pkgscan.path",
 ];
 
 /// `systemctl ARGS >/dev/null 2>&1`: whether it succeeded.

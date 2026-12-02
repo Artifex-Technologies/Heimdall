@@ -16,6 +16,7 @@ pub mod lan;
 pub mod maintenance;
 pub mod mesh;
 pub mod netgate;
+pub mod pkgscan;
 pub mod remote;
 pub mod respond;
 pub mod scan;
@@ -48,6 +49,7 @@ pub fn dispatch(cmd: &str, args: &[String]) -> Option<i32> {
         "lan" => lan::main(args),
         "remote" => remote::main(args),
         "respond" => respond::main(args),
+        "pkgscan" => pkgscan::main(args),
         "attack-layer" => attacklayer::main(args),
         crate::safefs::CHILD_COMMAND => Some(match crate::safefs::child(args) {
             Ok(()) => 0,
@@ -145,6 +147,10 @@ Only in the Rust heimdalld:
                                     Holds on remote-access tools the owner has not approved (off unless switched on: on and
                                     off write /etc/heimdall/remote-access-holds.json, on starts heimdall-respond.path too):
                                     what each stopped, cut or moved; release puts it back (root; docs/REMOTE_ACCESS.md).
+  heimdalld pkgscan queue | run | list
+                                    ClamAV looks at the files of each package pacman installs or upgrades: the pacman hook
+                                    queues the names, heimdall-pkgscan.service scans them at idle priority after any game
+                                    (root); list shows what was scanned (docs/IMMUNITY.md).
   heimdalld lan look [--wait SECONDS] [UUID]
                                     Listen to a network for a few seconds (default 8) and print who was heard, as JSON: the
                                     neighbour table and multicast DNS this computer already receives. Sends nothing, keeps

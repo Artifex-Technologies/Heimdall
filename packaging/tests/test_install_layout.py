@@ -126,6 +126,35 @@ class Layout(unittest.TestCase):
         self.assertNotRegex(unit, r"(?m)^PrivateNetwork=")
         self.assertRegex(unit, r"(?m)^CapabilityBoundingSet=CAP_NET_ADMIN$")
 
+    def test_the_package_scan_queues_in_the_transaction_and_scans_after_it(self):
+        """HEI-34: the hook only queues (pacman never waits for ClamAV), the root unit scans at idle priority, the path unit
+        watches the folder the hook writes, and a burst of transactions never stops either unit."""
+        d, r = install(True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(os.path.join(d, "usr/share/libalpm/hooks/heimdall-pkgscan.hook")) as fh:
+            hook = fh.read()
+        for line in ("Operation = Install", "Operation = Upgrade", "Type = Package", "Target = *", "When = PostTransaction",
+                     "Exec = /usr/bin/heimdalld pkgscan queue", "NeedsTargets"):
+            self.assertRegex(hook, r"(?m)^" + line.replace("*", r"\*") + "$")
+        self.assertNotIn("AbortOnFail", hook)
+        units = os.path.join(d, "usr/lib/systemd/system")
+        with open(os.path.join(units, "heimdall-pkgscan.service")) as fh:
+            svc = fh.read()
+        for line in ("ExecStart=/usr/bin/heimdalld pkgscan run", "Nice=19", "IOSchedulingClass=idle", "Type=oneshot",
+                     "StateDirectory=heimdall-pkgscan", "StateDirectoryMode=0755", "ProtectSystem=strict"):
+            self.assertRegex(svc, r"(?m)^" + line + "$")
+        self.assertRegex(svc, r"(?ms)^\[Unit\].*^StartLimitIntervalSec=0$.*^\[Service\]")
+        with open(os.path.join(units, "heimdall-pkgscan.path")) as fh:
+            path = fh.read()
+        self.assertRegex(path, r"(?m)^DirectoryNotEmpty=/var/lib/heimdall-pkgscan/queue$")
+        self.assertRegex(path, r"(?ms)^\[Path\].*^TriggerLimitIntervalSec=0$")
+        # the folder the Rust command writes is the one watched
+        with open(os.path.join(REPO, "rust/heimdall/src/cli/pkgscan.rs")) as fh:
+            self.assertIn('pub const DIR: &str = "/var/lib/heimdall-pkgscan";', fh.read())
+        # switched on with the rest on a first install (heimdall-enable-defaults)
+        with open(os.path.join(REPO, "packaging/net/heimdall-enable-defaults")) as fh:
+            self.assertIn("heimdall-pkgscan.path", fh.read())
+
     def test_the_network_gate_is_on_with_the_package(self):
         """An upgrade must get the gate's units too (the first-install hook runs once), and the gate is heimdalld."""
         d, r = install(True)

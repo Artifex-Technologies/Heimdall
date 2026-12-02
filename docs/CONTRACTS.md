@@ -36,7 +36,10 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
 - **Who:** Yggdrasil Settings > Security (the Explain button; the names from `explain.attack`), the panel's notifications
   ("What to do"), Sarina (both fields, from the API and the file).
   Field names in an alert's `fields` are stable (Sarina reads `verdict` and `verdict_reason` before advising); `hardening`
-  alerts may carry `cve`, and `GET /v1/audit`'s `hardening` entries too (omitted when empty).
+  alerts may carry `cve`, and `GET /v1/audit`'s `hardening` entries too (omitted when empty). Since 2026-12-02 (HEI-34)
+  the detector `package-malware` (always critical, kind `package_malware`, ATT&CK T1195.002) names a file of an installed
+  package that ClamAV knows, in `package`, `version`, `path` and `signature`. Its source, root's
+  `/var/lib/heimdall-pkgscan/findings.jsonl` (written by `heimdalld pkgscan run`), is internal.
 - **Waiting for the next alert** (2026-11-30, the Rust heimdalld only): `GET /v1/alerts/wait?after=N&timeout=S` answers
   `{"seq":M}`, the count of alerts raised since the daemon started. With `after` equal to the count now, it answers when
   an alert is raised or after `S` seconds (default 25, at most 60) with the count then; with another `after`, or none, at
@@ -209,10 +212,11 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
 - **What:** before each package audit, kernel audit and hardening check, heimdalld runs `/usr/bin/yggdrasil-gametime
   status`: exit 0 means a game runs (the job waits, asks again every 5 minutes, and logs the reason from the first stdout
   line, `A game is running: REASON.`); exit 1 means none; a missing tool, any other exit or no answer within 10 s means run
-  as before. The downloads guard's heavy half waits the same way (asked once a minute while something waits).
+  as before. The downloads guard's heavy half waits the same way (asked once a minute while something waits), and so
+  does the package scan (`heimdalld pkgscan run`, root's `heimdall-pkgscan.service`, since 2026-12-02).
   `HEIMDALL_GAMETIME` names another tool (tests use it). Watching (alerts, detectors, the responder) never asks.
 - **Who:** provided by Yggdrasil; used by heimdalld and heimdall-fileguard.
-- **Where:** `rust/heimdall/src/audit/gametime.rs`, `daemon.rs`; `rust/privacy/src/gametime.rs`.
+- **Where:** `rust/heimdall/src/audit/gametime.rs`, `daemon.rs`, `cli/pkgscan.rs`; `rust/privacy/src/gametime.rs`.
 
 ## The maker lookup crate (`rust/macvendor`)
 

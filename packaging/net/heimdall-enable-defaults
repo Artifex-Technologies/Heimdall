@@ -9,7 +9,7 @@ if [ -e /etc/heimdall/defaults-off ] && [ "${1:-}" != "--force" ]; then
   echo "heimdall: /etc/heimdall/defaults-off is there, so nothing was switched on (heimdall-enable-defaults --force does it)"
   exit 0
 fi
-UNITS="heimdall.service heimdall-intel-update.timer heimdall-dns-blocklist.timer heimdall-contain.path heimdall-respond.path heimdall-requests.path heimdall-inventory.timer heimdall-sarina-access.path heimdall-lan-scan.timer"
+UNITS="heimdall.service heimdall-intel-update.timer heimdall-dns-blocklist.timer heimdall-contain.path heimdall-respond.path heimdall-requests.path heimdall-inventory.timer heimdall-sarina-access.path heimdall-lan-scan.timer heimdall-pkgscan.path"
 for u in $UNITS; do
   systemctl enable "$u" >/dev/null 2>&1 || echo "heimdall: could not enable $u" >&2
 done

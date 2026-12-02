@@ -1,0 +1,14 @@
+# ClamAV looks at the files of each package installed or upgraded (docs/IMMUNITY.md, "Packages pacman installs"). This hook
+# only writes the names to root's queue and returns: pacman never waits for ClamAV. heimdall-pkgscan.path then starts the
+# scan, at idle priority and after any game.
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = *
+
+[Action]
+Description = Queueing the packages for Heimdall's ClamAV scan (it runs afterwards, at idle priority)...
+When = PostTransaction
+Exec = /usr/bin/heimdalld pkgscan queue
+NeedsTargets

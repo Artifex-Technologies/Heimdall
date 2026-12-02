@@ -1,0 +1,247 @@
+//! `heimdalld pkgscan queue|run` (HEI-34) in fake roots: a made-up pacman that knows two packages (one holding the EICAR
+//! test file, put together here at run time so the repository never holds it, and one clean), a stand-in clamscan that
+//! answers as ClamAV does for EICAR and records what it was given, and Yggdrasil's game time as a stand-in. Nothing of this
+//! computer's pacman, ClamAV or /var/lib is touched.
+
+mod common;
+
+use common::{rust_bin, Opts, Out, Root};
+
+/// The EICAR test file, in two parts so no file of the repository holds it whole.
+fn eicar() -> Vec<u8> {
+    [&b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$"[..], b"EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"].concat()
+}
+
+/// pacman's -Q and -Ql, from /etc/fake-pacman/versions ("NAME VERSION") and files ("NAME PATH"); a name it does not know
+/// is said on standard error, as pacman does.
+const PACMAN: &str = r#"flag=$1; shift
+for n in "$@"; do
+  case "$flag" in
+    -Q) grep "^$n " /etc/fake-pacman/versions || echo "error: package '$n' was not found" >&2 ;;
+    -Ql) grep "^$n " /etc/fake-pacman/files ;;
+    *) exit 2 ;;
+  esac
+done
+"#;
+
+/// clamscan as ClamAV answers for EICAR ("Eicar-Test-Signature"); it keeps its arguments, the list it was given, and its
+/// own niceness and I/O class, so the test sees the idle priority.
+const CLAMSCAN: &str = r#"list=
+for a in "$@"; do
+  case "$a" in --file-list=*) list=${a#--file-list=} ;; esac
+done
+printf '%s\n' "$*" > /clamscan-args
+cp "$list" /clamscan-list
+cut -d' ' -f19 /proc/$$/stat > /clamscan-nice
+ionice -p $$ > /clamscan-ionice 2>/dev/null || true
+while IFS= read -r f; do
+  if grep -q 'EICAR-STANDARD-ANTIVIRUS-TEST-FILE' "$f"; then echo "$f: Eicar-Test-Signature FOUND"; else echo "$f: OK"; fi
+done < "$list"
+exit 0
+"#;
+
+fn system(tag: &str) -> Root {
+    let r = Root::new(tag);
+    r.write_mode("/opt/evil/bin/evil", eicar(), 0o755);
+    r.write_mode("/opt/evil/bin/helper", "#!/bin/sh\necho helping\n", 0o755);
+    r.write_mode("/opt/clean/bin/clean", "#!/bin/sh\necho clean\n", 0o755);
+    r.write("/opt/clean/lib/libclean.so", "not really a library");
+    r.symlink("libclean.so", "/opt/clean/lib/libclean.so.1");
+    r.write("/etc/fake-pacman/versions", "evil 1.0-1\nclean 2.0-1\n");
+    r.write(
+        "/etc/fake-pacman/files",
+        "evil /opt/evil/\nevil /opt/evil/bin/\nevil /opt/evil/bin/evil\nevil /opt/evil/bin/helper\n\
+         evil /usr/share/doc/evil/README\nevil /usr/share/man/man1/evil.1.gz\n\
+         clean /opt/clean/\nclean /opt/clean/bin/clean\nclean /opt/clean/lib/libclean.so\nclean /opt/clean/lib/libclean.so.1\n",
+    );
+    r.tool("pacman", PACMAN);
+    r.tool("clamscan", CLAMSCAN);
+    r.tool("yggdrasil-gametime", "exit 1\n");
+    r
+}
+
+fn queue(r: &Root, names: &str) -> Out {
+    r.run(&rust_bin(), &["pkgscan", "queue"], &Opts::default().stdin(names.as_bytes()))
+}
+
+fn scan(r: &Root, o: Opts) -> Out {
+    r.run(&rust_bin(), &["pkgscan", "run"], &o)
+}
+
+fn findings(r: &Root) -> Vec<String> {
+    r.read_str("/var/lib/heimdall-pkgscan/findings.jsonl").lines().map(String::from).collect()
+}
+
+fn queued(r: &Root) -> Vec<String> {
+    let d = r.host("/var/lib/heimdall-pkgscan/queue");
+    let mut v: Vec<String> =
+        std::fs::read_dir(d).map(|rd| rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
+    v.sort();
+    v
+}
+
+fn clamscan_runs(r: &Root) -> usize {
+    r.calls().lines().filter(|l| l.starts_with("clamscan ")).count()
+}
+
+#[test]
+fn eicar_in_a_package_is_a_finding_and_a_clean_package_none() {
+    let r = system("pkgscan-eicar");
+    // the hook: names queued, nothing scanned in the transaction
+    let q = queue(&r, "evil\nclean\n");
+    assert_eq!(q.code, 0, "{q:?}");
+    let files = queued(&r);
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert_eq!(r.read_str(&format!("/var/lib/heimdall-pkgscan/queue/{}", files[0])), "evil\nclean\n");
+    assert_eq!(clamscan_runs(&r), 0, "the hook never runs ClamAV");
+
+    let out = scan(&r, Opts::default());
+    assert_eq!(out.code, 0, "{out:?}");
+    assert!(queued(&r).is_empty(), "the queue is taken");
+    let f = findings(&r);
+    assert_eq!(f.len(), 1, "{f:?}\n{out:?}");
+    let v: serde_json::Value = serde_json::from_str(&f[0]).unwrap();
+    assert_eq!(v["package"], "evil");
+    assert_eq!(v["version"], "1.0-1");
+    assert_eq!(v["path"], "/opt/evil/bin/evil");
+    assert_eq!(v["signature"], "Eicar-Test-Signature");
+    assert!(out.stderr.contains("FOUND /opt/evil/bin/evil (package evil 1.0-1): Eicar-Test-Signature"), "{}", out.stderr);
+    assert!(out.stderr.contains("scanned 2 package(s), 4 file(s): 1 finding(s)"), "{}", out.stderr);
+    assert!(out.stderr.contains("1 documentation, 1 manual pages"), "{}", out.stderr);
+
+    // ClamAV got the regular files only (the packages by name): no folder, no link, no documentation; its limits; at idle
+    // priority
+    assert_eq!(clamscan_runs(&r), 1, "one ClamAV run for every package");
+    assert_eq!(
+        r.read_str("/clamscan-list"),
+        "/opt/clean/bin/clean\n/opt/clean/lib/libclean.so\n/opt/evil/bin/evil\n/opt/evil/bin/helper\n"
+    );
+    let args = r.read_str("/clamscan-args");
+    for a in ["--no-summary", "--max-filesize=256M", "--alert-exceeds-max=yes", "--file-list=/var/lib/heimdall-pkgscan/files.list"] {
+        assert!(args.contains(a), "{args}");
+    }
+    assert_eq!(r.read_str("/clamscan-nice").trim(), "19");
+    if std::path::Path::new("/usr/bin/ionice").exists() {
+        assert!(r.read_str("/clamscan-ionice").starts_with("idle"), "{}", r.read_str("/clamscan-ionice"));
+    }
+    assert!(r.read("/var/lib/heimdall-pkgscan/files.list").is_none(), "the list is removed after the scan");
+
+    // remembered with their versions; nothing left pending; the findings readable by the daemon's account
+    let memo: serde_json::Value = serde_json::from_str(&r.read_str("/var/lib/heimdall-pkgscan/scanned.json")).unwrap();
+    assert_eq!(memo["packages"]["evil"]["version"], "1.0-1");
+    assert_eq!(memo["packages"]["evil"]["found"], 1);
+    assert_eq!(memo["packages"]["evil"]["skipped"], 2);
+    assert_eq!(memo["packages"]["clean"]["found"], 0);
+    assert_eq!(memo["packages"]["clean"]["files"], 2);
+    let pending: serde_json::Value = serde_json::from_str(&r.read_str("/var/lib/heimdall-pkgscan/pending.json")).unwrap();
+    assert_eq!(pending["packages"], serde_json::json!([]));
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |p: &str| std::fs::metadata(r.host(p)).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode("/var/lib/heimdall-pkgscan/findings.jsonl"), 0o644);
+    assert_eq!(mode("/var/lib/heimdall-pkgscan"), 0o755);
+    assert_eq!(mode("/var/lib/heimdall-pkgscan/queue"), 0o700);
+
+    // the daemon's side: the line becomes a package_malware event and a critical package-malware alert naming both
+    let ev = heimdall::sources::files::pkgscan_line(f[0].as_bytes()).expect("an event");
+    let mut d = heimdall::detect::PackageMalwareDetector;
+    let got = heimdall::event::Detector::inspect(&mut d, &ev);
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].severity, heimdall::event::Severity::Critical);
+    assert!(got[0].summary.starts_with("/opt/evil/bin/evil, installed by package evil 1.0-1, is known to ClamAV as Eicar-Test-Signature"));
+    let x = heimdall::explain::for_alert("package-malware", &ev.kind, "critical", &ev.fields);
+    assert!(x.what.contains("“/opt/evil/bin/evil” from package “evil” 1.0-1 (Eicar-Test-Signature)"), "{}", x.what);
+}
+
+#[test]
+fn a_package_scanned_at_its_version_is_not_scanned_again() {
+    let r = system("pkgscan-memo");
+    assert_eq!(queue(&r, "evil\nclean\n").code, 0);
+    assert_eq!(scan(&r, Opts::default()).code, 0);
+    assert_eq!((clamscan_runs(&r), findings(&r).len()), (1, 1));
+
+    // reinstalled at the same versions: nothing scanned, nothing raised again
+    assert_eq!(queue(&r, "clean\nevil\n").code, 0);
+    let out = scan(&r, Opts::default());
+    assert_eq!(out.code, 0, "{out:?}");
+    assert_eq!((clamscan_runs(&r), findings(&r).len()), (1, 1), "{out:?}");
+    assert!(out.stderr.contains("2 already scanned at their version"), "{}", out.stderr);
+
+    // clean upgraded: only clean is scanned again, and a package no longer installed is let go
+    r.write("/etc/fake-pacman/versions", "evil 1.0-1\nclean 2.0-2\n");
+    assert_eq!(queue(&r, "clean\nevil\ngone\n").code, 0);
+    let out = scan(&r, Opts::default());
+    assert_eq!(out.code, 0, "{out:?}");
+    assert_eq!(clamscan_runs(&r), 2);
+    assert_eq!(r.read_str("/clamscan-list"), "/opt/clean/bin/clean\n/opt/clean/lib/libclean.so\n");
+    assert!(out.stderr.contains("1 package(s) no longer installed and 1 already scanned"), "{}", out.stderr);
+    let memo: serde_json::Value = serde_json::from_str(&r.read_str("/var/lib/heimdall-pkgscan/scanned.json")).unwrap();
+    assert_eq!(memo["packages"]["clean"]["version"], "2.0-2");
+    assert_eq!(findings(&r).len(), 1);
+    let list = r.run(&rust_bin(), &["pkgscan", "list"], &Opts::user());
+    assert_eq!(list.code, 0);
+    assert!(
+        list.stdout.contains("clean 2.0-2: 2 file(s) scanned")
+            && list.stdout.contains("evil 1.0-1: 2 file(s) scanned, 2 left out, 1 finding(s)"),
+        "{list:?}"
+    );
+}
+
+#[test]
+fn the_scan_waits_while_a_game_runs() {
+    let r = system("pkgscan-game");
+    // a game on the first two asks, over on the third
+    r.tool(
+        "yggdrasil-gametime",
+        "n=$(cat /gametime-asks 2>/dev/null || echo 0); n=$((n+1)); echo $n > /gametime-asks\n\
+         if [ $n -le 2 ]; then echo 'A game is running: Test Game.'; exit 0; fi\nexit 1\n",
+    );
+    assert_eq!(queue(&r, "evil\n").code, 0);
+    let out = scan(&r, Opts::default().env("HEIMDALL_PKGSCAN_RETRY", "1"));
+    assert_eq!(out.code, 0, "{out:?}");
+    assert!(out.stderr.contains("1 package(s) wait until the game is over (Test Game); asking again every 1s"), "{}", out.stderr);
+    assert_eq!(out.stderr.matches("wait until the game is over").count(), 1, "said once");
+    let calls = r.calls();
+    let asks: Vec<usize> = calls.lines().enumerate().filter(|(_, l)| l.starts_with("yggdrasil-gametime status")).map(|(i, _)| i).collect();
+    let scanned = calls.lines().position(|l| l.starts_with("clamscan ")).expect("scanned after the game");
+    assert_eq!(asks.len(), 3, "{calls}");
+    assert!(asks.iter().all(|&i| i < scanned), "ClamAV only after the game: {calls}");
+    assert_eq!(findings(&r).len(), 1);
+}
+
+#[test]
+fn without_clamav_nothing_is_scanned_and_it_is_said_once() {
+    let r = system("pkgscan-noclam");
+    // no clamscan or clamdscan on this PATH (pacman is found at /usr/bin/pacman, but nothing gets that far)
+    let no_clam = || Opts::default().env("PATH", "/nonexistent");
+    assert_eq!(queue(&r, "evil\n").code, 0);
+    let out = scan(&r, no_clam());
+    assert_eq!(out.code, 0, "{out:?}");
+    assert!(out.stderr.contains("ClamAV is not installed"), "{}", out.stderr);
+    assert!(queued(&r).is_empty() && findings(&r).is_empty());
+    assert!(!r.calls().contains("pacman"), "{}", r.calls());
+    assert_eq!(queue(&r, "evil\n").code, 0);
+    let out = scan(&r, no_clam());
+    assert_eq!((out.code, out.stderr.as_str()), (0, ""), "said once only");
+    // ClamAV installed again: said, and the next packages are scanned
+    assert_eq!(queue(&r, "evil\n").code, 0);
+    let out = scan(&r, Opts::default());
+    assert_eq!(out.code, 0, "{out:?}");
+    assert!(out.stderr.contains("ClamAV is there again"), "{}", out.stderr);
+    assert_eq!(findings(&r).len(), 1);
+}
+
+#[test]
+fn only_root_queues_or_scans_and_a_link_is_not_followed() {
+    let r = system("pkgscan-root");
+    let q = r.run(&rust_bin(), &["pkgscan", "queue"], &Opts::user().stdin(b"evil\n"));
+    assert_eq!(q.code, 1, "{q:?}");
+    assert_eq!(r.run(&rust_bin(), &["pkgscan", "run"], &Opts::user()).code, 1);
+    assert_eq!(r.run(&rust_bin(), &["pkgscan", "nonsense"], &Opts::default()).code, 2);
+    // a link where root's folder should be: nothing is queued through it
+    r.mkdir("/var/tmp/elsewhere", 0o777);
+    r.symlink("/var/tmp/elsewhere", "/var/lib/heimdall-pkgscan");
+    let q = queue(&r, "evil\n");
+    assert_eq!(q.code, 1, "{q:?}");
+    assert!(q.stderr.contains("is not a folder"), "{q:?}");
+    assert_eq!(std::fs::read_dir(r.host("/var/tmp/elsewhere")).unwrap().count(), 0);
+}

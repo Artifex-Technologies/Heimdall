@@ -460,6 +460,10 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
     if !cfg.lan_dir.is_empty() {
         srcs.push(Box::new(offsets(sources::files::LinesSource::lan(&cfg.lan_dir))));
     }
+    // what ClamAV found in the files of packages pacman installed (HEI-34, root's heimdall-pkgscan.service); the offset in
+    // the daemon's own folder (the findings' folder is root's): beside the alert log, else its state folder
+    let pkgscan_dir = if own_dir.is_empty() { "/var/lib/heimdall" } else { own_dir.as_str() };
+    srcs.push(Box::new(sources::files::LinesSource::pkgscan(crate::cli::pkgscan::FINDINGS, pkgscan_dir)));
     if cfg.listen_watch {
         tables.listeners(sources::net::ListenWatcher::new("/proc"), Duration::from_secs(15));
         let ra = crate::remoteaccess::Catalog::builtin();

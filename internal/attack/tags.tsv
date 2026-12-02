@@ -35,3 +35,4 @@ limbo-guest	guest.start	*	T1686
 limbo-guest	policy.remove	*	T1686
 limbo-network	net.anomaly	reason=scan	T1046
 limbo-exchange	exchange.held	*	T1570
+package-malware	package_malware	*	T1195.002

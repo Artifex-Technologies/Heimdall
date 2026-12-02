@@ -517,8 +517,12 @@ switches its signature updates on, since 2026-11-05); without it the command say
   on arrival) and, since 2026-11-07, the weekly scan of the whole home folder (`--full`, `labyrinth-scan-full.timer`, Sunday
   afternoon on AC power, idle priority; caches, game libraries, toolchains, build output and disk images left out; it reports,
   and moves nothing outside the arrival places).
-- **Not built:** scanning a package's files after install (pacman hook),
-  sending suspicious unknowns to a Limbo guest, and the exclusions list in Settings.
+- **Built 2026-12-02 (HEI-34): a package's files after install.** A pacman hook (`heimdall-pkgscan.hook`, every package
+  installed or upgraded) only queues the names in root's `/var/lib/heimdall-pkgscan/queue` and returns, so pacman never
+  waits for ClamAV; root's `heimdall-pkgscan.path` / `.service` then scans the files with clamdscan or clamscan at idle
+  priority, after any game, each package once per version, and the daemon raises a critical `package-malware` alert for
+  each file ClamAV knows. What is left out and why: [IMMUNITY.md](IMMUNITY.md), "Packages pacman installs".
+- **Not built:** sending suspicious unknowns to a Limbo guest, and the exclusions list in Settings.
 
 ## Limbo guests: lifecycle, network, exchange
 
@@ -572,6 +576,7 @@ heimdalld's 0.95 % of a core and 71 MB went on my PC; these are the fixes in the
 - **Long audits wait for games; watching never does.** The package audit, the kernel audit and the hardening checks (each
   every 6 hours) ask Yggdrasil's game time first (`internal/gametime`: `/usr/bin/yggdrasil-gametime status` exits 0 while a
   game runs). During a game the job logs one line and asks again every 5 minutes. Without the tool they run as before.
+  The package scan (root's `heimdall-pkgscan.service`, since 2026-12-02) waits the same way.
   Alerts, every detector, the sources and the Limbo responder keep running during games.
 - **The smallest share when the computer is busy.** `heimdall.service` has `CPUWeight=20`, `IOWeight=20`, `Nice=10`; the
   other units likewise, except `heimdall-contain` (stopping a compromised agent must be quick).
