@@ -132,13 +132,14 @@ pub fn parse_trusted(b: &[u8]) -> BTreeMap<String, Trusted> {
     use crate::gojson::Value;
     use crate::gostruct::Val;
     let mut out = BTreeMap::new();
-    let Ok(Value::Object(members)) = crate::gojson::parse(b) else { return out };
+    let Ok(doc) = crate::gojson::parse(b) else { return out };
+    let Value::Object(members) = &doc else { return out };
     for (k, v) in members {
         let mut val = crate::gostruct::zero(&TRUSTED_NET);
         let mut cx = crate::gostruct::Ctx { top: "", first: None };
-        crate::gostruct::read(&TRUSTED_NET, &v, &mut val, "", &mut cx);
+        crate::gostruct::read(&TRUSTED_NET, v, &mut val, "", &mut cx);
         // the level as written (Go keeps it raw): missing is home, only "home" and "trusted" are levels
-        let raw = match crate::gojson::struct_members(&v, &["ssid", "routers", "level"], "lan.trustedNet") {
+        let raw = match crate::gojson::struct_members(v, &["ssid", "routers", "level"], "lan.trustedNet") {
             Ok(Some(m)) => m.into_iter().filter(|(i, _)| *i == 2).map(|(_, x)| x).next_back(),
             _ => None,
         };
@@ -167,7 +168,7 @@ pub fn parse_trusted(b: &[u8]) -> BTreeMap<String, Trusted> {
             },
             _ => Trusted { level, ..Trusted::default() },
         };
-        out.insert(k, t);
+        out.insert(k.clone(), t);
     }
     out
 }

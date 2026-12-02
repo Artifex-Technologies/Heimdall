@@ -720,12 +720,13 @@ impl Store {
     pub fn inventory(&self) -> BTreeMap<Vec<u8>, Seen> {
         let mut inv = BTreeMap::new();
         let Ok(b) = std::fs::read(self.inventory_path()) else { return inv };
-        let Ok(crate::gojson::Value::Object(m)) = crate::gojson::parse(&b) else { return inv };
+        let Ok(doc) = crate::gojson::parse(&b) else { return inv };
+        let crate::gojson::Value::Object(m) = &doc else { return inv };
         for (k, v) in m {
             let mut val = gostruct::zero(&SEEN);
             let mut cx = gostruct::Ctx { top: "Seen", first: None };
-            gostruct::read(&SEEN, &v, &mut val, "", &mut cx);
-            inv.insert(k.into_bytes(), Seen::from_val(&val));
+            gostruct::read(&SEEN, v, &mut val, "", &mut cx);
+            inv.insert(k.clone().into_bytes(), Seen::from_val(&val));
         }
         inv
     }
@@ -1109,19 +1110,19 @@ impl Limbo {
             crate::gojson::Value::Object(m) => m.iter().rev().find(|(key, _)| key == k).map(|(_, v)| v.clone()),
             _ => None,
         };
-        let id = match member(&started, "id") {
-            Some(crate::gojson::Value::String(s)) => s,
+        let id = match &member(&started, "id") {
+            Some(crate::gojson::Value::String(s)) => s.clone(),
             _ => String::new(),
         };
         if status != 202 || id.is_empty() {
-            let why = match member(&started, "error") {
+            let why = match &member(&started, "error") {
                 None | Some(crate::gojson::Value::Null) => "<nil>".to_string(),
-                Some(crate::gojson::Value::String(s)) => s,
+                Some(crate::gojson::Value::String(s)) => s.clone(),
                 Some(crate::gojson::Value::Bool(b)) => b.to_string(),
-                Some(crate::gojson::Value::Number(n)) => crate::gotext::parse_float(&n).map_or(n.clone(), |f| format!("{f}")),
+                Some(crate::gojson::Value::Number(n)) => crate::gotext::parse_float(n).map_or(n.clone(), |f| format!("{f}")),
                 Some(other) => {
                     let mut o = String::new();
-                    crate::gojson::write_value(&mut o, &other);
+                    crate::gojson::write_value(&mut o, other);
                     o
                 }
             };
@@ -1169,14 +1170,16 @@ impl Limbo {
 /// at most 32, and how many more were counted but not recorded. Empty when the run tried nothing.
 pub fn sinkhole_section(result: &crate::gojson::Value) -> String {
     use crate::gojson::Value;
-    let member = |v: &Value, k: &str| match v {
-        Value::Object(m) => m.iter().rev().find(|(key, _)| key == k).map(|(_, v)| v.clone()),
-        _ => None,
-    };
+    fn member<'v>(v: &'v Value, k: &str) -> Option<&'v Value> {
+        match v {
+            Value::Object(m) => m.iter().rev().find(|(key, _)| key == k).map(|(_, v)| v),
+            _ => None,
+        }
+    }
     let Some(sh) = member(result, "sinkhole") else { return String::new() };
-    let Some(Value::Array(recs)) = member(&sh, "records") else { return String::new() };
+    let Some(Value::Array(recs)) = member(sh, "records") else { return String::new() };
     let mut lines = Vec::new();
-    for r in &recs {
+    for r in recs {
         let Value::Object(m) = r else { continue };
         let mut fields = crate::event::Fields::new();
         for (k, v) in m {
@@ -1204,7 +1207,7 @@ pub fn sinkhole_section(result: &crate::gojson::Value) -> String {
     if more > 0 {
         s.push_str(&format!("... and {more} more\n"));
     }
-    if let Some(Value::String(n)) = member(&sh, "totals").and_then(|t| member(&t, "unrecorded")) {
+    if let Some(Value::String(n)) = member(sh, "totals").and_then(|t| member(t, "unrecorded")) {
         if n != "0" && !n.is_empty() && n.len() <= 9 && n.bytes().all(|b| b.is_ascii_digit()) {
             s.push_str(&format!("({n} more were counted but not recorded)\n"));
         }

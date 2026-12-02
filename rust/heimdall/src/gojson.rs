@@ -13,7 +13,13 @@ use std::borrow::Cow;
 use std::fmt;
 
 /// A JSON value. Numbers keep their text, so each reader can apply Go's rule for its own type (an int refuses "1.0").
-#[derive(Clone, Debug, Default, PartialEq)]
+///
+/// A document may nest 10,000 levels deep (Go's limit), so its tree is read, dropped and copied without going a call deeper
+/// per level: each keeps the arrays and objects it is inside in a list of its own (HEI-90). Recursing, the reader needed
+/// 3.6 MiB of stack for that in the release build, Rust's own clone up to 2 MiB and its drop 0.75 MiB (several times that
+/// in a debug build), where std's threads have 2 MiB. Writing a tree and `==` still recurse: no tree from outside is
+/// compared, and only a command writes one (Limbo's error to `immunity`, on its main thread's 8 MiB).
+#[derive(Debug, Default, PartialEq)]
 pub enum Value {
     #[default]
     Null,
@@ -23,6 +29,92 @@ pub enum Value {
     Array(Vec<Value>),
     /// Members in document order, duplicates kept (a struct reader applies them in order, so the last one wins).
     Object(Vec<(String, Value)>),
+}
+
+/// An array or object with something in it.
+fn nests(v: &Value) -> bool {
+    match v {
+        Value::Array(items) => !items.is_empty(),
+        Value::Object(members) => !members.is_empty(),
+        _ => false,
+    }
+}
+
+impl Drop for Value {
+    /// The arrays and objects inside are taken out into a list and emptied there one by one, so none is dropped inside
+    /// another; one that holds only plain values is dropped as it is.
+    fn drop(&mut self) {
+        let mut rest = match self {
+            Value::Array(items) if items.iter().any(nests) => std::mem::take(items),
+            Value::Object(members) if members.iter().any(|(_, v)| nests(v)) => members.drain(..).map(|(_, v)| v).collect(),
+            _ => return,
+        };
+        while let Some(mut v) = rest.pop() {
+            match &mut v {
+                Value::Array(items) if items.iter().any(nests) => rest.append(items),
+                Value::Object(members) if members.iter().any(|(_, v)| nests(v)) => rest.extend(members.drain(..).map(|(_, v)| v)),
+                _ => {}
+            }
+        }
+    }
+}
+
+impl Clone for Value {
+    /// Copied array by array and object by object from a list of those still being copied.
+    fn clone(&self) -> Value {
+        // the arrays and objects being copied, innermost last: what is left of each, and its copy so far
+        enum Open<'v> {
+            Array(std::slice::Iter<'v, Value>, Vec<Value>),
+            Object(std::slice::Iter<'v, (String, Value)>, Vec<(String, Value)>),
+        }
+        let mut open: Vec<Open<'_>> = Vec::new();
+        let mut at = self;
+        loop {
+            // the value to copy next: a plain one is copied, an array or object opened
+            let mut made = match at {
+                Value::Array(items) => {
+                    open.push(Open::Array(items.iter(), Vec::with_capacity(items.len())));
+                    None
+                }
+                Value::Object(members) => {
+                    open.push(Open::Object(members.iter(), Vec::with_capacity(members.len())));
+                    None
+                }
+                Value::Null => Some(Value::Null),
+                Value::Bool(b) => Some(Value::Bool(*b)),
+                Value::Number(n) => Some(Value::Number(n.clone())),
+                Value::String(s) => Some(Value::String(s.clone())),
+            };
+            // a copy made goes into the innermost open one; its next value is copied, or, with none left, it is made
+            loop {
+                let Some(top) = open.last_mut() else { return made.expect("the copy of the whole") };
+                match top {
+                    Open::Array(left, out) => {
+                        out.extend(made.take());
+                        if let Some(v) = left.next() {
+                            at = v;
+                            break;
+                        }
+                    }
+                    Open::Object(left, out) => {
+                        if let Some(v) = made.take() {
+                            out.last_mut().expect("a member begun").1 = v;
+                        }
+                        if let Some((k, v)) = left.next() {
+                            out.push((k.clone(), Value::Null));
+                            at = v;
+                            break;
+                        }
+                    }
+                }
+                made = match open.pop() {
+                    Some(Open::Array(_, out)) => Some(Value::Array(out)),
+                    Some(Open::Object(_, out)) => Some(Value::Object(out)),
+                    None => None,
+                };
+            }
+        }
+    }
 }
 
 /// Why a document did not read.
@@ -132,57 +224,86 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// Reads one value into a tree, with the steps of [`Parser::skip_value`] (so the same errors) and, like it, keeping the
+    /// arrays and objects it is inside in a list instead of recursing: a value 10,000 levels deep (Go's limit) needed 3.6 MiB
+    /// of stack when it recursed, more than the API's thread has (HEI-90).
     fn value(&mut self) -> Result<Value, Error> {
-        match self.b.get(self.i) {
-            None => err("unexpected end of JSON input"),
-            Some(b'{') => {
-                let mut members = Vec::new();
-                self.object_walk(|p, k| {
-                    let v = p.value()?;
-                    members.push((k.into_owned(), v));
-                    Ok(())
-                })?;
-                Ok(Value::Object(members))
+        // the arrays and objects around the value being read, innermost last, with what each holds so far (an object also
+        // the key of the member being read)
+        enum Open {
+            Array(Vec<Value>),
+            Object(Vec<(String, Value)>, String),
+        }
+        let mut open: Vec<Open> = Vec::new();
+        loop {
+            // a value starts here
+            let mut v = match self.b.get(self.i) {
+                Some(b'{') => {
+                    if self.begin()? {
+                        let k = self.member_key(Self::key)?.into_owned();
+                        open.push(Open::Object(Vec::new(), k));
+                        continue;
+                    }
+                    Value::Object(Vec::new())
+                }
+                Some(b'[') => {
+                    if self.begin()? {
+                        open.push(Open::Array(Vec::new()));
+                        continue;
+                    }
+                    Value::Array(Vec::new())
+                }
+                Some(b'"') => Value::String(self.string()?),
+                Some(b't') => self.word("true", Value::Bool(true))?,
+                Some(b'f') => self.word("false", Value::Bool(false))?,
+                Some(b'n') => self.word("null", Value::Null)?,
+                Some(b'-' | b'0'..=b'9') => Value::Number(self.number()?.into_owned()),
+                None => return err("unexpected end of JSON input"),
+                Some(_) => return err(format!("invalid character {} looking for beginning of value", self.describe())),
+            };
+            // after a value: into the array or object around it, then the next one there, or the end of it (a value for the
+            // one around that)
+            loop {
+                let Some(mut around) = open.pop() else { return Ok(v) };
+                let object = match &mut around {
+                    Open::Array(items) => {
+                        items.push(v);
+                        false
+                    }
+                    Open::Object(members, k) => {
+                        members.push((std::mem::take(k), v));
+                        true
+                    }
+                };
+                if self.next_item(object)? {
+                    if let Open::Object(_, k) = &mut around {
+                        *k = self.member_key(Self::key)?.into_owned();
+                    }
+                    open.push(around);
+                    break;
+                }
+                v = match around {
+                    Open::Array(items) => Value::Array(items),
+                    Open::Object(members, _) => Value::Object(members),
+                };
             }
-            Some(b'[') => {
-                let mut items = Vec::new();
-                self.array_walk(|p| {
-                    items.push(p.value()?);
-                    Ok(())
-                })?;
-                Ok(Value::Array(items))
-            }
-            Some(b'"') => Ok(Value::String(self.string()?)),
-            Some(b't') => self.word("true", Value::Bool(true)),
-            Some(b'f') => self.word("false", Value::Bool(false)),
-            Some(b'n') => self.word("null", Value::Null),
-            Some(b'-' | b'0'..=b'9') => Ok(Value::Number(self.number()?.into_owned())),
-            Some(_) => err(format!("invalid character {} looking for beginning of value", self.describe())),
         }
     }
 
     /// Reads past one value, checked exactly as [`Parser::value`] checks it (the same steps, so the same errors), building
     /// nothing. It keeps the open arrays and objects in a list instead of recursing: a value 10,000 levels deep (Go's limit)
-    /// needs no stack, where the tree's reader needs about 4 MiB, more than the audits' thread has.
+    /// needs no stack.
     fn skip_value(&mut self) -> Result<(), Error> {
         // the arrays and objects around the value being read, innermost last: true for an object
         let mut open: Vec<bool> = Vec::new();
         loop {
             // a value starts here
             match self.b.get(self.i) {
-                None => return err("unexpected end of JSON input"),
                 Some(&c @ (b'{' | b'[')) => {
-                    self.enter()?;
-                    self.i += 1;
-                    self.ws();
-                    if self.b.get(self.i) == Some(&if c == b'{' { b'}' } else { b']' }) {
-                        self.i += 1;
-                        self.depth -= 1;
-                    } else {
+                    if self.begin()? {
                         open.push(c == b'{');
-                        self.ws();
                         if c == b'{' {
-                            self.member_key()?;
+                            self.member_key(|p| p.scan_string(&mut Discard))?;
                         }
                         continue;
                     }
@@ -196,46 +317,71 @@ impl<'a> Parser<'a> {
                 Some(b'-' | b'0'..=b'9') => {
                     self.number()?;
                 }
+                None => return err("unexpected end of JSON input"),
                 Some(_) => return err(format!("invalid character {} looking for beginning of value", self.describe())),
             }
             // after a value: the next one in the array or object around it, or the end of it and of those it ends
             loop {
                 let Some(&object) = open.last() else { return Ok(()) };
-                self.ws();
-                match self.b.get(self.i) {
-                    Some(b',') => {
-                        self.i += 1;
-                        self.ws();
-                        if object {
-                            self.member_key()?;
-                        }
-                        break;
+                if self.next_item(object)? {
+                    if object {
+                        self.member_key(|p| p.scan_string(&mut Discard))?;
                     }
-                    Some(b'}') if object => {}
-                    Some(b']') if !object => {}
-                    _ if object => return err(format!("invalid character {} after object key:value pair", self.describe())),
-                    _ => return err(format!("invalid character {} after array element", self.describe())),
+                    break;
                 }
-                self.i += 1;
-                self.depth -= 1;
                 open.pop();
             }
         }
     }
 
-    /// An object member's key and colon, read past as [`Parser::object_walk`] reads them: the member's value is next.
-    fn member_key(&mut self) -> Result<(), Error> {
+    /// Enters the array or object whose `[` or `{` is here: true when an element or member follows (for an object, its key
+    /// is next), false when it is empty and closed again.
+    fn begin(&mut self) -> Result<bool, Error> {
+        let close = if self.b[self.i] == b'{' { b'}' } else { b']' };
+        self.enter()?;
+        self.i += 1;
+        self.ws();
+        if self.b.get(self.i) == Some(&close) {
+            self.i += 1;
+            self.depth -= 1;
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    /// After an element of an array or a member's value in an object: true when another follows (in an object, its key is
+    /// next), false when the array or object ends here and is closed.
+    fn next_item(&mut self, object: bool) -> Result<bool, Error> {
+        self.ws();
+        match self.b.get(self.i) {
+            Some(b',') => {
+                self.i += 1;
+                self.ws();
+                return Ok(true);
+            }
+            Some(b'}') if object => {}
+            Some(b']') if !object => {}
+            _ if object => return err(format!("invalid character {} after object key:value pair", self.describe())),
+            _ => return err(format!("invalid character {} after array element", self.describe())),
+        }
+        self.i += 1;
+        self.depth -= 1;
+        Ok(false)
+    }
+
+    /// An object member's key, read by `key`, and the colon after it: the member's value is next.
+    fn member_key<K>(&mut self, key: impl FnOnce(&mut Self) -> Result<K, Error>) -> Result<K, Error> {
         if self.b.get(self.i) != Some(&b'"') {
             return err(format!("invalid character {} looking for beginning of object key string", self.describe()));
         }
-        self.scan_string(&mut Discard)?;
+        let k = key(self)?;
         self.ws();
         if self.b.get(self.i) != Some(&b':') {
             return err(format!("invalid character {} after object key", self.describe()));
         }
         self.i += 1;
         self.ws();
-        Ok(())
+        Ok(k)
     }
 
     fn word<T>(&mut self, w: &str, v: T) -> Result<T, Error> {
@@ -246,7 +392,7 @@ impl<'a> Parser<'a> {
         // Go's scanner: the first byte that differs, or the end
         for (k, want) in w.bytes().enumerate().skip(1) {
             match self.b.get(self.i + k) {
-                None => return err("unexpected end of JSON input"),
+                None => return self.cut_short(),
                 Some(&c) if c != want => {
                     self.i += k;
                     return err(format!("invalid character {} in literal {w} (expecting '{}')", self.describe(), want as char));
@@ -255,6 +401,13 @@ impl<'a> Parser<'a> {
             }
         }
         err(format!("invalid literal near offset {}", self.i))
+    }
+
+    /// A literal or an escape cut short by the end of the input: all of it was read, so the reader that asked for more (Go's
+    /// decoder asks its stream) can tell it from a byte that is wrong.
+    fn cut_short<T>(&mut self) -> Result<T, Error> {
+        self.i = self.b.len();
+        err("unexpected end of JSON input")
     }
 
     fn enter(&mut self) -> Result<(), Error> {
@@ -267,64 +420,23 @@ impl<'a> Parser<'a> {
 
     /// The object whose `{` is here: `member` is given each key in document order and reads that member's value.
     fn object_walk(&mut self, mut member: impl FnMut(&mut Self, Cow<'a, str>) -> Result<(), Error>) -> Result<(), Error> {
-        self.enter()?;
-        self.i += 1;
-        self.ws();
-        if self.b.get(self.i) == Some(&b'}') {
-            self.i += 1;
-            self.depth -= 1;
-            return Ok(());
-        }
-        loop {
-            self.ws();
-            if self.b.get(self.i) != Some(&b'"') {
-                return err(format!("invalid character {} looking for beginning of object key string", self.describe()));
-            }
-            let k = self.key()?;
-            self.ws();
-            if self.b.get(self.i) != Some(&b':') {
-                return err(format!("invalid character {} after object key", self.describe()));
-            }
-            self.i += 1;
-            self.ws();
+        let mut more = self.begin()?;
+        while more {
+            let k = self.member_key(Self::key)?;
             member(self, k)?;
-            self.ws();
-            match self.b.get(self.i) {
-                Some(b',') => self.i += 1,
-                Some(b'}') => {
-                    self.i += 1;
-                    self.depth -= 1;
-                    return Ok(());
-                }
-                _ => return err(format!("invalid character {} after object key:value pair", self.describe())),
-            }
+            more = self.next_item(true)?;
         }
+        Ok(())
     }
 
     /// The array whose `[` is here: `item` reads each element in turn.
     fn array_walk(&mut self, mut item: impl FnMut(&mut Self) -> Result<(), Error>) -> Result<(), Error> {
-        self.enter()?;
-        self.i += 1;
-        self.ws();
-        if self.b.get(self.i) == Some(&b']') {
-            self.i += 1;
-            self.depth -= 1;
-            return Ok(());
-        }
-        loop {
-            self.ws();
+        let mut more = self.begin()?;
+        while more {
             item(self)?;
-            self.ws();
-            match self.b.get(self.i) {
-                Some(b',') => self.i += 1,
-                Some(b']') => {
-                    self.i += 1;
-                    self.depth -= 1;
-                    return Ok(());
-                }
-                _ => return err(format!("invalid character {} after array element", self.describe())),
-            }
+            more = self.next_item(false)?;
         }
+        Ok(())
     }
 
     /// The number here, as its text.
@@ -408,7 +520,7 @@ impl<'a> Parser<'a> {
                     // a backslash
                     plain = false;
                     let esc = match b.get(self.i + 1) {
-                        None => return err("unexpected end of JSON input"),
+                        None => return self.cut_short(),
                         Some(&e) => e,
                     };
                     let simple = match esc {
@@ -429,6 +541,9 @@ impl<'a> Parser<'a> {
                         continue;
                     }
                     let Some(r) = self.u4(self.i) else {
+                        if b.len() < self.i + 6 && b[self.i + 2..].iter().all(u8::is_ascii_hexdigit) {
+                            return self.cut_short();
+                        }
                         return err("invalid character in \\u hexadecimal character escape");
                     };
                     self.i += 6;
@@ -957,6 +1072,30 @@ pub fn unmarshal<T: FromGo>(b: &[u8], mut init: T) -> Result<T, Error> {
     Ok(init)
 }
 
+/// Go's `json.Decoder.Decode` into `init` of a stream that holds `b` and then ends, or then fails with the error `cut` (as
+/// `http.MaxBytesReader` does past its limit): the first value is checked, then read straight into `init`, no tree made,
+/// and what follows it is not read. A value that needs more than `b` gets the stream's answer: one cut short, and a number
+/// running to the end (Go's decoder sees a number end only at the byte after it), are `cut`, or Go's "unexpected EOF"
+/// ("EOF" when `b` is only white space). So a body past the limit that is too deep within it is "exceeded max depth", as Go
+/// answers, not "too large" (HEI-90).
+pub fn decode<T: FromGo>(b: &[u8], cut: Option<&str>, mut init: T) -> Result<T, Error> {
+    let mut p = Parser::new(b);
+    p.ws();
+    let start = p.i;
+    let checked = p.skip_value();
+    let more = p.i >= b.len() && (checked.is_err() || matches!(b[start], b'-' | b'0'..=b'9'));
+    match (checked, cut) {
+        (_, Some(c)) if more => return Err(Error(c.into())),
+        (Err(_), None) if more => return Err(Error(if start == b.len() { "EOF" } else { "unexpected EOF" }.into())),
+        (Err(e), _) => return Err(e),
+        (Ok(()), _) => {}
+    }
+    let mut p = Parser::new(b);
+    p.i = start;
+    init.read_from(&mut p, "")?;
+    Ok(init)
+}
+
 // ---- writing, as Go's encoder ----
 
 /// Appends `s` as a JSON string the way Go's encoder writes it (HTML-safe escaping on, as `json.Marshal` and `Encoder` do).
@@ -1282,21 +1421,112 @@ mod tests {
         }
     }
 
+    /// How deep `v` nests along its first elements and members, counted without recursing.
+    fn depth(mut v: &Value) -> usize {
+        let mut n = 0;
+        loop {
+            v = match v {
+                Value::Array(items) => match items.first() {
+                    Some(x) => x,
+                    None => return n + 1,
+                },
+                Value::Object(members) => match members.first() {
+                    Some((_, x)) => x,
+                    None => return n + 1,
+                },
+                _ => return n,
+            };
+            n += 1;
+        }
+    }
+
     #[test]
     fn deep_documents_read_on_a_small_stack() {
-        // the audits' thread has the 2 MiB default stack, and a tracker file may nest as deep as it likes inside a member no
-        // field reads; Go's limit is 10,000 levels
-        let deep = |n: usize| format!("[{{\"name\":\"a\",\"x\":{}{}}}]", "[".repeat(n - 2), "]".repeat(n - 2)).into_bytes();
+        // std's threads have 2 MiB of stack (the API's, the mesh's, the audits', the calls to Limbo and Sarina), and Go
+        // reads 10,000 levels and refuses the 10,001st, however the document goes on (HEI-90)
         let t = std::thread::Builder::new()
             .stack_size(2 << 20)
-            .spawn(move || {
-                let ok = unmarshal(&deep(MAX_DEPTH), Vec::<crate::audit::pkg::Group>::new()).unwrap();
-                assert_eq!(ok[0].name, "a");
-                let too_deep = unmarshal(&deep(MAX_DEPTH + 1), Vec::<crate::audit::pkg::Group>::new());
-                assert_eq!(too_deep, Err(Error("exceeded max depth".into())));
+            .spawn(|| {
+                for n in [9_999, 10_000, 10_001, 100_000] {
+                    let ok = n <= MAX_DEPTH;
+                    let too_deep = Error("exceeded max depth".into());
+                    let array = format!("{}{}", "[".repeat(n), "]".repeat(n)).into_bytes();
+                    let object = format!("{}null{}", "{\"a\":".repeat(n), "}".repeat(n)).into_bytes();
+                    for doc in [&array, &object] {
+                        match parse(doc) {
+                            Ok(v) => {
+                                assert!(ok, "{n}");
+                                assert_eq!(depth(&v), n);
+                                // copied and dropped (both) on this stack
+                                assert_eq!(depth(&v.clone()), n);
+                            }
+                            Err(e) => assert_eq!((ok, e), (false, too_deep.clone())),
+                        }
+                        assert_eq!(parse_first(doc).map(|v| depth(&v)), if ok { Ok(n) } else { Err(too_deep.clone()) });
+                        assert_eq!(validate(doc), if ok { Ok(()) } else { Err(too_deep.clone()) });
+                        assert_eq!(unmarshal(doc, Value::Null).map(|v| depth(&v)), if ok { Ok(n) } else { Err(too_deep.clone()) });
+                        assert_eq!(decode(doc, None, Value::Null).map(|v| depth(&v)), if ok { Ok(n) } else { Err(too_deep.clone()) });
+                    }
+                    // cut short: the end comes first, unless the depth was exceeded before it
+                    let open = "[".repeat(n).into_bytes();
+                    let cut = |e: &str| if ok { Err(Error(e.into())) } else { Err(too_deep.clone()) };
+                    assert_eq!(parse(&open), cut("unexpected end of JSON input"));
+                    assert_eq!(parse_first(&open), cut("unexpected EOF"));
+                    assert_eq!(decode(&open, Some("too large"), Value::Null), cut("too large"));
+                    // deep inside a member no field reads (the tracker's case, HEI-58)
+                    let tracker = format!("[{{\"name\":\"a\",\"x\":{}{}}}]", "[".repeat(n - 2), "]".repeat(n - 2)).into_bytes();
+                    let groups = unmarshal(&tracker, Vec::<crate::audit::pkg::Group>::new());
+                    assert_eq!(groups.map(|g| g[0].name.clone()), if ok { Ok("a".into()) } else { Err(too_deep.clone()) });
+                }
             })
             .unwrap();
         t.join().unwrap();
+    }
+
+    /// `decode` answers as Go's `json.Decoder.Decode` (Go 1.27, through `http.MaxBytesReader` for the cut ones), measured.
+    #[test]
+    fn decode_answers_as_gos_decoder() {
+        let large = "http: request body too large";
+        let read = |v: Value| -> Result<Value, Error> { Ok(v) };
+        let fail = |e: &str| -> Result<Value, Error> { Err(Error(e.into())) };
+        let n = |s: &str| Value::Number(s.into());
+        for (b, cut, want) in [
+            (&b""[..], None, fail("EOF")),
+            (b"   ", None, fail("EOF")),
+            (b"tru", None, fail("unexpected EOF")),
+            (b"{\"text\":tru", None, fail("unexpected EOF")),
+            (b"-", None, fail("unexpected EOF")),
+            (b"[1,2", None, fail("unexpected EOF")),
+            (b"{\"text\"", None, fail("unexpected EOF")),
+            (b"\"ab\\u00", None, fail("unexpected EOF")),
+            (b"\"a\\", None, fail("unexpected EOF")),
+            (b"\"\\ud800\\ud8", None, fail("unexpected EOF")),
+            (b"[1 x", None, fail("invalid character 'x' after array element")),
+            // the first value is complete: what follows is not read
+            (b"123", None, read(n("123"))),
+            (b"1x", None, read(n("1"))),
+            (b"truex", None, read(Value::Bool(true))),
+            (b"[]x", None, read(Value::Array(vec![]))),
+            // the stream fails after these bytes: only a value that needs more gets its error
+            (b"   ", Some(large), fail(large)),
+            (b"\"abc", Some(large), fail(large)),
+            (b"tr", Some(large), fail(large)),
+            (b"\"a\\u0", Some(large), fail(large)),
+            (b"\"a\\", Some(large), fail(large)),
+            (b"-1", Some(large), fail(large)),
+            (b"-1 ", Some(large), read(n("-1"))),
+            (b"true", Some(large), read(Value::Bool(true))),
+            (b"\"abc\"", Some(large), read(Value::String("abc".into()))),
+            (b"[[]]", Some(large), read(Value::Array(vec![Value::Array(vec![])]))),
+            (b"x   ", Some(large), fail("invalid character 'x' looking for beginning of value")),
+        ] {
+            assert_eq!(decode(b, cut, Value::Null), want, "{:?} {cut:?}", String::from_utf8_lossy(b));
+        }
+        // into a struct: the type error after the value, as Go
+        assert_eq!(
+            decode(b"[1] {", None, crate::governance::Request::default()).map(|_| ()),
+            Err(Error("json: cannot unmarshal array into Go value of type Request".into()))
+        );
     }
 
     /// Valid JSON made of the keys the daemon's structs read (in other cases, escaped, unknown) and values of every kind.

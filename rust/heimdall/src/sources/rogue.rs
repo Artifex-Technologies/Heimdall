@@ -146,7 +146,8 @@ impl RogueSource {
     /// Go: kind. The kind of network the owner set for uuid; none set is a home router.
     fn kind(&self, uuid: &str) -> &'static str {
         let Ok(b) = std::fs::read(&self.trusted) else { return "home-router" };
-        let Ok(crate::gojson::Value::Object(t)) = crate::gojson::parse(&b) else { return "home-router" };
+        let Ok(doc) = crate::gojson::parse(&b) else { return "home-router" };
+        let crate::gojson::Value::Object(t) = &doc else { return "home-router" };
         for (k, v) in t.iter().rev() {
             if k == uuid {
                 if let crate::gojson::Value::Object(e) = v {

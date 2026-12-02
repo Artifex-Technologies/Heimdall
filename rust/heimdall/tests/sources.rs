@@ -185,3 +185,30 @@ const WRITES_SESSION: &str = r#"{"session_id":"w1","messages":[
  {"function":{"name":"write_file","arguments":"not json"}},
  {"function":{"name":"write_file","arguments":"null"}}
 ]}]}"#;
+
+/// A session file, a tool's JSON output and a line of Limbo's log nested as deep as Go reads (10,000 levels) or deeper, read
+/// on the stack the daemon's loop has (its main thread: 8 MiB, the usual limit) as Go reads them: up to 10,000 levels read,
+/// deeper "exceeded max depth" (a Limbo line or a tool output that does not read is skipped or kept as text) (HEI-90).
+#[test]
+fn deep_documents_read_on_the_loops_stack() {
+    let t = std::thread::Builder::new().stack_size(8 << 20);
+    t.spawn(|| {
+        let nest = |n: usize, inner: &str| "[".repeat(n) + inner + &"]".repeat(n);
+        for n in [9_999, 10_000, 10_001, 100_000] {
+            let ok = n <= 10_000;
+            let session = format!("{{\"session_id\":\"s\",\"messages\":[{}]}}", nest(n - 2, ""));
+            match agent::parse_session(session.as_bytes()) {
+                Ok((id, _, msgs)) => assert!(ok && id == "s" && msgs.len() == 1 && msgs[0].is_none(), "{n}"),
+                Err(e) => assert_eq!((ok, e.0.as_str()), (false, "exceeded max depth")),
+            }
+            let output = format!("[\"start\",{},\"end\"]", nest(n - 1, "\"mid\""));
+            let text = agent::unwrap_json(&output);
+            assert_eq!(text, if ok { "start\nmid\nend" } else { output.as_str() }, "{n}");
+            let line = format!("{{\"time\":\"2026-12-01T00:00:00Z\",\"kind\":\"k\",\"guest\":\"g\",\"x\":{}}}", nest(n - 1, ""));
+            assert_eq!(limbo::parse_line(line.as_bytes()).map(|e| e.kind), ok.then(|| "k".to_string()), "{n}");
+        }
+    })
+    .unwrap()
+    .join()
+    .unwrap();
+}

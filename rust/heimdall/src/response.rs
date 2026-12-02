@@ -212,7 +212,7 @@ impl Client {
     fn checked(&self, method: &str, path: &str, body: Option<&str>, by: Instant) -> Result<Vec<u8>, LimboError> {
         let r = self.call(method, path, body, by, 1 << 20)?;
         if r.status >= 300 {
-            let e = gojson::parse(&r.body).ok().and_then(|v| match v {
+            let e = gojson::parse(&r.body).ok().and_then(|v| match &v {
                 gojson::Value::Object(m) => m.iter().rev().find(|(k, _)| gojson::key_matches(k, "error")).and_then(|(_, v)| match v {
                     gojson::Value::String(s) if !s.is_empty() => Some(s.clone()),
                     _ => None,
@@ -337,9 +337,9 @@ impl Limbo for Client {
         }
         // Go: a struct with `Exists *bool`; anything but a bool there (or a document that does not read) is no answer
         let Ok(v) = gojson::parse(&r.body) else { return Ok((false, false)) };
-        let gojson::Value::Object(m) = v else { return Ok((false, false)) };
+        let gojson::Value::Object(m) = &v else { return Ok((false, false)) };
         let mut exists: Option<bool> = None;
-        for (k, x) in &m {
+        for (k, x) in m {
             if gojson::key_matches(k, "exists") {
                 match x {
                     gojson::Value::Bool(b) => exists = Some(*b),

@@ -80,6 +80,10 @@ Where Rust's standard behaviour differs from Go's, the port carries Go's:
   the whole document first and then fills the structs straight from it (since HEI-58; before, it built a tree of the whole
   document first, and the kernel CVE list's tree made the daemon's peak at start: rust/README.md, "The peak at start").
   The tree's reader stays the oracle of the direct one (`gojson`'s tests, the `tracker` and `kernel_list` fuzz targets).
+  Go reads 10,000 levels of nesting, so reading, dropping and copying a tree keep the open arrays and objects in a list
+  instead of recursing (HEI-90: the recursive reader needed 3.6 MiB of stack, and a 6 KB body of `[` posted to the API
+  ended the daemon); the API reads a body as Go's decoder behind `MaxBytesReader` does (`gojson::decode`), so a body
+  past the limit is "too large" only when its first value goes on past it.
 - **Formatting** (`gotext`): `%q` with Go's `IsPrint` table, `time.Duration` strings, `%.Nf` (Rust rounds alike; NaN and the
   infinities written as Go writes them). The Unicode tables (`IsPrint`, `Cf`, `IsSpace`) are generated from the Go that
   builds heimdalld (`rust/gotools/unitables`, Unicode 17.0.0), not taken from Rust's.

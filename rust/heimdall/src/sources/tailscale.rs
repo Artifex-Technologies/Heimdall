@@ -181,7 +181,7 @@ impl TailscaleSource {
 
     fn load_known(&mut self) {
         if self.known.is_none() {
-            self.known = std::fs::read(&self.peers_file).ok().and_then(|b| gojson::parse(&b).ok()).map(|v| match v {
+            self.known = std::fs::read(&self.peers_file).ok().and_then(|b| gojson::parse(&b).ok()).map(|v| match &v {
                 Value::Array(a) => a.iter().map(|x| text(Some(x))).filter(|s| !s.is_empty()).collect(),
                 _ => BTreeSet::new(),
             });

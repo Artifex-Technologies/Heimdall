@@ -165,13 +165,13 @@ pub fn parse_manifest(body: &[u8]) -> Result<Manifest, String> {
     static VERSION: Ty = Ty::Int;
     let v = gojson::parse(body).map_err(|e| e.0)?;
     let mut m = Manifest::default();
-    let members = match v {
+    let members = match &v {
         Value::Null => return Ok(m),
         Value::Object(members) => members,
-        other => return Err(format!("json: cannot unmarshal {} into Go value of type trust.Manifest", gojson::kind(&other))),
+        other => return Err(format!("json: cannot unmarshal {} into Go value of type trust.Manifest", gojson::kind(other))),
     };
     let mut first: Option<String> = None;
-    for (k, x) in &members {
+    for (k, x) in members {
         // Go matches an exact field name first, else one without regard to case (the three names differ in more than case)
         if gojson::key_matches(k, "version") {
             let mut cx = gostruct::Ctx { top: "Manifest", first: None };

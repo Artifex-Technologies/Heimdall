@@ -394,15 +394,9 @@ impl Api {
                 Ok(v) => encoded(&immunity::RULES, &v.unwrap_or(Val::Slice(Some(Vec::new())))),
             },
             "POST" => {
-                if r.too_large {
-                    return text(400, "invalid request body: http: request body too large");
-                }
-                let q = match gojson::parse_first(&r.body).and_then(|v| {
-                    let mut q = DraftRequest::default();
-                    q.read_into(&v, "").map(|_| q)
-                }) {
+                let q = match body(r, DraftRequest::default()) {
                     Ok(q) => q,
-                    Err(e) => return text(400, &format!("invalid request body: {e}")),
+                    Err(refused) => return refused,
                 };
                 let dir = self.files.immunity_dir.as_deref().unwrap_or_default();
                 if !immunity::held_hashes(dir).contains(&q.sample) {
@@ -478,15 +472,9 @@ impl Api {
             return text(405, "method not allowed, use POST");
         }
         let Some(rev) = &self.reviewer else { return text(503, "governance review is not enabled on this server") };
-        if r.too_large {
-            return text(400, "invalid request body: http: request body too large");
-        }
-        let req = match gojson::parse_first(&r.body).and_then(|v| {
-            let mut q = ReviewRequest::default();
-            q.read_into(&v, "").map(|_| q)
-        }) {
+        let req = match body(r, ReviewRequest::default()) {
             Ok(q) => q,
-            Err(e) => return text(400, &format!("invalid request body: {e}")),
+            Err(refused) => return refused,
         };
         if req.text.is_empty() {
             return text(400, "text is required");
@@ -521,15 +509,9 @@ impl Api {
                 json(b)
             }
             "POST" => {
-                if r.too_large {
-                    return text(400, "invalid request body: http: request body too large");
-                }
-                let mut req = match gojson::parse_first(&r.body).and_then(|v| {
-                    let mut q = grants::Request::default();
-                    q.read_into(&v, "").map(|_| q)
-                }) {
+                let mut req = match body(r, grants::Request::default()) {
                     Ok(q) => q,
-                    Err(e) => return text(400, &format!("invalid request body: {e}")),
+                    Err(refused) => return refused,
                 };
                 req.id.clear();
                 req.count = 0;
@@ -574,6 +556,15 @@ impl Api {
             _ => text(405, "method not allowed"),
         }
     }
+}
+
+/// A POST's body read into `into` as Go's handlers read it, `json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
+/// .Decode(&into)`: the decoder reads at most the limit and stops at the first value's end or error, so a body past the
+/// limit is refused as too large only when that value goes on past it. No tree is made: a body may nest 10,000 levels deep
+/// (Go's limit), and the recursive reader this replaced needed more stack for that than the API's thread has (HEI-90).
+fn body<T: FromGo>(r: &Request, into: T) -> Result<T, Response> {
+    gojson::decode(&r.body, r.too_large.then_some("http: request body too large"), into)
+        .map_err(|e| text(400, &format!("invalid request body: {e}")))
 }
 
 /// The body of POST /v1/rules/drafts.

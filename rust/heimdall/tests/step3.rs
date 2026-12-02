@@ -370,3 +370,94 @@ fn a_caller_waits_for_the_next_alert() {
     assert!(get(addr, "/v1/alerts/wait?after=x").starts_with("HTTP/1.1 400 "));
     assert!(get(addr, "/v1/alerts/wait?after=2&timeout=-1").starts_with("HTTP/1.1 400 "));
 }
+
+/// A body nested as deep as Go allows (10,000 levels) or deeper is answered as Go's server answers it, on the API's own
+/// thread (`serve`'s, with std's default stack of 2 MiB), and the API goes on answering (HEI-90). Go's answers are those of
+/// internal/api through net/http (Go 1.27, measured): its decoder reads at most the endpoint's limit and stops at the first
+/// value's end or error, so a body past the limit that is too deep within it is "exceeded max depth", not "too large". Where
+/// Go names its own types in a type error (governance.Request, Request.text) only the words before the name are compared,
+/// as in the API fixture.
+#[test]
+fn deep_bodies_are_answered_as_go_answers_them() {
+    use heimdall::api::{serve, Access, Api, Files};
+    use std::io::{Read, Write};
+    let dir = std::env::temp_dir().join(format!("heimdall-api-deep-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let d = dir.to_string_lossy().into_owned();
+    let api = Api {
+        ring: Arc::new(Mutex::new(heimdall::alert::Ring::new(10))),
+        incidents: Arc::default(),
+        reviewer: Some(Mutex::new(Default::default())),
+        grants: Some(heimdall::grants::Store { requests: format!("{d}/req.json"), decisions: format!("{d}/grants.json") }),
+        // root and this test's own account only
+        access: Some(Access::new(vec![], vec![])),
+        alerts: Box::new(|_| {}),
+        files: Files {
+            immunity_dir: Some(format!("{d}/immunity")),
+            rule_drafts: Some(format!("{d}/rule-drafts.json")),
+            ..Default::default()
+        },
+        minutes: None,
+    };
+    let addr = serve("127.0.0.1:0", api).unwrap();
+    let post = |path: &str, body: String| -> (u16, String) {
+        let mut s = std::net::TcpStream::connect(addr).unwrap();
+        let head = format!("POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Length: {}\r\n\r\n", addr.port(), body.len());
+        // the API reads no more than the endpoint's limit: the rest may meet a closed connection
+        let mut w = s.try_clone().unwrap();
+        let sender = std::thread::spawn(move || {
+            let _ = w.write_all(head.as_bytes()).and_then(|_| w.write_all(body.as_bytes()));
+        });
+        let mut got = Vec::new();
+        let mut b = [0u8; 4096];
+        while let Ok(n @ 1..) = s.read(&mut b) {
+            got.extend_from_slice(&b[..n]);
+        }
+        sender.join().unwrap();
+        let got = String::from_utf8(got).unwrap();
+        let (head, body) = got.split_once("\r\n\r\n").unwrap_or_else(|| panic!("{path}: no answer: {got:?}"));
+        (head[9..12].parse().unwrap(), body.to_string())
+    };
+    let array = |n: usize| "[".repeat(n) + &"]".repeat(n);
+    let object = |n: usize| "{\"a\":".repeat(n) + "1" + &"}".repeat(n);
+    let open = |n: usize| "[".repeat(n);
+    const DEPTH: &str = "invalid request body: exceeded max depth\n";
+    const LARGE: &str = "invalid request body: http: request body too large\n";
+    const EOF: &str = "invalid request body: unexpected EOF\n";
+    const TOP: &str = "invalid request body: json: cannot unmarshal array into Go value of type ";
+    const FIELD: &str = "invalid request body: json: cannot unmarshal array into Go struct field ";
+    for (path, key) in [("/v1/review", "text"), ("/v1/requests", "reason"), ("/v1/rules/drafts", "rule")] {
+        for n in [9_999, 10_000, 10_001, 100_000] {
+            let deep = n > 10_000;
+            let field = format!("{{\"{key}\":{}}}", array(n - 1));
+            for (shape, body) in [("array", array(n)), ("object", object(n)), ("field", field), ("open", open(n))] {
+                // Go's answer: the limits are 64, 8 and 32 KiB; a nesting of 10,001 is refused at its 10,001st byte
+                let want = match (path, shape) {
+                    ("/v1/requests", _) => LARGE,
+                    ("/v1/rules/drafts", "object") => LARGE,
+                    _ if deep => DEPTH,
+                    (_, "array") => TOP,
+                    (_, "field") => FIELD,
+                    (_, "open") => EOF,
+                    _ => "text is required\n",
+                };
+                let (status, got) = post(path, body);
+                assert_eq!(status, 400, "{path} {shape} {n}: {got}");
+                if want == TOP || want == FIELD {
+                    assert!(got.starts_with(want) && got.ends_with('\n'), "{path} {shape} {n}: {got:?}");
+                } else {
+                    assert_eq!(got, want, "{path} {shape} {n}");
+                }
+            }
+        }
+    }
+    // the smallest limit holds an unclosed list 8,192 deep: Go reads all of it and finds it cut short
+    assert_eq!(post("/v1/requests", open(8 << 10)), (400, EOF.to_string()));
+    let mut s = std::net::TcpStream::connect(addr).unwrap();
+    write!(s, "GET /healthz HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n", addr.port()).unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).unwrap();
+    assert!(out.starts_with("HTTP/1.1 200 OK\r\n") && out.ends_with("\r\n\r\nok\n"), "{out}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

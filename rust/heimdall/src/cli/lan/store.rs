@@ -321,7 +321,7 @@ pub fn load_kinds(path: &str) -> Option<std::collections::BTreeMap<String, Strin
     let b = std::fs::read(path).ok()?;
     let v = crate::gojson::parse(&b).ok()?;
     let mut raw = std::collections::BTreeMap::new();
-    match v {
+    match &v {
         crate::gojson::Value::Null => {}
         crate::gojson::Value::Object(members) => {
             for (k, x) in members {
@@ -333,7 +333,7 @@ pub fn load_kinds(path: &str) -> Option<std::collections::BTreeMap<String, Strin
     Some(
         raw.into_iter()
             .filter_map(|(m, k)| match k {
-                crate::gojson::Value::String(s) if mac_form(&m) && OWNER_KINDS.contains(&s.as_str()) => Some((m, s)),
+                crate::gojson::Value::String(s) if mac_form(m) && OWNER_KINDS.contains(&s.as_str()) => Some((m.clone(), s.clone())),
                 _ => None,
             })
             .collect(),

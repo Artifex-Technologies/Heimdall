@@ -279,3 +279,79 @@ fn the_responder_asks_limbo_and_reports_as_go() {
     );
     eprintln!("{cases} cases, {steps} steps, {requests} Limbo requests, {sarina_asked} Sarina requests");
 }
+
+/// Limbo's and Sarina's answers nested as deep as Go reads (10,000 levels) or deeper, read on the threads that ask (std's 2
+/// MiB of stack: limbo-call, sarina-advice) as Go reads them: up to 10,000 levels as the same answer nested one level deep,
+/// deeper Go's "exceeded max depth" (or, where Go ignores a document that does not read, nothing) (HEI-90).
+#[test]
+fn deep_answers_are_read_on_the_asking_threads() {
+    use heimdall::response::Limbo;
+    use std::time::Instant;
+    let dir = std::env::temp_dir().join(format!("heimdall-resp-deep-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let array = |n: usize| "[".repeat(n) + &"]".repeat(n);
+    let mut k = 0;
+    // a control socket answering every request with `code` and `body`
+    let mut limbo = |code: u16, body: String| {
+        k += 1;
+        let socket = dir.join(format!("l{k}.sock")).to_string_lossy().into_owned();
+        let ln = UnixListener::bind(&socket).unwrap();
+        std::thread::spawn(move || {
+            for mut s in ln.incoming().map_while(Result::ok) {
+                let _ = heimdall::api::read_request(&mut s);
+                reply(&mut s, code, "application/json", &body);
+            }
+        });
+        Client { socket }
+    };
+    let ask = |c: Client| {
+        let by = Instant::now() + Duration::from_secs(20);
+        let evidence = std::collections::BTreeMap::new();
+        let t = std::thread::Builder::new().name("limbo-call".into());
+        t.spawn(move || {
+            (c.guest_exists("g", by), c.quarantine("g", "r", "s", &evidence, by), format!("{:?}", c.quarantine_status("g", by)))
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+    };
+    for n in [9_999, 10_000, 10_001, 100_000] {
+        let deep = |shape: &str, inner: usize| shape.replace("X", &array(inner));
+        let shapes = [
+            (200, "{\"exists\":true,\"x\":X}", n - 1),
+            (200, "{\"record\":{\"id\":\"q-1\",\"x\":X},\"applied\":true}", n - 2),
+            (500, "{\"error\":X}", n - 1),
+            (200, "[{\"guest\":\"g\",\"status\":\"active\",\"level\":\"restrict\",\"x\":X}]", n - 2),
+        ];
+        for (code, shape, inner) in shapes {
+            let got = ask(limbo(code, deep(shape, inner)));
+            let shallow = ask(limbo(code, deep(shape, 1)));
+            if n <= 10_000 {
+                assert_eq!(got, shallow, "{shape} {n}");
+                continue;
+            }
+            let refused = |e: &heimdall::response::LimboError| e.msg == "exceeded max depth";
+            match code {
+                500 => assert_eq!(got.1.unwrap_err().msg, "limbo: 500 Internal Server Error"),
+                _ if shape.starts_with("{\"exists") => assert_eq!(got.0, Ok((false, false)), "no answer"),
+                _ if shape.starts_with("{\"record") => assert!(got.1.as_ref().is_err_and(refused), "{:?}", got.1),
+                _ => assert!(got.2.contains("exceeded max depth"), "{}", got.2),
+            }
+        }
+    }
+    // Sarina's error detail, as Go's errDetail writes it: fmt.Sprint of the value, cut to 200 bytes; nothing for a document
+    // that does not read
+    for n in [9_999, 10_000, 10_001, 100_000] {
+        let f = serde_json::json!({ "create_status": 503, "create": format!("{{\"detail\":{}}}", array(n - 1)) });
+        let url = fake_sarina(f, Arc::default());
+        let mut s = Sarina::new(&url, "", "/var/lib/heimdall").unwrap();
+        s.retry_delay = Duration::from_millis(20);
+        let a = Alert::from_json(br#"{"time":"2026-12-01T00:00:00Z","detector_id":"x","severity":"critical","summary":"s"}"#).unwrap();
+        let t = std::thread::Builder::new().name("sarina-advice".into());
+        let e = t.spawn(move || s.advise(&a, Instant::now() + Duration::from_secs(20))).unwrap().join().unwrap().unwrap_err();
+        let want = if n <= 10_000 { format!("503 Service Unavailable: {}", "[".repeat(200)) } else { "503 Service Unavailable".into() };
+        assert!(e.msg.ends_with(&want), "{n}: {}", e.msg);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -491,7 +491,8 @@ pub fn valid_prefix(s: &str, n: usize) -> &str {
 
 /// Go's errDetail: the service's `{"detail": ...}` message, as `fmt.Sprint` writes it, bounded.
 fn err_detail(raw: &[u8]) -> String {
-    let Ok(Value::Object(m)) = gojson::parse(raw) else { return String::new() };
+    let Ok(doc) = gojson::parse(raw) else { return String::new() };
+    let Value::Object(m) = &doc else { return String::new() };
     let Some(v) = m.iter().rev().find(|(k, _)| gojson::key_matches(k, "detail")).map(|(_, v)| v) else { return String::new() };
     if *v == Value::Null {
         return String::new();
@@ -500,22 +501,58 @@ fn err_detail(raw: &[u8]) -> String {
 }
 
 /// `fmt.Sprint` of a value `encoding/json` decoded into `any`: strings as they are, float64 as `%v`, `<nil>`, `[a b]`,
-/// `map[k:v]` with the keys sorted.
+/// `map[k:v]` with the keys sorted. Written from a list of what is left rather than recursively: the service's detail may
+/// nest 10,000 levels deep (Go's limit), and this runs on a thread with std's 2 MiB of stack (HEI-90).
 pub fn go_sprint(v: &Value) -> String {
-    match v {
-        Value::Null => "<nil>".into(),
-        Value::Bool(b) => b.to_string(),
-        Value::String(s) => s.clone(),
-        Value::Number(n) => gotext::parse_float(n).map_or_else(|| n.clone(), format_g),
-        Value::Array(items) => format!("[{}]", items.iter().map(go_sprint).collect::<Vec<_>>().join(" ")),
-        Value::Object(m) => {
-            let mut last: std::collections::BTreeMap<&str, &Value> = std::collections::BTreeMap::new();
-            for (k, x) in m {
-                last.insert(k, x);
+    // what is left to write, the next last: values, and the text around and between them
+    enum Part<'v> {
+        Value(&'v Value),
+        Text(&'v str),
+    }
+    let mut out = String::new();
+    let mut left = vec![Part::Value(v)];
+    while let Some(part) = left.pop() {
+        let v = match part {
+            Part::Text(t) => {
+                out.push_str(t);
+                continue;
             }
-            format!("map[{}]", last.iter().map(|(k, x)| format!("{k}:{}", go_sprint(x))).collect::<Vec<_>>().join(" "))
+            Part::Value(v) => v,
+        };
+        match v {
+            Value::Null => out.push_str("<nil>"),
+            Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+            Value::String(s) => out.push_str(s),
+            Value::Number(n) => out.push_str(&gotext::parse_float(n).map_or_else(|| n.clone(), format_g)),
+            Value::Array(items) => {
+                out.push('[');
+                left.push(Part::Text("]"));
+                for (i, x) in items.iter().enumerate().rev() {
+                    left.push(Part::Value(x));
+                    if i > 0 {
+                        left.push(Part::Text(" "));
+                    }
+                }
+            }
+            Value::Object(m) => {
+                let mut last: std::collections::BTreeMap<&str, &Value> = std::collections::BTreeMap::new();
+                for (k, x) in m {
+                    last.insert(k, x);
+                }
+                out.push_str("map[");
+                left.push(Part::Text("]"));
+                for (i, (k, x)) in last.into_iter().enumerate().rev() {
+                    left.push(Part::Value(x));
+                    left.push(Part::Text(":"));
+                    left.push(Part::Text(k));
+                    if i > 0 {
+                        left.push(Part::Text(" "));
+                    }
+                }
+            }
         }
     }
+    out
 }
 
 /// Go's `strconv.FormatFloat(f, 'g', -1, 64)` (what `%v` writes for a float64): the shortest digits, in exponent form when

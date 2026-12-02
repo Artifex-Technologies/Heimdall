@@ -199,26 +199,26 @@ fn readable(raw: &Value) -> bool {
 
 /// A tool result Sarina stored as JSON, as the text it carries: every string value, decoded, one after another (object
 /// keys in sorted order, the last of duplicate keys kept, as Go's map does). Text that is not JSON is returned as it is.
+/// The values are visited from a list of those left (the next last), not recursively: a tool's output may nest 10,000
+/// levels deep (Go's limit; HEI-90).
 pub fn unwrap_json(text: &str) -> String {
     let Ok(v) = gojson::parse(text.as_bytes()) else { return text.to_owned() };
     let mut parts = Vec::new();
-    fn walk(v: &Value, parts: &mut Vec<String>) {
+    let mut left = vec![&v];
+    while let Some(v) = left.pop() {
         match v {
             Value::String(s) if !s.is_empty() => parts.push(s.clone()),
-            Value::Array(a) => a.iter().for_each(|x| walk(x, parts)),
+            Value::Array(a) => left.extend(a.iter().rev()),
             Value::Object(m) => {
                 let mut last: BTreeMap<&str, &Value> = BTreeMap::new();
                 for (k, x) in m {
                     last.insert(k, x);
                 }
-                for x in last.values() {
-                    walk(x, parts);
-                }
+                left.extend(last.into_values().rev());
             }
             _ => {}
         }
     }
-    walk(&v, &mut parts);
     if parts.is_empty() {
         return text.to_owned();
     }

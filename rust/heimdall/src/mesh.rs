@@ -1040,6 +1040,34 @@ mod proofs {
 mod tests {
     use super::*;
 
+    /// A peer's batch nested as deep as Go reads (10,000 levels) or deeper is answered as Go's node answers it, on the stack
+    /// a connection's thread has (std's 2 MiB; HEI-90): read, and refused only for a type error, up to 10,000 levels; 400
+    /// ("exceeded max depth") past them, the 64 KiB cut included.
+    #[test]
+    fn deep_batches_are_answered_on_a_connections_stack() {
+        let t = std::thread::Builder::new().name("mesh-conn".into());
+        t.spawn(|| {
+            let peer = Peer { name: "lab".into(), fingerprint: format!("hm1-{}", "a".repeat(32)), address: "127.0.0.1:8931".into() };
+            let now = Instant::now();
+            let array = |n: usize| "[".repeat(n) + &"]".repeat(n);
+            for n in [9_999, 10_000, 10_001, 100_000] {
+                let deep = n > 10_000;
+                for (body, read) in [
+                    (format!("{{\"alerts\":[{}]}}", array(n - 2)), 400),
+                    (format!("{{\"x\":{}}}", array(n - 1)), 204),
+                    ("[".repeat(n), 400),
+                ] {
+                    let mut b = Bucket::new(now);
+                    let (status, alerts) = receive("POST", PATH, body.as_bytes(), Some(&peer), &mut b, now);
+                    assert_eq!((status, alerts.len()), (if deep { 400 } else { read }, 0), "{n}: {}", &body[..12]);
+                }
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    }
+
     #[test]
     fn fingerprints_as_go_writes_them() {
         // Go: base32.StdEncoding without padding, lowercased

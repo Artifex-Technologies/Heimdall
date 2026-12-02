@@ -224,11 +224,11 @@ fn str_list(v: &Value, what: &str) -> Result<Vec<String>, String> {
 /// Loads and checks a rule file: the rules, or every problem found.
 pub fn load(b: &[u8]) -> Result<RuleSet, Vec<String>> {
     let doc = gojson::parse(b).map_err(|e| vec![format!("the rule file is not JSON: {e}")])?;
-    let Value::Object(top) = doc else { return Err(vec!["the rule file must be an object".into()]) };
+    let Value::Object(top) = &doc else { return Err(vec!["the rule file must be an object".into()]) };
     let mut problems = Vec::new();
     let mut format = None;
     let mut list = None;
-    for (k, v) in &top {
+    for (k, v) in top {
         match k.as_str() {
             "format" => format = Some(v),
             "rules" => list = Some(v),
