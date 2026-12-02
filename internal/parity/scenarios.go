@@ -617,13 +617,29 @@ func translatorScenarios() []Scenario {
 		step(foot("service", "/etc/systemd/system/getty@.service.d/override.conf", "/usr/bin/ngrok", "tool", ngrok), want("remote-access", C).has("not approved")),
 		step(foot("autostart", "/etc/xdg/autostart/ts.desktop", "/usr/bin/tailscale", "tool", ts), want("remote-access", I)),
 	}}
+	// HEI-13: Tailscale's posture (the Rust daemon's sources/tailscale.rs); Tailscale approved, its posture still said
+	tsp := func(text, signal string, extra map[string]string) *EventJSON {
+		f := map[string]string{"provider": "tailscale", "provider_name": "Tailscale", "ra_kind": "mesh-vpn", "signal": signal}
+		for k, v := range extra {
+			f[k] = v
+		}
+		return kev(text, f)
+	}
+	posture := Scenario{Name: "TestTailscalePosture", Deps: Deps{Approved: []string{"tailscale"}}, Steps: []Step{
+		step(tsp("Tailscale SSH is on", "tailscale-ssh", nil), want("remote-access", W).has("open a shell")),
+		step(tsp("Tailscale Funnel publishes this.example.ts.net:443 to the internet", "tailscale-funnel", map[string]string{"target": "this.example.ts.net:443"}), want("remote-access", W).has("anyone on the internet")),
+		step(tsp("Tailscale Serve shares port 8080 with the tailnet", "tailscale-serve", map[string]string{"target": "port 8080"}), want("remote-access", I)),
+		step(tsp("Tailscale's web interface is on (port 5252, for the tailnet)", "tailscale-webclient", nil), want("remote-access", W).has("settings page")),
+		step(tsp("A device joined the tailnet: unknown-laptop (windows)", "tailscale-new-peer", map[string]string{"target": "n3", "peer_name": "unknown-laptop", "peer_os": "windows"}), want("remote-access", W).has("admin console")),
+		step(tsp("A device joined the tailnet: unknown-laptop (windows)", "tailscale-new-peer", map[string]string{"target": "n3", "peer_name": "unknown-laptop", "peer_os": "windows"}), want("remote-access")),
+	}}
 	// HEI-50: what the cross-view check finds hidden (the Rust daemon's sources/crossview.rs)
 	cv := Scenario{Name: "TestTheCrossViewCheck", Steps: []Step{
 		step(ev("crossview", "crossview", "process 4242 (kworkerd) runs but /proc does not list it", map[string]string{"what": "process", "pid": "4242", "program": "kworkerd"}), want("crossview", C).has("rootkit")),
 		step(ev("crossview", "crossview", "a tcp socket listening on 0.0.0.0:31337 (inode 99) is in the kernel's socket table but not in /proc/net/tcp", map[string]string{"what": "socket", "socket": "tcp 0.0.0.0:31337", "inode": "99"}), want("crossview", C)),
 		step(ev("remote-access", "crossview_other", "x", nil)),
 	}}
-	return append(append([]Scenario{fim}, pkgs...), misc, cd, mesh, lst, ln, lx, wine, wm, kern, cv, holds)
+	return append(append([]Scenario{fim}, pkgs...), misc, cd, mesh, lst, ln, lx, wine, wm, kern, cv, holds, posture)
 }
 
 func engineScenarios() []Scenario {

@@ -464,6 +464,8 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
             ra.providers.len()
         ));
         srcs.push(Box::new(sources::files::RaSource::new(ra, &cfg.pacman_db, "/sys/class/net")));
+        // Tailscale's posture where it is installed (HEI-13): SSH, Funnel, Serve, its web interface, new devices
+        srcs.push(Box::new(sources::tailscale::TailscaleSource::new("/usr/bin/tailscale", sources::tailscale::PEERS_FILE)));
         // what /proc and /proc/net leave out but the kernel answers for (a rootkit's mark), every five minutes
         srcs.push(Box::new(sources::crossview::CrossView::new(sources::crossview::System {
             proc_dir: "/proc".into(),

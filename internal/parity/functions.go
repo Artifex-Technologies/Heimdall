@@ -186,6 +186,13 @@ func AllFunctions() Functions {
 		{"remote-access", "warning", map[string]string{"signal": "tunnel", "iface": "wg0"}},
 		{"remote-access", "critical", map[string]string{"ra_kind": "c2", "provider_name": "Sliver"}},
 		{"remote-access", "info", map[string]string{"provider_name": "Tailscale"}},
+		// HEI-13: Tailscale's posture
+		{"remote-access", "warning", map[string]string{"provider_name": "Tailscale", "signal": "tailscale-ssh"}},
+		{"remote-access", "warning", map[string]string{"provider_name": "Tailscale", "signal": "tailscale-funnel", "target": "this.example.ts.net:443"}},
+		{"remote-access", "info", map[string]string{"provider_name": "Tailscale", "signal": "tailscale-serve", "target": "port 8080"}},
+		{"remote-access", "warning", map[string]string{"provider_name": "Tailscale", "signal": "tailscale-webclient"}},
+		{"remote-access", "warning", map[string]string{"provider_name": "Tailscale", "signal": "tailscale-new-peer", "peer_name": "unknown-laptop", "peer_os": "windows"}},
+		{"remote-access", "warning", map[string]string{"provider_name": "Tailscale", "signal": "tailscale-new-peer"}},
 		{"remote-access", "critical", map[string]string{"provider_name": "AnyDesk", "signal": "package", "provider": "anydesk"}},
 		{"tool-rules", "critical", map[string]string{"exe": "/usr/bin/nmap"}},
 		{"grant-request", "warning", map[string]string{"kind": "escalation", "detail": "claude", "request_id": "r1"}},

@@ -66,6 +66,22 @@ func (d *RemoteAccessDetector) Inspect(e Event) []Finding {
 		// HEI-78: an eBPF program on an interface (XDP, tc)
 		return []Finding{{DetectorID: d.ID(), Severity: SeverityWarning, Event: e, Summary: e.Text +
 			": a program attached to a network interface sees every packet before the firewall and can wait for a secret one with no open port, as some backdoors do; a firewall, traffic or monitoring tool you installed (XDP or tc) does this too"}}
+	// HEI-13: Tailscale's posture (the Rust daemon's sources/tailscale.rs), said whether or not Tailscale is approved: an
+	// approved tool can still open more than its owner meant
+	case "tailscale-ssh":
+		return []Finding{{DetectorID: d.ID(), Severity: SeverityWarning, Event: e, Summary: e.Text +
+			": anyone the tailnet's rules allow can open a shell on this computer, and October 2026's Tailscale flaws went through it; sudo tailscale set --ssh=false turns it off"}}
+	case "tailscale-funnel":
+		return []Finding{{DetectorID: d.ID(), Severity: SeverityWarning, Event: e, Summary: e.Text +
+			": anyone on the internet can reach it, not only your devices; sudo tailscale funnel reset turns it off if you did not mean that"}}
+	case "tailscale-serve":
+		return []Finding{{DetectorID: d.ID(), Severity: SeverityInfo, Event: e, Summary: e.Text + ": the devices of your tailnet can reach it"}}
+	case "tailscale-webclient":
+		return []Finding{{DetectorID: d.ID(), Severity: SeverityWarning, Event: e, Summary: e.Text +
+			": the devices of your tailnet can open Tailscale's settings page here; sudo tailscale set --webclient=false turns it off"}}
+	case "tailscale-new-peer":
+		return []Finding{{DetectorID: d.ID(), Severity: SeverityWarning, Event: e, Summary: e.Text +
+			": if you did not add it, remove it in Tailscale's admin console and check who can sign in to your tailnet"}}
 	case "foothold":
 		// HEI-11: what starts by itself. A catalog tool goes through the approvals below.
 		switch e.Fields["why"] {

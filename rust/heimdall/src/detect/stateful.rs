@@ -932,6 +932,43 @@ impl Detector for RemoteAccessDetector {
                     e,
                 )]
             }
+            // HEI-13: Tailscale's posture (sources/tailscale.rs), said whether or not Tailscale is approved: an approved tool can
+            // still open more than its owner meant
+            "tailscale-ssh" => {
+                return vec![Finding::new(
+                    id,
+                    Severity::Warning,
+                    format!("{}: anyone the tailnet's rules allow can open a shell on this computer, and October 2026's Tailscale flaws went through it; sudo tailscale set --ssh=false turns it off", e.text),
+                    e,
+                )]
+            }
+            "tailscale-funnel" => {
+                return vec![Finding::new(
+                    id,
+                    Severity::Warning,
+                    format!("{}: anyone on the internet can reach it, not only your devices; sudo tailscale funnel reset turns it off if you did not mean that", e.text),
+                    e,
+                )]
+            }
+            "tailscale-serve" => {
+                return vec![Finding::new(id, Severity::Info, format!("{}: the devices of your tailnet can reach it", e.text), e)]
+            }
+            "tailscale-webclient" => {
+                return vec![Finding::new(
+                    id,
+                    Severity::Warning,
+                    format!("{}: the devices of your tailnet can open Tailscale's settings page here; sudo tailscale set --webclient=false turns it off", e.text),
+                    e,
+                )]
+            }
+            "tailscale-new-peer" => {
+                return vec![Finding::new(
+                    id,
+                    Severity::Warning,
+                    format!("{}: if you did not add it, remove it in Tailscale's admin console and check who can sign in to your tailnet", e.text),
+                    e,
+                )]
+            }
             // HEI-11: what starts by itself; a catalog tool goes through the approvals below
             "foothold" => match e.f("why") {
                 "temporary" => {

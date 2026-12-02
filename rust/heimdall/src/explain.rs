@@ -436,6 +436,35 @@ pub fn for_alert(detector: &str, kind: &str, severity: &str, fields: &Fields) ->
             } else if get(fields, "ra_kind") == "kernel" && severity != "info" {
                 t.what = format!("{tool} was loaded: the kernel itself now serves the network this way (files, disks or USB devices to other computers). It belongs on a server you set up, not on a desktop by surprise.");
                 t.r#do = format!("If you set it up, approve it: sudo heimdalld remote approve {}. If not, unload it (sudo modprobe -r {}) and look at what loaded it.", or_unknown(c("provider", 30), "ID"), or_unknown(c("module", 30), "MODULE"));
+            } else if get(fields, "signal").starts_with("tailscale-") {
+                // HEI-13: Tailscale's posture, approved or not
+                let target = or_unknown(c("target", 120), "a port");
+                match get(fields, "signal") {
+                    "tailscale-ssh" => {
+                        t.what = "Tailscale SSH is on: anyone the tailnet's access rules allow can open a shell on this computer, without this computer's own passwords. October 2026's Tailscale flaws went through it.".into();
+                        t.r#do = "If you do not use it, turn it off: sudo tailscale set --ssh=false. For a remote shell, OpenSSH on the tailnet address with keys only is safer.".into();
+                    }
+                    "tailscale-funnel" => {
+                        t.what = format!("Tailscale Funnel publishes {target} of this computer to the whole internet: anyone, not only your devices, can reach what answers there.");
+                        t.r#do = "If you did not mean to publish it, turn it off: sudo tailscale funnel reset.".into();
+                    }
+                    "tailscale-serve" => {
+                        t.what = format!("Tailscale Serve shares {target} of this computer with the devices of your tailnet.");
+                        t.r#do = "If you shared it, nothing to do; sudo tailscale serve reset stops it.".into();
+                    }
+                    "tailscale-webclient" => {
+                        t.what = "Tailscale's web interface is on: the devices of your tailnet can open its settings page on this computer (port 5252).".into();
+                        t.r#do = "If you do not use it, turn it off: sudo tailscale set --webclient=false.".into();
+                    }
+                    _ => {
+                        t.what = format!(
+                            "A device joined your tailnet ({}, {}): it can reach this computer over Tailscale as your other devices can.",
+                            or_unknown(c("peer_name", 64), "no name"),
+                            or_unknown(c("peer_os", 20), "unknown system")
+                        );
+                        t.r#do = "If you added it, nothing to do. If not, remove it in Tailscale's admin console, then check who can sign in to your tailnet and change that account's password.".into();
+                    }
+                }
             } else if get(fields, "signal") == "tunnel" {
                 t.what = format!("A new tunnel network interface appeared ({}). A VPN you start does this; so does a program that wants a hidden way in or out.", or_unknown(c("iface", 30), "unnamed"));
                 t.r#do = "If you just connected a VPN, nothing to do. Otherwise look at what created it (ip link, and the programs you installed recently).".into();

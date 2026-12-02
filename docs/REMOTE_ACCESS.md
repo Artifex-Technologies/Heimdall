@@ -51,6 +51,29 @@ checked; a file is read again only when its size or time changes (a `stat` per f
 Packages' own units (`/usr/lib/systemd`) are not looked at: what a package brings is the package's (`pacman -Qkk`, and
 Heimdall's package audit).
 
+## Tailscale's posture (phase 3, HEI-13)
+
+Where Tailscale is installed (`/usr/bin/tailscale`), the daemon asks it every five minutes (`sources/tailscale.rs`):
+`tailscale status --json`, `tailscale debug prefs` and `tailscale serve status --json`. The three commands run on a thread
+of their own with five seconds each, so a Tailscale that hangs never holds the daemon. These are said whether or not I
+approved Tailscale, because an approved tool can still open more than I meant:
+
+| What Tailscale has on | Alert |
+|---|---|
+| Tailscale SSH (`RunSSH`): anyone the tailnet's rules allow can open a shell here; October 2026's flaws went through it | **warning** |
+| Funnel (`AllowFunnel` in the serve settings): a port of this computer published to the whole internet | **warning** |
+| Serve: a port shared with the tailnet only | **info** |
+| The web interface (`RunWebClient`): Tailscale's settings page served to the tailnet | **warning** |
+| A device new to the tailnet (by its node id) | **warning** |
+
+Each is said when it starts, and again only after it stopped and came back. On the first look the devices in the tailnet
+are only remembered (`/var/lib/heimdall/tailscale-peers.json`, their node ids); a device that joins after that is said once,
+also across restarts. Each warning says how to turn the thing off (`sudo tailscale set --ssh=false`, `sudo tailscale funnel
+reset`, `sudo tailscale set --webclient=false`) or, for a device, to remove it in Tailscale's admin console. Nothing in
+Tailscale is changed and nothing leaves this computer. Tested: a recorded status, prefs and serve setting read into the
+posture, and a Funnel and a new device each giving one alert (once while it lasts, again when it comes back, a restart
+not repeating the known devices). The alerts are in the parity scenario `TestTailscalePosture`, Go and Rust alike.
+
 ## Alerts
 
 - A tool that is not approved: **critical**, with what was seen and where.
@@ -114,5 +137,5 @@ sudo heimdalld remote approve tailscale
   feature) gives the terminal alert for a shell opened while that connection is up: Heimdall cannot tell its connection
   from one that feeds the terminal. A shell whose terminal is reached through a tunnel to this computer's own loopback
   address (`ssh -R`) is passed over, as an editor's local language server is.
-- Tailscale's own state (SSH, Funnel and Serve, its version against advisories, new peers) is not read.
+- Tailscale's version is not compared with its security advisories. A device that left the tailnet is not said.
 - Heimdall reports a remote-access tool; it does not stop its service, cut its connections or quarantine its binary.

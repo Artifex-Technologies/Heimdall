@@ -222,6 +222,26 @@ func For(detector, kind, severity string, fields map[string]string) Text {
 		case fields["ra_kind"] == "kernel" && severity != "info":
 			t.What = tool + " was loaded: the kernel itself now serves the network this way (files, disks or USB devices to other computers). It belongs on a server you set up, not on a desktop by surprise."
 			t.Do = "If you set it up, approve it: sudo heimdalld remote approve " + orUnknown(clean(fields["provider"], 30), "ID") + ". If not, unload it (sudo modprobe -r " + orUnknown(clean(fields["module"], 30), "MODULE") + ") and look at what loaded it."
+		case strings.HasPrefix(fields["signal"], "tailscale-"):
+			// HEI-13: Tailscale's posture, approved or not
+			target := orUnknown(clean(fields["target"], 120), "a port")
+			switch fields["signal"] {
+			case "tailscale-ssh":
+				t.What = "Tailscale SSH is on: anyone the tailnet's access rules allow can open a shell on this computer, without this computer's own passwords. October 2026's Tailscale flaws went through it."
+				t.Do = "If you do not use it, turn it off: sudo tailscale set --ssh=false. For a remote shell, OpenSSH on the tailnet address with keys only is safer."
+			case "tailscale-funnel":
+				t.What = "Tailscale Funnel publishes " + target + " of this computer to the whole internet: anyone, not only your devices, can reach what answers there."
+				t.Do = "If you did not mean to publish it, turn it off: sudo tailscale funnel reset."
+			case "tailscale-serve":
+				t.What = "Tailscale Serve shares " + target + " of this computer with the devices of your tailnet."
+				t.Do = "If you shared it, nothing to do; sudo tailscale serve reset stops it."
+			case "tailscale-webclient":
+				t.What = "Tailscale's web interface is on: the devices of your tailnet can open its settings page on this computer (port 5252)."
+				t.Do = "If you do not use it, turn it off: sudo tailscale set --webclient=false."
+			default:
+				t.What = "A device joined your tailnet (" + orUnknown(clean(fields["peer_name"], 64), "no name") + ", " + orUnknown(clean(fields["peer_os"], 20), "unknown system") + "): it can reach this computer over Tailscale as your other devices can."
+				t.Do = "If you added it, nothing to do. If not, remove it in Tailscale's admin console, then check who can sign in to your tailnet and change that account's password."
+			}
 		case fields["signal"] == "tunnel":
 			t.What = "A new tunnel network interface appeared (" + orUnknown(clean(fields["iface"], 30), "unnamed") + "). A VPN you start does this; so does a program that wants a hidden way in or out."
 			t.Do = "If you just connected a VPN, nothing to do. Otherwise look at what created it (ip link, and the programs you installed recently)."

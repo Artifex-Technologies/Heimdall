@@ -14,6 +14,7 @@ pub mod limbo;
 pub mod maintenance;
 pub mod net;
 pub mod rogue;
+pub mod tailscale;
 pub mod telemetry;
 pub mod vault;
 

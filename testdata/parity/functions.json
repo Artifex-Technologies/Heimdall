@@ -1634,6 +1634,94 @@
   },
   {
    "detector": "remote-access",
+   "severity": "warning",
+   "fields": {
+    "provider_name": "Tailscale",
+    "signal": "tailscale-ssh"
+   },
+   "text": {
+    "what": "Tailscale SSH is on: anyone the tailnet's access rules allow can open a shell on this computer, without this computer's own passwords. October 2026's Tailscale flaws went through it.",
+    "serious": "Worth a look soon; nothing is broken yet.",
+    "done": "Heimdall recorded it; nothing was changed on your computer.",
+    "do": "If you do not use it, turn it off: sudo tailscale set --ssh=false. For a remote shell, OpenSSH on the tailnet address with keys only is safer."
+   }
+  },
+  {
+   "detector": "remote-access",
+   "severity": "warning",
+   "fields": {
+    "provider_name": "Tailscale",
+    "signal": "tailscale-funnel",
+    "target": "this.example.ts.net:443"
+   },
+   "text": {
+    "what": "Tailscale Funnel publishes this.example.ts.net:443 of this computer to the whole internet: anyone, not only your devices, can reach what answers there.",
+    "serious": "Worth a look soon; nothing is broken yet.",
+    "done": "Heimdall recorded it; nothing was changed on your computer.",
+    "do": "If you did not mean to publish it, turn it off: sudo tailscale funnel reset."
+   }
+  },
+  {
+   "detector": "remote-access",
+   "severity": "info",
+   "fields": {
+    "provider_name": "Tailscale",
+    "signal": "tailscale-serve",
+    "target": "port 8080"
+   },
+   "text": {
+    "what": "Tailscale Serve shares port 8080 of this computer with the devices of your tailnet.",
+    "serious": "For your information; nothing needs doing.",
+    "done": "Heimdall recorded it; nothing was changed on your computer.",
+    "do": "If you shared it, nothing to do; sudo tailscale serve reset stops it."
+   }
+  },
+  {
+   "detector": "remote-access",
+   "severity": "warning",
+   "fields": {
+    "provider_name": "Tailscale",
+    "signal": "tailscale-webclient"
+   },
+   "text": {
+    "what": "Tailscale's web interface is on: the devices of your tailnet can open its settings page on this computer (port 5252).",
+    "serious": "Worth a look soon; nothing is broken yet.",
+    "done": "Heimdall recorded it; nothing was changed on your computer.",
+    "do": "If you do not use it, turn it off: sudo tailscale set --webclient=false."
+   }
+  },
+  {
+   "detector": "remote-access",
+   "severity": "warning",
+   "fields": {
+    "peer_name": "unknown-laptop",
+    "peer_os": "windows",
+    "provider_name": "Tailscale",
+    "signal": "tailscale-new-peer"
+   },
+   "text": {
+    "what": "A device joined your tailnet (unknown-laptop, windows): it can reach this computer over Tailscale as your other devices can.",
+    "serious": "Worth a look soon; nothing is broken yet.",
+    "done": "Heimdall recorded it; nothing was changed on your computer.",
+    "do": "If you added it, nothing to do. If not, remove it in Tailscale's admin console, then check who can sign in to your tailnet and change that account's password."
+   }
+  },
+  {
+   "detector": "remote-access",
+   "severity": "warning",
+   "fields": {
+    "provider_name": "Tailscale",
+    "signal": "tailscale-new-peer"
+   },
+   "text": {
+    "what": "A device joined your tailnet (no name, unknown system): it can reach this computer over Tailscale as your other devices can.",
+    "serious": "Worth a look soon; nothing is broken yet.",
+    "done": "Heimdall recorded it; nothing was changed on your computer.",
+    "do": "If you added it, nothing to do. If not, remove it in Tailscale's admin console, then check who can sign in to your tailnet and change that account's password."
+   }
+  },
+  {
+   "detector": "remote-access",
    "severity": "critical",
    "fields": {
     "provider": "anydesk",
