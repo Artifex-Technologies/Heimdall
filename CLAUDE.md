@@ -44,7 +44,7 @@ Running it: `heimdalld scan --config config.json` (one shot, non-zero on any fin
 - **Privacy.** Never write a host name, network address, SSID, BSSID, MAC address, serial or the owner's name into a commit,
   code, test or doc; check the diff before pushing. Never commit real session or alert data (an `alerts.jsonl` holds exactly
   the credentials and injections it exists to catch), tokens or keys.
-- **Push as you go.** Push every commit as you make it; don't ask first. Other sessions work in sibling repositories: stage
+- **Land work through pull requests.** One per finished item, on a branch named after its ID, merged with a merge commit once CI is green (`gh pr merge --merge --delete-branch`); don't ask first. Small doc fixes may go straight to main. Other sessions work in sibling repositories: stage
   by explicit path, `git pull --rebase` before pushing.
 - **Heimdall owns the shared security** of Labyrinth OS and LykanOS: security and network features go here, not into the
   distros. `packaging/install.sh` is the one file list: every recipe (packaging/arch, Labyrinth's and LykanOS's
