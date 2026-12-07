@@ -19,4 +19,4 @@ path = "src/main.rs"
 # libc for the netlink wake-up socket, signalfd, poll and the probes' sockets.
 [dependencies]
 libc = { version = "=0.2.186", default-features = false }
-serde_json = { version = "=1.0.149" }
+serde_json = { version = "=1.0.157" }
