@@ -25,7 +25,7 @@ path = "src/bin/heimdall-strip.rs"
 [dependencies]
 libc = { version = "=0.2.186", default-features = false }
 flate2 = { version = "=1.1.9", default-features = false, features = ["rust_backend"] }
-serde_json = { version = "=1.0.149" }
+serde_json = { version = "=1.0.157" }
 
 [dev-dependencies]
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
