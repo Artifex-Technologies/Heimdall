@@ -3,6 +3,7 @@
 # Heimdall
 
 [![rust](https://github.com/Artifex-Technologies/Heimdall/actions/workflows/rust.yml/badge.svg)](https://github.com/Artifex-Technologies/Heimdall/actions/workflows/rust.yml)
+[![License](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](LICENSE)
 
 The security agent of the **Artifex Ecosystem**. It runs on Labyrinth OS and on LykanOS (formerly Chymaera OS). It
 watches [Sarina](https://github.com/Artifex-Technologies/Sarina), the local AI agent, from outside Sarina's process. It also watches
@@ -289,7 +290,7 @@ default.
 | [Daedalus_CAD](https://github.com/Artifex-Technologies/Daedalus_CAD) | 3D modelling and CAD (SketchUp-style) |
 | [Icarus](https://github.com/Artifex-Technologies/Icarus) | vehicle diagnostics and tuning |
 
-## License
+## Notices
 
-MPL 2.0. See [`LICENSE`](LICENSE). The ATT&CK technique table compiled into the daemon (`internal/attack/enterprise.tsv`) is
+The ATT&CK technique table compiled into the daemon (`internal/attack/enterprise.tsv`) is
 MITRE's, under MITRE's terms of use: [`NOTICE-ATTACK`](NOTICE-ATTACK).
