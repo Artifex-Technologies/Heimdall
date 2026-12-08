@@ -111,12 +111,25 @@ impl Why {
 /// Which size, ratio or entry limit was passed, and the numbers, for a window to show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Over {
-    /// "size" (bytes: the archive in all, or one file), "ratio" (times its packed size) or "entries".
+    /// "size" (bytes: the archive in all), "file-size" (bytes: one file in it), "ratio" (times its packed size) or "entries".
     pub limit: &'static str,
-    /// What was reached (for the ratio: the ratio at the moment of the refusal).
+    /// What was counted when the limit was crossed, not the final size: unpacking stops there (for the ratio: the ratio at
+    /// that moment; for a ZIP's sizes, the sizes its directory gives up to the file that crossed it).
     pub value: u64,
     /// What the limit allowed.
     pub max: u64,
+}
+
+impl Over {
+    /// Whether what was reached is still under the caps `--allow-large` keeps (`ABSOLUTE_TOTAL`, `ABSOLUTE_ENTRIES`); the
+    /// ratio has no cap there.
+    pub fn within_caps(&self) -> bool {
+        match self.limit {
+            "entries" => self.value <= ABSOLUTE_ENTRIES as u64,
+            "ratio" => true,
+            _ => self.value <= ABSOLUTE_TOTAL,
+        }
+    }
 }
 
 /// A refusal: why, in plain words, and for a limit the numbers.
@@ -481,7 +494,7 @@ fn pump(r: &mut dyn Read, w: &mut dyn Write, m: &mut Meter, caps: &Caps, mut crc
             }
         }
         if out > lim.per_file {
-            return over(Why::TooBig, "size", out, lim.per_file, format!("a file inside is bigger than {}", mib(lim.per_file)));
+            return over(Why::TooBig, "file-size", out, lim.per_file, format!("a file inside is bigger than {}", mib(lim.per_file)));
         }
         if caps.count {
             m.add(n as u64)?;
@@ -493,7 +506,7 @@ fn pump(r: &mut dyn Read, w: &mut dyn Write, m: &mut Meter, caps: &Caps, mut crc
             return match e.raw_os_error() {
                 Some(libc::EFBIG) => over(
                     Why::TooBig,
-                    "size",
+                    "file-size",
                     lim.per_file.saturating_add(1),
                     lim.per_file,
                     format!("a file inside is bigger than {}", mib(lim.per_file)),
@@ -659,7 +672,7 @@ fn zip_inner(src: &dyn Source, o: &Options, sink: &mut dyn Sink, m: &mut Meter, 
         }
         // a header that admits to too much ends it early (a header that hides it is caught while unpacking)
         if e.usize > lim.per_file {
-            return over(Why::TooBig, "size", e.usize, lim.per_file, format!("a file inside is bigger than {}", mib(lim.per_file)));
+            return over(Why::TooBig, "file-size", e.usize, lim.per_file, format!("a file inside is bigger than {}", mib(lim.per_file)));
         }
         promised = promised.saturating_add(e.usize);
         if promised > lim.total {
@@ -980,7 +993,7 @@ fn stream_inner<R: Read>(
             continue;
         }
         if size > lim.per_file {
-            return over(Why::TooBig, "size", size, lim.per_file, format!("a file inside is bigger than {}", mib(lim.per_file)));
+            return over(Why::TooBig, "file-size", size, lim.per_file, format!("a file inside is bigger than {}", mib(lim.per_file)));
         }
         let caps = Caps { packed: None, declared: None, count: false };
         let mut w = sink.file(&parts).map_err(|e| Refusal {

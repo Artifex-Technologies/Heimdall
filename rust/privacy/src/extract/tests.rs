@@ -530,7 +530,10 @@ fn a_limit_refusal_carries_which_limit_and_its_numbers() {
     let z = build(&[Raw::stored("a", &noise), Raw::stored("b", &noise), Raw::stored("c", &noise)]);
     assert_eq!((why(&dry_zip(&z, &opts())), over(&dry_zip(&z, &opts()))), (Some(Why::TooBig), Some(("size", 9 << 20, 8 << 20))));
     let o = dry_zip(&build(&[Raw::stored("big", &vec![1u8; 5 << 20])]), &opts());
-    assert_eq!(over(&o), Some(("size", 5 << 20, 4 << 20)));
+    assert_eq!(over(&o), Some(("file-size", 5 << 20, 4 << 20)));
+    // one file over the per-file limit in a tar is "file-size" too; "size" is only ever the archive in all
+    let big = vec![1u8; 5 << 20];
+    assert_eq!(over(&dry_tar(&tar(&[(&b"big"[..], b'0', &big[..])]), false, &opts())), Some(("file-size", 5 << 20, 4 << 20)));
     // entries
     let entries: Vec<Raw> = (0..101).map(|i| Raw::stored(&format!("f{i}"), b"")).collect();
     assert_eq!(over(&dry_zip(&build(&entries), &opts())), Some(("entries", 101, 100)));
@@ -564,8 +567,11 @@ fn large_lifts_the_size_and_ratio_limits_and_nothing_else() {
     // the absolute caps hold: a tiny archive that unpacks past them is refused, so are too many entries
     let o = dry_zip(&bomb, &large(8 << 20, 100));
     let (limit, value, max) = over(&o).expect("numbers");
-    assert_eq!((why(&o), limit, max), (Some(Why::TooBig), "size", 8 << 20), "{o:?}");
+    assert_eq!((why(&o), limit, max), (Some(Why::TooBig), "file-size", 8 << 20), "{o:?}");
     assert!(value > max);
+    let five = vec![0u8; 5 << 20];
+    let o = dry_zip(&build(&[Raw::file("a", &five), Raw::file("b", &five)]), &large(8 << 20, 100));
+    assert_eq!(over(&o), Some(("size", 10 << 20, 8 << 20)), "{o:?}");
     let entries: Vec<Raw> = (0..101).map(|i| Raw::stored(&format!("f{i}"), b"")).collect();
     assert_eq!(over(&dry_zip(&build(&entries), &large(64 << 20, 100))), Some(("entries", 101, 100)));
     assert!(dry_zip(&build(&entries), &large(64 << 20, 101)).refused.is_none());

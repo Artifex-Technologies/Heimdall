@@ -273,9 +273,11 @@ disk, and the document says what kind of refusal it was, next to the text, for a
 
 `kind` is `bomb` (every size, ratio and entry limit, and a bomb's overlapping entries or lying headers), `escape`, `trick`,
 `scan` (a file unpacked from it was refused by the checks) or `other` (damaged, two entries with one name, unsupported, a write
-error, a usage error). Only a bomb that is a limit has `limit` (`size`, `ratio` or `entries`), `value` (what was reached: bytes,
-times the packed size, or files), `max` (what the limit allowed) and `allowable`: true when another run with `--allow-large`
-would pass that limit, false when this run already had it (it hit the caps). A window offers Allow only then.
+error, a usage error). Only a bomb that is a limit has `limit` (`size` for the archive in all, `file-size` for one file in it, `ratio` or
+`entries`), `value` (what had been counted when the limit was crossed and unpacking stopped: bytes, times the packed size,
+or files; a lower bound, not the archive's final size), `max` (what the limit allowed) and `allowable`: true when another
+run with `--allow-large` might pass that limit, false when this run already had it (it hit the caps) or `value` is already
+over the caps. A window offers Allow only then.
 `files` lists what was checked before the stop (a file `scan` refused names itself in `refused`: "NAME: reason").
 Exit 0 done, 1 refused, 2 a usage or reading error (OUTDIR exists, the archive cannot be read; `--json` still prints the
 document with `refused` saying why).
