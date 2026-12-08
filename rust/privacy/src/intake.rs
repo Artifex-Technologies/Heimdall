@@ -175,7 +175,7 @@ fn outcome_from(v: &Value) -> Option<Outcome> {
                     Some(v) => Some(extract::Over {
                         limit: {
                             let named = v.get("limit")?.as_str()?;
-                            ["size", "ratio", "entries"].into_iter().find(|l| *l == named)?
+                            ["size", "file-size", "ratio", "entries"].into_iter().find(|l| *l == named)?
                         },
                         value: v.get("value")?.as_u64()?,
                         max: v.get("max")?.as_u64()?,
@@ -388,8 +388,9 @@ impl Extracted {
                 v["limit"] = json!(o.limit);
                 v["value"] = json!(o.value);
                 v["max"] = json!(o.max);
-                // another run with --allow-large would pass this limit (not when that was this run's)
-                v["allowable"] = json!(!allow_large);
+                // another run with --allow-large might pass this limit: not when that was this run's, and not when what was
+                // already reached is over the caps no flag lifts (that run would only refuse again at once)
+                v["allowable"] = json!(!allow_large && o.within_caps());
             }
         }
         v
@@ -480,6 +481,22 @@ mod tests {
         let size = extract::Over { limit: "size", value: 7 << 30, max: 512 << 20 };
         let v = refused(Why::TooBig, Some(size)).json(true);
         assert_eq!((v["kind"].as_str(), v["limit"].as_str(), v["allowable"].as_bool()), (Some("bomb"), Some("size"), Some(false)));
+        // one file over its limit is "file-size", allowable like the total
+        let file = extract::Over { limit: "file-size", value: 300 << 20, max: 256 << 20 };
+        let v = refused(Why::TooBig, Some(file)).json(false);
+        assert_eq!((v["limit"].as_str(), v["allowable"].as_bool()), (Some("file-size"), Some(true)));
+        // what was already reached is over the caps --allow-large keeps: that run would refuse at once, so no Allow
+        for (limit, value, allowable) in [
+            ("entries", extract::ABSOLUTE_ENTRIES as u64, true),
+            ("entries", extract::ABSOLUTE_ENTRIES as u64 + 1, false),
+            ("size", extract::ABSOLUTE_TOTAL, true),
+            ("size", extract::ABSOLUTE_TOTAL + 1, false),
+            ("file-size", extract::ABSOLUTE_TOTAL + 1, false),
+            ("ratio", u64::MAX, true),
+        ] {
+            let v = refused(Why::TooBig, Some(extract::Over { limit, value, max: 1 })).json(false);
+            assert_eq!(v["allowable"].as_bool(), Some(allowable), "{limit} {value}");
+        }
         // a bomb that is no limit (overlapping entries) has no numbers and cannot be allowed
         let v = refused(Why::Bomb, None).json(false);
         assert_eq!(v["kind"], "bomb");
@@ -504,9 +521,12 @@ mod tests {
 
     #[test]
     fn the_numbers_survive_the_worker() {
-        for over in
-            [None, Some(extract::Over { limit: "size", value: 5, max: 4 }), Some(extract::Over { limit: "entries", value: 101, max: 100 })]
-        {
+        for over in [
+            None,
+            Some(extract::Over { limit: "size", value: 5, max: 4 }),
+            Some(extract::Over { limit: "file-size", value: 5, max: 4 }),
+            Some(extract::Over { limit: "entries", value: 101, max: 100 }),
+        ] {
             let o = Outcome { refused: Some(Refusal { why: Why::TooBig, reason: "r".into(), over }), ..Outcome::default() };
             let back = outcome_from(&outcome_json(&o)).unwrap();
             assert_eq!(back.refused, o.refused);

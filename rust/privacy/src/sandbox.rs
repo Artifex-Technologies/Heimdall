@@ -131,9 +131,21 @@ pub fn confine(write_dir: Option<&Path>) -> Report {
 }
 
 /// The limits the parent sets in the child before it starts (async-signal-safe: system calls only): the size of one file
-/// and the seconds of processor time.
+/// and the seconds of processor time. The child is also killed when the thread that started it ends (`PR_SET_PDEATHSIG`):
+/// a guard killed by the program that ran it (Minos quitting mid-extraction) leaves no worker writing on.
 pub fn limits(per_file: u64, cpu_seconds: u64) -> impl FnMut() -> std::io::Result<()> + Send + Sync + 'static {
+    let parent = std::process::id() as libc::pid_t;
     move || {
+        // SAFETY: prctl and getppid on the child itself
+        unsafe {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL as libc::c_ulong) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            // the parent may have gone before the line above: then no signal would ever come
+            if libc::getppid() != parent {
+                return Err(std::io::Error::from_raw_os_error(libc::ESRCH));
+            }
+        }
         let set = |res: libc::__rlimit_resource_t, v: u64| {
             let r = libc::rlimit { rlim_cur: v as libc::rlim_t, rlim_max: v as libc::rlim_t };
             // SAFETY: setrlimit on the child itself
@@ -151,6 +163,29 @@ pub fn limits(per_file: u64, cpu_seconds: u64) -> impl FnMut() -> std::io::Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A worker started with `limits` dies with the thread that started it (the guard), instead of writing on alone.
+    #[test]
+    fn the_worker_dies_with_its_parent() {
+        let mut child = std::thread::spawn(|| {
+            let mut c = std::process::Command::new("sleep");
+            c.arg("30");
+            // SAFETY: the same pre_exec the guard uses
+            unsafe { std::os::unix::process::CommandExt::pre_exec(&mut c, limits(1 << 20, 60)) };
+            c.spawn().unwrap()
+        })
+        .join()
+        .unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let status = loop {
+            if let Some(s) = child.try_wait().unwrap() {
+                break s;
+            }
+            assert!(std::time::Instant::now() < end, "the child outlived the thread that started it");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        assert_eq!(std::os::unix::process::ExitStatusExt::signal(&status), Some(libc::SIGKILL));
+    }
 
     /// In a child process (the sandbox cannot be undone): after confine, the home folder cannot be read, a file outside the
     /// output folder cannot be written, and one inside can.

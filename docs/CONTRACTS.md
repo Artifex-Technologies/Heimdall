@@ -391,11 +391,14 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   `"kind"`: `"bomb"` (every size, ratio and entry limit, and the overlapping entries and lying headers of a bomb),
   `"escape"` (a name that climbs out or is absolute), `"trick"` (a file named two ways), `"scan"` (a file unpacked from it was
   refused by the checks, malware included) or `"other"` (damaged, two entries with one name, unsupported, a write error, a
-  usage error). For a bomb that is a limit it also has `"limit"` (`"size"`, `"ratio"` or `"entries"`), `"value"` and `"max"`
-  (numbers: bytes, times its packed size, or files; `value` is what was reached) and `"allowable"` (bool). Only then may a
-  window offer Allow: it runs the same command again with `--allow-large`, which lifts, for that run only, the ratio limit
-  and the ordinary size limits (512 MiB in all, 256 MiB a file, 10,000 entries) up to caps no flag lifts (1 TiB unpacked,
-  100,000 entries); `allowable` is false when the refusal came from that run, at those caps. `--allow-large` never relaxes the
+  usage error). For a bomb that is a limit it also has `"limit"` (`"size"`: the archive in all; `"file-size"`: one file in it;
+  `"ratio"`; or `"entries"`), `"value"` and `"max"` (numbers: bytes, times its packed size, or files) and `"allowable"`
+  (bool). `value` is what had been counted when the limit was crossed, where unpacking stopped: a lower bound, not the
+  archive's final size (for a ZIP the sizes its directory gives, up to the file that crossed it; for the ratio the ratio at
+  that moment). Only when `allowable` is true may a window offer Allow: it runs the same command again with
+  `--allow-large`, which lifts, for that run only, the ratio limit and the ordinary size limits (512 MiB in all, 256 MiB a
+  file, 10,000 entries) up to caps no flag lifts (1 TiB unpacked in all or in one file, 100,000 entries); `allowable` is
+  false when the refusal came from that run, and when `value` is already over those caps (that run would refuse at once). `--allow-large` never relaxes the
   `escape`, `trick` or overlapping-entries checks, and every file is scanned as before. A successful run has none of the
   extra keys. [PRIVACY_PACK.md](PRIVACY_PACK.md), section 5.
 - **Who:** Yggdrasil Settings (fonts page; `packages/settings/src/fontlib.rs`), Minos (`packages/minos/src/archive.rs`,
