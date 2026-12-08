@@ -289,6 +289,54 @@ fn extract_command_contract() {
         assert!(!o2.exists(), "{name}: everything written was removed");
         assert!(!h.join("evil.txt").exists());
     }
+    // the refusal says what kind it is, and for a limit which one with its numbers
+    let refuse = |name: &str, bytes: Vec<u8>, extra: &[&str]| {
+        let a = h.join(name);
+        std::fs::write(&a, bytes).unwrap();
+        let o2 = h.join(format!("big-{name}"));
+        let mut args: Vec<&std::ffi::OsStr> = vec!["--json".as_ref()];
+        args.extend(extra.iter().copied().map(std::ffi::OsStr::new));
+        args.push(a.as_os_str());
+        args.push(o2.as_os_str());
+        let o = run(&args);
+        assert!(!o2.exists() || o.status.success(), "{name}: nothing left after a refusal");
+        (o2, o)
+    };
+    let zeros = zip_of(&[("zeros.bin", &vec![0u8; 16 << 20])]);
+    let (_, o) = refuse("ratio.zip", zeros.clone(), &[]);
+    let v = json_of(&o);
+    assert_eq!(o.status.code(), Some(1));
+    assert_eq!(
+        (v["kind"].as_str(), v["limit"].as_str(), v["max"].as_u64(), v["allowable"].as_bool()),
+        (Some("bomb"), Some("ratio"), Some(100), Some(true))
+    );
+    assert!(v["value"].as_u64().unwrap() > 100 && v["refused"].as_str().unwrap().contains("decompression bomb"), "{v}");
+    // --allow-large lifts the ratio limit for that run: the 16 MiB unpack, and each file is still scanned
+    let (o2, o) = refuse("ratio-ok.zip", zeros, &["--allow-large"]);
+    assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+    let v = json_of(&o);
+    assert!(v["refused"].is_null() && v.get("kind").is_none());
+    assert_eq!((v["files"][0]["size"].as_u64(), v["files"][0]["verdict"].as_str()), (Some(16 << 20), Some("ok")));
+    assert_eq!(std::fs::metadata(o2.join("zeros.bin")).unwrap().len(), 16 << 20);
+    // an escaping name, a file named two ways and a malware file stay refused with it, each with its kind
+    let (_, o) = refuse("slip-large.zip", zip_of(&[("../../evil.txt", b"x")]), &["--allow-large"]);
+    let v = json_of(&o);
+    assert_eq!((o.status.code(), v["kind"].as_str()), (Some(1), Some("escape")));
+    assert!(v.get("limit").is_none() && v.get("allowable").is_none() && v["refused"].as_str().unwrap().contains("zip slip"), "{v}");
+    assert!(!h.join("evil.txt").exists());
+    let mut two = zip_of(&[("a.txt", b"x")]);
+    let at = two.windows(5).position(|w| w == b"a.txt").unwrap();
+    two[at..at + 5].copy_from_slice(b"b.txt");
+    let (_, o) = refuse("trick-large.zip", two, &["--allow-large"]);
+    let v = json_of(&o);
+    assert_eq!((o.status.code(), v["kind"].as_str()), (Some(1), Some("trick")), "{v}");
+    let (_, o) = refuse("virus-large.zip", zip_of(&[("readme.txt", &eicar())]), &["--allow-large"]);
+    let v = json_of(&o);
+    assert_eq!((o.status.code(), v["kind"].as_str()), (Some(1), Some("scan")), "{v}");
+    assert!(v["refused"].as_str().unwrap().contains("Eicar-Test-Signature") && v.get("limit").is_none());
+    // a usage error says "other"
+    let o = run(&["--json".as_ref(), "--allow-large".as_ref(), h.join("missing.zip").as_os_str(), h.join("none").as_os_str()]);
+    assert_eq!((o.status.code(), json_of(&o)["kind"].as_str()), (Some(2), Some("other")));
     // a tar.gz, in text form
     let mut tar = vec![0u8; 512];
     tar[..5].copy_from_slice(b"a.txt");

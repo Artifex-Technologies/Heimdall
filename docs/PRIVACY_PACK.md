@@ -218,7 +218,7 @@ That name is never malware: `scan` calls it `not-fully-scanned` (a warning), Lab
 NOT FULLY SCANNED without a notice, so a big legitimate archive is never quarantined for its size. Where clamd runs without
 AlertExceedsMax (another distribution), `scan` compares the sizes with clamd's limits itself.
 
-### `heimdall-fileguard extract [--json] [--only EXT,EXT] ARCHIVE OUTDIR`
+### `heimdall-fileguard extract [--json] [--allow-large] [--only EXT,EXT] ARCHIVE OUTDIR`
 
 Unpacks into OUTDIR, which must not exist: it is made, 0700. The formats: ZIP (stored and deflated entries, ZIP64), tar (ustar,
 GNU long names, pax), tar compressed with gzip (in the program, flate2), xz, zstd or bzip2 (the system's `xz`, `zstd` and
@@ -236,6 +236,14 @@ admits to too much only makes the refusal come sooner):
 | Entries | 10,000 |
 | Growth of one file, and of the archive in all | 100 times, once a file has unpacked to 1 MiB and the archive to 4 MiB (small files compress well and are harmless) |
 | Archives inside | written as files, never opened by `extract`; `scan` then looks into each once, one level deep |
+
+**`--allow-large`** is for one run, when a person has seen a refusal for a limit and says the archive is theirs (a file of
+several large videos is almost uncompressed and far over 512 MiB). It lifts the ratio limit and the ordinary size limits (in
+all, one file) up to caps no flag lifts: 1 TiB unpacked in all (and per file) and 100,000 entries. It lifts nothing else: names
+that escape, files named two ways, files that share bytes, a header that says less than the data holds, links and devices,
+the checks on each file and ClamAV are as without it, and `scan`'s own look into an archive keeps the ordinary limits.
+The unpacking is then given 3 hours of the clock and 1 hour of processor time instead of 5 minutes and 2. A real bomb is still
+stopped: its output reaches a cap, or the disk, and everything written is removed.
 
 Refused, the whole archive, before or while writing: a name that is absolute or climbs out with `..` ("zip slip", also when it
 only becomes `..` once cleaned), files that share bytes (overlapping entries, quines), a file whose two headers give two
@@ -256,7 +264,19 @@ words. `--json`:
 ```
 
 `name` is the name in the archive (made safe to show), `path` where it was written. When `refused` is not null nothing is left on
-disk; `files` then lists what was checked before the stop (a file `scan` refused names itself in `refused`: "NAME: reason").
+disk, and the document says what kind of refusal it was, next to the text, for a window to decide what to offer:
+
+```json
+{"files":[],"skipped":[],"refused":"it unpacks to more than 512 MiB in all",
+ "kind":"bomb","limit":"size","value":537001984,"max":536870912,"allowable":true}
+```
+
+`kind` is `bomb` (every size, ratio and entry limit, and a bomb's overlapping entries or lying headers), `escape`, `trick`,
+`scan` (a file unpacked from it was refused by the checks) or `other` (damaged, two entries with one name, unsupported, a write
+error, a usage error). Only a bomb that is a limit has `limit` (`size`, `ratio` or `entries`), `value` (what was reached: bytes,
+times the packed size, or files), `max` (what the limit allowed) and `allowable`: true when another run with `--allow-large`
+would pass that limit, false when this run already had it (it hit the caps). A window offers Allow only then.
+`files` lists what was checked before the stop (a file `scan` refused names itself in `refused`: "NAME: reason").
 Exit 0 done, 1 refused, 2 a usage or reading error (OUTDIR exists, the archive cannot be read; `--json` still prints the
 document with `refused` saying why).
 
@@ -303,7 +323,7 @@ following links) runs in a scope of its own (`systemd-run --user --scope`, 2 GiB
 - caps: a 32 MiB part packed into a few kilobytes (a ZIP bomb) is not unpacked; nesting stops at a limit; a TIFF whose
   strips all point at the same bytes is refused.
 - safe file intake (`src/extract/tests.rs`, `src/scan/tests.rs`, `tests/cli.rs`): archives built byte by byte in the tests: a
-  classic ZIP bomb, many small bombs that only the overall ratio catches, overlapping entries (Fifield's) and entries sharing one
+  classic ZIP bomb, `--allow-large` (a big archive of low ratio and a bomb under the lifted limits unpack; at the caps, with a name that escapes, a file named two ways, overlapping entries or a lying header, the refusal stands; the JSON of each kind), many small bombs that only the overall ratio catches, overlapping entries (Fifield's) and entries sharing one
   header (a quine), more entries than the limit, a header that says less or more than the file holds, a wrong checksum, two names
   for one file, zip slip names (`..`, absolute, `C:`, backslashes, a `..` that only appears once cleaned), links, devices,
   FIFOs, encrypted entries, archives in archives, every cut-short version of a ZIP, a tar and a tar.gz, a tar.gz bomb, GNU and

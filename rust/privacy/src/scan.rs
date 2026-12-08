@@ -208,7 +208,7 @@ fn archive(c: &mut Checked, f: std::fs::File, name: &str, s: &Settings) {
     let out = match &s.worker {
         Some(exe) => {
             drop(f);
-            intake::run_worker(exe, &c.path, None, &[])
+            intake::run_worker(exe, &c.path, None, &[], false)
         }
         None => intake::engine(f, name, fmt, &extract::Options::default(), &mut extract::Discard),
     };

@@ -41,6 +41,24 @@ impl Default for Limits {
     }
 }
 
+/// The most one run may unpack in all, even with `--allow-large`: 1 TiB. No flag lifts it.
+pub const ABSOLUTE_TOTAL: u64 = 1 << 40;
+/// The most entries one run may open, even with `--allow-large`. No flag lifts it.
+pub const ABSOLUTE_ENTRIES: usize = 100_000;
+
+impl Limits {
+    /// The limits of `--allow-large`: no ratio limit, and size and entries only up to the absolute caps. Everything else
+    /// (names, links, overlapping entries, headers that lie, what each file is scanned for) is untouched.
+    pub fn large() -> Limits {
+        Limits::lifted(ABSOLUTE_TOTAL, ABSOLUTE_ENTRIES)
+    }
+
+    /// `large` with the caps given, so tests can reach them without writing a terabyte.
+    pub(crate) fn lifted(total: u64, entries: usize) -> Limits {
+        Limits { total, per_file: total, entries, ratio: u64::MAX, ..Limits::default() }
+    }
+}
+
 /// Why an archive was refused; `scan` decides from it whether the archive is dangerous or only too big to check.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Why {
@@ -90,15 +108,32 @@ impl Why {
     }
 }
 
-/// A refusal: why, in plain words.
+/// Which size, ratio or entry limit was passed, and the numbers, for a window to show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Over {
+    /// "size" (bytes: the archive in all, or one file), "ratio" (times its packed size) or "entries".
+    pub limit: &'static str,
+    /// What was reached (for the ratio: the ratio at the moment of the refusal).
+    pub value: u64,
+    /// What the limit allowed.
+    pub max: u64,
+}
+
+/// A refusal: why, in plain words, and for a limit the numbers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Refusal {
     pub why: Why,
     pub reason: String,
+    pub over: Option<Over>,
 }
 
 fn no<T>(why: Why, reason: impl Into<String>) -> Result<T, Refusal> {
-    Err(Refusal { why, reason: reason.into() })
+    Err(Refusal { why, reason: reason.into(), over: None })
+}
+
+/// A refusal for a limit passed: `why` is Bomb for a ratio, TooBig for a size or the entries.
+fn over<T>(why: Why, limit: &'static str, value: u64, max: u64, reason: impl Into<String>) -> Result<T, Refusal> {
+    Err(Refusal { why, reason: reason.into(), over: Some(Over { limit, value, max }) })
 }
 
 fn mib(n: u64) -> String {
@@ -390,10 +425,16 @@ impl Meter {
         self.total = self.total.saturating_add(n);
         let lim = self.lim;
         if self.total > lim.total_allowance && self.total > lim.ratio.saturating_mul(self.archive.max(1)) {
-            return no(Why::Bomb, format!("it unpacks to more than {} times its size: a decompression bomb (\"ZIP bomb\")", lim.ratio));
+            return over(
+                Why::Bomb,
+                "ratio",
+                self.total.div_ceil(self.archive.max(1)),
+                lim.ratio,
+                format!("it unpacks to more than {} times its size: a decompression bomb (\"ZIP bomb\")", lim.ratio),
+            );
         }
         if self.total > lim.total {
-            return no(Why::TooBig, format!("it unpacks to more than {} in all", mib(lim.total)));
+            return over(Why::TooBig, "size", self.total, lim.total, format!("it unpacks to more than {} in all", mib(lim.total)));
         }
         Ok(())
     }
@@ -430,14 +471,17 @@ fn pump(r: &mut dyn Read, w: &mut dyn Write, m: &mut Meter, caps: &Caps, mut crc
         }
         if let Some(p) = caps.packed {
             if out > lim.entry_allowance && out > lim.ratio.saturating_mul(p.max(1)) {
-                return no(
+                return over(
                     Why::Bomb,
+                    "ratio",
+                    out.div_ceil(p.max(1)),
+                    lim.ratio,
                     format!("a file inside unpacks to more than {} times its packed size: a decompression bomb", lim.ratio),
                 );
             }
         }
         if out > lim.per_file {
-            return no(Why::TooBig, format!("a file inside is bigger than {}", mib(lim.per_file)));
+            return over(Why::TooBig, "size", out, lim.per_file, format!("a file inside is bigger than {}", mib(lim.per_file)));
         }
         if caps.count {
             m.add(n as u64)?;
@@ -447,7 +491,13 @@ fn pump(r: &mut dyn Read, w: &mut dyn Write, m: &mut Meter, caps: &Caps, mut crc
         }
         if let Err(e) = w.write_all(&buf[..n]) {
             return match e.raw_os_error() {
-                Some(libc::EFBIG) => no(Why::TooBig, format!("a file inside is bigger than {}", mib(lim.per_file))),
+                Some(libc::EFBIG) => over(
+                    Why::TooBig,
+                    "size",
+                    lim.per_file.saturating_add(1),
+                    lim.per_file,
+                    format!("a file inside is bigger than {}", mib(lim.per_file)),
+                ),
                 _ => no(Why::Write, format!("the files could not be written: {e}")),
             };
         }
@@ -457,7 +507,7 @@ fn pump(r: &mut dyn Read, w: &mut dyn Write, m: &mut Meter, caps: &Caps, mut crc
 
 fn finish(w: Box<dyn Write + '_>) -> Result<(), Refusal> {
     let mut w = w;
-    w.flush().map_err(|e| Refusal { why: Why::Write, reason: format!("the files could not be written: {e}") })
+    w.flush().map_err(|e| Refusal { why: Why::Write, reason: format!("the files could not be written: {e}"), over: None })
 }
 
 // ---- ZIP ----
@@ -527,9 +577,15 @@ pub fn zip(src: &dyn Source, o: &Options, sink: &mut dyn Sink) -> Outcome {
 
 fn zip_inner(src: &dyn Source, o: &Options, sink: &mut dyn Sink, m: &mut Meter, out: &mut Outcome) -> Result<(), Refusal> {
     let lim = o.limits;
-    let a = zip::read(src).map_err(|e| Refusal { why: Why::Damaged, reason: e })?;
+    let a = zip::read(src).map_err(|e| Refusal { why: Why::Damaged, reason: e, over: None })?;
     if a.declared > lim.entries as u64 || a.entries.len() > lim.entries {
-        return no(Why::TooBig, format!("it holds more than {} files", lim.entries));
+        return over(
+            Why::TooBig,
+            "entries",
+            a.declared.max(a.entries.len() as u64),
+            lim.entries as u64,
+            format!("it holds more than {} files", lim.entries),
+        );
     }
     if a.declared != a.entries.len() as u64 {
         return no(Why::Damaged, "its list of files is damaged");
@@ -541,6 +597,7 @@ fn zip_inner(src: &dyn Source, o: &Options, sink: &mut dyn Sink, m: &mut Meter, 
         let (start, len) = zip::data_range(src, e).map_err(|_| Refusal {
             why: Why::Damaged,
             reason: "a file inside is out of place or runs past the end (the archive is damaged or cut short)".into(),
+            over: None,
         })?;
         ranges.push((e.local, start + len));
     }
@@ -552,8 +609,11 @@ fn zip_inner(src: &dyn Source, o: &Options, sink: &mut dyn Sink, m: &mut Meter, 
     let mut plan: Vec<(usize, Vec<String>, ZipKind)> = Vec::with_capacity(a.entries.len());
     for (i, e) in a.entries.iter().enumerate() {
         let parts = clean_name(&e.name)?;
-        let local = zip::local_name(src, e)
-            .map_err(|_| Refusal { why: Why::Damaged, reason: "a file inside is out of place (the archive is damaged)".into() })?;
+        let local = zip::local_name(src, e).map_err(|_| Refusal {
+            why: Why::Damaged,
+            reason: "a file inside is out of place (the archive is damaged)".into(),
+            over: None,
+        })?;
         if local != e.name {
             return no(Why::Trick, "it gives a file inside two different names (a trick to hide what it holds)");
         }
@@ -571,7 +631,11 @@ fn zip_inner(src: &dyn Source, o: &Options, sink: &mut dyn Sink, m: &mut Meter, 
         match kind {
             ZipKind::Dir => {
                 if o.only.is_empty() {
-                    sink.dir(&parts).map_err(|e| Refusal { why: Why::Write, reason: format!("the files could not be written: {e}") })?;
+                    sink.dir(&parts).map_err(|e| Refusal {
+                        why: Why::Write,
+                        reason: format!("the files could not be written: {e}"),
+                        over: None,
+                    })?;
                 }
                 continue;
             }
@@ -595,13 +659,13 @@ fn zip_inner(src: &dyn Source, o: &Options, sink: &mut dyn Sink, m: &mut Meter, 
         }
         // a header that admits to too much ends it early (a header that hides it is caught while unpacking)
         if e.usize > lim.per_file {
-            return no(Why::TooBig, format!("a file inside is bigger than {}", mib(lim.per_file)));
+            return over(Why::TooBig, "size", e.usize, lim.per_file, format!("a file inside is bigger than {}", mib(lim.per_file)));
         }
         promised = promised.saturating_add(e.usize);
         if promised > lim.total {
-            return no(Why::TooBig, format!("it unpacks to more than {} in all", mib(lim.total)));
+            return over(Why::TooBig, "size", promised, lim.total, format!("it unpacks to more than {} in all", mib(lim.total)));
         }
-        let (start, len) = zip::data_range(src, e).map_err(|err| Refusal { why: Why::Damaged, reason: err })?;
+        let (start, len) = zip::data_range(src, e).map_err(|err| Refusal { why: Why::Damaged, reason: err, over: None })?;
         if e.method == 0 && len != e.usize {
             return no(Why::Damaged, "a file inside is damaged (its sizes disagree)");
         }
@@ -609,7 +673,11 @@ fn zip_inner(src: &dyn Source, o: &Options, sink: &mut dyn Sink, m: &mut Meter, 
         let mut reader: Box<dyn Read> = if e.method == 8 { Box::new(flate2::read::DeflateDecoder::new(range)) } else { Box::new(range) };
         let mut crc = flate2::Crc::new();
         let caps = Caps { packed: Some(len), declared: Some(e.usize), count: true };
-        let w = sink.file(&parts).map_err(|err| Refusal { why: Why::Write, reason: format!("the files could not be written: {err}") });
+        let w = sink.file(&parts).map_err(|err| Refusal {
+            why: Why::Write,
+            reason: format!("the files could not be written: {err}"),
+            over: None,
+        });
         let mut w = w?;
         let n = pump(&mut reader, &mut w, m, &caps, Some(&mut crc))?;
         finish(w)?;
@@ -711,7 +779,7 @@ impl<R: Read> Read for Counting<R> {
 fn why_failed<R: Read>(c: &mut Counting<R>, r: Refusal) -> Refusal {
     match c.stop.take() {
         Some(s) => s,
-        None if r.reason == LIMIT_HIT => Refusal { why: Why::Damaged, reason: "it is damaged or cut short".into() },
+        None if r.reason == LIMIT_HIT => Refusal { why: Why::Damaged, reason: "it is damaged or cut short".into(), over: None },
         None => r,
     }
 }
@@ -721,7 +789,7 @@ fn skip<R: Read>(c: &mut Counting<R>, n: u64) -> Result<(), Refusal> {
     match got {
         Ok(k) if k == n => Ok(()),
         Ok(_) => no(Why::Damaged, "it is cut short"),
-        Err(_) => Err(why_failed(c, Refusal { why: Why::Damaged, reason: "it is damaged or cut short".into() })),
+        Err(_) => Err(why_failed(c, Refusal { why: Why::Damaged, reason: "it is damaged or cut short".into(), over: None })),
     }
 }
 
@@ -759,7 +827,8 @@ fn stream_inner<R: Read>(
 ) -> Result<(), Refusal> {
     let lim = o.limits;
     let mut block = [0u8; 512];
-    let got = read_full(c, &mut block).map_err(|_| Refusal { why: Why::Damaged, reason: "it is damaged or cut short".into() })?;
+    let got =
+        read_full(c, &mut block).map_err(|_| Refusal { why: Why::Damaged, reason: "it is damaged or cut short".into(), over: None })?;
     if got < 512 || !tar_header_ok(&block) {
         if got == 512 && block.iter().all(|&b| b == 0) {
             return Ok(()); // an empty tar
@@ -778,7 +847,11 @@ fn stream_inner<R: Read>(
             return Ok(());
         }
         let caps = Caps { packed: None, declared: None, count: false };
-        let mut w = sink.file(&parts).map_err(|e| Refusal { why: Why::Write, reason: format!("the files could not be written: {e}") })?;
+        let mut w = sink.file(&parts).map_err(|e| Refusal {
+            why: Why::Write,
+            reason: format!("the files could not be written: {e}"),
+            over: None,
+        })?;
         let mut head = io::Cursor::new(block[..got].to_vec());
         let mut rest = (&mut head).chain(c.by_ref());
         let n = pump(&mut rest, &mut w, &mut Meter { lim, archive: u64::MAX, total: 0 }, &caps, None)?;
@@ -794,7 +867,11 @@ fn stream_inner<R: Read>(
     let mut first = true;
     loop {
         if !first {
-            let got = read_full(c, &mut block).map_err(|_| Refusal { why: Why::Damaged, reason: "it is damaged or cut short".into() })?;
+            let got = read_full(c, &mut block).map_err(|_| Refusal {
+                why: Why::Damaged,
+                reason: "it is damaged or cut short".into(),
+                over: None,
+            })?;
             if got == 0 {
                 return Ok(()); // no end blocks: tolerated, as GNU tar does
             }
@@ -812,15 +889,20 @@ fn stream_inner<R: Read>(
         let ty = block[156];
         let Some(hsize) = octal(&block[124..136]) else { return no(Why::Damaged, "it is damaged (a size cannot be read)") };
         let size = if matches!(ty, b'x' | b'g' | b'L' | b'K') { hsize } else { pax_size.take().unwrap_or(hsize) };
-        let padded =
-            size.checked_add(511).map(|s| s / 512 * 512).ok_or_else(|| Refusal { why: Why::Damaged, reason: "it is damaged".into() })?;
+        let padded = size.checked_add(511).map(|s| s / 512 * 512).ok_or_else(|| Refusal {
+            why: Why::Damaged,
+            reason: "it is damaged".into(),
+            over: None,
+        })?;
         match ty {
             b'x' | b'g' | b'L' | b'K' => {
                 if size > 1 << 20 {
                     return no(Why::Damaged, "it is damaged (an extended header is too long)");
                 }
                 let mut data = vec![0u8; size as usize];
-                if read_full(c, &mut data).map_err(|_| Refusal { why: Why::Damaged, reason: "it is cut short".into() })? != data.len() {
+                if read_full(c, &mut data).map_err(|_| Refusal { why: Why::Damaged, reason: "it is cut short".into(), over: None })?
+                    != data.len()
+                {
                     return no(Why::Damaged, "it is cut short");
                 }
                 skip(c, padded - size)?;
@@ -848,7 +930,7 @@ fn stream_inner<R: Read>(
         }
         entries += 1;
         if entries > lim.entries {
-            return no(Why::TooBig, format!("it holds more than {} files", lim.entries));
+            return over(Why::TooBig, "entries", entries as u64, lim.entries as u64, format!("it holds more than {} files", lim.entries));
         }
         let raw = match (pax_path.take(), long_name.take()) {
             (Some(p), _) => p,
@@ -875,7 +957,11 @@ fn stream_inner<R: Read>(
             b'0' | 0 | b'7' => None,
             b'5' => {
                 if o.only.is_empty() {
-                    sink.dir(&parts).map_err(|e| Refusal { why: Why::Write, reason: format!("the files could not be written: {e}") })?;
+                    sink.dir(&parts).map_err(|e| Refusal {
+                        why: Why::Write,
+                        reason: format!("the files could not be written: {e}"),
+                        over: None,
+                    })?;
                 }
                 skip(c, padded)?;
                 continue;
@@ -894,10 +980,14 @@ fn stream_inner<R: Read>(
             continue;
         }
         if size > lim.per_file {
-            return no(Why::TooBig, format!("a file inside is bigger than {}", mib(lim.per_file)));
+            return over(Why::TooBig, "size", size, lim.per_file, format!("a file inside is bigger than {}", mib(lim.per_file)));
         }
         let caps = Caps { packed: None, declared: None, count: false };
-        let mut w = sink.file(&parts).map_err(|e| Refusal { why: Why::Write, reason: format!("the files could not be written: {e}") })?;
+        let mut w = sink.file(&parts).map_err(|e| Refusal {
+            why: Why::Write,
+            reason: format!("the files could not be written: {e}"),
+            over: None,
+        })?;
         let n = {
             let mut body = c.by_ref().take(size);
             pump(&mut body, &mut w, &mut Meter { lim, archive: u64::MAX, total: 0 }, &caps, None)?

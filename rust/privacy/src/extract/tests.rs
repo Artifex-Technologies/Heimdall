@@ -513,3 +513,79 @@ fn the_systems_decompressors_stream_under_the_limits() {
         let _ = std::fs::remove_dir_all(&base);
     }
 }
+
+fn over(o: &Outcome) -> Option<(&'static str, u64, u64)> {
+    o.refused.as_ref().and_then(|r| r.over).map(|v| (v.limit, v.value, v.max))
+}
+
+#[test]
+fn a_limit_refusal_carries_which_limit_and_its_numbers() {
+    // ratio: 16 MiB of zeros packed into about 16 KiB
+    let o = dry_zip(&build(&[Raw::file("zeros.bin", &vec![0u8; 16 << 20])]), &Options { only: vec![], limits: Limits::default() });
+    let (limit, value, max) = over(&o).expect("numbers");
+    assert_eq!((why(&o), limit, max), (Some(Why::Bomb), "ratio", 100));
+    assert!(value > 100, "{value}");
+    // size: three 3 MiB files of noise over a total of 8 MiB, and one file over the per-file limit
+    let noise: Vec<u8> = (0..(3u32 << 20)).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+    let z = build(&[Raw::stored("a", &noise), Raw::stored("b", &noise), Raw::stored("c", &noise)]);
+    assert_eq!((why(&dry_zip(&z, &opts())), over(&dry_zip(&z, &opts()))), (Some(Why::TooBig), Some(("size", 9 << 20, 8 << 20))));
+    let o = dry_zip(&build(&[Raw::stored("big", &vec![1u8; 5 << 20])]), &opts());
+    assert_eq!(over(&o), Some(("size", 5 << 20, 4 << 20)));
+    // entries
+    let entries: Vec<Raw> = (0..101).map(|i| Raw::stored(&format!("f{i}"), b"")).collect();
+    assert_eq!(over(&dry_zip(&build(&entries), &opts())), Some(("entries", 101, 100)));
+    // the same for a tar stream
+    let names: Vec<Vec<u8>> = (0..101).map(|i| format!("f{i}").into_bytes()).collect();
+    let t = tar(&names.iter().map(|n| (n.as_slice(), b'0', &b""[..])).collect::<Vec<_>>());
+    assert_eq!(over(&dry_tar(&t, false, &opts())), Some(("entries", 101, 100)));
+    // refusals that are no limit carry none
+    let a = Raw::file("a.txt", &vec![b'a'; 4096]);
+    let o = dry_zip(&build_at(&[a.clone(), a], Some(&[0, 0])), &opts());
+    assert_eq!((why(&o), over(&o)), (Some(Why::Bomb), None));
+}
+
+#[test]
+fn large_lifts_the_size_and_ratio_limits_and_nothing_else() {
+    let large = |total, entries| Options { only: vec![], limits: Limits::lifted(total, entries) };
+    // big at a low ratio: refused by the ordinary limits, unpacked with the lifted ones
+    let noise: Vec<u8> = (0..(3u32 << 20)).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+    let z = build(&[Raw::stored("a", &noise), Raw::stored("b", &noise), Raw::stored("c", &noise)]);
+    assert_eq!(why(&dry_zip(&z, &opts())), Some(Why::TooBig));
+    let (base, out) = place("large");
+    let o = zip(&z.as_slice(), &large(64 << 20, 100), &mut Disk::open(&out).unwrap());
+    assert!(o.refused.is_none(), "{o:?}");
+    assert_eq!((o.files.len(), o.unpacked), (3, 9 << 20));
+    assert_eq!(std::fs::metadata(out.join("c")).unwrap().len(), 3 << 20);
+    let _ = std::fs::remove_dir_all(&base);
+    // a high ratio under the cap is let through too
+    let bomb = build(&[Raw::file("zeros.bin", &vec![0u8; 16 << 20])]);
+    assert_eq!(why(&dry_zip(&bomb, &Options { only: vec![], limits: Limits::default() })), Some(Why::Bomb));
+    assert!(dry_zip(&bomb, &large(64 << 20, 100)).refused.is_none());
+    // the absolute caps hold: a tiny archive that unpacks past them is refused, so are too many entries
+    let o = dry_zip(&bomb, &large(8 << 20, 100));
+    let (limit, value, max) = over(&o).expect("numbers");
+    assert_eq!((why(&o), limit, max), (Some(Why::TooBig), "size", 8 << 20), "{o:?}");
+    assert!(value > max);
+    let entries: Vec<Raw> = (0..101).map(|i| Raw::stored(&format!("f{i}"), b"")).collect();
+    assert_eq!(over(&dry_zip(&build(&entries), &large(64 << 20, 100))), Some(("entries", 101, 100)));
+    assert!(dry_zip(&build(&entries), &large(64 << 20, 101)).refused.is_none());
+    // the real constants are what the documentation says
+    let l = Limits::large();
+    assert_eq!((l.total, l.per_file, l.entries, l.ratio), (1 << 40, 1 << 40, 100_000, u64::MAX));
+    // names, tricks and shared bytes are refused all the same, before anything is written
+    let (base, out) = place("large-names");
+    let slip = build(&[Raw::stored("ok.txt", b"fine"), Raw::stored("../evil.txt", b"evil")]);
+    let o = zip(&slip.as_slice(), &large(64 << 20, 100), &mut Disk::open(&out).unwrap());
+    assert_eq!((why(&o), o.files.len()), (Some(Why::Escape), 0));
+    let _ = std::fs::remove_dir_all(&base);
+    let mut r = Raw::file("shown.txt", b"x");
+    r.local_name = Some(b"hidden.exe".to_vec());
+    assert_eq!(why(&dry_zip(&build(&[r]), &large(64 << 20, 100))), Some(Why::Trick));
+    let a = Raw::file("a.txt", &vec![b'a'; 4096]);
+    let o = dry_zip(&build_at(&[a.clone(), a], Some(&[0, 0])), &large(64 << 20, 100));
+    assert_eq!(why(&o), Some(Why::Bomb));
+    // a header that says less than the data holds is still a lie
+    let mut r = Raw::file("lie.bin", &vec![0u8; 1 << 20]);
+    r.usize = 10;
+    assert_eq!(why(&dry_zip(&build(&[r]), &large(64 << 20, 100))), Some(Why::Bomb));
+}
