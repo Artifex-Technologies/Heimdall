@@ -66,7 +66,11 @@ fn decompressor(c: Compression, file: std::fs::File) -> Result<(Box<dyn Read>, O
     };
     let name = prog.rsplit('/').next().unwrap_or(prog);
     if !Path::new(prog).is_file() {
-        return Err(Refusal { why: Why::Unsupported, reason: format!("{name} is not installed, so this archive cannot be opened") });
+        return Err(Refusal {
+            why: Why::Unsupported,
+            reason: format!("{name} is not installed, so this archive cannot be opened"),
+            over: None,
+        });
     }
     // no /dev/null inside the sandbox: standard error is the caller's
     let mut child = Command::new(prog)
@@ -76,8 +80,9 @@ fn decompressor(c: Compression, file: std::fs::File) -> Result<(Box<dyn Read>, O
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .spawn()
-        .map_err(|e| Refusal { why: Why::Unsupported, reason: format!("{name} could not start: {e}") })?;
-    let out = child.stdout.take().ok_or_else(|| Refusal { why: Why::Unsupported, reason: format!("{name} could not start") })?;
+        .map_err(|e| Refusal { why: Why::Unsupported, reason: format!("{name} could not start: {e}"), over: None })?;
+    let out =
+        child.stdout.take().ok_or_else(|| Refusal { why: Why::Unsupported, reason: format!("{name} could not start"), over: None })?;
     Ok((Box::new(std::io::BufReader::with_capacity(64 << 10, out)), Some(child)))
 }
 
@@ -101,6 +106,7 @@ pub fn engine(file: std::fs::File, name: &str, fmt: Format, o: &Options, sink: &
                         out.refused = Some(Refusal {
                             why: Why::Damaged,
                             reason: "it is damaged, or would need more than 256 MiB of memory to unpack".into(),
+                            over: None,
                         });
                     }
                 }
@@ -136,7 +142,12 @@ fn outcome_json(o: &Outcome) -> Value {
     json!({
         "files": o.files.iter().map(|f| json!({"name": f.name, "path": f.path, "size": f.size})).collect::<Vec<_>>(),
         "skipped": o.skipped.iter().map(|s| json!({"name": s.name, "reason": s.reason})).collect::<Vec<_>>(),
-        "refused": o.refused.as_ref().map(|r| json!({"why": r.why.id(), "reason": r.reason})),
+        "refused": o.refused.as_ref().map(|r| {
+            json!({
+                "why": r.why.id(), "reason": r.reason,
+                "over": r.over.map(|v| json!({"limit": v.limit, "value": v.value, "max": v.max})),
+            })
+        }),
         "unpacked": o.unpacked,
     })
 }
@@ -156,22 +167,38 @@ fn outcome_from(v: &Value) -> Option<Outcome> {
             .collect::<Option<Vec<_>>>()?,
         refused: match v.get("refused") {
             Some(Value::Null) | None => None,
-            Some(r) => Some(Refusal { why: Why::from_id(r.get("why")?.as_str()?), reason: s(r, "reason")? }),
+            Some(r) => Some(Refusal {
+                why: Why::from_id(r.get("why")?.as_str()?),
+                reason: s(r, "reason")?,
+                over: match r.get("over") {
+                    Some(Value::Null) | None => None,
+                    Some(v) => Some(extract::Over {
+                        limit: {
+                            let named = v.get("limit")?.as_str()?;
+                            ["size", "ratio", "entries"].into_iter().find(|l| *l == named)?
+                        },
+                        value: v.get("value")?.as_u64()?,
+                        max: v.get("max")?.as_u64()?,
+                    }),
+                },
+            }),
         },
         unpacked: v.get("unpacked").and_then(Value::as_u64).unwrap_or(0),
     })
 }
 
-/// `extract-worker [--dry-run] [--only EXT,EXT] -- ARCHIVE [OUTDIR]`: the process `extract` and `scan` start. It opens the
+/// `extract-worker [--dry-run] [--allow-large] [--only EXT,EXT] -- ARCHIVE [OUTDIR]`: the process `extract` and `scan` start. It opens the
 /// archive and the folder, shuts itself in (sandbox::confine), extracts, and prints one JSON line.
 pub fn worker_main(args: &[String]) -> i32 {
     let mut dry = false;
+    let mut large = false;
     let mut only = vec![];
     let mut rest: Vec<&String> = vec![];
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--dry-run" => dry = true,
+            "--allow-large" => large = true,
             "--only" if i + 1 < args.len() => {
                 only = split_only(&args[i + 1]);
                 i += 1;
@@ -190,7 +217,7 @@ pub fn worker_main(args: &[String]) -> i32 {
         _ => return 2,
     };
     let print = |o: &Outcome| println!("{}", outcome_json(o));
-    let refuse = |why: Why, reason: String| Outcome { refused: Some(Refusal { why, reason }), ..Outcome::default() };
+    let refuse = |why: Why, reason: String| Outcome { refused: Some(Refusal { why, reason, over: None }), ..Outcome::default() };
     let file = match open_archive(&archive) {
         Ok(f) => f,
         Err(e) => {
@@ -227,7 +254,7 @@ pub fn worker_main(args: &[String]) -> i32 {
         eprintln!("heimdall-fileguard: Landlock is not available on this kernel; unpacking under the limits only");
     }
     let name = archive.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let o = Options { only, limits: extract::Limits::default() };
+    let o = Options { only, limits: if large { extract::Limits::large() } else { extract::Limits::default() } };
     let out = match disk.as_mut() {
         Some(d) => engine(file, &name, fmt, &o, d),
         None => engine(file, &name, fmt, &o, &mut extract::Discard),
@@ -241,12 +268,26 @@ pub fn split_only(s: &str) -> Vec<String> {
     s.split(',').map(|e| e.trim().trim_start_matches('.').to_ascii_lowercase()).filter(|e| !e.is_empty()).collect()
 }
 
-/// Runs the worker and reads its answer; a worker that crashed, ran out of memory or time is a refusal.
-pub fn run_worker(exe: &Path, archive: &Path, outdir: Option<&Path>, only: &[String]) -> Outcome {
+/// Time one unpacking may take: 5 minutes of the clock, 2 of processor time; with `allow_large` (several gigabytes from a slow
+/// disk) 3 hours and 1 hour.
+fn time_allowed(allow_large: bool) -> (Duration, u64) {
+    if allow_large {
+        (Duration::from_secs(3 * 3600), 3600)
+    } else {
+        (Duration::from_secs(300), 120)
+    }
+}
+
+/// Runs the worker and reads its answer; a worker that crashed, ran out of memory or time is a refusal. `allow_large` runs it
+/// with `Limits::large()` (never in a dry run: `scan` keeps the ordinary limits).
+pub fn run_worker(exe: &Path, archive: &Path, outdir: Option<&Path>, only: &[String], allow_large: bool) -> Outcome {
     let mut cmd = Command::new(exe);
     cmd.arg("extract-worker");
     if outdir.is_none() {
         cmd.arg("--dry-run");
+    }
+    if allow_large {
+        cmd.arg("--allow-large");
     }
     if !only.is_empty() {
         cmd.arg("--only").arg(only.join(","));
@@ -256,18 +297,20 @@ pub fn run_worker(exe: &Path, archive: &Path, outdir: Option<&Path>, only: &[Str
         cmd.arg(o);
     }
     cmd.env_clear().stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::inherit());
+    let (wall, cpu) = time_allowed(allow_large);
+    let per_file = if allow_large { extract::Limits::large() } else { extract::Limits::default() }.per_file;
     // SAFETY: setrlimit only, in the child before exec
-    unsafe { std::os::unix::process::CommandExt::pre_exec(&mut cmd, sandbox::limits(extract::Limits::default().per_file)) };
+    unsafe { std::os::unix::process::CommandExt::pre_exec(&mut cmd, sandbox::limits(per_file, cpu)) };
     let child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
             return Outcome {
-                refused: Some(Refusal { why: Why::Write, reason: format!("the sandboxed check could not start: {e}") }),
+                refused: Some(Refusal { why: Why::Write, reason: format!("the sandboxed check could not start: {e}"), over: None }),
                 ..Outcome::default()
             }
         }
     };
-    let out = wait_output(child, Duration::from_secs(300));
+    let out = wait_output(child, wall);
     let parsed = serde_json::from_slice::<Value>(&out.stdout).ok().and_then(|v| outcome_from(&v));
     match parsed {
         Some(o) if out.status.is_some_and(|s| s.success()) => o,
@@ -282,7 +325,7 @@ pub fn run_worker(exe: &Path, archive: &Path, outdir: Option<&Path>, only: &[Str
                 }
             };
             Outcome {
-                refused: Some(Refusal { why: Why::Bomb, reason: format!("the archive could not be unpacked safely ({how})") }),
+                refused: Some(Refusal { why: Why::Bomb, reason: format!("the archive could not be unpacked safely ({how})"), over: None }),
                 ..Outcome::default()
             }
         }
@@ -296,24 +339,60 @@ pub struct Extracted {
     pub files: Vec<(extract::Written, PathBuf, scan::Checked)>,
     pub skipped: Vec<extract::Skipped>,
     pub refused: Option<String>,
+    /// What kind of refusal (`refused` is then set), for a window to decide what it may offer.
+    pub why: Option<Cause>,
     /// A usage or reading error (exit 2).
     pub error: bool,
 }
 
+/// What `extract` refused for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cause {
+    /// The archive itself was refused: the reason of the worker, and for a size, ratio or entry limit the numbers.
+    Archive(Why, Option<extract::Over>),
+    /// A file unpacked from it was refused by the scan (a program dressed as a font, malware).
+    Scan,
+}
+
+impl Cause {
+    /// "bomb" (every size, ratio and entry limit, and what only a bomb does), "escape", "trick", "scan", or "other".
+    pub fn kind(self) -> &'static str {
+        match self {
+            Cause::Archive(Why::Bomb | Why::TooBig, _) => "bomb",
+            Cause::Archive(Why::Escape, _) => "escape",
+            Cause::Archive(Why::Trick, _) => "trick",
+            Cause::Scan => "scan",
+            Cause::Archive(..) => "other",
+        }
+    }
+}
+
 impl Extracted {
     fn fail(msg: String) -> Extracted {
-        Extracted { files: vec![], skipped: vec![], refused: Some(msg), error: true }
+        Extracted { files: vec![], skipped: vec![], refused: Some(msg), why: None, error: true }
     }
 
-    pub fn json(&self) -> Value {
-        json!({
+    pub fn json(&self, allow_large: bool) -> Value {
+        let mut v = json!({
             "files": self.files.iter().map(|(w, p, c)| json!({
                 "name": w.name, "path": p.display().to_string(), "size": w.size,
                 "verdict": c.verdict.id(), "reasons": c.reasons, "clamav": c.clamav.id(),
             })).collect::<Vec<_>>(),
             "skipped": self.skipped.iter().map(|s| json!({"name": s.name, "reason": s.reason})).collect::<Vec<_>>(),
             "refused": self.refused,
-        })
+        });
+        if self.refused.is_some() {
+            let cause = self.why;
+            v["kind"] = json!(cause.map_or("other", Cause::kind));
+            if let Some(Cause::Archive(_, Some(o))) = cause {
+                v["limit"] = json!(o.limit);
+                v["value"] = json!(o.value);
+                v["max"] = json!(o.max);
+                // another run with --allow-large would pass this limit (not when that was this run's)
+                v["allowable"] = json!(!allow_large);
+            }
+        }
+        v
     }
 
     pub fn code(&self) -> i32 {
@@ -328,8 +407,16 @@ impl Extracted {
 }
 
 /// `extract`: OUTDIR must not exist; it is made (0700), the archive unpacked into it by the sandboxed worker, and each
-/// file checked by `scan` (ClamAV included). On a refusal everything written is removed, OUTDIR too.
-pub fn extract_command(exe: &Path, archive: &Path, outdir: &Path, only: &[String], scanner: &clamav::Scanner) -> Extracted {
+/// file checked by `scan` (ClamAV included). On a refusal everything written is removed, OUTDIR too. `allow_large` lifts the
+/// ratio and ordinary size limits for this run (extract::Limits::large): the absolute caps, the names and the scan stay.
+pub fn extract_command(
+    exe: &Path,
+    archive: &Path,
+    outdir: &Path,
+    only: &[String],
+    allow_large: bool,
+    scanner: &clamav::Scanner,
+) -> Extracted {
     if let Err(e) = open_archive(archive) {
         return Extracted::fail(format!("{}: {e}", lookalike::visible(&archive.display().to_string())));
     }
@@ -344,10 +431,16 @@ pub fn extract_command(exe: &Path, archive: &Path, outdir: &Path, only: &[String
     let remove = || {
         let _ = std::fs::remove_dir_all(&root);
     };
-    let out = run_worker(exe, archive, Some(&root), only);
+    let out = run_worker(exe, archive, Some(&root), only, allow_large);
     if let Some(r) = out.refused {
         remove();
-        return Extracted { files: vec![], skipped: out.skipped, refused: Some(r.reason), error: false };
+        return Extracted {
+            files: vec![],
+            skipped: out.skipped,
+            refused: Some(r.reason),
+            why: Some(Cause::Archive(r.why, r.over)),
+            error: false,
+        };
     }
     let paths: Vec<PathBuf> = out.files.iter().map(|w| root.join(&w.path)).collect();
     let checked = scan::scan(&paths, &scan::Settings { worker: Some(exe.to_path_buf()), archives: true }, scanner);
@@ -361,5 +454,62 @@ pub fn extract_command(exe: &Path, archive: &Path, outdir: &Path, only: &[String
         remove();
     }
     let files = out.files.into_iter().zip(paths).zip(checked).map(|((w, p), c)| (w, p, c)).collect();
-    Extracted { files, skipped: out.skipped, refused, error }
+    let why = refused.is_some().then_some(Cause::Scan);
+    Extracted { files, skipped: out.skipped, refused, why, error }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn refused(why: Why, over: Option<extract::Over>) -> Extracted {
+        Extracted { files: vec![], skipped: vec![], refused: Some("words".into()), why: Some(Cause::Archive(why, over)), error: false }
+    }
+
+    #[test]
+    fn the_refusal_json_says_what_kind_and_which_limit() {
+        let ratio = extract::Over { limit: "ratio", value: 101, max: 100 };
+        let v = refused(Why::Bomb, Some(ratio)).json(false);
+        assert_eq!(v["refused"], "words");
+        assert_eq!(
+            (v["kind"].as_str(), v["limit"].as_str(), v["value"].as_u64(), v["max"].as_u64()),
+            (Some("bomb"), Some("ratio"), Some(101), Some(100))
+        );
+        assert_eq!(v["allowable"], true);
+        // a size or entry limit is a bomb too; a run that was already allowed is not offered again
+        let size = extract::Over { limit: "size", value: 7 << 30, max: 512 << 20 };
+        let v = refused(Why::TooBig, Some(size)).json(true);
+        assert_eq!((v["kind"].as_str(), v["limit"].as_str(), v["allowable"].as_bool()), (Some("bomb"), Some("size"), Some(false)));
+        // a bomb that is no limit (overlapping entries) has no numbers and cannot be allowed
+        let v = refused(Why::Bomb, None).json(false);
+        assert_eq!(v["kind"], "bomb");
+        assert!(["limit", "value", "max", "allowable"].iter().all(|k| v.get(k).is_none()));
+        for (why, kind) in
+            [(Why::Escape, "escape"), (Why::Trick, "trick"), (Why::Names, "other"), (Why::Damaged, "other"), (Why::Write, "other")]
+        {
+            let v = refused(why, None).json(false);
+            assert_eq!(v["kind"], kind);
+            assert!(v.get("limit").is_none() && v.get("allowable").is_none());
+        }
+        let scan = Extracted { why: Some(Cause::Scan), ..refused(Why::Damaged, None) };
+        assert_eq!(scan.json(false)["kind"], "scan");
+        // a usage error is "other"; an archive that was fine has none of the extra keys
+        assert_eq!(Extracted::fail("x".into()).json(false)["kind"], "other");
+        let ok = Extracted { refused: None, why: None, ..refused(Why::Bomb, None) };
+        let doc = ok.json(false);
+        let mut keys: Vec<&String> = doc.as_object().unwrap().keys().collect();
+        keys.sort();
+        assert_eq!(keys, ["files", "refused", "skipped"]);
+    }
+
+    #[test]
+    fn the_numbers_survive_the_worker() {
+        for over in
+            [None, Some(extract::Over { limit: "size", value: 5, max: 4 }), Some(extract::Over { limit: "entries", value: 101, max: 100 })]
+        {
+            let o = Outcome { refused: Some(Refusal { why: Why::TooBig, reason: "r".into(), over }), ..Outcome::default() };
+            let back = outcome_from(&outcome_json(&o)).unwrap();
+            assert_eq!(back.refused, o.refused);
+        }
+    }
 }

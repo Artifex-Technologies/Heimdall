@@ -5,7 +5,7 @@
 //!   heimdall-fileguard folders                  the folders `watch` watches
 //!   heimdall-fileguard status --json            {"enabled":bool,"running":bool,"folders":[...]}
 //!   heimdall-fileguard scan [--json] FILE...    check a file before using it: the guard's checks, archives, ClamAV
-//!   heimdall-fileguard extract [--json] [--only EXT,EXT] ARCHIVE OUTDIR   unpack safely into a new folder
+//!   heimdall-fileguard extract [--json] [--allow-large] [--only EXT,EXT] ARCHIVE OUTDIR   unpack safely into a new folder
 //!
 //! It never changes, moves or deletes a file it checks; `extract` writes only into the new folder it makes (and removes that
 //! folder again when it refuses the archive).
@@ -23,9 +23,11 @@ const HELP: &str = "heimdall-fileguard: does a downloaded file contact a server 
   heimdall-fileguard scan [--json] FILE...    check files before using them (names, what they really are, the guard's
                                               checks, archives, ClamAV); exit 0: nothing refused, 1: refused, 2: unreadable
   heimdall-fileguard scan-drive FOLDER        scan a drive's files and show the result in a notice
-  heimdall-fileguard extract [--json] [--only EXT,EXT] ARCHIVE OUTDIR
+  heimdall-fileguard extract [--json] [--allow-large] [--only EXT,EXT] ARCHIVE OUTDIR
                                               unpack ZIP, tar, tar.gz/.xz/.zst/.bz2 safely into OUTDIR (made new), each
-                                              file then checked like scan; exit 0: done, 1: refused, 2: usage or reading
+                                              file then checked like scan; exit 0: done, 1: refused, 2: usage or reading;
+                                              --allow-large (for this run only) lifts the size and ratio limits up to
+                                              1 TiB and 100,000 files, never the name or trick checks
 
 It never changes a file it checks. Switch the guard off in Settings > Security > Privacy > Check downloads.";
 
@@ -105,12 +107,14 @@ fn scan_cmd(args: &[String]) -> i32 {
 
 fn extract_cmd(args: &[String]) -> i32 {
     let mut as_json = false;
+    let mut allow_large = false;
     let mut only = vec![];
     let mut rest = vec![];
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--json" => as_json = true,
+            "--allow-large" => allow_large = true,
             "--only" if i + 1 < args.len() => {
                 only = intake::split_only(&args[i + 1]);
                 i += 1;
@@ -128,9 +132,9 @@ fn extract_cmd(args: &[String]) -> i32 {
         eprintln!("{HELP}");
         return 2;
     }
-    let r = intake::extract_command(&me(), Path::new(&rest[0]), Path::new(&rest[1]), &only, &clamav::find(true));
+    let r = intake::extract_command(&me(), Path::new(&rest[0]), Path::new(&rest[1]), &only, allow_large, &clamav::find(true));
     if as_json {
-        println!("{}", r.json());
+        println!("{}", r.json(allow_large));
     } else {
         for (w, p, c) in &r.files {
             let mut line = format!("{} -> {}: {}", w.name, lookalike::visible(&p.display().to_string()), c.verdict.id());

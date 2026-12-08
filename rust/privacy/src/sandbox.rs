@@ -130,8 +130,9 @@ pub fn confine(write_dir: Option<&Path>) -> Report {
     rep
 }
 
-/// The limits the parent sets in the child before it starts (async-signal-safe: system calls only).
-pub fn limits(per_file: u64) -> impl FnMut() -> std::io::Result<()> + Send + Sync + 'static {
+/// The limits the parent sets in the child before it starts (async-signal-safe: system calls only): the size of one file
+/// and the seconds of processor time.
+pub fn limits(per_file: u64, cpu_seconds: u64) -> impl FnMut() -> std::io::Result<()> + Send + Sync + 'static {
     move || {
         let set = |res: libc::__rlimit_resource_t, v: u64| {
             let r = libc::rlimit { rlim_cur: v as libc::rlim_t, rlim_max: v as libc::rlim_t };
@@ -139,7 +140,7 @@ pub fn limits(per_file: u64) -> impl FnMut() -> std::io::Result<()> + Send + Syn
             unsafe { libc::setrlimit(res, &r) };
         };
         set(libc::RLIMIT_AS, 1 << 30);
-        set(libc::RLIMIT_CPU, 120);
+        set(libc::RLIMIT_CPU, cpu_seconds);
         set(libc::RLIMIT_FSIZE, per_file + 1);
         set(libc::RLIMIT_NOFILE, 64);
         set(libc::RLIMIT_CORE, 0);
