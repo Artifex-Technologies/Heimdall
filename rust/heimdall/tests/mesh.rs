@@ -24,8 +24,11 @@ fn meshnode(dir: &std::path::Path) -> Option<String> {
     st.success().then(|| out.to_string_lossy().into_owned())
 }
 
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+/// Two loopback ports free when asked, never the same one: each listener is held until both are read (HEI-103).
+fn free_ports() -> (u16, u16) {
+    let bind = || std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let (a, b) = (bind(), bind());
+    (a.local_addr().unwrap().port(), b.local_addr().unwrap().port())
 }
 
 fn go_id(bin: &str, dir: &str) -> String {
@@ -144,7 +147,7 @@ fn a_go_node_and_a_rust_node_exchange_alerts() {
     let fp_stranger_go = go_id(&bin, &d("stranger-go"));
     let stranger_rs = mesh::load_or_create(&d("stranger-rs")).unwrap();
 
-    let (pg, pr) = (free_port(), free_port());
+    let (pg, pr) = free_ports();
     let (addr_go, addr_rs) = (format!("127.0.0.1:{pg}"), format!("127.0.0.1:{pr}"));
     peers_file(&d("peers-go.json"), &id_rs.fingerprint, pr);
     peers_file(&d("peers-rs.json"), &fp_go, pg);
@@ -241,21 +244,44 @@ fn a_go_node_and_a_rust_node_exchange_alerts() {
         let b = go_post(&bin, &d("rs"), &fp_go, &addr_go, &["--path", path, "--method", method], &["{}".into()], &tmp);
         assert_eq!((a.clone(), b), (vec!["404".to_string()], vec!["404".to_string()]), "{method} {path}");
     }
+    // The rate limit refills as time passes (120 a minute), so how many of the batch it cut off got in depends on how long each
+    // run took: Rust 116 lines and Go 117 once in CI (HEI-103). A second later both have room again, and one more alert to each
+    // marks the end of what they write.
+    std::thread::sleep(Duration::from_secs(1));
+    let last = vec![format!(r#"{{"alerts":[{}]}}"#, w("-last"))];
+    assert_eq!(go_post(&bin, &d("go"), &id_rs.fingerprint, &addr_rs, &[], &last, &tmp), ["204"]);
+    assert_eq!(go_post(&bin, &d("rs"), &fp_go, &addr_go, &[], &last, &tmp), ["204"]);
     // each node writes a line as its sink takes an alert, after it answered: on a loaded CI machine that once took longer than
-    // 10 s (HEI-75), so the wait is long; it ends as soon as both have the same, and a failure says how many each has
+    // 10 s (HEI-75), so the wait is long; it ends as soon as both wrote the last one, and a failure says how many each has
+    let ended = |lines: &[String]| lines.last().is_some_and(|l| l.contains(r#""summary":"[peer] s-last""#));
     let until = Instant::now() + Duration::from_secs(60);
-    loop {
+    while !(ended(&got.lock().unwrap()) && ended(&go.lines.lock().unwrap())) {
         let (r, g) = (got.lock().unwrap().len(), go.lines.lock().unwrap().len());
-        if r == g && r > 0 {
-            break;
-        }
-        assert!(Instant::now() < until, "timed out waiting for the same number of lines: Rust {r}, Go {g}");
+        assert!(Instant::now() < until, "timed out waiting for the last alert on both sides: Rust {r} lines, Go {g}");
         std::thread::sleep(Duration::from_millis(50));
     }
     let rust_got: Vec<String> = got.lock().unwrap().iter().map(|l| timeless(l)).collect();
     let go_got: Vec<String> = go.lines.lock().unwrap().iter().map(|l| timeless(l)).collect();
-    assert_eq!(rust_got, go_got);
-    eprintln!("{} answers equal ({:?}), {} received lines equal", to_go.len() + 2, to_go, rust_got.len());
+    // the same lines up to the shorter's last alert before the end, and the longer has only more of the cut-off batch (s0-s49)
+    let n = rust_got.len().min(go_got.len()) - 1;
+    assert_eq!(rust_got[..n], go_got[..n], "the alert lines a Rust and a Go listener write for the same alerts");
+    assert_eq!(rust_got.last(), go_got.last());
+    let longer = if rust_got.len() > go_got.len() { &rust_got } else { &go_got };
+    let of_the_batch = |l: &str| {
+        l.split_once(r#""summary":"[peer] s"#)
+            .and_then(|(_, rest)| rest.split_once('"'))
+            .is_some_and(|(i, _)| i.parse::<usize>().is_ok_and(|i| i < 50))
+    };
+    for l in &longer[n..longer.len() - 1] {
+        assert!(of_the_batch(l), "a line only one side wrote is not of the batch the rate limit cut off: {l}");
+    }
+    eprintln!(
+        "{} answers equal ({:?}), {} received lines equal, {} more of the cut-off batch on one side",
+        to_go.len() + 2,
+        to_go,
+        n + 1,
+        longer.len() - 1 - n
+    );
 
     writeln!(go.child.stdin.as_mut().unwrap(), "quit").unwrap();
     let _ = go.child.wait();
