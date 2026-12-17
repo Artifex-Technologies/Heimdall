@@ -114,6 +114,8 @@ i 644 $p/arch/heimdall-inventory.timer           usr/lib/systemd/system/heimdall
 i 644 $p/arch/heimdall-pkgscan.hook              usr/share/libalpm/hooks/heimdall-pkgscan.hook
 i 644 $p/arch/heimdall-pkgscan.path              usr/lib/systemd/system/heimdall-pkgscan.path
 i 644 $p/arch/heimdall-pkgscan.service           usr/lib/systemd/system/heimdall-pkgscan.service
+i 644 $p/arch/heimdall-pkgscan-db.path           usr/lib/systemd/system/heimdall-pkgscan-db.path
+l ../heimdall-pkgscan-db.path                    usr/lib/systemd/system/heimdall-pkgscan.path.wants/heimdall-pkgscan-db.path
 i 644 docs/CONTAIN.md                            usr/share/doc/heimdall/CONTAIN.md
 i 644 docs/IMMUNITY.md                           usr/share/doc/heimdall/IMMUNITY.md
 i 644 docs/AUDITS.md                             usr/share/doc/heimdall/AUDITS.md

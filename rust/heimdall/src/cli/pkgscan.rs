@@ -9,7 +9,9 @@
 //!   the regular files of each package not yet scanned at its installed version, in one run (clamdscan when clamd answers,
 //!   else clamscan, which loads its signatures once for the whole list). A file ClamAV knows is written to `findings.jsonl`,
 //!   which the daemon reads and raises as a critical `package-malware` alert. Each package scanned is remembered with its
-//!   version in `scanned.json` and not scanned again at that version.
+//!   version in `scanned.json` and not scanned again at that version. Until freshclam has brought ClamAV's signatures (a new
+//!   install's first start) nothing is scanned: the list stays pending and the run ends well, and `heimdall-pkgscan-db.path`
+//!   starts it again when they arrive (HEI-107).
 //!
 //! Left out, and why (docs/IMMUNITY.md, "Packages pacman installs"): documentation, manual and info pages, translations,
 //! icons, C headers and device firmware (`SKIP`: read by viewers, compilers or devices, never run by this computer, and most
@@ -209,6 +211,8 @@ pub struct Tools {
     pub pacman: String,
     pub gate: crate::audit::gametime::Gate,
     pub clamav: Option<(String, bool)>,
+    /// the folder freshclam keeps ClamAV's signatures in
+    pub signatures: String,
     pub time_cap: Duration,
 }
 
@@ -226,9 +230,19 @@ impl Tools {
                 retry: retry.unwrap_or(Duration::ZERO),
             },
             clamav: c.available().then(|| (c.bin().to_string(), c.is_daemon())),
+            signatures: SIGNATURES.into(),
             time_cap: TIME_CAP,
         }
     }
+}
+
+/// Where freshclam keeps ClamAV's signatures (Arch's and CachyOS's clamav; heimdall-pkgscan-db.path watches it).
+pub const SIGNATURES: &str = "/var/lib/clamav";
+
+/// Whether freshclam has brought ClamAV's own signatures (main or daily, as .cvd or .cld) into `dir`. Heimdall's own files
+/// there (heimdall-immunity.hsb, rules) are not enough: a scan with them alone would mark the packages scanned (HEI-107).
+pub fn has_signatures(dir: &str) -> bool {
+    ["main.cvd", "main.cld", "daily.cvd", "daily.cld"].iter().any(|f| std::fs::metadata(format!("{dir}/{f}")).is_ok_and(|m| m.is_file()))
 }
 
 /// What a package was when it was scanned.
@@ -720,6 +734,16 @@ pub fn run(p: &Paths, tools: &Tools) -> i32 {
     };
     if std::fs::remove_file(&missing).is_ok() {
         log(&format!("ClamAV is there again ({bin}): the files of packages installed from now on are scanned"));
+    }
+    // a new install's first start: ClamAV is installed, but freshclam has not brought its signatures yet. The list stays
+    // pending (take_queue wrote it) and the run is not a failure; their arrival starts the scan (heimdall-pkgscan-db.path)
+    if !has_signatures(&tools.signatures) {
+        log(&format!(
+            "{} package(s) wait for ClamAV's signatures: {} has none yet (freshclam brings them, and the scan starts then)",
+            pending.len(),
+            tools.signatures
+        ));
+        return 0;
     }
 
     // long work waits while a game runs (the daemon's audits do the same); the queue is taken again afterwards

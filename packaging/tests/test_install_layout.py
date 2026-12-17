@@ -182,6 +182,19 @@ class Layout(unittest.TestCase):
         # switched on with the rest on a first install (heimdall-enable-defaults)
         with open(os.path.join(REPO, "packaging/net/heimdall-enable-defaults")) as fh:
             self.assertIn("heimdall-pkgscan.path", fh.read())
+        # ClamAV's signatures arriving start the scan of what waited for them (HEI-107): with the queue's watch, on upgrades
+        # too (a link in its wants, not the first-install hook), a change and never a state, and never making ClamAV's folder
+        link = os.path.join(units, "heimdall-pkgscan.path.wants", "heimdall-pkgscan-db.path")
+        self.assertEqual(os.readlink(link), "../heimdall-pkgscan-db.path")
+        with open(link) as fh:
+            db = fh.read()
+        for line in ("PartOf=heimdall-pkgscan.path", "PathChanged=/var/lib/clamav", "Unit=heimdall-pkgscan.service",
+                     "TriggerLimitIntervalSec=0"):
+            self.assertRegex(db, r"(?m)^" + line + "$")
+        self.assertNotRegex(db, r"(?m)^(MakeDirectory|PathExists|PathExistsGlob|DirectoryNotEmpty|Condition\w*)=")
+        self.assertNotIn("[Install]", db)
+        with open(os.path.join(REPO, "rust/heimdall/src/cli/pkgscan.rs")) as fh:
+            self.assertIn('pub const SIGNATURES: &str = "/var/lib/clamav";', fh.read())
 
     def test_the_network_gate_is_on_with_the_package(self):
         """An upgrade must get the gate's units too (the first-install hook runs once), and the gate is heimdalld."""

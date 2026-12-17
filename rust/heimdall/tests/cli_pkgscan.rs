@@ -57,6 +57,8 @@ fn system(tag: &str) -> Root {
     r.tool("pacman", PACMAN);
     r.tool("clamscan", CLAMSCAN);
     r.tool("yggdrasil-gametime", "exit 1\n");
+    // freshclam's signatures (the stand-in clamscan reads none); without them nothing is scanned (HEI-107)
+    r.write("/var/lib/clamav/daily.cld", "");
     r
 }
 
@@ -82,6 +84,31 @@ fn queued(r: &Root) -> Vec<String> {
 
 fn clamscan_runs(r: &Root) -> usize {
     r.calls().lines().filter(|l| l.starts_with("clamscan ")).count()
+}
+
+#[test]
+fn without_clamavs_signatures_the_packages_wait_and_the_run_ends_well() {
+    // a new install's first start (HEI-107): ClamAV is installed, freshclam has not run, and /var/lib/clamav holds only
+    // Heimdall's own hashes. The run took the queue, scanned nothing, failed nothing; the list waits for the signatures
+    let r = system("pkgscan-no-signatures");
+    std::fs::remove_file(r.host("/var/lib/clamav/daily.cld")).unwrap();
+    r.write("/var/lib/clamav/heimdall-immunity.hsb", "");
+    assert_eq!(queue(&r, "evil\nclean\n").code, 0);
+    let out = scan(&r, Opts::default());
+    assert_eq!(out.code, 0, "{out:?}");
+    assert!(out.stderr.contains("2 package(s) wait for ClamAV's signatures: /var/lib/clamav has none yet"), "{}", out.stderr);
+    assert_eq!(clamscan_runs(&r), 0, "nothing is scanned without the signatures");
+    assert!(queued(&r).is_empty(), "the queue is taken, so its watch does not start the run again");
+    assert_eq!(r.read_str("/var/lib/heimdall-pkgscan/pending.json"), r#"{"packages":["clean","evil"]}"#.to_string() + "\n");
+    assert!(r.read("/var/lib/heimdall-pkgscan/scanned.json").is_none(), "nothing is remembered as scanned");
+
+    // freshclam's first signatures: the next run (heimdall-pkgscan-db.path starts it) scans what waited
+    r.write("/var/lib/clamav/daily.cld", "");
+    let out = scan(&r, Opts::default());
+    assert_eq!(out.code, 0, "{out:?}");
+    assert_eq!(clamscan_runs(&r), 1);
+    assert_eq!(findings(&r).len(), 1, "{out:?}");
+    assert!(out.stderr.contains("scanned 2 package(s), 4 file(s): 1 finding(s)"), "{}", out.stderr);
 }
 
 #[test]

@@ -1,0 +1,17 @@
+[Unit]
+Description=Heimdall -- ClamAV's signatures arrived or changed: packages waiting for them are scanned
+Documentation=https://github.com/Artifex-Technologies/Heimdall/blob/main/docs/IMMUNITY.md
+# on exactly when the package scan is: the package links this into heimdall-pkgscan.path's wants (so an upgrade gets it too,
+# where heimdall-enable-defaults never runs again), and it stops with that unit
+PartOf=heimdall-pkgscan.path
+After=heimdall-pkgscan.path
+
+[Path]
+# freshclam writes main and daily here. A new install's first start has none yet, and its packages wait in pending.json
+# (HEI-107): their arrival starts the scan. Later updates start it too, and a run with nothing waiting ends at once.
+# A change, not a state (no Condition, no PathExists): nothing here starts it again and again. No MakeDirectory: ClamAV's
+# package owns this folder, and one made by systemd (root's, 0700) would lock freshclam out
+PathChanged=/var/lib/clamav
+Unit=heimdall-pkgscan.service
+# freshclam's burst of writes must never stop the watch
+TriggerLimitIntervalSec=0
