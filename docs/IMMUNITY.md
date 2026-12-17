@@ -253,7 +253,13 @@ as root, past every place the downloads guard watches.
 2. **Scanned afterwards, at idle priority.** `heimdall-pkgscan.path` sees the folder is not empty and starts
    `heimdall-pkgscan.service` (root; `Nice=19`, `IOSchedulingClass=idle`, and the command sets both for itself when run by
    hand). It moves the names into `pending.json` and empties the queue, then waits while a game runs
-   (`yggdrasil-gametime status`, asked every 5 minutes as the long audits do; one journal line).
+   (`yggdrasil-gametime status`, asked every 5 minutes as the long audits do; one journal line). Until freshclam has
+   brought ClamAV's own signatures (`main` or `daily`, `.cvd` or `.cld`, in `/var/lib/clamav`: a new install's first
+   start) nothing is scanned and the run still ends well: the names wait in `pending.json` (one journal line), and
+   `heimdall-pkgscan-db.path` starts the scan when the signatures arrive (HEI-107). Heimdall's own hashes there are not
+   enough: a scan with them alone would mark the packages scanned. That watch is a change in the folder, never a state, and
+   runs with `heimdall-pkgscan.path` (it is in that unit's wants, so upgrades get it too); a run with nothing waiting ends
+   at once.
 3. pacman says each package's version and files (`pacman -Q`, `pacman -Ql`). A package already scanned at the version
    installed (`scanned.json`) is not scanned again; one no longer installed is let go.
 4. Every package's files go to ClamAV in one run (`--file-list`): clamdscan with `--fdpass` where clamd's socket is there,
