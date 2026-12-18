@@ -389,15 +389,6 @@ hour for the answer, and runs pkexec when the button is pressed. Only the UUID a
 user manager cannot start it, the notice is shown without the button. If a newer verdict has come in by then, that unit shows
 nothing: the newer verdict has its own notice.
 
-The path unit, `heimdall-wifi-notify.path`, is on for every account (`systemctl --global enable` on a first install), as is
-`heimdall-wifi-aps-ask.path` (the "Join it" question, next section; with the package). Since 2026-12-18 both watch only in
-people's accounts (`ConditionUser=!@system`, HEI-108): the login screen's greeter is a system account with a user manager of
-its own, and there, after each Wi-Fi check at the login screen, the notifier failed to make `/.local/state/heimdall` (the
-greeter's home is `/`), and the question went where no one could answer it. Started by hand (`systemctl --user start
-heimdall-wifi-notify.service`), the notifier still runs in any account. Test: `UserUnits` in
-`packaging/tests/test_install_layout.py` (every user unit on for every account has the condition; systemd's own answer as
-the greeter, uid 955 in a virtual machine, and as uids 1000 and 60000).
-
 To try it, on a WPA2 or WPA3 network I have not trusted:
 
 ```
@@ -412,6 +403,15 @@ heimdall-wifi-guard status                        # after the button: "NAME: tru
 
 Tests: `notify_trust_button` in `rust/heimdall/tests/cli_wifitools.rs` (fakes of nmcli, systemd-run, notify-send and pkexec:
 the arguments of each call, the cases without a button, the answers, both sides together).
+
+The path unit, `heimdall-wifi-notify.path`, is on for every account (`systemctl --global enable` on a first install), as is
+`heimdall-wifi-aps-ask.path` (the "Join it" question, next section; with the package). Since 2026-12-18 both watch only in
+people's accounts (`ConditionUser=!@system`, HEI-108): the login screen's greeter is a system account with a user manager of
+its own, and there, after each Wi-Fi check at the login screen, the notifier would fail to make `/.local/state/heimdall`
+(the greeter's home is `/`; read in its code and run with that home, not yet seen at a real login screen), and the question
+would go where no one could answer it. Started by hand (`systemctl --user start heimdall-wifi-notify.service`), the notifier
+still runs in any account. Test: `UserUnits` in `packaging/tests/test_install_layout.py` (every user unit on for every
+account has the condition; systemd's own answer as the greeter, uid 955 in a virtual machine, and as uids 1000 and 60000).
 
 ## Only access points it has joined (every saved network)
 
