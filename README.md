@@ -254,7 +254,9 @@ The tests are offline and use only the standard library: no Sarina, no model, no
 `packaging/install.sh DESTDIR` installs everything (the daemon, the updaters, the Wi-Fi check and guard, the DNS block list, the
 containment, request and inventory units, and the docs). Every package recipe calls it (`packaging/arch/PKGBUILD`, Labyrinth's
 and LykanOS's `heimdall-git`), so the file list lives in one place. On a fresh install a pacman hook switches on the service,
-its timers and the path units, never again on upgrades.
+its timers and the path units, never again on upgrades. The user units on for every account (the Wi-Fi notices, the question
+before an unknown access point, the downloads guard) start only in people's accounts, never in a system account such as the
+login screen's.
 
 The service is sandboxed (`ProtectSystem=strict`, `ProtectHome=read-only`). The optional connection-watch drop-in
 (`heimdall-connwatch.conf.example`) gives it read-only `CAP_SYS_PTRACE` and `CAP_DAC_READ_SEARCH`, to see which program owns a

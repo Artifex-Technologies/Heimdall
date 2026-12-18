@@ -1,5 +1,9 @@
 [Unit]
 Description=Show Heimdall's verdict on a Wi-Fi network when it is checked
+# on for every account (systemctl --global enable, heimdall-enable-defaults), so it also watched in the login screen's
+# greeter, a system account whose home is /: after each Wi-Fi check at the login screen the notifier there could not make
+# /.local/state/heimdall and failed (HEI-108). People's accounts only; the service still runs anywhere when started by hand
+ConditionUser=!@system
 
 [Path]
 PathChanged=/run/heimdall-wifi/last.json

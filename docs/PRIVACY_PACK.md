@@ -35,8 +35,8 @@ The fourth switch (viewer apps) is Labyrinth's own, kept by `labyrinth-appnet` (
 
 ## 1. The downloads guard (`heimdall-fileguard`)
 
-A user service, `heimdall-fileguard.service` (on for every account through `graphical-session.target.wants`), watches with
-inotify:
+A user service, `heimdall-fileguard.service` (on for every account through `graphical-session.target.wants`, but never in a
+system account such as a login screen's: `ConditionUser=!@system`, HEI-108), watches with inotify:
 
 - the desktop's download folder (`XDG_DOWNLOAD_DIR` in `~/.config/user-dirs.dirs`, else `~/Downloads`);
 - the torrent clients' folders: Deluge (`download_location`, and `move_completed_path` when moving is on, from

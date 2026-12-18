@@ -10,6 +10,9 @@ Description=Heimdall file guard (downloads and new files: what contacts a server
 Documentation=file:///usr/share/doc/heimdall-private-mic/PRIVACY_PACK.md
 After=graphical-session.target
 PartOf=graphical-session.target
+# on for every account, so a login screen that reaches graphical-session.target in its system account would start it
+# there too, watching folders no person uses (HEI-108). People's accounts only
+ConditionUser=!@system
 
 [Service]
 Type=exec
