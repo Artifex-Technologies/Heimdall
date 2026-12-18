@@ -4,6 +4,7 @@ helpers are installed, and the Wi-Fi helpers are links to heimdalld, started und
 notifier's Python programs are gone since HEI-72; heimdall-wifi-check's stays in packaging/arch as its port's reference, never
 installed). Without a Rust build the package is not made at all."""
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -16,7 +17,7 @@ HELPERS = ("heimdall-wifi-check", "heimdall-wifi-guard", "heimdall-wifi-notify")
 USAGE = "heimdall-dns-blocklist: block known bad domains"
 
 
-def install(with_rust):
+def install(with_rust, part=None):
     src = tempfile.mkdtemp()
     for d in ("packaging", "docs"):
         shutil.copytree(os.path.join(REPO, d), os.path.join(src, d), ignore=shutil.ignore_patterns("__pycache__"))
@@ -30,8 +31,16 @@ def install(with_rust):
                     '[ "$n" = heimdall-dns-blocklist ] && [ $# -eq 0 ] && { echo "%s"; exit 2; }\n'
                     'echo "rust $n"\n' % USAGE)
         os.chmod(rs, 0o755)
+    if part == "private-mic":
+        # its builds as empty stand-ins: only where they go is looked at
+        for f in ("heimdall-scrub", "heimdall-private-mic", "libheimdall_scrub_ladspa.so", "heimdall-fileguard",
+                  "heimdall-strip"):
+            open(os.path.join(src, "rust", "target", "release", f), "w").close()
+        os.makedirs(os.path.join(src, "rust", "scrub"))
+        shutil.copy(os.path.join(REPO, "rust", "scrub", "NOTICE"), os.path.join(src, "rust", "scrub"))
     dest = tempfile.mkdtemp()
-    r = subprocess.run(["sh", os.path.join(src, "packaging", "install.sh"), dest], cwd=src, capture_output=True, text=True)
+    r = subprocess.run(["sh", os.path.join(src, "packaging", "install.sh"), dest, *([part] if part else [])], cwd=src,
+                       capture_output=True, text=True)
     return dest, r
 
 
@@ -219,6 +228,95 @@ class Layout(unittest.TestCase):
             self.assertRegex(fh.read(), r"(?ms)^\[Path\].*^TriggerLimitIntervalSec=0$")
         # no default file from this package: the operating system's recipe adds one where the answer is no
         self.assertFalse(os.path.lexists(os.path.join(d, "usr/share/heimdall/net-before-signin")))
+
+
+# heimdall-enable-defaults' `systemctl --global enable UNIT`, in the script and in its Rust port (the one installed)
+GLOBAL_ENABLE = [("packaging/net/heimdall-enable-defaults", r"systemctl --global enable (\S+)"),
+                 ("rust/heimdall/src/cli/shtools/enable_defaults.rs", r'"--global", "enable", "([^"]+)"')]
+
+
+def user_units():
+    """The user units heimdall-git and heimdall-private-mic-git install (name: text), and the names of those on for every
+    account: a link the package makes in a target's wants, heimdall-enable-defaults' global enable, or an [Install] section,
+    which lets an operating system enable it for every account."""
+    units, on = {}, set()
+    for part in (None, "private-mic"):
+        d, r = install(True, part)
+        assert r.returncode == 0, r.stderr
+        top = os.path.join(d, "usr/lib/systemd/user")
+        for root, _, files in os.walk(top):
+            for f in files:
+                if root == top:
+                    with open(os.path.join(root, f)) as fh:
+                        units[f] = fh.read()
+                elif root.endswith(".wants"):
+                    on.add(f)
+    for f, pattern in GLOBAL_ENABLE:
+        with open(os.path.join(REPO, f)) as fh:
+            named = re.findall(pattern, fh.read())
+        assert named, f
+        on.update(named)
+    on.update(u for u, text in units.items() if re.search(r"(?m)^\[Install\]$", text))
+    return units, sorted(on)
+
+
+def conditions(unit):
+    """The condition lines of a unit's [Unit] section."""
+    section, out = "", []
+    for line in unit.splitlines():
+        line = line.strip()
+        if line.startswith("["):
+            section = line
+        elif section == "[Unit]" and line.startswith("Condition"):
+            out.append(line)
+    return out
+
+
+def holds_as(uid, conds):
+    """systemd's own answer to `conds` as `uid` (a user namespace maps this account to it), or None where that cannot be
+    asked here (no unshare or systemd-analyze, or no user namespaces)."""
+    try:
+        o = subprocess.run(["unshare", "--map-user=%d" % uid, "--map-group=%d" % uid, "systemd-analyze", "condition",
+                            *conds], capture_output=True, text=True)
+    except OSError:
+        return None
+    said = o.stdout + o.stderr
+    if "Conditions succeeded." in said:
+        return True
+    if "Conditions failed." in said:
+        return False
+    return None
+
+
+class UserUnits(unittest.TestCase):
+    """HEI-108: the user units on for every account start only in people's accounts. The login screen's greeter (greetd's
+    `greeter`, a system account whose home is /) has a user manager of its own, so heimdall-wifi-notify.path watched there
+    too, and after each Wi-Fi check the notifier there failed to make /.local/state/heimdall. The guard is on what is
+    switched on, not on the services the path units start: in a system account those are never started, and started by
+    hand they run anywhere."""
+
+    GUARDED = ["heimdall-fileguard.service", "heimdall-wifi-aps-ask.path", "heimdall-wifi-notify.path"]
+
+    def test_every_unit_on_for_every_account_starts_only_for_people(self):
+        units, on = user_units()
+        self.assertEqual(on, self.GUARDED)
+        for u in self.GUARDED:
+            self.assertEqual(conditions(units[u]), ["ConditionUser=!@system"], u)
+            if u.endswith(".path"):
+                self.assertEqual(conditions(units[u[:-len(".path")] + ".service"]), [], u)
+
+    def test_systemd_skips_them_for_a_system_account_and_starts_them_for_a_person(self):
+        units, _ = user_units()
+        for u in self.GUARDED:
+            conds = conditions(units[u])
+            # with none, systemd-analyze only says "Too few arguments", which would read as not askable here
+            self.assertTrue(conds, u)
+            # 955: greetd's greeter in a Labyrinth OS virtual machine; 1000 and 60000: the first account and one near the
+            # top of the range
+            said = [holds_as(uid, conds) for uid in (955, 1000, 60000)]
+            if None in said:
+                self.skipTest("systemd-analyze in a user namespace is not available here")
+            self.assertEqual(said, [False, True, True], u)
 
 
 if __name__ == "__main__":

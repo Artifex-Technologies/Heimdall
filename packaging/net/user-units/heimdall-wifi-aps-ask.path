@@ -1,5 +1,8 @@
 [Unit]
 Description=Ask before a saved Wi-Fi network joins through an access point it has never joined
+# on for every account (default.target.wants, from the package), so it also watched in the login screen's greeter, a system
+# account where the question reached no one who could answer it (HEI-108). People's accounts only
+ConditionUser=!@system
 
 [Path]
 PathChanged=/run/heimdall-wifi-aps/ask
