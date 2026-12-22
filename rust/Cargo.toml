@@ -25,3 +25,11 @@ opt-level = 3
 
 [profile.dev.package.flyover-attack]
 opt-level = 3
+
+# The privacy pack's tests with 100,000 files write and read lists of 50 MB, and its bombs are unpacked: the same for the two
+# crates that do that work.
+[profile.dev.package.serde_json]
+opt-level = 3
+
+[profile.dev.package.miniz_oxide]
+opt-level = 3

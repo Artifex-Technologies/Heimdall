@@ -182,7 +182,7 @@ The one "check this file before I use it". For each file:
 | What it really is: a program (Linux, Windows, macOS, or a `#!` script) named like a font, picture, song, video or document | refused |
 | A font extension (`ttf otf ttc otc woff woff2 pfb pfa`) whose content is not a font | refused |
 | The downloads guard's checks (section 1): something that contacts a server when opened | warn |
-| An archive (ZIP, which Office and OpenDocument files are too, tar, compressed tar, a single `.gz/.xz/.zst/.bz2` file): `extract`'s dry run in its sandbox, nothing written, one level deep | bomb, a name that escapes, a file named two ways: refused; too big to check in full, damaged, two entries with one name: warn; encrypted parts: warn |
+| An archive (ZIP, which Office and OpenDocument files are too, tar, compressed tar, a single `.gz/.xz/.zst/.bz2` file): `extract`'s dry run in its sandbox, nothing written, one level deep | bomb, a name that escapes, a file named two ways: refused; too big to check in full, damaged, two entries with one name, or not looked into because the sandbox or a decompressor could not start: warn; encrypted parts: warn |
 | ClamAV: `clamdscan` when the clamd daemon answers, else `clamscan`, else none | known malware: refused; possibly unwanted or a heuristic guess: warn; stopped at a limit: warn ("not fully scanned"); none: `unavailable` |
 
 `--json` prints one document (the keys are a contract with Yggdrasil):
@@ -243,7 +243,22 @@ all, one file) up to caps no flag lifts: 1 TiB unpacked in all (and per file) an
 that escape, files named two ways, files that share bytes, a header that says less than the data holds, links and devices,
 the checks on each file and ClamAV are as without it, and `scan`'s own look into an archive keeps the ordinary limits.
 The unpacking is then given 3 hours of the clock and 1 hour of processor time instead of 5 minutes and 2. A real bomb is still
-stopped: its output reaches a cap, or the disk, and everything written is removed.
+stopped: its output reaches a cap, or the end of the free space the run may use, and everything written is removed.
+
+**The free space** (`--allow-large`, HEI-100, 2026-12-22). A large run never fills the disk: it leaves 1 GiB free, or a
+twentieth of a disk smaller than 20 GiB (a USB stick). What the archive says it unpacks to is held against the rest before
+anything is written: for a ZIP the sizes in its directory (only of the files that will be written: not those left out by
+`--only`, nor encrypted ones), for a plain tar its own size (which also counts what is left out of it, so one that would
+just fit can be refused), in any tar each file's size before that file. The caps come first: an archive that says it holds
+more than 1 TiB is a bomb, however full the disk is. A compressed tar and a single compressed file say nothing in front, and
+a header can lie, so what is really written is counted against the same free space: the bytes, and 4 KiB for every folder
+and file made, or one block of the disk where that is larger, as on an exFAT stick (an archive of folders holds no bytes at
+all). The free space is looked at again after every 16 MiB counted that way, as other programs write too. Either way the
+refusal is kind `write`, and everything written is removed: a bomb in a `.tar.gz` can still use the free space up to the
+reserve before it is stopped. How many files a filesystem can hold is not counted: ext4 has a fixed number and can run out
+of it before its space, which stops the run the same way. A filesystem that does not say how much is free (some network
+ones) is not checked. An ordinary run is not checked either: it writes 512 MiB at most, but the folders it makes are not
+counted, and an archive made to hold very many can take more room than that.
 
 Refused, the whole archive, before or while writing: a name that is absolute or climbs out with `..` ("zip slip", also when it
 only becomes `..` once cleaned), files that share bytes (overlapping entries, quines), a file whose two headers give two
@@ -272,13 +287,21 @@ disk, and the document says what kind of refusal it was, next to the text, for a
 ```
 
 `kind` is `bomb` (every size, ratio and entry limit, and a bomb's overlapping entries or lying headers), `escape`, `trick`,
-`scan` (a file unpacked from it was refused by the checks) or `other` (damaged, two entries with one name, unsupported, a write
-error, a usage error). Only a bomb that is a limit has `limit` (`size` for the archive in all, `file-size` for one file in it, `ratio` or
-`entries`), `value` (what had been counted when the limit was crossed and unpacking stopped: bytes, times the packed size,
-or files; a lower bound, not the archive's final size), `max` (what the limit allowed) and `allowable`: true when another
-run with `--allow-large` might pass that limit, false when this run already had it (it hit the caps) or `value` is already
-over the caps. A window offers Allow only then.
+`scan` (a file unpacked from it was refused by the checks), `write` (HEI-102: no verdict on the archive, the work could not be
+done: the disk is full or has too little room for it, OUTDIR could not be made, the sandbox could not start, or xz, zstd or
+bzip2 is not installed or could not start; `other` until 2026-12-22) or `other` (damaged, two entries with one name,
+unsupported, a usage error). Only a bomb that is a limit has `limit` (`size` for the archive in all, `file-size` for one
+file in it, `ratio` or `entries`), `value` (what had been counted when the limit was crossed and unpacking stopped: bytes,
+times the packed size, or files; a lower bound, not the archive's final size), `max` (what the limit allowed) and
+`allowable`: true when another run with `--allow-large` might pass that limit, false when this run already had it (it hit
+the caps) or `value` is already over the caps. A window offers Allow only then.
 `files` lists what was checked before the stop (a file `scan` refused names itself in `refused`: "NAME: reason").
+
+`"scan": "partial"` is added, whatever the verdict, when ClamAV ran but did not look at everything that was unpacked (HEI-100):
+it keeps its own limits (256 MiB a file, 512 MiB scanned) also after `--allow-large`, so a big video comes back with
+`"clamav":"not-fully-scanned"` and the verdict `warn`; it is not refused. Without the key ClamAV looked at all of it, or, when
+every file says `"clamav":"unavailable"`, at nothing.
+
 Exit 0 done, 1 refused, 2 a usage or reading error (OUTDIR exists, the archive cannot be read; `--json` still prints the
 document with `refused` saying why).
 
@@ -286,9 +309,9 @@ document with `refused` saying why).
 the archive and OUTDIR, then shuts itself in with **Landlock**: it may create files and folders only inside OUTDIR, read and run
 only what is under `/usr` (the decompressors), nothing else (not my home, not `/etc`); TCP is shut where the kernel's Landlock
 knows networks (version 4), and signals and abstract sockets where it knows scopes (version 6). It also takes an empty network
-namespace when the kernel allows it. The parent sets its limits before it starts: 1 GiB of memory (address space), 120 s of
-processor time, 256 MiB per file, 64 open files, no core dump, and kills it after 300 s. A worker that dies of those limits is a
-refusal ("the archive could not be unpacked safely"). I chose Landlock over bubblewrap: it is in the kernel (5.13 and later,
+namespace when the kernel allows it. The parent sets its limits before it starts: 1 GiB of memory (address space; enough for
+the 100,000 files `--allow-large` may open, which a test unpacks), 120 s of processor time, 256 MiB per file, 64 open files,
+no core dump, and kills it after 300 s. A worker that dies of those limits is a refusal ("the archive could not be unpacked safely"). I chose Landlock over bubblewrap: it is in the kernel (5.13 and later,
 also on the Raspberry Pi), needs nothing installed and costs a few system calls, not a process of its own. Without it (an old
 kernel) the unpacking runs under the limits and the namespace only, and says so on standard error. `scan` runs an archive's dry
 run in the same worker.

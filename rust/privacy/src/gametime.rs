@@ -24,7 +24,7 @@ pub fn playing_with(tool: &Path) -> bool {
         .spawn();
     match child {
         Ok(c) => {
-            let out = crate::intake::wait_output(c, Duration::from_secs(5));
+            let out = crate::intake::wait_output(c, Duration::from_secs(5), 1 << 20);
             !out.timed_out && out.status.is_some_and(|s| s.code() == Some(0))
         }
         Err(_) => false,

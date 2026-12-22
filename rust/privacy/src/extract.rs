@@ -44,7 +44,15 @@ impl Default for Limits {
 /// The most one run may unpack in all, even with `--allow-large`: 1 TiB. No flag lifts it.
 pub const ABSOLUTE_TOTAL: u64 = 1 << 40;
 /// The most entries one run may open, even with `--allow-large`. No flag lifts it.
-pub const ABSOLUTE_ENTRIES: usize = 100_000;
+pub const ABSOLUTE_ENTRIES: usize = zip::MAX_ENTRIES;
+/// What `--allow-large` leaves free on the disk it unpacks to: 1 GiB, or a twentieth of a disk smaller than 20 GiB (a USB
+/// stick). It also covers what is not counted (long names in a folder, what other programs write between two looks).
+const RESERVE: u64 = 1 << 30;
+/// How much is written between two looks at the free space.
+const LOOK_EVERY: u64 = 16 << 20;
+/// What a folder or a file counts for at least besides its bytes: a block of its own (100,000 entries can make millions of
+/// folders that hold no byte). A disk with larger blocks (an exFAT stick: 32 or 128 KiB) counts one of those.
+const EACH: u64 = 4096;
 
 impl Limits {
     /// The limits of `--allow-large`: no ratio limit, and size and entries only up to the absolute caps. Everything else
@@ -76,7 +84,8 @@ pub enum Why {
     Damaged,
     /// A kind of archive this does not open.
     Unsupported,
-    /// The files could not be written (a full disk...).
+    /// The files could not be written (a full disk, one with too little room for them...), or the sandbox or a decompressor
+    /// could not start: no verdict on the archive.
     Write,
 }
 
@@ -147,6 +156,11 @@ fn no<T>(why: Why, reason: impl Into<String>) -> Result<T, Refusal> {
 /// A refusal for a limit passed: `why` is Bomb for a ratio, TooBig for a size or the entries.
 fn over<T>(why: Why, limit: &'static str, value: u64, max: u64, reason: impl Into<String>) -> Result<T, Refusal> {
     Err(Refusal { why, reason: reason.into(), over: Some(Over { limit, value, max }) })
+}
+
+/// The files could not be written: `e` says why.
+fn unwritten(e: impl std::fmt::Display) -> Refusal {
+    Refusal { why: Why::Write, reason: format!("the files could not be written: {e}"), over: None }
 }
 
 fn mib(n: u64) -> String {
@@ -265,6 +279,23 @@ pub struct Outcome {
 pub trait Sink {
     fn dir(&mut self, parts: &[String]) -> io::Result<()>;
     fn file(&mut self, parts: &[String]) -> io::Result<Box<dyn Write + '_>>;
+    /// How many bytes may still be written there, when that is known and limited.
+    fn room(&self) -> Option<u64> {
+        None
+    }
+}
+
+/// Refuses what is known not to fit before any of it is written: `what` ("it unpacks to", "a file inside is") takes `need`
+/// bytes by the archive's own headers (they can lie: `Disk` counts what is really written).
+fn fits(sink: &dyn Sink, what: &str, need: u64) -> Result<(), Refusal> {
+    match sink.room() {
+        Some(room) if need > room => {
+            // rounded up, so it never reads as if it fitted
+            let need = need.next_multiple_of(if need < 1 << 20 { 1 << 10 } else { 1 << 20 });
+            Err(unwritten(format!("{what} {} and there is room for {} on that disk", mib(need), mib(room))))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// The dry run: every limit is counted, nothing is written.
@@ -283,22 +314,85 @@ impl Sink for Discard {
 /// (openat with O_NOFOLLOW), and files are created only where nothing is (O_EXCL), so nothing can be redirected out of it.
 pub struct Disk {
     root: std::fs::File,
+    /// With `--allow-large`: what may be written.
+    room: Option<Room>,
+}
+
+/// The free space a large run may use (HEI-100). Counted down from what was free at the start (the bytes written, and `each`
+/// for every folder and file made), as a filesystem may show written data as free space for a while (btrfs, until it is
+/// flushed), and looked at again every `LOOK_EVERY`, as other programs write too.
+struct Room {
+    left: u64,
+    reserve: u64,
+    since_look: u64,
+    /// `EACH`, or the disk's own block where that is larger.
+    each: u64,
+}
+
+impl Room {
+    /// `n` more bytes were taken from the disk `root` is on: an error once only the reserve is left.
+    fn spend(&mut self, root: &std::fs::File, n: u64) -> io::Result<()> {
+        self.since_look += n;
+        let mut full = n > self.left;
+        if self.since_look >= LOOK_EVERY {
+            self.since_look = 0;
+            full |= space(root).is_some_and(|(free, _, _)| free < self.reserve);
+        }
+        if full {
+            return Err(io::Error::other(format!("the disk is nearly full ({} are always left free)", mib(self.reserve))));
+        }
+        self.left -= n;
+        Ok(())
+    }
+}
+
+/// The free bytes (for this user), the size and the block size of the disk a file is on; None when it does not say (some network and FUSE
+/// filesystems give zeros).
+fn space(f: &std::fs::File) -> Option<(u64, u64, u64)> {
+    use std::os::unix::io::AsRawFd;
+    // SAFETY: our own descriptor and a zeroed struct fstatvfs fills in
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::fstatvfs(f.as_raw_fd(), &mut st) } != 0 || st.f_blocks == 0 {
+        return None;
+    }
+    let block = st.f_frsize as u64;
+    Some(((st.f_bavail as u64).saturating_mul(block), (st.f_blocks as u64).saturating_mul(block), block))
+}
+
+/// A file being written, its bytes counted against the room.
+struct Spending<'a> {
+    file: std::fs::File,
+    root: &'a std::fs::File,
+    room: Option<&'a mut Room>,
+}
+
+impl Write for Spending<'_> {
+    fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+        let n = self.file.write(b)?;
+        if let Some(r) = self.room.as_mut() {
+            r.spend(self.root, n as u64)?;
+        }
+        Ok(n)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
 }
 
 fn cstr(s: &str) -> io::Result<std::ffi::CString> {
     std::ffi::CString::new(s).map_err(|_| io::Error::other("a name with a zero byte"))
 }
 
-fn at(parent: &std::fs::File, name: &str, make: bool) -> io::Result<std::fs::File> {
+/// The folder `name` in `parent`, made when it is not there, and whether it was made.
+fn at(parent: &std::fs::File, name: &str) -> io::Result<(std::fs::File, bool)> {
     use std::os::unix::io::{AsRawFd, FromRawFd};
     let c = cstr(name)?;
-    if make {
-        // SAFETY: a valid C string and our own descriptor
-        if unsafe { libc::mkdirat(parent.as_raw_fd(), c.as_ptr(), 0o700) } != 0 {
-            let e = io::Error::last_os_error();
-            if e.raw_os_error() != Some(libc::EEXIST) {
-                return Err(e);
-            }
+    // SAFETY: a valid C string and our own descriptor
+    let made = unsafe { libc::mkdirat(parent.as_raw_fd(), c.as_ptr(), 0o700) } == 0;
+    if !made {
+        let e = io::Error::last_os_error();
+        if e.raw_os_error() != Some(libc::EEXIST) {
+            return Err(e);
         }
     }
     // SAFETY: as above; the descriptor returned is ours
@@ -308,23 +402,41 @@ fn at(parent: &std::fs::File, name: &str, make: bool) -> io::Result<std::fs::Fil
         return Err(io::Error::last_os_error());
     }
     // SAFETY: a descriptor we just opened and own
-    Ok(unsafe { std::fs::File::from_raw_fd(fd) })
+    Ok((unsafe { std::fs::File::from_raw_fd(fd) }, made))
 }
 
 impl Disk {
     pub fn open(dir: &Path) -> io::Result<Disk> {
         use std::os::unix::fs::OpenOptionsExt;
         let root = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC).open(dir)?;
-        Ok(Disk { root })
+        Ok(Disk { root, room: None })
     }
 
-    fn walk(&self, dirs: &[String]) -> io::Result<Option<std::fs::File>> {
+    /// `open` for a large run: it stops while the disk still has its reserve.
+    pub fn open_sparing(dir: &Path) -> io::Result<Disk> {
+        let mut d = Disk::open(dir)?;
+        d.room = space(&d.root).map(|(free, size, block)| {
+            let reserve = RESERVE.min(size / 20);
+            Room { left: free.saturating_sub(reserve), reserve, since_look: 0, each: EACH.max(block) }
+        });
+        Ok(d)
+    }
+
+    fn walk(&mut self, dirs: &[String]) -> io::Result<Option<std::fs::File>> {
         let mut cur: Option<std::fs::File> = None;
         for d in dirs {
-            let next = at(cur.as_ref().unwrap_or(&self.root), d, true)?;
+            let (next, made) = at(cur.as_ref().unwrap_or(&self.root), d)?;
+            if made {
+                self.count_one()?;
+            }
             cur = Some(next);
         }
         Ok(cur)
+    }
+
+    /// A folder or a file was made: it takes room however little is in it.
+    fn count_one(&mut self) -> io::Result<()> {
+        self.room.as_mut().map_or(Ok(()), |r| r.spend(&self.root, r.each))
     }
 }
 
@@ -352,7 +464,13 @@ impl Sink for Disk {
             return Err(io::Error::last_os_error());
         }
         // SAFETY: a descriptor we just opened and own
-        Ok(Box::new(io::BufWriter::with_capacity(64 << 10, unsafe { std::fs::File::from_raw_fd(fd) })))
+        let file = unsafe { std::fs::File::from_raw_fd(fd) };
+        self.count_one()?;
+        Ok(Box::new(io::BufWriter::with_capacity(64 << 10, Spending { file, root: &self.root, room: self.room.as_mut() })))
+    }
+
+    fn room(&self) -> Option<u64> {
+        self.room.as_ref().map(|r| r.left)
     }
 }
 
@@ -511,7 +629,7 @@ fn pump(r: &mut dyn Read, w: &mut dyn Write, m: &mut Meter, caps: &Caps, mut crc
                     lim.per_file,
                     format!("a file inside is bigger than {}", mib(lim.per_file)),
                 ),
-                _ => no(Why::Write, format!("the files could not be written: {e}")),
+                _ => Err(unwritten(e)),
             };
         }
     }
@@ -520,7 +638,7 @@ fn pump(r: &mut dyn Read, w: &mut dyn Write, m: &mut Meter, caps: &Caps, mut crc
 
 fn finish(w: Box<dyn Write + '_>) -> Result<(), Refusal> {
     let mut w = w;
-    w.flush().map_err(|e| Refusal { why: Why::Write, reason: format!("the files could not be written: {e}"), over: None })
+    w.flush().map_err(unwritten)
 }
 
 // ---- ZIP ----
@@ -577,6 +695,35 @@ fn not_made(k: ZipKind) -> &'static str {
     }
 }
 
+/// Why an entry of a ZIP is left out, when it is.
+fn zip_skips(e: &zip::Entry, parts: &[String], kind: ZipKind, o: &Options) -> Option<String> {
+    if !matches!(kind, ZipKind::File | ZipKind::Dir) {
+        Some(not_made(kind).into())
+    } else if kind == ZipKind::Dir {
+        None
+    } else if !o.keeps(parts) {
+        Some(o.only_words())
+    } else if e.encrypted() {
+        Some("encrypted: Heimdall cannot look inside, so it was not extracted".into())
+    } else if e.method != 0 && e.method != 8 {
+        Some(format!("packed with a method Heimdall does not read ({})", e.method))
+    } else {
+        None
+    }
+}
+
+/// A size a ZIP's directory gives, held against the limits: the file's own, and with all those before it (`promised`).
+fn admit(size: u64, promised: &mut u64, lim: &Limits) -> Result<(), Refusal> {
+    if size > lim.per_file {
+        return over(Why::TooBig, "file-size", size, lim.per_file, format!("a file inside is bigger than {}", mib(lim.per_file)));
+    }
+    *promised = promised.saturating_add(size);
+    if *promised > lim.total {
+        return over(Why::TooBig, "size", *promised, lim.total, format!("it unpacks to more than {} in all", mib(lim.total)));
+    }
+    Ok(())
+}
+
 /// Extracts a ZIP archive into `sink` (or, with Discard, checks it).
 pub fn zip(src: &dyn Source, o: &Options, sink: &mut dyn Sink) -> Outcome {
     let mut out = Outcome::default();
@@ -590,16 +737,16 @@ pub fn zip(src: &dyn Source, o: &Options, sink: &mut dyn Sink) -> Outcome {
 
 fn zip_inner(src: &dyn Source, o: &Options, sink: &mut dyn Sink, m: &mut Meter, out: &mut Outcome) -> Result<(), Refusal> {
     let lim = o.limits;
+    let many = |n: u64| {
+        if n > lim.entries as u64 {
+            return over(Why::TooBig, "entries", n, lim.entries as u64, format!("it holds more than {} files", lim.entries));
+        }
+        Ok(())
+    };
+    // before the directory is read: the reader refuses one over the absolute cap as if it were damaged
+    many(zip::says_it_holds(src).unwrap_or(0))?;
     let a = zip::read(src).map_err(|e| Refusal { why: Why::Damaged, reason: e, over: None })?;
-    if a.declared > lim.entries as u64 || a.entries.len() > lim.entries {
-        return over(
-            Why::TooBig,
-            "entries",
-            a.declared.max(a.entries.len() as u64),
-            lim.entries as u64,
-            format!("it holds more than {} files", lim.entries),
-        );
-    }
+    many(a.entries.len() as u64)?;
     if a.declared != a.entries.len() as u64 {
         return no(Why::Damaged, "its list of files is damaged");
     }
@@ -637,47 +784,33 @@ fn zip_inner(src: &dyn Source, o: &Options, sink: &mut dyn Sink, m: &mut Meter, 
         names.add(&parts, kind == ZipKind::Dir)?;
         plan.push((i, parts, kind));
     }
+    if sink.room().is_some() {
+        // a large run: all the sizes before anything is written, first against the caps (more room would not help there), then
+        // against the free space. Not in an ordinary or a dry run: there a bomb in front of a file that is too big is found first
+        let mut need = 0;
+        for (i, parts, kind) in &plan {
+            if *kind == ZipKind::File && zip_skips(&a.entries[*i], parts, *kind, o).is_none() {
+                admit(a.entries[*i].usize, &mut need, &lim)?;
+            }
+        }
+        fits(sink, "it unpacks to", need)?;
+    }
     let mut promised: u64 = 0;
     for (i, parts, kind) in plan {
         let e = &a.entries[i];
+        if let Some(reason) = zip_skips(e, &parts, kind, o) {
+            out.skipped.push(Skipped { name: lookalike::visible(&e.name_lossy()), reason });
+            continue;
+        }
+        if kind == ZipKind::Dir {
+            if o.only.is_empty() {
+                sink.dir(&parts).map_err(unwritten)?;
+            }
+            continue;
+        }
         let shown = lookalike::visible(&e.name_lossy());
-        match kind {
-            ZipKind::Dir => {
-                if o.only.is_empty() {
-                    sink.dir(&parts).map_err(|e| Refusal {
-                        why: Why::Write,
-                        reason: format!("the files could not be written: {e}"),
-                        over: None,
-                    })?;
-                }
-                continue;
-            }
-            ZipKind::File => {}
-            k => {
-                out.skipped.push(Skipped { name: shown, reason: not_made(k).into() });
-                continue;
-            }
-        }
-        if !o.keeps(&parts) {
-            out.skipped.push(Skipped { name: shown, reason: o.only_words() });
-            continue;
-        }
-        if e.encrypted() {
-            out.skipped.push(Skipped { name: shown, reason: "encrypted: Heimdall cannot look inside, so it was not extracted".into() });
-            continue;
-        }
-        if e.method != 0 && e.method != 8 {
-            out.skipped.push(Skipped { name: shown, reason: format!("packed with a method Heimdall does not read ({})", e.method) });
-            continue;
-        }
         // a header that admits to too much ends it early (a header that hides it is caught while unpacking)
-        if e.usize > lim.per_file {
-            return over(Why::TooBig, "file-size", e.usize, lim.per_file, format!("a file inside is bigger than {}", mib(lim.per_file)));
-        }
-        promised = promised.saturating_add(e.usize);
-        if promised > lim.total {
-            return over(Why::TooBig, "size", promised, lim.total, format!("it unpacks to more than {} in all", mib(lim.total)));
-        }
+        admit(e.usize, &mut promised, &lim)?;
         let (start, len) = zip::data_range(src, e).map_err(|err| Refusal { why: Why::Damaged, reason: err, over: None })?;
         if e.method == 0 && len != e.usize {
             return no(Why::Damaged, "a file inside is damaged (its sizes disagree)");
@@ -686,12 +819,7 @@ fn zip_inner(src: &dyn Source, o: &Options, sink: &mut dyn Sink, m: &mut Meter, 
         let mut reader: Box<dyn Read> = if e.method == 8 { Box::new(flate2::read::DeflateDecoder::new(range)) } else { Box::new(range) };
         let mut crc = flate2::Crc::new();
         let caps = Caps { packed: Some(len), declared: Some(e.usize), count: true };
-        let w = sink.file(&parts).map_err(|err| Refusal {
-            why: Why::Write,
-            reason: format!("the files could not be written: {err}"),
-            over: None,
-        });
-        let mut w = w?;
+        let mut w = sink.file(&parts).map_err(unwritten)?;
         let n = pump(&mut reader, &mut w, m, &caps, Some(&mut crc))?;
         finish(w)?;
         if n != e.usize {
@@ -860,17 +988,18 @@ fn stream_inner<R: Read>(
             return Ok(());
         }
         let caps = Caps { packed: None, declared: None, count: false };
-        let mut w = sink.file(&parts).map_err(|e| Refusal {
-            why: Why::Write,
-            reason: format!("the files could not be written: {e}"),
-            over: None,
-        })?;
+        let mut w = sink.file(&parts).map_err(unwritten)?;
         let mut head = io::Cursor::new(block[..got].to_vec());
         let mut rest = (&mut head).chain(c.by_ref());
         let n = pump(&mut rest, &mut w, &mut Meter { lim, archive: u64::MAX, total: 0 }, &caps, None)?;
         finish(w)?;
         out.files.push(Written { name: shown, path: parts.join("/"), size: n });
         return Ok(());
+    }
+    if !compressed && o.only.is_empty() && sink.room().is_some() {
+        // a plain tar never unpacks to more than its own size (to less when an entry is left out): the cap, then the free space
+        Meter { total: 0, ..c.m }.add(c.m.archive)?;
+        fits(sink, "it is", c.m.archive)?;
     }
     let mut names = Names::default();
     let mut entries = 0usize;
@@ -970,11 +1099,7 @@ fn stream_inner<R: Read>(
             b'0' | 0 | b'7' => None,
             b'5' => {
                 if o.only.is_empty() {
-                    sink.dir(&parts).map_err(|e| Refusal {
-                        why: Why::Write,
-                        reason: format!("the files could not be written: {e}"),
-                        over: None,
-                    })?;
+                    sink.dir(&parts).map_err(unwritten)?;
                 }
                 skip(c, padded)?;
                 continue;
@@ -995,12 +1120,9 @@ fn stream_inner<R: Read>(
         if size > lim.per_file {
             return over(Why::TooBig, "file-size", size, lim.per_file, format!("a file inside is bigger than {}", mib(lim.per_file)));
         }
+        fits(sink, "a file inside is", size)?;
         let caps = Caps { packed: None, declared: None, count: false };
-        let mut w = sink.file(&parts).map_err(|e| Refusal {
-            why: Why::Write,
-            reason: format!("the files could not be written: {e}"),
-            over: None,
-        })?;
+        let mut w = sink.file(&parts).map_err(unwritten)?;
         let n = {
             let mut body = c.by_ref().take(size);
             pump(&mut body, &mut w, &mut Meter { lim, archive: u64::MAX, total: 0 }, &caps, None)?

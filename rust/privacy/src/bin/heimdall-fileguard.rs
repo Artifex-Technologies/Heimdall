@@ -27,7 +27,8 @@ const HELP: &str = "heimdall-fileguard: does a downloaded file contact a server 
                                               unpack ZIP, tar, tar.gz/.xz/.zst/.bz2 safely into OUTDIR (made new), each
                                               file then checked like scan; exit 0: done, 1: refused, 2: usage or reading;
                                               --allow-large (for this run only) lifts the size and ratio limits up to
-                                              1 TiB and 100,000 files, never the name or trick checks
+                                              1 TiB and 100,000 files, never the name or trick checks, and
+                                              never fills the disk
 
 It never changes a file it checks. Switch the guard off in Settings > Security > Privacy > Check downloads.";
 

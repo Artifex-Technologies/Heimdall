@@ -575,6 +575,14 @@ fn large_lifts_the_size_and_ratio_limits_and_nothing_else() {
     let entries: Vec<Raw> = (0..101).map(|i| Raw::stored(&format!("f{i}"), b"")).collect();
     assert_eq!(over(&dry_zip(&build(&entries), &large(64 << 20, 100))), Some(("entries", 101, 100)));
     assert!(dry_zip(&build(&entries), &large(64 << 20, 101)).refused.is_none());
+    // the reader opens no ZIP with more than 100,000 entries: that is said as the cap it is, not as damage, by a plain ZIP's
+    // number and by a ZIP64's
+    let mut zip64 =
+        [&b"PK\x06\x06"[..], &[0; 28], &100_001u64.to_le_bytes(), &[0; 16], b"PK\x06\x07", &[0; 16], b"PK\x05\x06", &[0; 6]].concat();
+    zip64.extend([0xFF; 12]);
+    zip64.extend([0; 2]);
+    let o = dry_zip(&zip64, &Options { only: vec![], limits: Limits::large() });
+    assert_eq!((why(&o), over(&o)), (Some(Why::TooBig), Some(("entries", 100_001, 100_000))), "{o:?}");
     // the real constants are what the documentation says
     let l = Limits::large();
     assert_eq!((l.total, l.per_file, l.entries, l.ratio), (1 << 40, 1 << 40, 100_000, u64::MAX));
@@ -594,4 +602,141 @@ fn large_lifts_the_size_and_ratio_limits_and_nothing_else() {
     let mut r = Raw::file("lie.bin", &vec![0u8; 1 << 20]);
     r.usize = 10;
     assert_eq!(why(&dry_zip(&build(&[r]), &large(64 << 20, 100))), Some(Why::Bomb));
+}
+
+/// A disk with little room that remembers what was made on it.
+struct Small {
+    room: u64,
+    made: Vec<String>,
+}
+
+impl Sink for Small {
+    fn dir(&mut self, _: &[String]) -> io::Result<()> {
+        Ok(())
+    }
+    fn file(&mut self, parts: &[String]) -> io::Result<Box<dyn Write + '_>> {
+        self.made.push(parts.join("/"));
+        Ok(Box::new(io::sink()))
+    }
+    fn room(&self) -> Option<u64> {
+        Some(self.room)
+    }
+}
+
+/// HEI-100: what an archive says it unpacks to is held against the free space before a byte is written.
+#[test]
+fn what_does_not_fit_is_refused_before_anything_is_written() {
+    let large = |only: &[&str]| Options { only: only.iter().map(|s| s.to_string()).collect(), limits: Limits::lifted(64 << 20, 100) };
+    let small = |room| Small { room, made: vec![] };
+    let mib = vec![7u8; 1 << 20];
+    let secret = Raw { flags: 1, ..Raw::file("secret.bin", &mib) };
+    let z = build(&[Raw::file("a.txt", b"small"), Raw::file("b.bin", &mib), secret, Raw::file("c.bin", &mib)]);
+    let mut disk = small((2 << 20) + 4);
+    let o = zip(&z.as_slice(), &large(&[]), &mut disk);
+    assert_eq!((why(&o), disk.made.len(), o.unpacked), (Some(Why::Write), 0, 0), "{o:?}");
+    assert_eq!(o.refused.unwrap().reason, "the files could not be written: it unpacks to 3 MiB and there is room for 2 MiB on that disk");
+    // the encrypted file is left out, so it needs no room; nor do the files --only leaves out
+    assert_eq!(why(&zip(&z.as_slice(), &large(&[]), &mut small((2 << 20) + 5))), None);
+    assert_eq!(why(&zip(&z.as_slice(), &large(&["txt"]), &mut small(5))), None);
+    // a plain tar: its own size
+    let t = tar(&[(b"a.txt", b'0', b"small"), (b"b.bin", b'0', &mib)]);
+    let mut disk = small(1 << 20);
+    let o = stream(&mut &t[..], t.len() as u64, "x.tar", false, &large(&[]), &mut disk);
+    assert_eq!((why(&o), disk.made.len()), (Some(Why::Write), 0), "{o:?}");
+    assert_eq!(o.refused.unwrap().reason, "the files could not be written: it is 2 MiB and there is room for 1 MiB on that disk");
+    assert_eq!(why(&stream(&mut &t[..], t.len() as u64, "x.tar", false, &large(&["txt"]), &mut small(5))), None);
+    // a compressed tar says nothing in front: each file is held against the room when its header comes
+    let g = gzip(&t);
+    let mut disk = small(1 << 19);
+    let o = stream(&mut flate2::read::MultiGzDecoder::new(&g[..]), g.len() as u64, "x.tar.gz", true, &large(&[]), &mut disk);
+    assert_eq!((why(&o), disk.made), (Some(Why::Write), vec!["a.txt".to_string()]), "{o:?}");
+    // a small one is said in KiB
+    let o = zip(&build(&[Raw::file("a.txt", b"small")]).as_slice(), &large(&[]), &mut small(4));
+    assert_eq!(o.refused.unwrap().reason, "the files could not be written: it unpacks to 1 KiB and there is room for 0 KiB on that disk");
+}
+
+/// HEI-100: what is over a cap no flag lifts is a bomb with its limit, however little room there is: freeing space would not
+/// help. A run without `--allow-large` still finds a bomb in front of a file that is too big.
+#[test]
+fn a_cap_comes_before_the_free_space() {
+    let large = Options { only: vec![], limits: Limits::lifted(64 << 20, 100) };
+    let claims = |name: &str, mib: u32| Raw { usize: mib << 20, ..Raw::file(name, b"x") };
+    let mut disk = Small { room: 1 << 20, made: vec![] };
+    let o = zip(&build(&[claims("a", 40), claims("b", 40)]).as_slice(), &large, &mut disk);
+    assert_eq!((why(&o), over(&o)), (Some(Why::TooBig), Some(("size", 80 << 20, 64 << 20))), "{o:?}");
+    let o = zip(&build(&[claims("a", 1), claims("b", 65)]).as_slice(), &large, &mut disk);
+    assert_eq!((why(&o), over(&o)), (Some(Why::TooBig), Some(("file-size", 65 << 20, 64 << 20))), "{o:?}");
+    let t = tar(&[(b"a", b'0', &[7u8; 4096])]);
+    let o = stream(&mut &t[..], 65 << 20, "x.tar", false, &large, &mut disk);
+    assert_eq!((why(&o), over(&o)), (Some(Why::TooBig), Some(("size", 65 << 20, 64 << 20))), "{o:?}");
+    assert!(disk.made.is_empty(), "nothing was written: {:?}", disk.made);
+    let zeros = Raw::file("zeros", &vec![0u8; 3 << 20]);
+    assert_eq!(why(&dry_zip(&build(&[zeros, claims("b", 65)]), &opts())), Some(Why::Bomb));
+}
+
+/// HEI-100: a folder and an empty file take room as well: many of them stop at the room, and the free space is looked at
+/// again after enough of them (here the disk is always below its reserve).
+#[test]
+fn folders_and_empty_files_count_against_the_free_space() {
+    let large = Options { only: vec![], limits: Limits::lifted(1 << 30, 10_000) };
+    // 40 folders in each of 125 entries, and 5,000 files
+    let deep: Vec<String> = (0..125).map(|i| format!("{i:03}{}", "/d".repeat(39))).collect();
+    let flat: Vec<String> = (0..5_000).map(|i| format!("{i:04}")).collect();
+    let packed = |names: &[String], ty: u8| gzip(&tar(&names.iter().map(|n| (n.as_bytes(), ty, &b""[..])).collect::<Vec<_>>()));
+    for (kind, names, ty) in [("folders", &deep, b'5'), ("files", &flat, b'0')] {
+        let g = packed(names, ty);
+        for (what, room, most) in [
+            ("room", Room { left: 1_000 * EACH, reserve: 0, since_look: 0, each: EACH }, 1_000),
+            ("reserve", Room { left: 1 << 40, reserve: u64::MAX, since_look: 0, each: EACH }, LOOK_EVERY / EACH),
+            // an exFAT stick gives each one 32 KiB
+            ("stick", Room { left: 1_000 * EACH, reserve: 0, since_look: 0, each: 8 * EACH }, 125),
+            ("stick-reserve", Room { left: 1 << 40, reserve: u64::MAX, since_look: 0, each: 8 * EACH }, LOOK_EVERY / EACH / 8),
+        ] {
+            let (base, out) = place(&format!("many-{kind}-{what}"));
+            let mut disk = Disk::open(&out).unwrap();
+            disk.room = Some(room);
+            let o = stream(&mut flate2::read::MultiGzDecoder::new(&g[..]), g.len() as u64, "x.tar.gz", true, &large, &mut disk);
+            assert_eq!(why(&o), Some(Why::Write), "{kind}, {what}: {o:?}");
+            assert!(o.refused.unwrap().reason.starts_with("the files could not be written: the disk is nearly full ("), "{kind}, {what}");
+            let made = count(&out);
+            assert!(made >= most && made <= most + 1, "{kind}, {what}: stopped after {made}");
+            let _ = std::fs::remove_dir_all(&base);
+        }
+    }
+}
+
+/// How many files and folders are in a folder, at any depth.
+fn count(dir: &Path) -> u64 {
+    let inside = |e: std::fs::DirEntry| if e.file_type().unwrap().is_dir() { count(&e.path()) } else { 0 };
+    std::fs::read_dir(dir).unwrap().map(|e| 1 + inside(e.unwrap())).sum()
+}
+
+/// HEI-100: writing stops on its own when the room is used up (what no header told, or told wrong), or when the disk is down
+/// to its reserve because something else fills it.
+#[test]
+fn writing_stops_when_space_runs_low() {
+    let large = Options { only: vec![], limits: Limits::lifted(1 << 30, 100) };
+    let g = gzip(&vec![7u8; 40 << 20]);
+    for (name, room, most) in [
+        ("room", Room { left: 3 << 20, reserve: 0, since_look: 0, each: EACH }, 3 << 20),
+        ("reserve", Room { left: 1 << 40, reserve: u64::MAX, since_look: 0, each: EACH }, LOOK_EVERY),
+    ] {
+        let (base, out) = place(&format!("low-{name}"));
+        let mut disk = Disk::open(&out).unwrap();
+        disk.room = Some(room);
+        let o = stream(&mut flate2::read::MultiGzDecoder::new(&g[..]), g.len() as u64, "sevens", true, &large, &mut disk);
+        assert_eq!(why(&o), Some(Why::Write), "{name}: {o:?}");
+        assert!(o.refused.unwrap().reason.starts_with("the files could not be written: the disk is nearly full ("), "{name}");
+        let written = std::fs::metadata(out.join("sevens")).unwrap().len();
+        assert!(written >= most && written <= most + (128 << 10), "{name}: stopped after {written} bytes");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+    // an ordinary run, 512 MiB at most, counts nothing; a large one knows its room, less than what is free
+    let (base, out) = place("low-none");
+    assert_eq!(Disk::open(&out).unwrap().room(), None);
+    let sparing = Disk::open_sparing(&out).unwrap();
+    let r = sparing.room.as_ref().expect("this filesystem says what is free");
+    let (_, size, block) = space(&sparing.root).unwrap();
+    assert_eq!((r.reserve, r.each), ((1 << 30).min(size / 20), EACH.max(block)));
+    let _ = std::fs::remove_dir_all(&base);
 }

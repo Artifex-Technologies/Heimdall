@@ -47,8 +47,8 @@ impl Source for File {
     }
 }
 
-/// Most entries listed (a central directory with more is refused).
-pub const MAX_ENTRIES: usize = 65_536;
+/// Most entries listed (a central directory with more is refused): what `heimdall-fileguard extract --allow-large` may open.
+pub const MAX_ENTRIES: usize = 100_000;
 /// The largest central directory read.
 const MAX_CD: u64 = 64 << 20;
 
@@ -112,8 +112,20 @@ fn bad(s: &str) -> String {
     format!("not a readable ZIP file: {s}")
 }
 
-/// Reads the directory at the end of a ZIP file.
-pub fn read(src: &dyn Source) -> Result<Archive, String> {
+/// What the record at the end of a ZIP file says about its directory.
+struct End {
+    count: u64,
+    cd_size: u64,
+    cd_off: u64,
+    comment: Vec<u8>,
+}
+
+/// How many entries a ZIP file says it holds, before its directory is read (`read` takes `MAX_ENTRIES` at most).
+pub fn says_it_holds(src: &dyn Source) -> Option<u64> {
+    end(src).ok().map(|e| e.count)
+}
+
+fn end(src: &dyn Source) -> Result<End, String> {
     let size = src.size();
     if size < 22 {
         return Err(bad("too short"));
@@ -145,6 +157,13 @@ pub fn read(src: &dyn Source) -> Result<Archive, String> {
             cd_off = u64_at(&rec, 48);
         }
     }
+    Ok(End { count, cd_size, cd_off, comment })
+}
+
+/// Reads the directory at the end of a ZIP file.
+pub fn read(src: &dyn Source) -> Result<Archive, String> {
+    let End { count, cd_size, cd_off, comment } = end(src)?;
+    let size = src.size();
     if count as usize > MAX_ENTRIES {
         return Err(bad("too many entries"));
     }
