@@ -445,20 +445,29 @@ static REQUEST: crate::gostruct::Ty = crate::gostruct::Ty::Struct(
     ],
 );
 
-/// Go's `analyzeHeld`.
-fn analyze_held(st: &Store, sha: &str) {
-    let Ok(es) = st.load() else { return };
-    let es = es.unwrap_or_default();
-    let Some(e) = es.iter().rev().find(|e| s(e, "sha256") == sha) else { return };
-    let done = match store::get(&crate::immunity::ENTRY, e, "analysis") {
-        Val::Ptr(Some(a)) => store::analysis_fields(a).0 == "done",
-        _ => false,
-    };
-    if s(e, "status") != store::HELD || done {
-        return;
+/// The held sample a request names, or why there is none (the store cannot be read, no such sample).
+fn sample(st: &Store, sha: &str) -> Result<Val, String> {
+    let es = st.load().map_err(|e| format!("the store cannot be read: {e}"))?;
+    es.unwrap_or_default().into_iter().rev().find(|e| s(e, "sha256") == sha).ok_or_else(|| format!("no sample {sha}"))
+}
+
+/// The first half of Go's `analyzeHeld`: only a held sample without a finished analysis is taken apart; else why not.
+fn to_analyze(st: &Store, sha: &str) -> Result<Val, String> {
+    let e = sample(st, sha)?;
+    let status = s(&e, "status");
+    if status != store::HELD {
+        return Err(format!("{sha} is {status}, not held"));
     }
-    let original = s(e, "original");
-    let a = match st.analyze(sha, &store::Limbo::default_limbo()) {
+    match store::get(&crate::immunity::ENTRY, &e, "analysis") {
+        Val::Ptr(Some(a)) if store::analysis_fields(a).0 == "done" => Err(format!("{sha} has its analysis already")),
+        _ => Ok(e),
+    }
+}
+
+/// Go's `analyzeHeld`, for a sample `to_analyze` let through.
+fn analyze_held(st: &Store, e: &Val) {
+    let (sha, original) = (s(e, "sha256"), s(e, "original"));
+    let a = match st.analyze(&sha, &store::Limbo::default_limbo()) {
         Ok(a) => a,
         Err(err) => {
             eprintln!("heimdalld immunity: analysis of {sha} not recorded: {err}");
@@ -477,155 +486,292 @@ fn analyze_held(st: &Store, sha: &str) {
     }
 }
 
-/// Go's `runRequests` (heimdall-requests.service, root).
-fn run_requests(st: &Store) -> Option<i32> {
-    use std::os::unix::ffi::OsStringExt;
+/// What one run takes on (HEI-97), and one analysis by Sarina. Anyone may leave a request, so a flood must not keep root busy:
+/// what is over a limit is refused with a line, never kept for the next run (the path unit would start it at once, for ever).
+/// The time limit of heimdall-requests.service covers all of them.
+const MOST_REQUESTS: usize = 100;
+const MOST_RELEASES: usize = 20;
+const MOST_TAKEN: usize = 4;
+const MOST_ANALYSED: usize = 2;
+
+/// What a request asks for, with the SHA-256 it names (or its first 8+ characters).
+enum Ask {
+    /// And why.
+    Release(String, String),
+    TakeLimbo(String),
+    Analyze(String),
+    Sarina(String),
+}
+
+/// Reads one request: a plain file (never through a link, 4 KiB at most) that asks for exactly one thing.
+fn read_request(p: &std::ffi::OsStr) -> Result<Ask, String> {
     use std::os::unix::fs::OpenOptionsExt;
-    let dir = crate::immunity::REQUEST_DIR;
+    let f = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(p)
+        .map_err(|e| format!("it cannot be opened: {}", crate::goerr::text(&e)))?;
+    if !f.metadata().is_ok_and(|m| m.is_file()) {
+        return Err("it is not a plain file".into());
+    }
+    let mut b = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::Read::take(&f, 4096), &mut b)
+        .map_err(|e| format!("it cannot be read: {}", crate::goerr::text(&e)))?;
+    let (r, err) = crate::gostruct::unmarshal(&REQUEST, &b);
+    if err.is_some() {
+        return Err("it is no request Heimdall can read".into());
+    }
+    let f = |k: &str| crate::gostruct::str_field(&REQUEST, &r, k).to_string();
+    let asked: Vec<(&str, String)> =
+        ["take_limbo", "sarina", "analyze", "release_if_proven"].into_iter().map(|k| (k, f(k))).filter(|(_, v)| !v.is_empty()).collect();
+    let [(what, sha)] = asked.as_slice() else {
+        return Err(if asked.is_empty() { "it asks for nothing".into() } else { "it asks for more than one thing".into() });
+    };
+    // whoever wrote it chose the text, and it is printed below: only a fingerprint goes further
+    if !(8..=64).contains(&sha.len()) || !sha.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return Err(format!("{} is not a SHA-256", crate::gotext::quote(crate::advisor::valid_prefix(sha, 80))));
+    }
+    let sha = sha.clone();
+    Ok(match *what {
+        "take_limbo" => Ask::TakeLimbo(sha),
+        "sarina" => Ask::Sarina(sha),
+        "analyze" => Ask::Analyze(sha),
+        _ => Ask::Release(sha, f("why")),
+    })
+}
+
+/// The order the requests (the account that left each, its file's name) are run in: the first of every account (by name),
+/// then the second of every account, and so on, so one account that leaves hundreds does not push another's out of the run.
+/// In a round root and the system's accounts come first (the lower ids).
+fn in_turn(mut all: Vec<(u32, std::ffi::OsString)>) -> Vec<std::ffi::OsString> {
+    all.sort();
+    let (mut round, mut last) = (0usize, None);
+    let mut turns: Vec<(usize, u32, std::ffi::OsString)> = Vec::with_capacity(all.len());
+    for (uid, name) in all {
+        round = if last == Some(uid) { round + 1 } else { 0 };
+        last = Some(uid);
+        turns.push((round, uid, name));
+    }
+    turns.sort();
+    turns.into_iter().map(|(_, _, name)| name).collect()
+}
+
+/// Takes a request out of the folder, whatever it is, or the path unit would start this again and again. Only the run that
+/// took it out may carry it out, so none is run twice; else why not.
+fn take_out(p: &std::path::Path) -> Result<(), String> {
+    if std::fs::remove_file(p).is_ok() || std::fs::remove_dir(p).is_ok() || std::fs::remove_dir_all(p).is_ok() {
+        return Ok(());
+    }
+    Err(match std::fs::symlink_metadata(p) {
+        Ok(_) => "it could not be removed, so it would be run again and again".into(),
+        Err(_) => "it is gone: another run took it, or whoever left it took it back".into(),
+    })
+}
+
+/// Go's `runRequests` (heimdall-requests.service, root). In the Rust heimdalld only (HEI-97) every request is carried out or
+/// refused with a line that says why, within the limits above; Go drops the others without a word.
+fn run_requests(st: &Store) -> Option<i32> {
+    let dir = std::path::Path::new(crate::immunity::REQUEST_DIR);
+    let refuse = |name: &std::ffi::OsStr, why: &str| {
+        eprintln!("heimdalld immunity: request {} refused: {why}", crate::gotext::quote(&name.to_string_lossy()));
+    };
     let Ok(rd) = std::fs::read_dir(dir) else { return Some(0) };
-    let mut names: Vec<Vec<u8>> = rd.flatten().map(|e| e.file_name().into_vec()).collect();
-    names.sort();
+    let left_by = |e: &std::fs::DirEntry| e.metadata().map_or(u32::MAX, |m| std::os::unix::fs::MetadataExt::uid(&m));
+    let mut names = in_turn(rd.flatten().map(|e| (left_by(&e), e.file_name())).collect());
+    let over = names.split_off(names.len().min(MOST_REQUESTS));
+    if !over.is_empty() {
+        // one line for all of them: a line each would hand the flood on to the journal
+        let still_there = |p: std::path::PathBuf| take_out(&p).is_err() && std::fs::symlink_metadata(p).is_ok();
+        let left = over.iter().filter(|n| still_there(dir.join(n))).count();
+        eprintln!("heimdalld immunity: {} more requests refused: one run takes {MOST_REQUESTS} at most", over.len());
+        if left > 0 {
+            eprintln!("heimdalld immunity: {left} of them could not be removed");
+        }
+    }
     let contained = crate::contain::read_marker(crate::contain::MARKER_PATH).is_some();
     let proof = store::Proof::load();
-    let (mut done, mut analyzed, mut taken) = (0, 0, 0);
-    let mut sarina_next = String::new();
-    for n in names {
-        let mut p = dir.as_bytes().to_vec();
-        p.push(b'/');
-        p.extend_from_slice(&n);
-        let p = std::ffi::OsString::from_vec(p);
-        let mut b = Vec::new();
-        if let Ok(f) = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(&p) {
-            if f.metadata().is_ok_and(|m| m.is_file()) {
-                let _ = std::io::Read::read_to_end(&mut std::io::Read::take(&f, 4096), &mut b);
+    let (mut done, mut taken) = (0, 0);
+    let mut analyzed: Vec<String> = Vec::new();
+    let mut for_sarina: Vec<(std::ffi::OsString, String)> = Vec::new();
+    for name in names {
+        let p = dir.join(&name);
+        let ask = read_request(p.as_os_str());
+        // one for Sarina stays in the folder until her turn, below
+        if !matches!(ask, Ok(Ask::Sarina(_))) {
+            if let Err(why) = take_out(&p) {
+                refuse(&name, &why);
+                continue;
             }
         }
-        if std::fs::remove_file(&p).is_err() && std::fs::remove_dir(&p).is_err() {
-            let _ = std::fs::remove_dir_all(&p);
-        }
-        let (r, err) = crate::gostruct::unmarshal(&REQUEST, &b);
-        if err.is_some() {
-            continue;
-        }
-        let f = |k: &str| crate::gostruct::str_field(&REQUEST, &r, k).to_string();
-        let (release, why, analyze, take, sarina) = (f("release_if_proven"), f("why"), f("analyze"), f("take_limbo"), f("sarina"));
-        if !take.is_empty() {
-            if taken < 4 {
+        match ask {
+            Err(why) => refuse(&name, &why),
+            Ok(Ask::TakeLimbo(_)) if taken == MOST_TAKEN => {
+                refuse(&name, &format!("one run takes {MOST_TAKEN} files from Limbo at most"));
+            }
+            Ok(Ask::TakeLimbo(sha)) => {
                 taken += 1;
-                match st.take_from_limbo(store::LIMBO_HELD_DIR, &take) {
-                    Err(e) => eprintln!("heimdalld immunity: not taken from Limbo: {take} {e}"),
+                match st.take_from_limbo(store::LIMBO_HELD_DIR, &sha) {
+                    Err(e) => eprintln!("heimdalld immunity: not taken from Limbo: {sha} {e}"),
                     Ok(e) => {
                         println!("taken from Limbo: {} {}", s(&e, "status"), s(&e, "sha256"));
                         queue_sarina(&e);
                     }
                 }
             }
-            continue;
-        }
-        if !sarina.is_empty() {
-            if sarina_next.is_empty() {
-                sarina_next = sarina;
+            Ok(Ask::Sarina(sha)) => for_sarina.push((name, sha)),
+            Ok(Ask::Analyze(sha)) => match to_analyze(st, &sha) {
+                Err(why) => refuse(&name, &why),
+                Ok(_) if analyzed.contains(&sha) => refuse(&name, &format!("this run has sent {sha} to Limbo already")),
+                Ok(_) if analyzed.len() == MOST_ANALYSED => refuse(
+                    &name,
+                    &format!(
+                        "one run takes {MOST_ANALYSED} files apart in Limbo at most; sudo heimdalld immunity analyze {sha} does it by hand"
+                    ),
+                ),
+                Ok(e) => {
+                    analyze_held(st, &e);
+                    analyzed.push(sha);
+                }
+            },
+            Ok(Ask::Release(..)) if done == MOST_RELEASES => {
+                refuse(&name, &format!("one run looks at {MOST_RELEASES} releases at most"));
             }
-            continue;
-        }
-        if !analyze.is_empty() {
-            if analyzed < 2 {
-                analyzed += 1;
-                analyze_held(st, &analyze);
+            Ok(Ask::Release(sha, why)) => {
+                done += 1;
+                if contained {
+                    eprintln!("heimdalld immunity: no release while Sarina is contained: {sha}");
+                    continue;
+                }
+                let e = match st.release_if_proven(&sha, &proof) {
+                    Ok(e) => e,
+                    Err(e) => {
+                        eprintln!("heimdalld immunity: not released: {sha} {e}");
+                        continue;
+                    }
+                };
+                let why = crate::gotext::fields(&why).collect::<Vec<_>>().join(" ");
+                let why = if why.len() > 200 { crate::gotext::lossy(&why.as_bytes()[..200]) } else { why };
+                println!("released ({}): {}", s(&e, "released_by"), s(&e, "original"));
+                notify_owner(&format!(
+                    "Heimdall released {} from quarantine: {}. Asked because: {why}",
+                    s(&e, "original"),
+                    s(&e, "released_by")
+                ));
             }
-            continue;
         }
-        if done >= 20 || release.is_empty() {
-            continue;
-        }
-        done += 1;
-        if contained {
-            eprintln!("heimdalld immunity: no release while Sarina is contained: {release}");
-            continue;
-        }
-        let e = match st.release_if_proven(&release, &proof) {
-            Ok(e) => e,
-            Err(e) => {
-                eprintln!("heimdalld immunity: not released: {release} {e}");
-                continue;
-            }
-        };
-        let why = crate::gotext::fields(&why).collect::<Vec<_>>().join(" ");
-        let why = if why.len() > 200 { crate::gotext::lossy(&why.as_bytes()[..200]) } else { why };
-        println!("released ({}): {}", s(&e, "released_by"), s(&e, "original"));
-        notify_owner(&format!("Heimdall released {} from quarantine: {}. Asked because: {why}", s(&e, "original"), s(&e, "released_by")));
     }
-    if !sarina_next.is_empty() {
-        sarina_held(st, &sarina_next);
+    // Sarina's after the others, as she may take half an hour. A run that is stopped (a shutdown, systemctl stop) ends at once
+    // and could print nothing about what still waits, so each stays in the folder for the next run until it is answered; the
+    // one she is asked about goes just before that, so she is not asked twice.
+    let (mut waited, mut tried) = (false, false);
+    for (name, sha) in for_sarina {
+        // looked at now: the one before may have been for the same file
+        let fits = || match may_ask_about(st, &sha) {
+            Ok(()) if tried => {
+                Err(format!("one run tries one analysis by Sarina; sudo heimdalld immunity analyze --sarina {sha} asks by hand"))
+            }
+            other => other,
+        };
+        let mut answer = fits();
+        if answer.is_ok() && !waited {
+            waited = true;
+            wait_for_conversation();
+            // the owner may have asked by hand meanwhile, or contained her
+            answer = fits();
+        }
+        if let Err(why) = take_out(&dir.join(&name)).and(answer) {
+            refuse(&name, &why);
+            continue;
+        }
+        tried = true;
+        println!("request {}: Sarina is asked about {sha}", crate::gotext::quote(&name.to_string_lossy()));
+        ask_sarina(st, &sha, "auto");
     }
     Some(0)
 }
 
-/// Go's `newUnknown`: held (or kept from Limbo), unknown to ClamAV, not yet looked at by Sarina.
-fn new_unknown(e: &Val) -> bool {
-    let status = s(e, "status");
-    (status == store::HELD || status == store::SUSPECT)
-        && s(e, "clamav").is_empty()
-        && matches!(store::get(&crate::immunity::ENTRY, e, "sarina_analysis"), Val::Ptr(None))
+/// Go's `newUnknown`: held (or kept from Limbo), unknown to ClamAV, not yet looked at by Sarina; else why not.
+fn new_unknown(e: &Val) -> Result<(), String> {
+    let (sha, status, clamav) = (s(e, "sha256"), s(e, "status"), s(e, "clamav"));
+    if !clamav.is_empty() {
+        return Err(format!("ClamAV knows {sha} ({clamav})"));
+    }
+    if status != store::HELD && status != store::SUSPECT {
+        return Err(format!("{sha} is {status}, not held"));
+    }
+    match store::get(&crate::immunity::ENTRY, e, "sarina_analysis") {
+        Val::Ptr(None) => Ok(()),
+        Val::Ptr(Some(a)) if sarina::fields(a).0 != "done" => Err(format!(
+            "Sarina's analysis of {sha} was tried already and failed; sudo heimdalld immunity analyze --sarina {sha} tries again"
+        )),
+        _ => Err(format!("Sarina has looked at {sha} already")),
+    }
 }
 
 /// Go's `queueSarina`: a request for Sarina's analysis of a new held file, with sarina_analysis "auto" only.
 fn queue_sarina(e: &Val) {
-    if new_unknown(e) && heimdall_config().sarina_analysis_mode() == "auto" {
+    if new_unknown(e).is_ok() && heimdall_config().sarina_analysis_mode() == "auto" {
         let _ = sarina::queue_sarina(crate::immunity::REQUEST_DIR, &s(e, "sha256"));
     }
 }
 
-/// Go's `sarinaHeld`: a queued request, if the switch still allows it and the file still qualifies. In the Rust heimdalld
-/// only (HEI-96) it first waits while a conversation with Sarina is open, as her advisories do (`advisor::Conversations`:
-/// the same marker, the same wait, 10 minutes at most), so the analysis does not load the model someone is talking to;
-/// the file is checked again afterwards (the owner may have asked by hand meanwhile). One asked for by hand (`analyze
-/// --sarina`) runs at once. No held file's analysis is urgent (it only adds evidence for the owner), so none skips the wait.
-fn sarina_held(st: &Store, sha: &str) {
-    if heimdall_config().sarina_analysis_mode() != "auto" {
-        eprintln!("heimdalld immunity: Sarina is not asked by herself (sarina_analysis is not \"auto\"): {sha}");
-        return;
+/// Go's `sarinaHeld`: whether a queued request may ask Sarina about a file now (the switch, the file, then what `ask_sarina`
+/// looks at first, and that no other analysis runs); else why not, with the file.
+fn may_ask_about(st: &Store, sha: &str) -> Result<(), String> {
+    let cfg = heimdall_config();
+    if cfg.sarina_analysis_mode() != "auto" {
+        return Err(format!("Sarina is not asked by herself (sarina_analysis is not \"auto\"): {sha}"));
     }
-    let qualifies = || st.load().ok().flatten().unwrap_or_default().iter().find(|e| s(e, "sha256") == sha).is_some_and(new_unknown);
-    if !qualifies() {
-        return;
-    }
-    use crate::advisor::{Conversations, Waited, CONVERSATION_DIR, CONVERSATION_LONGEST, CONVERSATION_ROOT};
-    if let Ok(conv) = Conversations::new(CONVERSATION_ROOT, CONVERSATION_DIR, CONVERSATION_LONGEST) {
-        if conv.is_open() {
-            println!("Sarina's analysis waits: a conversation with Sarina is open (10 minutes at most)");
-            let since = std::time::Instant::now();
-            let waited = conv.wait();
-            let after = since.elapsed().as_secs();
-            match waited {
-                Waited::Stopped => return,
-                Waited::Longest => println!("the conversation is still open after {after}s; asking Sarina now"),
-                Waited::Over => println!("asking Sarina now, after {after}s (the conversation ended)"),
-            }
-            if !qualifies() {
-                return;
-            }
-        }
-    }
-    ask_sarina(st, sha, "auto");
+    new_unknown(&sample(st, sha)?)?;
+    can_ask(&cfg).map_err(|why| format!("{why}: {sha}"))?;
+    sarina::free(st).map_err(|why| format!("{why}: {sha}"))
 }
 
-/// Go's `askSarina`: the switch, her presence and containment first; then lend, ask (reverse_engineer only), keep and show
-/// what she said, labelled as hers.
+/// Waits while a conversation with Sarina is open (HEI-96, the Rust heimdalld only), as her advisories do
+/// (`advisor::Conversations`: the same marker, the same wait, 10 minutes at most), so a queued analysis does not load the
+/// model someone is talking to. One asked for by hand (`analyze --sarina`) runs at once. No held file's analysis is urgent (it
+/// only adds evidence for the owner), so none skips the wait.
+fn wait_for_conversation() {
+    use crate::advisor::{Conversations, Waited, CONVERSATION_DIR, CONVERSATION_LONGEST, CONVERSATION_ROOT};
+    let Ok(conv) = Conversations::new(CONVERSATION_ROOT, CONVERSATION_DIR, CONVERSATION_LONGEST) else { return };
+    if !conv.is_open() {
+        return;
+    }
+    println!("Sarina's analysis waits: a conversation with Sarina is open (10 minutes at most)");
+    let since = std::time::Instant::now();
+    let waited = conv.wait();
+    let after = since.elapsed().as_secs();
+    match waited {
+        Waited::Longest => println!("the conversation is still open after {after}s; asking Sarina now"),
+        // (nothing here calls `stop`: a signal ends the whole run)
+        Waited::Over | Waited::Stopped => println!("asking Sarina now, after {after}s (the conversation ended)"),
+    }
+}
+
+/// Whether Sarina can be asked at all: the switch, her presence and containment; else why not.
+fn can_ask(cfg: &crate::config::Config) -> Result<(), &'static str> {
+    if cfg.sarina_analysis_mode() == "off" {
+        return Err("Heimdall may not ask Sarina: sarina_analysis is off in /etc/heimdall/config.json (\"ask\" lets you ask her)");
+    }
+    if cfg.sarina_url.is_empty() || !sarina_installed(cfg) {
+        return Err("Sarina is not set up for Heimdall (sarina_url in /etc/heimdall/config.json)");
+    }
+    if crate::contain::read_marker(crate::contain::MARKER_PATH).is_some() {
+        return Err("Sarina is contained: she is not asked until the containment is lifted");
+    }
+    Ok(())
+}
+
+/// Go's `askSarina`: whether she can be asked first; then lend, ask (reverse_engineer only), keep and show what she said,
+/// labelled as hers.
 fn ask_sarina(st: &Store, sha: &str, trigger: &str) -> i32 {
     let fail = |e: &str| {
         eprintln!("heimdalld immunity: {e}");
         1
     };
     let cfg = heimdall_config();
-    if cfg.sarina_analysis_mode() == "off" {
-        return fail("Heimdall may not ask Sarina: sarina_analysis is off in /etc/heimdall/config.json (\"ask\" lets you ask her)");
-    }
-    if cfg.sarina_url.is_empty() || !sarina_installed(&cfg) {
-        return fail("Sarina is not set up for Heimdall (sarina_url in /etc/heimdall/config.json)");
-    }
-    if crate::contain::read_marker(crate::contain::MARKER_PATH).is_some() {
-        return fail("Sarina is contained: she is not asked until the containment is lifted");
+    if let Err(e) = can_ask(&cfg) {
+        return fail(e);
     }
     let token =
         if cfg.sarina_token.is_empty() { std::env::var("HEIMDALL_SARINA_TOKEN").unwrap_or_default() } else { cfg.sarina_token.clone() };
@@ -728,4 +874,21 @@ pub fn scan_files(args: &[String]) -> Option<i32> {
     } else {
         0
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::in_turn;
+
+    /// HEI-97: an account that leaves hundreds of requests, whatever it names them, does not push another's out of a run.
+    #[test]
+    fn every_account_gets_its_turn() {
+        let mut all: Vec<(u32, std::ffi::OsString)> = (0..300).map(|n| (1000, format!("a{n:03}.json").into())).collect();
+        all.extend([(960, "z1.json".into()), (960, "z2.json".into()), (0, "zz.json".into()), (1001, "y.json".into())]);
+        let got = in_turn(all);
+        assert_eq!(got.len(), 304);
+        assert_eq!(got[..8], ["zz.json", "z1.json", "a000.json", "y.json", "z2.json", "a001.json", "a002.json", "a003.json"]);
+        // one account's: by name, as before
+        assert_eq!(in_turn(vec![(0, "b".into()), (0, "a".into())]), ["a", "b"]);
+    }
 }

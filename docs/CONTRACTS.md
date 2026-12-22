@@ -121,6 +121,20 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
 - **Who:** Sarina's service (`docs/ECOSYSTEM.md` §4c); Sarina's ask program and Yggdrasil's panel (the marker).
 - **Where:** `rust/heimdall/src/advisor.rs` (`Conversations`), `response.rs`.
 
+## Requests to root's Heimdall: `/var/lib/heimdall-requests`
+
+- **What:** a file in that folder (root's, mode 1733: anyone may leave one) holding JSON that asks for one thing with a
+  file's SHA-256: `{"release_if_proven": SHA, "why": TEXT}`, or `analyze`, `take_limbo`, `sarina` (Heimdall's own). Only
+  `release_if_proven` takes a short SHA (the first 8 digits or more, when only one kept file begins with them); `analyze`
+  and `sarina` need all 64 hex digits in lower case, `take_limbo` all 64 in either case. A request is 4 KiB at most, `why`
+  included: more is not read, so a longer one is no request Heimdall can read. It only names a file; root checks the rest.
+  Every request is carried out or refused with a line in the journal (HEI-97, 2026-12-22), and then gone: one run takes 100,
+  of these 20 releases, four copies from Limbo, two analyses in Limbo and one by Sarina. When a run is stopped, what it has
+  not come to stays in the folder for the next. A request that asks for two things, or for something that is not a SHA-256,
+  is refused. [IMMUNITY.md](IMMUNITY.md), "The request queue".
+- **Who:** Sarina's check-up (`release_if_proven`), heimdalld and `heimdalld immunity` themselves.
+- **Where:** `rust/heimdall/src/cli/immunity.rs` (`run_requests`), `packaging/arch/heimdall-requests.*`.
+
 ## Heimdall asks Sarina: analysis of a held file
 
 - **What:** root's `heimdalld immunity analyze --sarina SHA256` (and, with `sarina_analysis` = `"auto"`, a queued request
@@ -142,7 +156,7 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   only).
 - **Who:** Sarina (`reverse.rs`; `docs/ECOSYSTEM.md` §4d), Yggdrasil Settings (the switch); Sarina's ask program and
   Yggdrasil's panel (the conversation marker, since HEI-96).
-- **Where:** `rust/heimdall/src/cli/immunity/sarina.rs`, `immunity.rs` (`sarina_held`: the wait), `advisor.rs`
+- **Where:** `rust/heimdall/src/cli/immunity/sarina.rs`, `immunity.rs` (`wait_for_conversation`), `advisor.rs`
   (`Conversations`).
 
 ## Containment: `/etc/heimdall/contained` and `heimdalld contain`
