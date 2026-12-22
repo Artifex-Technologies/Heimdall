@@ -240,6 +240,6 @@ A new phone link has the role in `new_links` (use, unless changed). For mobile d
     kernel cannot close other programs' sockets the test says so and skips only that check; without `sch_netem` p1 drops
     and comes back twice instead.
 
-  The test never touches this computer's real network. CI runs it on every push.
+  The test never touches this computer's real network. CI runs it on every pull request.
 - In that test the service used about 0.1 % of one core while 40 Mbit/s of downloads went through it (a debug build,
   counting the `ip` commands it ran).
