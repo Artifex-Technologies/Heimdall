@@ -393,6 +393,10 @@ round fragmented the same heap and 16.6 MB stayed; the audit thread keeps its ow
 - A held file's analysis from the request queue (`sarina_analysis` "auto") waits the same way (HEI-96, 2026-12-02, the
   Rust heimdalld only; docs/IMMUNITY.md, "Sarina's analysis"); one asked for by hand runs at once. The Go reference asks at
   once; the parity runs have no conversation open.
+- `heimdalld immunity run-requests` carries out every request of a run or refuses it with a line that says why, and a run
+  that is stopped leaves the requests for Sarina to the next (HEI-97, 2026-12-22, the Rust heimdalld only; docs/IMMUNITY.md,
+  "The request queue"). The Go reference drops what is over a limit or cannot be read without a word, and all but the first
+  request for Sarina; it takes that one out of the folder first.
 - The mesh listener answers one request per connection and serves at most 16 connections at once (Go: keep-alive, no cap);
   its request head may be 16 KiB (Go: 8 KiB). A peer's handshake is refused when its certificate's key is not ed25519 or not
   enrolled, as in Go; the certificate's other contents are not checked by either (Go's x509 parser refuses some malformed

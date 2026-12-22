@@ -111,6 +111,11 @@ pub fn analyse_with_sarina(st: &Store, sha: &str, j: &Job) -> Result<Val, String
     Ok(a)
 }
 
+/// Whether an analysis is running now (one the owner asked for by hand takes up to 20 minutes): `BUSY`, else what `lock` says.
+pub fn free(st: &Store) -> Result<(), String> {
+    lock(st).map(|_| ())
+}
+
 /// Go's `lockSarina`: the store's Sarina lock, held while the file lives.
 fn lock(st: &Store) -> Result<std::fs::File, String> {
     let p = crate::gopath::join(&[&st.dir, "sarina.lock"]);

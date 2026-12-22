@@ -90,6 +90,32 @@ against its hash, from one root-only folder into another. Disk use is bounded by
 The guest that tried to hand the file out is also restricted (`limbo-exchange` on `exchange.held` triggers the same Limbo
 quarantine as a network probe; approved 2026-11-05).
 
+### The request queue (`/var/lib/heimdall-requests`)
+
+Anyone may leave a request there (a file of 4 KiB at most, mode 1733 on the folder); `heimdall-requests.service` runs
+`heimdalld immunity run-requests` as root and takes the folder empty. A request is JSON that asks for one thing, with a file's
+SHA-256: `release_if_proven` (with an optional `why`; the first 8 digits or more are enough), `analyze`, `take_limbo` or
+`sarina` (all 64). It never says more than which file: root checks everything itself. Since HEI-97 (2026-12-22, the Rust
+heimdalld) every request of a run is carried out or refused with a line in the journal that says why
+(`journalctl -u heimdall-requests`); before, what was over a limit, or no request at all, went without a word:
+
+- One run takes 100 requests, and of these at most 20 releases, four copies from Limbo, two analyses in Limbo and one by
+  Sarina. An analysis that is refused at once (no such file, not held, analysed already, Sarina contained or busy with one
+  asked for by hand) does not count; one by Sarina that fails does, and no request asks for that file again
+  (`sudo heimdalld immunity analyze --sarina` does).
+- What is over a limit is refused, not kept for the next run: the folder has to be empty, or systemd would start the next run
+  at once and a flood would keep root busy for ever. The line of a refused analysis names the command that asks by hand. The
+  requests over the 100 share one line that says how many they were.
+- The order: the first request of every account (by its name), then the second of every account, and so on, so an account that
+  leaves hundreds does not push another's out of the run; root and the system's accounts first in each round. The requests
+  for Sarina come last, as she may take half an hour.
+- A request leaves the folder just before it is carried out, one for Sarina too, so a run that is stopped (a shutdown,
+  `systemctl stop`) leaves what it has not come to for the next run, and none is run twice. What was under way at that moment
+  is lost; for Sarina's the journal has the line that she was asked. With `heimdall-requests.path` running, the next run
+  starts at once: to keep the queue still, stop that unit too.
+- A bad request (not JSON, a link, a folder, nothing asked, two things asked, not a SHA-256) is refused and the run goes on.
+  Its name and its text are printed quoted, so they cannot pass for a line of Heimdall's.
+
 ## Sarina's analysis (built 2026-11-17)
 
 I approved this on 2026-11-17 (Ghidra BSim followed on 2026-11-18: "Similar programs" below). Heimdall may ask Sarina to read a held file with her
@@ -102,7 +128,8 @@ Labyrinth_OS `docs/REA.md`). Drivers and new malware have no write-ups; reading 
   notification names that command.
 - `"auto"`: also every new held file ClamAV does not know (a hold, or a copy taken from Limbo's exchange): the hold leaves
   `{"sarina": "<sha256>"}` in the root request queue and `heimdall-requests.service` runs it after the other requests, one per
-  run. Root checks again whatever the request says: the switch, that the file is held, unknown to ClamAV and not yet looked at.
+  run; any other in that run is refused with a line. Root checks again whatever the request says: the switch, that the file is
+  held, unknown to ClamAV and not yet looked at.
 - `"off"`, or anything else: never, not even when I ask.
 
 Never while Sarina is contained (`/etc/heimdall/contained`). Asking without waiting in a critical case is not built: no hold
@@ -115,7 +142,7 @@ with Sarina is open, as her advisories do (docs/CONTRACTS.md, "the advisory on a
 same wait, on inotify, 10 minutes at most, then she is asked anyway), so it does not load the model someone is talking to.
 The file is checked again after the wait (I may have asked by hand meanwhile). One I ask for (`analyze --sarina`) runs at
 once. No held file carries a severity (above), so none skips the wait. `heimdall-requests.service` stays busy meanwhile:
-requests that arrive then wait for it, as they wait for the analysis itself (its 70-minute time limit covers both).
+requests that arrive then wait for it, as they wait for the analysis itself (its time limit of two hours covers both).
 
 **How, and the safety checks.**
 
