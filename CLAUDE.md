@@ -31,10 +31,10 @@ python3 -m unittest discover -s packaging/tests -p 'test_*.py'   # the packaging
 `scripts/nicecargo.sh` runs cargo at nice 15. `tests/mesh.rs` needs Go on the PATH for its Go node and says so when it
 skips. `rust/yara-check` is a workspace of its own (`cargo test --release` there).
 
-CI (`.github/workflows/rust.yml`, on pushes that touch `rust/`, `internal/`, `testdata/`, `cmd/`, `packaging/`, `VERSION`,
+CI (`.github/workflows/rust.yml`, on pull requests and merges to `main` that touch `rust/`, `internal/`, `testdata/`, `cmd/`, `packaging/`, `VERSION`,
 `*.go`): gofmt, the Go fixtures current, `cargo fmt`, clippy `-D warnings`, `cargo test`, the rogue-router namespace test,
 the packaging tests, the engine differential; `cli_shtools` in an Arch container; the YARA-X checker; `cargo audit` of both
-lock files (weekly too). Watch a push by its full SHA: `gh run list --commit <sha>`.
+lock files (weekly too). Watch a pull request with `gh pr checks N`, a merge by its full SHA: `gh run list --commit <sha>`.
 
 Running it: `heimdalld scan --config config.json` (one shot, non-zero on any finding), `heimdalld run --config config.json`
 (the daemon). `agent_session_dir` has no default; see `packaging/arch/config.json.example`.
