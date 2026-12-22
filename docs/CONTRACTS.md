@@ -390,19 +390,28 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   nothing is left. When `refused` is a string (the text older readers show, unchanged) the document also has
   `"kind"`: `"bomb"` (every size, ratio and entry limit, and the overlapping entries and lying headers of a bomb),
   `"escape"` (a name that climbs out or is absolute), `"trick"` (a file named two ways), `"scan"` (a file unpacked from it was
-  refused by the checks, malware included) or `"other"` (damaged, two entries with one name, unsupported, a write error, a
-  usage error). For a bomb that is a limit it also has `"limit"` (`"size"`: the archive in all; `"file-size"`: one file in it;
-  `"ratio"`; or `"entries"`), `"value"` and `"max"` (numbers: bytes, times its packed size, or files) and `"allowable"`
-  (bool). `value` is what had been counted when the limit was crossed, where unpacking stopped: a lower bound, not the
-  archive's final size (for a ZIP the sizes its directory gives, up to the file that crossed it; for the ratio the ratio at
-  that moment). Only when `allowable` is true may a window offer Allow: it runs the same command again with
-  `--allow-large`, which lifts, for that run only, the ratio limit and the ordinary size limits (512 MiB in all, 256 MiB a
-  file, 10,000 entries) up to caps no flag lifts (1 TiB unpacked in all or in one file, 100,000 entries); `allowable` is
-  false when the refusal came from that run, and when `value` is already over those caps (that run would refuse at once). `--allow-large` never relaxes the
-  `escape`, `trick` or overlapping-entries checks, and every file is scanned as before. A successful run has none of the
-  extra keys. [PRIVACY_PACK.md](PRIVACY_PACK.md), section 5.
+  refused by the checks, malware included), `"write"` (HEI-102, 2026-12-22; `"other"` before: no verdict on the archive, the
+  work could not be done: a full disk, too little room for it, a folder that could not be made, a sandbox that could not
+  start, or a decompressor (xz, zstd, bzip2) that is not installed or could not start) or `"other"` (damaged, two entries
+  with one name, unsupported, a usage error). A reader treats a kind it does not know as `"other"`. For a bomb that is a
+  limit it also has `"limit"` (`"size"`: the archive in all; `"file-size"`: one file in it; `"ratio"`; or `"entries"`),
+  `"value"` and `"max"` (numbers: bytes, times its packed size, or files) and `"allowable"` (bool). `value` is what had
+  been counted when the limit was crossed, where unpacking stopped: a lower bound, not the archive's final size (for a ZIP
+  the sizes its directory gives, up to the file that crossed it; for the ratio the ratio at that moment). Only when
+  `allowable` is true may a window offer Allow: it runs the same command again with `--allow-large`, which lifts, for that
+  run only, the ratio limit and the ordinary size limits (512 MiB in all, 256 MiB a file, 10,000 entries) up to caps no
+  flag lifts (1 TiB unpacked in all or in one file, 100,000 entries); `allowable` is false when the refusal came from that
+  run, and when `value` is already over those caps (that run would refuse at once).
+  `--allow-large` never relaxes the `escape`, `trick` or overlapping-entries checks, and every file is scanned as before. It
+  also leaves the disk a reserve (1 GiB, or a twentieth of a disk under 20 GiB): an archive that says it needs more than the
+  rest is refused before anything is written, one that turns out to (every folder and file counts at least 4 KiB besides its bytes) is
+  stopped and removed, both kind `"write"` (HEI-100); one that says it is over the caps is a `"bomb"` with its limit however
+  full the disk is. Any document has `"scan": "partial"` when ClamAV ran but did not look at everything unpacked (a file over
+  its limits is `"not-fully-scanned"`, a warning, not a refusal). A successful run has none of the other extra keys.
+  [PRIVACY_PACK.md](PRIVACY_PACK.md), section 5.
 - **Who:** Yggdrasil Settings (fonts page; `packages/settings/src/fontlib.rs`), Minos (`packages/minos/src/archive.rs`,
-  `guard_extract`: reads `refused`, and offers Allow on `kind` `"bomb"` with `allowable` true).
+  `guard_extract`: reads `refused`, and offers Allow on `kind` `"bomb"` with `allowable` true; until it knows `"write"` it
+  shows such a failure as a refusal with the same reason).
 - **Where:** `rust/privacy`.
 
 ## The privacy pack's switches and `heimdall-strip`

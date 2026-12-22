@@ -18,13 +18,13 @@ pub struct Output {
     pub timed_out: bool,
 }
 
-/// Waits for a child (its output read as it comes, 32 MiB of each at most), killing it after `limit`.
-pub fn wait_output(mut child: Child, limit: Duration) -> Output {
-    fn drain<R: Read + Send + 'static>(r: Option<R>) -> std::thread::JoinHandle<Vec<u8>> {
+/// Waits for a child (its output read as it comes, `most` bytes of each at most), killing it after `limit`.
+pub fn wait_output(mut child: Child, limit: Duration, most: u64) -> Output {
+    fn drain<R: Read + Send + 'static>(r: Option<R>, most: u64) -> std::thread::JoinHandle<Vec<u8>> {
         std::thread::spawn(move || {
             let mut v = vec![];
             if let Some(r) = r {
-                let mut r = r.take(32 << 20);
+                let mut r = r.take(most);
                 let _ = r.read_to_end(&mut v);
                 // what is over the cap is read and dropped, so the child never blocks on a full pipe
                 let _ = std::io::copy(&mut r.into_inner(), &mut std::io::sink());
@@ -32,8 +32,8 @@ pub fn wait_output(mut child: Child, limit: Duration) -> Output {
             v
         })
     }
-    let out = drain(child.stdout.take());
-    let err = drain(child.stderr.take());
+    let out = drain(child.stdout.take(), most);
+    let err = drain(child.stderr.take(), most);
     let end = Instant::now() + limit;
     let mut timed_out = false;
     let status = loop {
@@ -65,12 +65,10 @@ fn decompressor(c: Compression, file: std::fs::File) -> Result<(Box<dyn Read>, O
         Compression::Bzip2 => ("/usr/bin/bzip2", &["-dcq"]),
     };
     let name = prog.rsplit('/').next().unwrap_or(prog);
+    // no verdict on the archive: nobody looked into it
+    let could_not = |reason: String| Refusal { why: Why::Write, reason, over: None };
     if !Path::new(prog).is_file() {
-        return Err(Refusal {
-            why: Why::Unsupported,
-            reason: format!("{name} is not installed, so this archive cannot be opened"),
-            over: None,
-        });
+        return Err(could_not(format!("{name} is not installed, so this archive cannot be opened")));
     }
     // no /dev/null inside the sandbox: standard error is the caller's
     let mut child = Command::new(prog)
@@ -80,9 +78,8 @@ fn decompressor(c: Compression, file: std::fs::File) -> Result<(Box<dyn Read>, O
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .spawn()
-        .map_err(|e| Refusal { why: Why::Unsupported, reason: format!("{name} could not start: {e}"), over: None })?;
-    let out =
-        child.stdout.take().ok_or_else(|| Refusal { why: Why::Unsupported, reason: format!("{name} could not start"), over: None })?;
+        .map_err(|e| could_not(format!("{name} could not start: {e}")))?;
+    let out = child.stdout.take().ok_or_else(|| could_not(format!("{name} could not start")))?;
     Ok((Box::new(std::io::BufReader::with_capacity(64 << 10, out)), Some(child)))
 }
 
@@ -237,7 +234,7 @@ pub fn worker_main(args: &[String]) -> i32 {
         }
     };
     let mut disk = match &outdir {
-        Some(o) => match extract::Disk::open(o) {
+        Some(o) => match if large { extract::Disk::open_sparing(o) } else { extract::Disk::open(o) } {
             Ok(d) => Some(d),
             Err(e) => {
                 print(&refuse(Why::Write, format!("the folder could not be opened: {e}")));
@@ -310,7 +307,8 @@ pub fn run_worker(exe: &Path, archive: &Path, outdir: Option<&Path>, only: &[Str
             }
         }
     };
-    let out = wait_output(child, wall);
+    // the worker's list of files: 100,000 with long names are more than the 10,000 of an ordinary run
+    let out = wait_output(child, wall, if allow_large { 256 << 20 } else { 32 << 20 });
     let parsed = serde_json::from_slice::<Value>(&out.stdout).ok().and_then(|v| outcome_from(&v));
     match parsed {
         Some(o) if out.status.is_some_and(|s| s.success()) => o,
@@ -355,13 +353,15 @@ pub enum Cause {
 }
 
 impl Cause {
-    /// "bomb" (every size, ratio and entry limit, and what only a bomb does), "escape", "trick", "scan", or "other".
+    /// "bomb" (every size, ratio and entry limit, and what only a bomb does), "escape", "trick", "scan", "write" (no verdict
+    /// on the archive: the disk is full or too small for it, or the sandbox or a decompressor could not start), or "other".
     pub fn kind(self) -> &'static str {
         match self {
             Cause::Archive(Why::Bomb | Why::TooBig, _) => "bomb",
             Cause::Archive(Why::Escape, _) => "escape",
             Cause::Archive(Why::Trick, _) => "trick",
             Cause::Scan => "scan",
+            Cause::Archive(Why::Write, _) => "write",
             Cause::Archive(..) => "other",
         }
     }
@@ -381,6 +381,9 @@ impl Extracted {
             "skipped": self.skipped.iter().map(|s| json!({"name": s.name, "reason": s.reason})).collect::<Vec<_>>(),
             "refused": self.refused,
         });
+        if self.partly_scanned() {
+            v["scan"] = json!("partial");
+        }
         if self.refused.is_some() {
             let cause = self.why;
             v["kind"] = json!(cause.map_or("other", Cause::kind));
@@ -396,6 +399,20 @@ impl Extracted {
         v
     }
 
+    /// ClamAV ran and did not look at all of it: it stopped at one of its limits in a file (a big video), or gave no answer
+    /// for one. Without ClamAV nothing was scanned: that is each file's "unavailable".
+    pub fn partly_scanned(&self) -> bool {
+        let (mut seen, mut unseen) = (false, false);
+        for (_, _, c) in &self.files {
+            match c.clamav {
+                clamav::Clam::NotFully(_) => return true,
+                clamav::Clam::Unavailable(_) => unseen = true,
+                _ => seen = true,
+            }
+        }
+        seen && unseen
+    }
+
     pub fn code(&self) -> i32 {
         if self.error {
             2
@@ -409,7 +426,8 @@ impl Extracted {
 
 /// `extract`: OUTDIR must not exist; it is made (0700), the archive unpacked into it by the sandboxed worker, and each
 /// file checked by `scan` (ClamAV included). On a refusal everything written is removed, OUTDIR too. `allow_large` lifts the
-/// ratio and ordinary size limits for this run (extract::Limits::large): the absolute caps, the names and the scan stay.
+/// ratio and ordinary size limits for this run (extract::Limits::large): the absolute caps, the names and the scan stay, and
+/// the disk keeps a reserve (extract::Disk::open_sparing).
 pub fn extract_command(
     exe: &Path,
     archive: &Path,
@@ -425,7 +443,8 @@ pub fn extract_command(
         return Extracted::fail(format!("{} already exists; give a new folder", lookalike::visible(&outdir.display().to_string())));
     }
     if let Err(e) = std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700).create(outdir) {
-        return Extracted::fail(format!("{} could not be made: {e}", lookalike::visible(&outdir.display().to_string())));
+        let made = Extracted::fail(format!("{} could not be made: {e}", lookalike::visible(&outdir.display().to_string())));
+        return Extracted { why: Some(Cause::Archive(Why::Write, None)), ..made };
     }
     let _ = std::fs::set_permissions(outdir, std::os::unix::fs::PermissionsExt::from_mode(0o700));
     let root = std::fs::canonicalize(outdir).unwrap_or_else(|_| outdir.to_path_buf());
@@ -502,7 +521,7 @@ mod tests {
         assert_eq!(v["kind"], "bomb");
         assert!(["limit", "value", "max", "allowable"].iter().all(|k| v.get(k).is_none()));
         for (why, kind) in
-            [(Why::Escape, "escape"), (Why::Trick, "trick"), (Why::Names, "other"), (Why::Damaged, "other"), (Why::Write, "other")]
+            [(Why::Escape, "escape"), (Why::Trick, "trick"), (Why::Names, "other"), (Why::Damaged, "other"), (Why::Write, "write")]
         {
             let v = refused(why, None).json(false);
             assert_eq!(v["kind"], kind);
@@ -517,6 +536,46 @@ mod tests {
         let mut keys: Vec<&String> = doc.as_object().unwrap().keys().collect();
         keys.sort();
         assert_eq!(keys, ["files", "refused", "skipped"]);
+    }
+
+    /// HEI-102: a sandbox that could not start and a folder that could not be made are no verdict on the archive.
+    #[test]
+    fn a_failure_to_do_the_work_is_kind_write() {
+        let base = std::env::temp_dir().join(format!("heimdall-intake-write-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let a = base.join("a.zip");
+        std::fs::write(&a, extract::tests::build(&[extract::tests::Raw::stored("a.txt", b"x")])).unwrap();
+        let run = |exe: &str, out: &str| extract_command(Path::new(exe), &a, &base.join(out), &[], false, &clamav::Scanner::none());
+        let r = run("/nonexistent/heimdall-fileguard", "out");
+        let v = r.json(false);
+        assert_eq!((r.code(), v["kind"].as_str()), (1, Some("write")), "{v}");
+        assert!(v["refused"].as_str().unwrap().starts_with("the sandboxed check could not start: "), "{v}");
+        assert!(!base.join("out").exists());
+        let r = run("/usr/bin/true", "no such folder/out");
+        assert_eq!((r.code(), r.json(false)["kind"].as_str()), (2, Some("write")));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// HEI-100: "scan": "partial" when ClamAV ran and did not look at everything, and only then.
+    #[test]
+    fn a_partly_scanned_archive_says_so() {
+        use clamav::Clam;
+        let with = |clams: &[Clam]| {
+            let files = clams.iter().map(|c| {
+                let mut k = scan::own(Path::new("/nonexistent"), &scan::Settings::default());
+                k.clamav = c.clone();
+                (extract::Written { name: "a".into(), path: "a".into(), size: 1 }, PathBuf::from("/x/a"), k)
+            });
+            let r = Extracted { files: files.collect(), skipped: vec![], refused: None, why: None, error: false };
+            r.json(true).get("scan").and_then(Value::as_str).map(str::to_string)
+        };
+        let partial = Some("partial".to_string());
+        assert_eq!(with(&[Clam::Clean, Clam::NotFully("it is bigger than ClamAV's limits".into())]), partial);
+        assert_eq!(with(&[Clam::Clean, Clam::Unavailable(Some("ClamAV did not answer for it".into()))]), partial);
+        assert_eq!(with(&[Clam::Clean, Clam::Infected("X".into())]), None);
+        assert_eq!(with(&[Clam::Unavailable(None), Clam::Unavailable(None)]), None, "no ClamAV: each file says unavailable");
+        assert_eq!(with(&[]), None);
     }
 
     #[test]

@@ -165,7 +165,8 @@ fn eicar() -> Vec<u8> {
     [&b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$"[..], b"EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"].concat()
 }
 
-/// A clamscan stand-in first on PATH: EICAR (put together at run time) is Eicar-Test-Signature, anything else OK.
+/// A clamscan stand-in first on PATH: EICAR (put together at run time) is Eicar-Test-Signature, "STOP-AT-LIMIT" a file
+/// ClamAV did not read to its end, anything else OK.
 fn clam_stub(h: &Path) -> String {
     use std::os::unix::fs::PermissionsExt;
     let stubs = h.join("stubs");
@@ -173,7 +174,7 @@ fn clam_stub(h: &Path) -> String {
     let p = stubs.join("clamscan");
     std::fs::write(
         &p,
-        "#!/bin/sh\nseen=\nfor a in \"$@\"; do\n  [ -n \"$seen\" ] || { [ \"$a\" = -- ] && seen=1; continue; }\n  if grep -q EICAR-STANDARD \"$a\"; then echo \"$a: Eicar-Test-Signature FOUND\"; else echo \"$a: OK\"; fi\ndone\n",
+        "#!/bin/sh\nseen=\nfor a in \"$@\"; do\n  [ -n \"$seen\" ] || { [ \"$a\" = -- ] && seen=1; continue; }\n  if grep -q EICAR-STANDARD \"$a\"; then echo \"$a: Eicar-Test-Signature FOUND\"; elif grep -q STOP-AT-LIMIT \"$a\"; then echo \"$a: Heuristics.Limits.Exceeded.MaxFileSize FOUND\"; else echo \"$a: OK\"; fi\ndone\n",
     )
     .unwrap();
     std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -334,6 +335,13 @@ fn extract_command_contract() {
     let v = json_of(&o);
     assert_eq!((o.status.code(), v["kind"].as_str()), (Some(1), Some("scan")), "{v}");
     assert!(v["refused"].as_str().unwrap().contains("Eicar-Test-Signature") && v.get("limit").is_none());
+    // ClamAV stopped at a limit in one file: a warning on it, and the document says the scan was partial (HEI-100)
+    let limits = zip_of(&[("film.mkv", b"STOP-AT-LIMIT"), ("a.txt", b"x")]);
+    let (_, o) = refuse("film.zip", limits, &["--allow-large"]);
+    let v = json_of(&o);
+    assert_eq!((o.status.code(), v["refused"].is_null(), v["scan"].as_str()), (Some(0), true, Some("partial")), "{v}");
+    assert_eq!((v["files"][0]["verdict"].as_str(), v["files"][0]["clamav"].as_str()), (Some("warn"), Some("not-fully-scanned")));
+    assert_eq!(v["files"][1]["clamav"], "clean");
     // a usage error says "other"
     let o = run(&["--json".as_ref(), "--allow-large".as_ref(), h.join("missing.zip").as_os_str(), h.join("none").as_os_str()]);
     assert_eq!((o.status.code(), json_of(&o)["kind"].as_str()), (Some(2), Some("other")));
@@ -358,6 +366,240 @@ fn extract_command_contract() {
     assert_eq!(std::fs::read(h.join("out-tgz/a.txt")).unwrap(), b"hi");
     assert!(String::from_utf8_lossy(&o.stdout).contains("extracted 1 file"));
     assert_eq!(cmd(bin, &h).args(["extract", "only-one-arg"]).status().unwrap().code(), Some(2));
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+/// A plain tar's entry: its header and content.
+fn tar_entry(name: &str, content: &[u8]) -> Vec<u8> {
+    let mut h = vec![0u8; 512];
+    let (prefix, last) = if name.len() > 100 { name.rsplit_once('/').unwrap() } else { ("", name) };
+    h[..last.len()].copy_from_slice(last.as_bytes());
+    h[345..345 + prefix.len()].copy_from_slice(prefix.as_bytes());
+    h[100..107].copy_from_slice(b"0000644");
+    h[124..135].copy_from_slice(format!("{:011o}", content.len()).as_bytes());
+    h[156] = b'0';
+    h[257..263].copy_from_slice(b"ustar\0");
+    h[148..156].copy_from_slice(b"        ");
+    let sum: u32 = h.iter().map(|&b| b as u32).sum();
+    h[148..155].copy_from_slice(format!("{sum:06o}\0").as_bytes());
+    h.extend_from_slice(content);
+    h.resize(h.len().div_ceil(512) * 512, 0);
+    h
+}
+
+/// A ZIP of stored entries with a ZIP64 end record, as a ZIP of more than 65,534 files needs one (`zip::Writer` writes none).
+fn zip64_of(files: impl Iterator<Item = (String, Vec<u8>)>) -> Vec<u8> {
+    let (mut out, mut cd, mut n) = (vec![], vec![], 0u64);
+    for (name, content) in files {
+        let mut crc = flate2::Crc::new();
+        crc.update(&content);
+        let at = out.len() as u32;
+        // what the two headers share: flags, method, time, date, checksum, both sizes, the name's length, no extra field
+        let mut both = vec![0u8; 6];
+        both.extend_from_slice(&[0x21, 0]);
+        both.extend_from_slice(&crc.sum().to_le_bytes());
+        both.extend_from_slice(&(content.len() as u32).to_le_bytes());
+        both.extend_from_slice(&(content.len() as u32).to_le_bytes());
+        both.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        both.extend_from_slice(&[0, 0]);
+        out.extend_from_slice(b"PK\x03\x04\x14\0");
+        out.extend_from_slice(&both);
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(&content);
+        cd.extend_from_slice(b"PK\x01\x02\x14\x03\x14\0");
+        cd.extend_from_slice(&both);
+        cd.extend_from_slice(&[0; 6]);
+        cd.extend_from_slice(&(0o100644u32 << 16).to_le_bytes());
+        cd.extend_from_slice(&at.to_le_bytes());
+        cd.extend_from_slice(name.as_bytes());
+        n += 1;
+    }
+    let (cd_at, cd_len) = (out.len() as u64, cd.len() as u64);
+    out.extend_from_slice(&cd);
+    let end = out.len() as u64;
+    out.extend_from_slice(b"PK\x06\x06");
+    out.extend_from_slice(&44u64.to_le_bytes());
+    out.extend_from_slice(&[45, 0, 45, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    for v in [n, n, cd_len, cd_at] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out.extend_from_slice(b"PK\x06\x07\0\0\0\0");
+    out.extend_from_slice(&end.to_le_bytes());
+    out.extend_from_slice(&1u32.to_le_bytes());
+    out.extend_from_slice(b"PK\x05\x06\0\0\0\0\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\0\0");
+    out
+}
+
+/// The files of a tar in gzip.
+fn tar_gz_of(files: impl Iterator<Item = (String, Vec<u8>)>) -> Vec<u8> {
+    let mut t: Vec<u8> = files.flat_map(|(name, content)| tar_entry(&name, &content)).collect();
+    t.extend_from_slice(&[0u8; 1024]);
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    std::io::Write::write_all(&mut gz, &t).unwrap();
+    gz.finish().unwrap()
+}
+
+/// File `i` of 100,000. A long name in one folder, not a deep one: as much for the worker to keep and to answer (more than an
+/// ordinary run's 32 MiB), a fraction of the work for the disk.
+fn one_of_many(i: usize) -> (String, Vec<u8>) {
+    let name = format!("{:03}-{}/file-{i:06}.js", i % 500, "a-folder-with-a-long-name-too-".repeat(5));
+    (name, if i % 1000 == 0 { format!("file {i}").into_bytes() } else { vec![] })
+}
+
+/// A folder for them, on the disk: 100,000 files do not belong in a /tmp that is memory.
+fn many(name: &str) -> PathBuf {
+    let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("hei100-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    base
+}
+
+/// HEI-100: an archive of 100,000 files, the most `--allow-large` takes, unpacks in the real worker under its real limits
+/// (1 GiB of address space), with names as long as a big source tree's. This one is a ZIP, through the whole command; the
+/// tar.gz is a test of its own, so the two run at the same time.
+#[test]
+fn a_hundred_thousand_files_in_a_zip_unpack_under_the_workers_limits() {
+    let base = many("zip");
+    let a = base.join("many.zip");
+    std::fs::write(&a, zip64_of((0..100_000).map(one_of_many))).unwrap();
+    let out = base.join("out");
+    let run = |extra: &[&str]| {
+        let mut c = cmd(env!("CARGO_BIN_EXE_heimdall-fileguard"), &base);
+        c.env("HEIMDALL_CLAMAV", "off").args(["extract", "--json"]).args(extra).arg(&a).arg(&out).output().unwrap()
+    };
+    // without the flag: a limit, which another run may pass
+    let v = json_of(&run(&[]));
+    assert_eq!(
+        (v["kind"].as_str(), v["limit"].as_str(), v["max"].as_u64(), v["allowable"].as_bool()),
+        (Some("bomb"), Some("entries"), Some(10_000), Some(true)),
+        "{v}"
+    );
+    let o = run(&["--allow-large"]);
+    let v = json_of(&o);
+    assert_eq!(o.status.code(), Some(0), "{} {}", v["refused"], String::from_utf8_lossy(&o.stderr));
+    assert_eq!(v["files"].as_array().unwrap().len(), 100_000);
+    assert_eq!(std::fs::read(out.join(one_of_many(99_000).0)).unwrap(), b"file 99000");
+    assert!(out.join(one_of_many(99_999).0).is_file());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The same as a tar.gz, only the worker, and nothing written (writing and checking 100,000 files is the ZIP's test, and most
+/// of its time): what is at its limits here is the tar's reader, the list of files and the answer.
+#[test]
+fn a_hundred_thousand_files_in_a_tar_gz_unpack_under_the_workers_limits() {
+    let base = many("tar");
+    let a = base.join("many.tar.gz");
+    std::fs::write(&a, tar_gz_of((0..100_000).map(one_of_many))).unwrap();
+    let bin = Path::new(env!("CARGO_BIN_EXE_heimdall-fileguard"));
+    let o = heimdall_privacy::intake::run_worker(bin, &a, None, &[], true);
+    assert_eq!((o.refused, o.files.len()), (None, 100_000));
+    assert_eq!((o.files[99_000].path.as_str(), o.files[99_000].size), (one_of_many(99_000).0.as_str(), 10));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Whether a test may have a mount namespace of its own (`with_mounts`); says so when it is skipped.
+fn mounts_allowed(test: &str) -> bool {
+    let ok = Command::new("unshare").args(["--map-root-user", "--mount", "true"]).status().is_ok_and(|s| s.success());
+    if !ok {
+        eprintln!("{test}: skipped, no user namespaces here");
+    }
+    ok
+}
+
+/// Runs a shell script in a mount namespace of its own: what it mounts is seen by nothing else and gone afterwards.
+fn with_mounts(h: &Path, script: &str) -> std::process::Output {
+    cmd("unshare", h)
+        .env("HEIMDALL_CLAMAV", "off")
+        .args(["--map-root-user", "--mount", "--propagation", "private", "sh", "-c", script])
+        .output()
+        .unwrap()
+}
+
+/// HEI-102: xz that is not there or does not start says nothing about the archive: kind "write", nothing left; `scan` warns
+/// that it did not look inside.
+#[test]
+fn a_decompressor_that_cannot_start_is_kind_write() {
+    if !mounts_allowed("a_decompressor_that_cannot_start_is_kind_write") {
+        return;
+    }
+    if !Path::new("/usr/bin/xz").exists() {
+        eprintln!("a_decompressor_that_cannot_start_is_kind_write: skipped, there is no xz here to put something over");
+        return;
+    }
+    let h = home("no-xz");
+    let bin = env!("CARGO_BIN_EXE_heimdall-fileguard");
+    let (a, out, dud) = (h.join("a.tar.xz"), h.join("out"), h.join("not a program"));
+    // never read: its first bytes say what would have to open it
+    std::fs::write(&a, b"\xFD7zXZ\0 and more").unwrap();
+    std::fs::write(&dud, b"").unwrap();
+    for (over_xz, why) in [
+        (Path::new("/dev/null"), "xz is not installed, so this archive cannot be opened"),
+        (dud.as_path(), "xz could not start: Permission denied (os error 13)"),
+    ] {
+        let run = |args: String| with_mounts(&h, &format!("mount --bind '{}' /usr/bin/xz || exit 99\n'{bin}' {args}\n", over_xz.display()));
+        let o = run(format!("extract --json '{}' '{}'", a.display(), out.display()));
+        let v = json_of(&o);
+        assert_eq!((o.status.code(), v["kind"].as_str(), v["refused"].as_str()), (Some(1), Some("write"), Some(why)), "{v}");
+        assert!(["limit", "value", "max", "allowable"].iter().all(|k| v.get(k).is_none()) && !out.exists(), "{v}");
+        let v = json_of(&run(format!("scan --json '{}'", a.display())));
+        let text = v.to_string();
+        assert!(text.contains("\"warn\"") && text.contains(&format!("Extract would refuse it: {why}")), "{text}");
+    }
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+/// HEI-100 and HEI-102 on a real small disk (a tmpfs of 64 MiB in a mount namespace of the test's own): with `--allow-large`
+/// what does not fit is refused before it is written, and what no header told (folders too) stops while the disk has its
+/// reserve; a disk that is really full in an ordinary run is kind "write" too. Nothing is left of any of them.
+#[test]
+fn a_disk_with_too_little_room() {
+    if !mounts_allowed("a_disk_with_too_little_room") {
+        return;
+    }
+    let h = home("room");
+    let disk = h.join("disk");
+    std::fs::create_dir_all(&disk).unwrap();
+    let bin = env!("CARGO_BIN_EXE_heimdall-fileguard");
+    // what is on the disk afterwards goes to standard error, where the test looks for it
+    let run = |archive: &Path, flags: &str| {
+        let script = format!(
+            "mount -t tmpfs -o size=64m tmpfs '{0}' || exit 99\n'{bin}' extract --json {flags} '{1}' '{0}/out'\nc=$?\necho left: $(ls -A '{0}') >&2\nexit $c\n",
+            disk.display(),
+            archive.display()
+        );
+        let o = with_mounts(&h, &script);
+        let err = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert_eq!(o.status.code(), Some(1), "{err}");
+        assert!(err.lines().any(|l| l.trim() == "left:"), "everything written was removed: {err}");
+        let v = json_of(&o);
+        assert_eq!(v["kind"], "write", "{v}");
+        assert!(["limit", "value", "max", "allowable"].iter().all(|k| v.get(k).is_none()), "{v}");
+        v["refused"].as_str().unwrap().to_string()
+    };
+    let sevens = vec![7u8; 80 << 20];
+    let big = h.join("big.zip");
+    std::fs::write(&big, zip_of(&[("sevens.bin", &sevens)])).unwrap();
+    assert_eq!(
+        run(&big, "--allow-large"),
+        "the files could not be written: it unpacks to 80 MiB and there is room for 60 MiB on that disk"
+    );
+    let single = h.join("sevens.bin.gz");
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+    std::io::Write::write_all(&mut gz, &sevens).unwrap();
+    std::fs::write(&single, gz.finish().unwrap()).unwrap();
+    let nearly_full = "the files could not be written: the disk is nearly full (3 MiB are always left free)";
+    assert_eq!(run(&single, "--allow-large"), nearly_full);
+    // 18,900 folders and empty files, a few KiB to download: 74 MiB on a disk that gives each a block
+    let deep = h.join("folders.tar.gz");
+    std::fs::write(&deep, tar_gz_of((0..300).map(|i| (format!("{i:03}{}", "/d".repeat(62)), vec![])))).unwrap();
+    assert_eq!(run(&deep, "--allow-large"), nearly_full);
+    // an ordinary run: 80 MiB that do not pack well are no bomb, the disk is just full
+    let noise: Vec<u8> = (0..(80u32 << 20)).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+    let plain = h.join("noise.zip");
+    let mut w = heimdall_privacy::zip::Writer::new(Vec::new());
+    w.file(b"noise.bin", &noise, true).unwrap();
+    std::fs::write(&plain, w.finish().unwrap()).unwrap();
+    assert!(run(&plain, "").starts_with("the files could not be written: No space left on device"));
     let _ = std::fs::remove_dir_all(&h);
 }
 
