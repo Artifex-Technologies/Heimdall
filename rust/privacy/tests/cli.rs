@@ -474,6 +474,12 @@ fn a_hundred_thousand_files_in_a_zip_unpack_under_the_workers_limits() {
         (Some("bomb"), Some("entries"), Some(10_000), Some(true)),
         "{v}"
     );
+    // one file out of it needs no flag: nothing is made of the others (HEI-118)
+    let last = one_of_many(99_000).0;
+    let o = run(&["--file", &last]);
+    assert_eq!((o.status.code(), json_of(&o)["files"][0]["name"].as_str()), (Some(0), Some(last.as_str())));
+    assert_eq!(std::fs::read(out.join(&last)).unwrap(), b"file 99000");
+    std::fs::remove_dir_all(&out).unwrap();
     let o = run(&["--allow-large"]);
     let v = json_of(&o);
     assert_eq!(o.status.code(), Some(0), "{} {}", v["refused"], String::from_utf8_lossy(&o.stderr));
@@ -491,9 +497,12 @@ fn a_hundred_thousand_files_in_a_tar_gz_unpack_under_the_workers_limits() {
     let a = base.join("many.tar.gz");
     std::fs::write(&a, tar_gz_of((0..100_000).map(one_of_many))).unwrap();
     let bin = Path::new(env!("CARGO_BIN_EXE_heimdall-fileguard"));
-    let o = heimdall_privacy::intake::run_worker(bin, &a, None, &[], true);
+    let o = heimdall_privacy::intake::run_worker(bin, &a, None, &[], None, true);
     assert_eq!((o.refused, o.files.len()), (None, 100_000));
-    assert_eq!((o.files[99_000].path.as_str(), o.files[99_000].size), (one_of_many(99_000).0.as_str(), 10));
+    let last = one_of_many(99_000).0;
+    assert_eq!((o.files[99_000].path.as_str(), o.files[99_000].size), (last.as_str(), 10));
+    let o = heimdall_privacy::intake::run_worker(bin, &a, None, &[], Some(&last), false);
+    assert_eq!((o.refused, o.files.len()), (None, 1), "one file out of it needs no flag");
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -532,6 +541,140 @@ fn an_archive_of_folders_is_refused_and_can_be_allowed() {
     std::fs::write(&tree, tar_gz_of((0..9_900).map(|i| (format!("src/{:02}/{i:04}/mod.rs", i % 99), vec![])))).unwrap();
     let o = run(&tree, &[]);
     assert_eq!((o.status.code(), json_of(&o)["files"].as_array().unwrap().len()), (Some(0), 9_900), "{}", json_of(&o)["refused"]);
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+/// Everything under a folder, files and folders, by their paths in it.
+fn tree(dir: &Path) -> Vec<String> {
+    let mut out = vec![];
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(d) = todo.pop() {
+        for e in std::fs::read_dir(d).unwrap().flatten() {
+            out.push(e.path().strip_prefix(dir).unwrap().display().to_string());
+            if e.file_type().unwrap().is_dir() {
+                todo.push(e.path());
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// HEI-118: `--file NAME` takes one file out of an archive, by its path in it, out of every format: that file and the folders
+/// on its path, scanned as ever, in the same document. What is wrong with the name asked for is an ordinary error.
+#[test]
+fn one_file_out_of_an_archive() {
+    let h = home("one-file");
+    let path = clam_stub(&h);
+    let run = |args: &[&str], archive: &Path| {
+        let mut c = cmd(env!("CARGO_BIN_EXE_heimdall-fileguard"), &h);
+        c.env("PATH", &path).env("HEIMDALL_CLAMAV", "clamscan").args(["extract", "--json"]).args(args);
+        c.arg("--").arg(archive).arg(h.join("out")).output().unwrap()
+    };
+    let files: [(&str, &[u8]); 4] =
+        [("docs/readme.txt", b"read me"), ("docs/deep/er.txt", b"deep"), ("top.txt", b"top"), ("bad.txt", &eicar())];
+    let tar = || {
+        let mut t: Vec<u8> = files.iter().flat_map(|(n, b)| tar_entry(n, b)).collect();
+        t.extend_from_slice(&[0u8; 1024]);
+        t
+    };
+    let mut archives =
+        vec![("a.zip", zip_of(&files)), ("a.tar", tar()), ("a.tar.gz", tar_gz_of(files.iter().map(|(n, b)| (n.to_string(), b.to_vec()))))];
+    for (prog, name) in [("xz", "a.tar.xz"), ("zstd", "a.tar.zst"), ("bzip2", "a.tar.bz2")] {
+        let plain = h.join("a.plain");
+        std::fs::write(&plain, tar()).unwrap();
+        match Command::new(prog).arg("-c").arg(&plain).output() {
+            Ok(o) if o.status.success() => archives.push((name, o.stdout)),
+            _ => eprintln!("one_file_out_of_an_archive: no {prog} here, {name} is not tried"),
+        }
+    }
+    for (name, bytes) in archives {
+        let a = h.join(name);
+        std::fs::write(&a, bytes).unwrap();
+        let o = run(&["--file", "docs/readme.txt"], &a);
+        assert_eq!(o.status.code(), Some(0), "{name}: {} {}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        let v = json_of(&o);
+        // the document of any extraction, with one file in it and nothing said about the others
+        let mut keys: Vec<&String> = v.as_object().unwrap().keys().collect();
+        keys.sort();
+        assert_eq!(keys, ["files", "refused", "skipped"], "{name}");
+        assert_eq!((v["files"].as_array().unwrap().len(), v["skipped"].as_array().unwrap().len()), (1, 0), "{name}: {v}");
+        let f = &v["files"][0];
+        let there = std::fs::canonicalize(h.join("out")).unwrap().join("docs/readme.txt");
+        assert_eq!((f["name"].as_str(), f["path"].as_str()), (Some("docs/readme.txt"), there.to_str()), "{name}");
+        assert_eq!((f["size"].as_u64(), f["verdict"].as_str(), f["clamav"].as_str()), (Some(7), Some("ok"), Some("clean")), "{name}");
+        assert_eq!(std::fs::read(&there).unwrap(), b"read me", "{name}");
+        assert_eq!(tree(&h.join("out")), ["docs", "docs/readme.txt"], "{name}: nothing else is written");
+        std::fs::remove_dir_all(h.join("out")).unwrap();
+        // the file itself is still checked
+        let o = run(&["--file=bad.txt"], &a);
+        let v = json_of(&o);
+        assert_eq!((o.status.code(), v["kind"].as_str()), (Some(1), Some("scan")), "{name}: {v}");
+        assert!(!h.join("out").exists(), "{name}: nothing is left after a refusal");
+        for (asked, says) in [
+            ("docs/none.txt", "docs/none.txt is not in the archive"),
+            ("readme.txt", "readme.txt is not in the archive"),
+            ("docs", "docs is a folder, not a file"),
+            ("docs/deep/", "docs/deep is a folder, not a file"),
+        ] {
+            let o = run(&["--file", asked], &a);
+            let v = json_of(&o);
+            assert_eq!((o.status.code(), v["kind"].as_str(), v["refused"].as_str()), (Some(2), Some("other"), Some(says)), "{name}: {v}");
+            assert!(!h.join("out").exists(), "{name}: nothing is left of {asked}");
+        }
+    }
+    // there twice: of a tar the first was already written when the second came, and it goes again
+    let twice = || [("a.txt", b"1"), ("b.txt", b"2"), ("a.txt", b"3")].into_iter();
+    let zip = zip_of(&twice().map(|(n, b)| (n, &b[..])).collect::<Vec<_>>());
+    for (name, bytes) in [("twice.zip", zip), ("twice.tar.gz", tar_gz_of(twice().map(|(n, b)| (n.to_string(), b.to_vec()))))] {
+        let a = h.join(name);
+        std::fs::write(&a, bytes).unwrap();
+        let o = run(&["--file", "a.txt"], &a);
+        let v = json_of(&o);
+        assert_eq!((o.status.code(), v["kind"].as_str()), (Some(2), Some("other")), "{name}: {v}");
+        assert!(v["refused"].as_str().unwrap().starts_with("a.txt is in the archive twice"), "{name}: {v}");
+        assert!(!h.join("out").exists(), "{name}: nothing is left");
+    }
+    // a bomb beside the file is never unpacked; asked for itself it is refused, and can be allowed, as in any run
+    let bomb = h.join("bomb.zip");
+    std::fs::write(&bomb, zip_of(&[("zeros.bin", &vec![0u8; 16 << 20]), ("ok.txt", b"ok")])).unwrap();
+    assert_eq!(run(&["--file", "ok.txt"], &bomb).status.code(), Some(0));
+    assert_eq!(tree(&h.join("out")), ["ok.txt"]);
+    std::fs::remove_dir_all(h.join("out")).unwrap();
+    let o = run(&["--file", "zeros.bin"], &bomb);
+    let v = json_of(&o);
+    assert_eq!(
+        (o.status.code(), v["kind"].as_str(), v["limit"].as_str(), v["allowable"].as_bool()),
+        (Some(1), Some("bomb"), Some("ratio"), Some(true)),
+        "{v}"
+    );
+    assert!(!h.join("out").exists());
+    assert_eq!(run(&["--allow-large", "--file", "zeros.bin"], &bomb).status.code(), Some(0));
+    assert_eq!(std::fs::metadata(h.join("out/zeros.bin")).unwrap().len(), 16 << 20);
+    std::fs::remove_dir_all(h.join("out")).unwrap();
+    // a name no archive can hold, no name, and the two ways to choose at once: said before anything is opened or made
+    let a = h.join("a.zip");
+    for (args, says) in [
+        (vec!["--file", "/etc/passwd"], "/etc/passwd is not the path of a file in an archive"),
+        (vec!["--file", "../top.txt"], "../top.txt is not the path of a file in an archive"),
+        (vec!["--file", ""], "--file needs the path of a file in the archive"),
+        (vec!["--file", "top.txt", "--only", "txt"], "--file asks for one file and --only for the files of a kind: only one of the two"),
+    ] {
+        let o = run(&args, &a);
+        let v = json_of(&o);
+        assert_eq!((o.status.code(), v["kind"].as_str(), v["refused"].as_str()), (Some(2), Some("other"), Some(says)), "{v}");
+        assert!(!h.join("out").exists());
+    }
+    // in text form too
+    let o = cmd(env!("CARGO_BIN_EXE_heimdall-fileguard"), &h)
+        .env("HEIMDALL_CLAMAV", "off")
+        .args(["extract", "--file", "top.txt"])
+        .arg(&a)
+        .arg(h.join("out"))
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&o.stdout).contains("extracted 1 file\n"), "{}", String::from_utf8_lossy(&o.stdout));
+    assert_eq!(tree(&h.join("out")), ["top.txt"]);
     let _ = std::fs::remove_dir_all(&h);
 }
 

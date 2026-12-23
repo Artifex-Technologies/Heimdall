@@ -51,6 +51,8 @@ impl Source for File {
 pub const MAX_ENTRIES: usize = 100_000;
 /// The largest central directory read.
 const MAX_CD: u64 = 64 << 20;
+/// The flag of an entry whose name is UTF-8.
+const UTF8: u16 = 1 << 11;
 
 /// One entry of the central directory.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -66,6 +68,8 @@ pub struct Entry {
     pub date: u16,
     pub made_by: u16,
     pub external: u32,
+    /// The name once more, in Unicode, where `name` is in an old code page (see `given_name`).
+    pub unicode: Option<Vec<u8>>,
     /// Extra fields in the central directory (times, owner ids...).
     pub extra_len: u16,
     pub comment_len: u16,
@@ -74,6 +78,10 @@ pub struct Entry {
 impl Entry {
     pub fn name_lossy(&self) -> String {
         String::from_utf8_lossy(&self.name).into_owned()
+    }
+    /// The name other tools list: WinZip, WinRAR and Info-ZIP on Windows give one in an old code page in Unicode too.
+    pub fn given_name(&self) -> &[u8] {
+        self.unicode.as_deref().unwrap_or(&self.name)
     }
     pub fn is_dir(&self) -> bool {
         self.name.ends_with(b"/")
@@ -197,10 +205,12 @@ pub fn read(src: &dyn Source) -> Result<Archive, String> {
             external: u32_at(&cd, i + 38),
             local: u32_at(&cd, i + 42) as u64,
             name: cd[i + 46..i + 46 + nlen].to_vec(),
+            unicode: None,
             extra_len: xlen as u16,
             comment_len: klen as u16,
         };
-        // ZIP64 extra field: the 64-bit sizes and offset, in that order, for those set to all ones
+        // the ZIP64 extra field: the 64-bit sizes and offset, in that order, for those set to all ones; and Info-ZIP's Unicode
+        // name: a version, the checksum of the name it stands for (another one's is out of date), the name
         let mut x = i + 46 + nlen;
         let xend = x + xlen;
         while x + 4 <= xend {
@@ -216,6 +226,12 @@ pub fn read(src: &dyn Source) -> Result<Archive, String> {
                         *field = u64_at(&cd, p);
                         p += 8;
                     }
+                }
+            } else if id == 0x7075 && n > 5 && cd[x + 4] == 1 && e.flags & UTF8 == 0 {
+                let mut of = flate2::Crc::new();
+                of.update(&e.name);
+                if of.sum() == u32_at(&cd, x + 5) {
+                    e.unicode = Some(cd[x + 9..x + 4 + n].to_vec());
                 }
             }
             x += 4 + n;
@@ -323,7 +339,7 @@ impl<W: Write> Writer<W> {
         if usize > 0xFFFF_FFFE || data.len() as u64 > 0xFFFF_FFFE || self.at > 0xFFFF_FFFE || name.len() > 0xFFFF {
             return Err(std::io::Error::other("the copy would need ZIP64, which is not written"));
         }
-        let flags: u16 = if std::str::from_utf8(name).is_ok() && !name.is_ascii() { 1 << 11 } else { 0 };
+        let flags: u16 = if std::str::from_utf8(name).is_ok() && !name.is_ascii() { UTF8 } else { 0 };
         let local = self.at as u32;
         let mut h = Vec::with_capacity(30 + name.len());
         h.extend_from_slice(b"PK\x03\x04");

@@ -78,6 +78,12 @@ impl Limits {
     pub(crate) fn lifted(total: u64, entries: usize) -> Limits {
         Limits { total, per_file: total, entries, folders: None, ratio: u64::MAX, ..Limits::default() }
     }
+
+    /// These limits for a run that takes one file out (`Options::file`): the others are only names to it, so it may read as
+    /// many as a large run may open, and the few folders on the one path need no limit. What it unpacks counts as ever.
+    pub fn one_file(self) -> Limits {
+        Limits { entries: ABSOLUTE_ENTRIES, folders: None, ..self }
+    }
 }
 
 /// Why an archive was refused; `scan` decides from it whether the archive is dangerous or only too big to check.
@@ -100,6 +106,9 @@ pub enum Why {
     /// The files could not be written (a full disk, one with too little room for them...), or the sandbox or a decompressor
     /// could not start: no verdict on the archive.
     Write,
+    /// The one file asked for cannot be given: not there, a folder, there twice, or an entry never unpacked (a link). It says
+    /// something about the question, nothing about the archive.
+    Asked,
 }
 
 impl Why {
@@ -113,6 +122,7 @@ impl Why {
             Why::Damaged => "damaged",
             Why::Unsupported => "unsupported",
             Why::Write => "write",
+            Why::Asked => "asked",
         }
     }
 
@@ -125,6 +135,7 @@ impl Why {
             "names" => Why::Names,
             "unsupported" => Why::Unsupported,
             "write" => Why::Write,
+            "asked" => Why::Asked,
             _ => Why::Damaged,
         }
     }
@@ -242,10 +253,23 @@ pub fn detect(head: &[u8]) -> Result<Option<Format>, &'static str> {
 pub struct Options {
     /// Only files with these extensions (lower case, without the dot); empty: everything.
     pub only: Vec<String>,
+    /// Only the file at this path in the archive, its parts as `clean_name` gives them (HEI-118). The names of all the others
+    /// are still checked, and what is wrong with this one is `Why::Asked`.
+    pub file: Option<Vec<String>>,
     pub limits: Limits,
 }
 
 impl Options {
+    /// Whether an entry is asked for: every one, unless it is one file.
+    fn wants(&self, parts: &[String]) -> bool {
+        self.file.as_deref().is_none_or(|f| f == parts)
+    }
+
+    /// Whether all of the archive is, empty folders too.
+    fn all(&self) -> bool {
+        self.only.is_empty() && self.file.is_none()
+    }
+
     fn keeps(&self, parts: &[String]) -> bool {
         if self.only.is_empty() {
             return true;
@@ -549,6 +573,16 @@ struct Names {
 }
 
 impl Names {
+    /// Notes an entry of the archive. A second one with the name of the file asked for is no reason against the archive: only
+    /// which of the two is meant cannot be told.
+    fn note(&mut self, parts: &[String], dir: bool, o: &Options) -> Result<(), Refusal> {
+        if o.file.as_deref() == Some(parts) && matches!(self.seen.get(&parts.join("/")), Some(Named::File)) {
+            let twice = lookalike::visible(&parts.join("/"));
+            return no(Why::Asked, format!("{twice} is in the archive twice, and which of the two is meant cannot be told"));
+        }
+        self.add(parts, dir)
+    }
+
     fn add(&mut self, parts: &[String], dir: bool) -> Result<(), Refusal> {
         for i in 1..parts.len() {
             let p = parts[..i].join("/");
@@ -586,6 +620,23 @@ impl Names {
         }
         Ok(())
     }
+}
+
+/// An entry that is never unpacked: noted with the reason, or when it is the one file asked for an error.
+fn leave_out(o: &Options, out: &mut Outcome, name: String, reason: String) -> Result<(), Refusal> {
+    if o.file.is_some() {
+        return no(Why::Asked, format!("{name} cannot be taken out: {reason}"));
+    }
+    out.skipped.push(Skipped { name, reason });
+    Ok(())
+}
+
+/// At the archive's end: the one file asked for came out, or was not in it.
+fn came_out(o: &Options, names: &Names, out: &Outcome) -> Result<(), Refusal> {
+    let Some(file) = o.file.as_ref().filter(|_| out.files.is_empty()) else { return Ok(()) };
+    let path = file.join("/");
+    let what = if names.seen.contains_key(&path) { "is a folder, not a file" } else { "is not in the archive" };
+    no(Why::Asked, format!("{} {what}", lookalike::visible(&path)))
 }
 
 // ---- counting ----
@@ -815,7 +866,10 @@ fn zip_inner(src: &dyn Source, o: &Options, sink: &mut dyn Sink, m: &mut Meter, 
     let mut names = Names::default();
     let mut plan: Vec<(usize, Vec<String>, ZipKind)> = Vec::with_capacity(a.entries.len());
     for (i, e) in a.entries.iter().enumerate() {
-        let parts = clean_name(&e.name)?;
+        let mut parts = clean_name(&e.name)?;
+        if let Some(name) = &e.unicode {
+            parts = clean_name(name)?;
+        }
         let local = zip::local_name(src, e).map_err(|_| Refusal {
             why: Why::Damaged,
             reason: "a file inside is out of place (the archive is damaged)".into(),
@@ -828,13 +882,15 @@ fn zip_inner(src: &dyn Source, o: &Options, sink: &mut dyn Sink, m: &mut Meter, 
             continue;
         }
         let kind = zip_kind(e);
-        names.add(&parts, kind == ZipKind::Dir)?;
-        plan.push((i, parts, kind));
+        names.note(&parts, kind == ZipKind::Dir, o)?;
+        if o.wants(&parts) {
+            plan.push((i, parts, kind));
+        }
     }
     // the folders of all that will be written, before the first is made
     let folders = lim.folders.filter(|_| sink.makes_folders());
     for (i, parts, kind) in &plan {
-        if *kind == ZipKind::Dir && o.only.is_empty() {
+        if *kind == ZipKind::Dir && o.all() {
             names.make(parts, folders)?;
         } else if *kind == ZipKind::File && zip_skips(&a.entries[*i], parts, *kind, o).is_none() {
             names.make(&parts[..parts.len() - 1], folders)?;
@@ -854,17 +910,17 @@ fn zip_inner(src: &dyn Source, o: &Options, sink: &mut dyn Sink, m: &mut Meter, 
     let mut promised: u64 = 0;
     for (i, parts, kind) in plan {
         let e = &a.entries[i];
+        let shown = lookalike::visible(&String::from_utf8_lossy(e.given_name()));
         if let Some(reason) = zip_skips(e, &parts, kind, o) {
-            out.skipped.push(Skipped { name: lookalike::visible(&e.name_lossy()), reason });
+            leave_out(o, out, shown, reason)?;
             continue;
         }
         if kind == ZipKind::Dir {
-            if o.only.is_empty() {
+            if o.all() {
                 sink.dir(&parts).map_err(unwritten)?;
             }
             continue;
         }
-        let shown = lookalike::visible(&e.name_lossy());
         // a header that admits to too much ends it early (a header that hides it is caught while unpacking)
         admit(e.usize, &mut promised, &lim)?;
         let (start, len) = zip::data_range(src, e).map_err(|err| Refusal { why: Why::Damaged, reason: err, over: None })?;
@@ -886,10 +942,32 @@ fn zip_inner(src: &dyn Source, o: &Options, sink: &mut dyn Sink, m: &mut Meter, 
         }
         out.files.push(Written { name: shown, path: parts.join("/"), size: n });
     }
-    Ok(())
+    came_out(o, &names, out)
 }
 
 // ---- tar ----
+
+/// What a tar is read from. A stream has to be read to get past a file nobody asked for; a tar on disk is jumped through.
+pub trait Tape: Read {
+    /// Goes past `n` bytes without reading them; false where that cannot be done.
+    fn jump(&mut self, _n: u64) -> io::Result<bool> {
+        Ok(false)
+    }
+}
+
+impl Tape for &[u8] {}
+impl<R: Read> Tape for flate2::read::MultiGzDecoder<R> {}
+impl Tape for io::BufReader<std::process::ChildStdout> {}
+
+impl Tape for io::BufReader<std::fs::File> {
+    fn jump(&mut self, n: u64) -> io::Result<bool> {
+        let at = io::Seek::stream_position(self)?;
+        if n > self.get_ref().metadata()?.len().saturating_sub(at) {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        self.seek_relative(n as i64).map(|()| true)
+    }
+}
 
 fn octal(f: &[u8]) -> Option<u64> {
     if f.first().is_some_and(|b| b & 0x80 != 0) {
@@ -952,13 +1030,13 @@ fn read_full(r: &mut dyn Read, buf: &mut [u8]) -> Result<usize, io::Error> {
 
 /// A reader that counts every byte unpacked from the stream against the meter, and stops with LIMIT_HIT once a limit is
 /// reached (the refusal is kept in `stop`).
-struct Counting<R: Read> {
-    inner: R,
+struct Counting<'a> {
+    inner: &'a mut dyn Tape,
     m: Meter,
     stop: Option<Refusal>,
 }
 
-impl<R: Read> Read for Counting<R> {
+impl Read for Counting<'_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         if self.stop.is_some() {
             return Err(io::Error::other(LIMIT_HIT));
@@ -973,7 +1051,7 @@ impl<R: Read> Read for Counting<R> {
 }
 
 /// The refusal behind a failed read: the limit when one was hit, else damage.
-fn why_failed<R: Read>(c: &mut Counting<R>, r: Refusal) -> Refusal {
+fn why_failed(c: &mut Counting, r: Refusal) -> Refusal {
     match c.stop.take() {
         Some(s) => s,
         None if r.reason == LIMIT_HIT => Refusal { why: Why::Damaged, reason: "it is damaged or cut short".into(), over: None },
@@ -981,12 +1059,21 @@ fn why_failed<R: Read>(c: &mut Counting<R>, r: Refusal) -> Refusal {
     }
 }
 
-fn skip<R: Read>(c: &mut Counting<R>, n: u64) -> Result<(), Refusal> {
+fn skip(c: &mut Counting, n: u64) -> Result<(), Refusal> {
     let got = io::copy(&mut c.by_ref().take(n), &mut io::sink());
     match got {
         Ok(k) if k == n => Ok(()),
         Ok(_) => no(Why::Damaged, "it is cut short"),
         Err(_) => Err(why_failed(c, Refusal { why: Why::Damaged, reason: "it is damaged or cut short".into(), over: None })),
+    }
+}
+
+/// Gets past `n` bytes of a file that is not asked for. Jumped over they were not unpacked, and do not count.
+fn pass(c: &mut Counting, n: u64) -> Result<(), Refusal> {
+    match c.inner.jump(n) {
+        Ok(true) => Ok(()),
+        Ok(false) => skip(c, n),
+        Err(_) => no(Why::Damaged, "it is cut short"),
     }
 }
 
@@ -1003,8 +1090,9 @@ pub fn single_name(archive: &str) -> String {
 }
 
 /// Extracts a tar stream (already decompressed by `r`), or when `compressed` and the stream is not a tar, the single file
-/// in it as `name` (the archive's name without the compression's extension). `archive` is the archive's size on disk.
-pub fn stream(r: &mut dyn Read, archive: u64, name: &str, compressed: bool, o: &Options, sink: &mut dyn Sink) -> Outcome {
+/// in it as `name` (the archive's name without the compression's extension). Asked for by that name, a compressed tar is such
+/// a single file too: it is what 7-Zip lists in "x.tar.gz". `archive` is the archive's size on disk.
+pub fn stream(r: &mut dyn Tape, archive: u64, name: &str, compressed: bool, o: &Options, sink: &mut dyn Sink) -> Outcome {
     let mut out = Outcome::default();
     let mut c = Counting { inner: r, m: Meter { lim: o.limits, archive, total: 0 }, stop: None };
     if let Err(e) = stream_inner(&mut c, name, compressed, o, sink, &mut out) {
@@ -1014,8 +1102,8 @@ pub fn stream(r: &mut dyn Read, archive: u64, name: &str, compressed: bool, o: &
     out
 }
 
-fn stream_inner<R: Read>(
-    c: &mut Counting<R>,
+fn stream_inner(
+    c: &mut Counting,
     name: &str,
     compressed: bool,
     o: &Options,
@@ -1026,9 +1114,10 @@ fn stream_inner<R: Read>(
     let mut block = [0u8; 512];
     let got =
         read_full(c, &mut block).map_err(|_| Refusal { why: Why::Damaged, reason: "it is damaged or cut short".into(), over: None })?;
-    if got < 512 || !tar_header_ok(&block) {
-        if got == 512 && block.iter().all(|&b| b == 0) {
-            return Ok(()); // an empty tar
+    let by_its_name = compressed && o.file.is_some() && o.file == clean_name(name.as_bytes()).ok();
+    if by_its_name || got < 512 || !tar_header_ok(&block) {
+        if !by_its_name && got == 512 && block.iter().all(|&b| b == 0) {
+            return came_out(o, &Names::default(), out); // an empty tar
         }
         if !compressed {
             return no(Why::Unsupported, "it is not an archive Heimdall can open");
@@ -1039,9 +1128,11 @@ fn stream_inner<R: Read>(
             return no(Why::Names, "the file inside has no name");
         }
         let shown = lookalike::visible(name);
+        if !o.wants(&parts) {
+            return came_out(o, &Names::default(), out);
+        }
         if !o.keeps(&parts) {
-            out.skipped.push(Skipped { name: shown, reason: o.only_words() });
-            return Ok(());
+            return leave_out(o, out, shown, o.only_words());
         }
         let caps = Caps { packed: None, declared: None, count: false };
         let mut w = sink.file(&parts).map_err(unwritten)?;
@@ -1052,7 +1143,7 @@ fn stream_inner<R: Read>(
         out.files.push(Written { name: shown, path: parts.join("/"), size: n });
         return Ok(());
     }
-    if !compressed && o.only.is_empty() && sink.room().is_some() {
+    if !compressed && o.all() && sink.room().is_some() {
         // a plain tar never unpacks to more than its own size (to less when an entry is left out): the cap, then the free space
         Meter { total: 0, ..c.m }.add(c.m.archive)?;
         fits(sink, "it is", c.m.archive)?;
@@ -1072,13 +1163,13 @@ fn stream_inner<R: Read>(
                 over: None,
             })?;
             if got == 0 {
-                return Ok(()); // no end blocks: tolerated, as GNU tar does
+                break; // no end blocks: tolerated, as GNU tar does
             }
             if got < 512 {
                 return no(Why::Damaged, "it is cut short");
             }
             if block.iter().all(|&b| b == 0) {
-                return Ok(()); // the end
+                break; // the end
             }
             if !tar_header_ok(&block) {
                 return no(Why::Damaged, "it is damaged (a header's checksum does not match)");
@@ -1151,11 +1242,15 @@ fn stream_inner<R: Read>(
             continue;
         }
         let dir = ty == b'5';
-        names.add(&parts, dir)?;
+        names.note(&parts, dir, o)?;
+        if !o.wants(&parts) {
+            pass(c, padded)?;
+            continue;
+        }
         let reason = match ty {
             b'0' | 0 | b'7' => None,
             b'5' => {
-                if o.only.is_empty() {
+                if o.all() {
                     names.make(&parts, folders)?;
                     sink.dir(&parts).map_err(unwritten)?;
                 }
@@ -1171,7 +1266,7 @@ fn stream_inner<R: Read>(
         };
         let reason = reason.or_else(|| (!o.keeps(&parts)).then(|| o.only_words()));
         if let Some(reason) = reason {
-            out.skipped.push(Skipped { name: shown, reason });
+            leave_out(o, out, shown, reason)?;
             skip(c, padded)?;
             continue;
         }
@@ -1193,6 +1288,7 @@ fn stream_inner<R: Read>(
         skip(c, padded - size)?;
         out.files.push(Written { name: shown, path: parts.join("/"), size: n });
     }
+    came_out(o, &names, out)
 }
 
 /// pax records: "LEN key=value\n".
