@@ -279,7 +279,7 @@ as root, past every place the downloads guard watches.
    returns. pacman never waits for ClamAV.
 2. **Scanned afterwards, at idle priority.** `heimdall-pkgscan.path` sees the folder is not empty and starts
    `heimdall-pkgscan.service` (root; `Nice=19`, `IOSchedulingClass=idle`, and the command sets both for itself when run by
-   hand). It moves the names into `pending.json` and empties the queue, then waits while a game runs
+   hand; `Type=exec`, so a computer that starts does not wait for the scan). It moves the names into `pending.json` and empties the queue, then waits while a game runs
    (`yggdrasil-gametime status`, asked every 5 minutes as the long audits do; one journal line). Until freshclam has
    brought ClamAV's own signatures (`main` or `daily`, `.cvd` or `.cld`, in `/var/lib/clamav`: a new install's first
    start) nothing is scanned and the run still ends well: the names wait in `pending.json` (one journal line), and

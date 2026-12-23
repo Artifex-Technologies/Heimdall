@@ -177,9 +177,10 @@ class Layout(unittest.TestCase):
         units = os.path.join(d, "usr/lib/systemd/system")
         with open(os.path.join(units, "heimdall-pkgscan.service")) as fh:
             svc = fh.read()
-        for line in ("ExecStart=/usr/bin/heimdalld pkgscan run", "Nice=19", "IOSchedulingClass=idle", "Type=oneshot",
+        for line in ("ExecStart=/usr/bin/heimdalld pkgscan run", "Nice=19", "IOSchedulingClass=idle", "Type=exec", "RuntimeMaxSec=1d",
                      "StateDirectory=heimdall-pkgscan", "StateDirectoryMode=0755", "ProtectSystem=strict"):
             self.assertRegex(svc, r"(?m)^" + line + "$")
+        self.assertNotRegex(svc, r"(?m)^TimeoutStartSec=")
         self.assertRegex(svc, r"(?ms)^\[Unit\].*^StartLimitIntervalSec=0$.*^\[Service\]")
         with open(os.path.join(units, "heimdall-pkgscan.path")) as fh:
             path = fh.read()
