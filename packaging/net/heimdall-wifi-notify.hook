@@ -1,0 +1,15 @@
+# The Wi-Fi notifier was on in every login (default.target) until HEI-110, 2026-12-22; it belongs to the graphical session now.
+# heimdall-enable-defaults made that link, and never runs again on an upgrade: this moves it. A removed package leaves the link,
+# so it runs on an install too, before heimdall-install.hook makes the new one. Without the link nothing is done, so a notifier
+# that was switched off stays off. Its number puts it before systemd's 30-systemd-daemon-reload-user.hook, so the sessions that
+# are open know the new link too.
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Path
+Target = usr/lib/systemd/user/heimdall-wifi-notify.path
+
+[Action]
+Description = Showing Heimdall's Wi-Fi notices in graphical sessions only...
+When = PostTransaction
+Exec = /bin/sh -c '[ ! -L /etc/systemd/user/default.target.wants/heimdall-wifi-notify.path ] || systemctl --global reenable heimdall-wifi-notify.path'

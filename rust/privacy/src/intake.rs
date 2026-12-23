@@ -36,10 +36,15 @@ pub fn wait_output(mut child: Child, limit: Duration, most: u64) -> Output {
     let err = drain(child.stderr.take(), most);
     let end = Instant::now() + limit;
     let mut timed_out = false;
+    // most children take a few milliseconds (one clamdscan per file)
+    let mut nap = Duration::from_millis(1);
     let status = loop {
         match child.try_wait() {
             Ok(Some(s)) => break Some(s),
-            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(20)),
+            Ok(None) if Instant::now() < end => {
+                std::thread::sleep(nap);
+                nap = (nap * 2).min(Duration::from_millis(20));
+            }
             Ok(None) => {
                 timed_out = true;
                 let _ = child.kill();

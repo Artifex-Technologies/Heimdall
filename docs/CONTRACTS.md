@@ -34,7 +34,10 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   `https://attack.mitre.org/techniques/<ID with "." as "/">/`, opened only on a click. Which detector gets which tag
   (`internal/attack/tags.tsv`) may change with a note; the reasons and the gap list are in [ATTACK.md](ATTACK.md).
 - **Who:** Yggdrasil Settings > Security (the Explain button; the names from `explain.attack`), the panel's notifications
-  ("What to do"), Sarina (both fields, from the API and the file).
+  ("What to do"; at a sign-in it reads the whole list, `n=500`, and announces the critical alerts the account does not know
+  yet. It knows one by `detector_id`, `event_kind`, `summary`, `event_text`, `session_id` and, of these two, `fields.since`
+  or else `time`; it leaves out one whose `fields.sha256` `GET /v1/quarantine` lists as `released` or `immune`: a person
+  decided about that file), Sarina (both fields, from the API and the file).
   Field names in an alert's `fields` are stable (Sarina reads `verdict` and `verdict_reason` before advising); `hardening`
   alerts may carry `cve`, and `GET /v1/audit`'s `hardening` entries too (omitted when empty). Since 2026-12-02 (HEI-34)
   the detector `package-malware` (always critical, kind `package_malware`, ATT&CK T1195.002) names a file of an installed
@@ -46,6 +49,15 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   of the first such connection only. Since 2026-12-02 (HEI-47) no alert carries a `name` field from a `new_connection`
   event (the name a program looked up, while `heimdalld dns-names` is on): it stays in the daemon's memory, out of the
   alert log, the journal, `/v1/alerts` and the mesh; another event's `name` (a device) is kept as before.
+- **A repeat, or something new:** `fields.since` (RFC 3339, HEI-110, 2026-12-23, the Rust heimdalld only) is on the alerts
+  about something that stands and that heimdalld finds again each time it starts: a remote-access tool's package, module,
+  tunnel interface or start file, a shell on a socket, a hidden process or socket, another machine in the router's place. It
+  is the time heimdalld first saw it. Such an alert comes again at every start with a new `time` and the same `since`; once
+  it was gone while heimdalld ran and came back, `since` is new. An alert without `since` is about something that happened
+  at its `time` (a watched file that changed: `new_hash` says into what), and so are all alerts of an older heimdalld, which
+  repeats what stands with nothing that says so. heimdalld keeps the times in `standing-remote-access.json`,
+  `standing-crossview.json` and `standing-router.json` beside the alert log (root's, 0600, internal); without them what
+  stands is new once.
 - **Waiting for the next alert** (2026-11-30, the Rust heimdalld only): `GET /v1/alerts/wait?after=N&timeout=S` answers
   `{"seq":M}`, the count of alerts raised since the daemon started. With `after` equal to the count now, it answers when
   an alert is raised or after `S` seconds (default 25, at most 60) with the count then; with another `after`, or none, at
@@ -54,7 +66,7 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   the list. At most 8 callers wait at once (`503` for the next: ask `/v1/alerts` as before); a heimdalld from before
   answers `404`. `400` for an `after` or `timeout` that is no whole number. The same accounts as every endpoint.
 - **Where:** `rust/heimdall/src/alert.rs` (`Ring::watch`), `api.rs` (`wait_request`, `wait_elsewhere`), `explain.rs`,
-  `attack.rs`, `verify.rs`.
+  `attack.rs`, `verify.rs`, `sources/standing.rs` (`since`).
 
 ## Telemetry's last hour: `GET /v1/telemetry`
 
@@ -109,16 +121,28 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   An advisory never changes a record's status. Uses Sarina's `POST /v1/sessions` and `/chat`.
 - **Waits for a conversation (HEI-42, 2026-12-02):** while a conversation with Sarina is open, an advisory (and the
   backlog note) waits, so it does not load the model someone is talking to; a critical alert's advisory never waits.
-  Open means a file `conv-ID.session` in an account's `/run/user/UID/labyrinth-sarina/` (Sarina's ask program writes it
-  after a conversation's first answer and rewrites `conv-ID.session.last` after each answer; Yggdrasil's panel removes
-  the marker when the conversation ends) whose newest answer is less than 10 minutes old; while a conversation's first
-  question is answered there is no marker yet. Heimdall only reads these (names and times, never contents), with the
+  Open means a marker, a file `conv-*.session` in an account's `/run/user/UID/labyrinth-sarina/`, whose newest time is
+  less than 10 minutes old. Three programs of Sarina's write markers (Sarina's `docs/CONTRACTS.md` is the source):
+  - `labyrinth-ask-sarina`, for typed and spoken questions: `conv-ID.session` is there before a conversation's first
+    question is passed on, its time is made now before every later question, and `conv-ID.session.last` is rewritten after
+    every answer (the newer of the two times counts); Yggdrasil's panel removes the marker when the conversation ends. A
+    question without a conversation has `conv-once-PID-N.session` while it runs;
+  - `sarina app-host`: `conv-app.session` while a run is in progress or waits on a card, and while a client is connected
+    and has a conversation open; its time is made now every minute;
+  - an interactive `sarina chat` (and `sarina resume` without a prompt): `conv-chat.PID-N.session` from its first prompt
+    until it ends, its time made now every minute.
+- **A marker left by a killed program (HEI-105, 2026-12-22):** `conv-once-PID-N.session` and `conv-chat.PID-N.session`
+  name their process, and count only while it runs; when it ends during a wait, the wait ends. The number alone is not
+  trusted, since it is given to a new process once the old one has ended: the process must run as the marker's owner and
+  must have started before the marker's last time. If this cannot be read, and for every other marker, only the 10
+  minutes count.
+- **How it waits:** Heimdall only reads the markers (names, owners and times, never contents), with the
   connection log's read-only `CAP_DAC_READ_SEARCH`; without it no marker is seen and nothing waits. The wait sleeps on
-  inotify; it ends when the marker goes, when it grows 10 minutes old, or after 10 minutes in any case (then Sarina is
+  inotify and on those processes; it ends when no marker counts any more, or after 10 minutes in any case (then Sarina is
   asked anyway); at most 4 advisories wait (the next is `sarina_busy`), and a shutdown ends the waits with nothing
   asked. The backlog note waits for a later round. Renaming the folder or the files is a contract change on Sarina's
   side, the panel's and here.
-- **Who:** Sarina's service (`docs/ECOSYSTEM.md` §4c); Sarina's ask program and Yggdrasil's panel (the marker).
+- **Who:** Sarina's service (`docs/ECOSYSTEM.md` §4c); Sarina's three programs above and Yggdrasil's panel (the markers).
 - **Where:** `rust/heimdall/src/advisor.rs` (`Conversations`), `response.rs`.
 
 ## Requests to root's Heimdall: `/var/lib/heimdall-requests`
@@ -148,14 +172,14 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   contained; one at a time. `sarina_analysis` in `/etc/heimdall/config.json` is the switch Settings shows.
   [IMMUNITY.md](IMMUNITY.md), "Sarina's analysis".
 - **Waits for a conversation (HEI-96, 2026-12-02, the Rust heimdalld):** a queued analysis (`sarina_analysis` "auto")
-  waits while a conversation with Sarina is open, exactly as the advisory on a new hold does (above: the same marker, the
-  same wait on inotify, 10 minutes at most, then Sarina is asked anyway); the file is checked again afterwards. It prints
+  waits while a conversation with Sarina is open, exactly as the advisory on a new hold does (above: the same markers, the
+  same wait, 10 minutes at most, then Sarina is asked anyway); the file is checked again afterwards. It prints
   `Sarina's analysis waits: a conversation with Sarina is open (10 minutes at most)`, then `asking Sarina now, after Ns
   (the conversation ended)` or `the conversation is still open after Ns; asking Sarina now`. `analyze --sarina` (asked by
-  hand) never waits. No held file carries a severity, so none skips the wait. Root reads the markers (names and times
-  only).
-- **Who:** Sarina (`reverse.rs`; `docs/ECOSYSTEM.md` §4d), Yggdrasil Settings (the switch); Sarina's ask program and
-  Yggdrasil's panel (the conversation marker, since HEI-96).
+  hand) never waits. No held file carries a severity, so none skips the wait. Root reads the markers (names, owners and
+  times only).
+- **Who:** Sarina (`reverse.rs`; `docs/ECOSYSTEM.md` §4d), Yggdrasil Settings (the switch); Sarina's programs and
+  Yggdrasil's panel (the conversation markers, since HEI-96).
 - **Where:** `rust/heimdall/src/cli/immunity/sarina.rs`, `immunity.rs` (`wait_for_conversation`), `advisor.rs`
   (`Conversations`).
 
@@ -172,8 +196,13 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
 
 - **What:** `heimdalld trust status|sign|restore` and the files it keeps (Sarina's `trust` reads the same files);
   `heimdalld origin IP...` prints `IP  ORIGIN` lines; `heimdalld maintenance on|off|status`; `heimdalld scan-files` prints
-  `INFECTED PATH: SIGNATURE` lines with exit codes 0 (clean), 1 (found), 2 (error).
-- **Who:** Sarina (trust, origin), Labyrinth OS (`labyrinth-agent` uses maintenance; the downloads scan uses scan-files).
+  `INFECTED PATH: SIGNATURE` lines with exit codes 0 (nothing found), 1 (found), 2 (it did not run, or a file could not be
+  scanned). Its last line on standard output is `scanned N files in T: X infected, Y could not be scanned`. A file past
+  ClamAV's limits holds no malware ClamAV knows of: it has no `INFECTED` line (HEI-117) and is no error. The last line then
+  ends in `, Z not scanned in full`, and standard error names the file. So with a file that clamd's own settings exclude
+  (`ExcludePath`), which clamdscan calls "OK" without a look (HEI-121). Readers take 2 as "the scan did not run".
+- **Who:** Sarina (trust, origin), Labyrinth OS (`labyrinth-agent` uses maintenance; the downloads scan uses scan-files),
+  Yggdrasil Settings > Security ("Scan now", through `labyrinth-security-setting scan`).
 - **Where:** `rust/heimdall/src/cli/trust.rs`, `cli/maintenance.rs`, `cli/scan.rs`, `ipintel.rs`.
 
 ## Held files: `heimdalld immunity release|confirm`

@@ -1,6 +1,7 @@
 //! The small file-fed sources (Go: wifisource, lansource, netsource RouterWatcher, rasource): heimdall-wifi-check's results,
 //! the trusted network's new devices, the router of an untrusted Wi-Fi, and remote-access tools by package and interface.
 
+use super::standing::Standing;
 use super::{Msg, Source};
 use crate::event::{Event, Fields};
 use crate::gojson;
@@ -467,12 +468,20 @@ pub struct RouterSource {
     current: String,
     proc_root: String,
     reported: BTreeSet<String>,
+    /// Since when a router is replaced or imitated (standing.rs).
+    pub standing: Standing,
     next: Instant,
 }
 
 impl RouterSource {
     pub fn new(current: &str, proc_root: &str) -> RouterSource {
-        RouterSource { current: current.into(), proc_root: proc_root.into(), reported: BTreeSet::new(), next: Instant::now() }
+        RouterSource {
+            current: current.into(),
+            proc_root: proc_root.into(),
+            reported: BTreeSet::new(),
+            standing: Standing::default(),
+            next: Instant::now(),
+        }
     }
 
     fn gateway(&self, iface: &str) -> String {
@@ -491,6 +500,15 @@ impl RouterSource {
     }
 
     pub fn poll(&mut self) -> Vec<Event> {
+        let mut now = BTreeSet::new();
+        let out = self.look(&mut now);
+        self.standing.keep("router", |k| now.contains(k));
+        self.standing.save();
+        out
+    }
+
+    /// One look; `now` gets what is wrong at this moment, reported before or not.
+    fn look(&mut self, now: &mut BTreeSet<String>) -> Vec<Event> {
         let Ok(b) = std::fs::read(&self.current) else { return Vec::new() };
         let Ok(c) = gojson::unmarshal(&b, Current::default()) else { return Vec::new() };
         if c.trusted || c.iface.is_empty() || c.gateway.is_empty() || c.gateway_mac.is_empty() || self.gateway(&c.iface) != c.gateway {
@@ -505,20 +523,17 @@ impl RouterSource {
             }
             let (ip, mac) = (x[0].to_string(), x[3].to_uppercase());
             let mut emit = |kind: &str, key: String, text: String, mut f: Fields| {
-                if !self.reported.insert(key) {
+                now.insert(key.clone());
+                if !self.reported.insert(key.clone()) {
                     return;
                 }
                 f.insert("ssid".into(), c.ssid.clone());
                 f.insert("gateway".into(), c.gateway.clone());
                 f.insert("expected_mac".into(), c.gateway_mac.clone());
-                out.push(Event {
-                    source: "host-lan".into(),
-                    session_id: String::new(),
-                    time: Time::now(),
-                    kind: kind.into(),
-                    text,
-                    fields: f,
-                });
+                let mut e =
+                    Event { source: "host-lan".into(), session_id: String::new(), time: Time::now(), kind: kind.into(), text, fields: f };
+                self.standing.mark("router", &key, &mut e);
+                out.push(e);
             };
             if ip == c.gateway && mac != c.gateway_mac {
                 emit(
@@ -591,6 +606,8 @@ pub struct RaSource {
     pub bpf_list: fn() -> std::io::Result<Vec<super::bpfnet::Attached>>,
     /// What makes a program start by itself (HEI-11, footholds.rs).
     pub footholds: super::footholds::FootholdWatch,
+    /// Since when each of these stands (standing.rs): all but the raw sockets and eBPF programs (warnings).
+    pub standing: Standing,
 }
 
 /// Go's rawAllowed: the programs that hold raw packet sockets for their work (by process name).
@@ -647,6 +664,7 @@ impl RaSource {
             bpf_list: super::bpfnet::attached,
             shell_seen: BTreeSet::new(),
             footholds: Default::default(),
+            standing: Standing::default(),
         }
     }
 
@@ -662,7 +680,7 @@ impl RaSource {
                 continue;
             }
             if let Some(p) = self.catalog.match_module(name) {
-                out.push(ra_event(
+                let mut e = ra_event(
                     format!("the kernel module {name} ({}) was loaded", p.name),
                     Fields::from([
                         ("provider".to_string(), p.id.clone()),
@@ -671,9 +689,12 @@ impl RaSource {
                         ("signal".to_string(), "module".to_string()),
                         ("module".to_string(), name.to_string()),
                     ]),
-                ));
+                );
+                self.standing.mark("module", name, &mut e);
+                out.push(e);
             }
         }
+        self.standing.keep("module", |k| now.contains(k));
         self.mod_seen = now;
         out
     }
@@ -854,7 +875,7 @@ impl RaSource {
             }
             let conns = inet.get_or_insert_with(|| self.inet_sockets());
             let Some(conn) = conns.get(&ino).cloned() else { continue };
-            out.push(ra_event(
+            let mut e = ra_event(
                 format!("the shell {comm} (pid {pid}) takes its input from a network connection ({conn})"),
                 Fields::from([
                     ("provider".to_string(), comm.clone()),
@@ -864,10 +885,16 @@ impl RaSource {
                     ("pid".to_string(), pid.clone()),
                     ("connection".to_string(), conn),
                 ]),
-            ));
+            );
+            self.standing.mark("shell", &key, &mut e);
+            out.push(e);
         }
+        for mut e in self.pty_shells(&on_pty) {
+            self.standing.mark("shell", &format!("{}|{}", e.f("pid"), e.f("terminal")), &mut e);
+            out.push(e);
+        }
+        self.standing.keep("shell", |k| now.contains(k));
         self.shell_seen = now;
-        out.extend(self.pty_shells(&on_pty));
         out
     }
 
@@ -979,18 +1006,21 @@ impl RaSource {
                 continue;
             }
             if let Some(p) = self.catalog.match_package(&name) {
-                out.push(ra_event(
+                let mut e = ra_event(
                     format!("the package {name} ({}) is installed", p.name),
                     Fields::from([
                         ("provider".to_string(), p.id.clone()),
                         ("provider_name".to_string(), p.name.clone()),
                         ("ra_kind".to_string(), p.kind.clone()),
                         ("signal".to_string(), "package".to_string()),
-                        ("package".to_string(), name),
+                        ("package".to_string(), name.clone()),
                     ]),
-                ));
+                );
+                self.standing.mark("package", &name, &mut e);
+                out.push(e);
             }
         }
+        self.standing.keep("package", |k| now.contains(k));
         self.pkg_seen = now;
         out
     }
@@ -1017,7 +1047,7 @@ impl RaSource {
                 continue;
             }
             if let Some(p) = self.catalog.match_iface(&name) {
-                out.push(ra_event(
+                let mut e = ra_event(
                     format!("the network interface {name} ({}) appeared", p.name),
                     Fields::from([
                         ("provider".to_string(), p.id.clone()),
@@ -1026,7 +1056,9 @@ impl RaSource {
                         ("signal".to_string(), "iface".to_string()),
                         ("iface".to_string(), name.clone()),
                     ]),
-                ));
+                );
+                self.standing.mark("iface", &name, &mut e);
+                out.push(e);
                 continue;
             }
             let dir = format!("{}/{name}", self.net_dir);
@@ -1057,6 +1089,7 @@ impl RaSource {
                 ]),
             ));
         }
+        self.standing.keep("iface", |k| now.contains(k));
         self.iface_seen = now;
         out
     }
@@ -1071,7 +1104,12 @@ impl RaSource {
         ev.extend(self.raw_listeners());
         ev.extend(self.bpf_attached());
         ev.extend(self.socket_shells());
-        ev.extend(self.footholds.poll(&self.catalog));
+        for mut e in self.footholds.poll(&self.catalog) {
+            self.standing.mark("foothold", &format!("{}|{}", e.f("file"), e.f("target")), &mut e);
+            ev.push(e);
+        }
+        self.standing.keep("foothold", |k| self.footholds.holds(k));
+        self.standing.save();
         self.started = true;
         ev
     }
@@ -1200,6 +1238,87 @@ mod tests {
             ]
         );
         assert!(w.poll().is_empty(), "each once");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A restarted heimdalld finds again what stands: the event says since when, the same as before, and what went and came
+    /// back while it ran has a new one (HEI-110).
+    #[test]
+    fn what_stands_says_since_when_over_a_restart() {
+        let root = std::env::temp_dir().join(format!("heimdall-since-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let at = |p: &str| root.join(p).to_string_lossy().into_owned();
+        let write = |p: &str, s: &str| {
+            std::fs::create_dir_all(root.join(p).parent().unwrap()).unwrap();
+            std::fs::write(root.join(p), s).unwrap();
+        };
+        write("sys/kernel/random/boot_id", "one");
+        write("modules", "ksmbd 1 0 - Live 0x0\n");
+        write("net/tcp", "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n   0: 0A00000A:9C40 0500000A:115C 01 00000000:00000000 00:00000000 00000000  1000        0 555 1\n");
+        write("30/comm", "bash\n");
+        std::fs::create_dir_all(root.join("30/fd")).unwrap();
+        std::os::unix::fs::symlink("socket:[555]", root.join("30/fd/0")).unwrap();
+        std::fs::create_dir_all(root.join("db/anydesk-6-1")).unwrap();
+        std::fs::create_dir_all(root.join("ifaces/anydesk0")).unwrap();
+        let unit = "[Service]\nExecStart=/tmp/x/y\n";
+        write("etc/systemd/system/odd.service", unit);
+        let start = || {
+            let mut w = RaSource::new(Catalog::builtin(), &at("db"), &at("ifaces"));
+            w.proc_dir = at("");
+            w.footholds.root = at("");
+            w.bpf_list = || Ok(Vec::new());
+            w.standing = Standing::load(&at("standing.json"), &at(""));
+            w
+        };
+        let since = |ev: Vec<Event>| ev.iter().map(|e| (e.f("signal").to_string(), e.f("since").to_string())).collect::<BTreeMap<_, _>>();
+        let mut w = start();
+        let first = since(w.poll());
+        assert_eq!(first.keys().collect::<Vec<_>>(), ["foothold", "module", "package", "socket-shell"]);
+        assert!(first.values().all(|t| Time::parse_rfc3339(t).is_some()), "{first:?}");
+        assert_eq!(since(start().poll()), first, "a restart finds the same");
+        // gone while it runs, and back
+        std::fs::remove_file(root.join("etc/systemd/system/odd.service")).unwrap();
+        write("modules", "");
+        assert!(w.poll().is_empty());
+        write("etc/systemd/system/odd.service", unit);
+        write("modules", "ksmbd 1 0 - Live 0x0\n");
+        let back = since(w.poll());
+        assert_eq!(back.len(), 2);
+        assert!(back.iter().all(|(k, t)| *t != first[k]), "{back:?} {first:?}");
+        let again = since(start().poll());
+        assert_eq!((&again["foothold"], &again["module"], &again["package"]), (&back["foothold"], &back["module"], &first["package"]));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The same for a router that answers with another address; after the computer was elsewhere it is a new one.
+    #[test]
+    fn a_replaced_router_says_since_when() {
+        let root = std::env::temp_dir().join(format!("heimdall-router-since-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("net")).unwrap();
+        let at = |p: &str| root.join(p).to_string_lossy().into_owned();
+        let here = r#"{"ssid":"Cafe","iface":"wlan0","gateway":"192.0.2.1","gateway_mac":"02:00:00:00:00:01","trusted":false}"#;
+        std::fs::write(at("current.json"), here).unwrap();
+        std::fs::write(at("net/route"), "Iface\tDestination\tGateway\nwlan0\t00000000\t010200C0\t0003\n").unwrap();
+        std::fs::write(at("net/arp"), "IP address HW type Flags HW address Mask Device\n192.0.2.1 0x1 0x2 02:00:00:00:00:66 * wlan0\n")
+            .unwrap();
+        std::fs::create_dir_all(root.join("sys/kernel/random")).unwrap();
+        std::fs::write(at("sys/kernel/random/boot_id"), "one").unwrap();
+        let start = || {
+            let mut w = RouterSource::new(&at("current.json"), &at(""));
+            w.standing = Standing::load(&at("standing.json"), &at(""));
+            w
+        };
+        let since = |w: &mut RouterSource| w.poll().iter().map(|e| e.f("since").to_string()).collect::<Vec<_>>();
+        let mut w = start();
+        let first = since(&mut w);
+        assert!(first.len() == 1 && !first[0].is_empty(), "{first:?}");
+        assert_eq!(since(&mut start()), first);
+        std::fs::write(at("current.json"), "{}").unwrap();
+        assert!(since(&mut w).is_empty());
+        std::fs::write(at("current.json"), here).unwrap();
+        let later = since(&mut start());
+        assert!(later.len() == 1 && later != first, "{later:?}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

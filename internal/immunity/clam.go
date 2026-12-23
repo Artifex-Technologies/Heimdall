@@ -3,7 +3,6 @@ package immunity
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/Artifex-Technologies/Heimdall/internal/scan"
@@ -30,7 +29,7 @@ func referenceAnswer(r scan.Result) (string, error) {
 	if !r.Infected {
 		return "", nil
 	}
-	if strings.HasPrefix(r.Signature, "Heuristics.Limits.Exceeded") {
+	if r.AtLimit() {
 		return "", fmt.Errorf("not fully scanned: ClamAV stopped at a limit (%s)", r.Signature)
 	}
 	return r.Signature, nil

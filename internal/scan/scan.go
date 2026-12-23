@@ -30,6 +30,20 @@ type Result struct {
 	Error     string `json:"error,omitempty"`
 }
 
+// AtLimit says that ClamAV stopped at one of its limits (Heuristics.Limits.Exceeded.*): the file was not fully scanned, and no
+// malware was found in it.
+func (r Result) AtLimit() bool { return strings.HasPrefix(r.Signature, "Heuristics.Limits.Exceeded") }
+
+// Excluded says that clamd's own settings keep ClamAV from the file.
+func (r Result) Excluded() bool { return r.Error == excludedError }
+
+// stays says whether this answer stays when ClamAV writes another line about the same file ("Virus(es) detected ERROR" after what
+// it found, or after the limit it stopped at): a find always, a limit unless the other line is a find. "OK" comes after "Excluded"
+// too; a find there means that a file with a line break in its name has written the "Excluded".
+func (r Result) stays(found bool) bool {
+	return r.Infected && !(found && r.AtLimit()) || !found && r.Excluded()
+}
+
 // Scanner looks at one file.
 type Scanner interface {
 	Name() string
@@ -43,6 +57,18 @@ type BatchScanner interface {
 }
 
 // ---- ClamAV
+
+// clamdscan answers "OK" for these two and scans nothing (HEI-121).
+const (
+	excludedError = "clamd's settings exclude it (ExcludePath)"
+	linkError     = "it is a link now, and ClamAV does not follow links"
+)
+
+// isLink says what a file is now: only regular files are given to ClamAV, but one can be swapped for a link before its turn.
+func isLink(path string) bool {
+	fi, err := os.Lstat(path)
+	return err == nil && fi.Mode()&fs.ModeSymlink != 0
+}
 
 // ClamAV runs clamdscan (when the daemon's socket exists) or clamscan.
 type ClamAV struct {
@@ -73,17 +99,26 @@ func NewClamAV() *ClamAV {
 func (c *ClamAV) Name() string    { return "clamav" }
 func (c *ClamAV) Available() bool { return c.bin != "" }
 
+func (c *ClamAV) isDaemon() bool { return strings.HasSuffix(c.bin, "clamdscan") }
+
+func (c *ClamAV) options() []string {
+	args := append([]string{"--no-summary"}, c.args...)
+	if c.isDaemon() {
+		// --verbose: it says which files clamd.conf excludes, before it calls them "OK"
+		args = append(args, "--fdpass", "--verbose")
+	}
+	return append(args, "--")
+}
+
 func (c *ClamAV) ScanFile(ctx context.Context, path string) (Result, error) {
 	if !c.Available() {
 		return Result{Path: path}, errors.New("scan: ClamAV is not installed")
 	}
-	args := append([]string{"--no-summary"}, c.args...)
-	if strings.HasSuffix(c.bin, "clamdscan") {
-		args = append(args, "--fdpass")
-	}
-	args = append(args, "--", path)
-	out, err := exec.CommandContext(ctx, c.bin, args...).CombinedOutput()
+	out, err := exec.CommandContext(ctx, c.bin, append(c.options(), path)...).CombinedOutput()
 	res := ParseClamOutput(path, string(out))
+	if c.isDaemon() && !res.Infected && res.Error == "" && isLink(path) {
+		res.Error = linkError
+	}
 	if res.Infected || res.Error == "" && err == nil {
 		return res, nil
 	}
@@ -114,13 +149,7 @@ func (c *ClamAV) ScanBatch(ctx context.Context, paths []string) []Result {
 	for i, p := range paths {
 		index[p] = i
 	}
-	args := append([]string{"--no-summary"}, c.args...)
-	if strings.HasSuffix(c.bin, "clamdscan") {
-		args = append(args, "--fdpass")
-	}
-	args = append(args, "--")
-	args = append(args, paths...)
-	out, _ := exec.CommandContext(ctx, c.bin, args...).CombinedOutput() // exit status 1 just means "found something"
+	out, _ := exec.CommandContext(ctx, c.bin, append(c.options(), paths...)...).CombinedOutput() // exit status 1 just means "found something"
 	sc := bufio.NewScanner(strings.NewReader(string(out)))
 	sc.Buffer(make([]byte, 1<<20), 1<<20)
 	for sc.Scan() {
@@ -134,9 +163,17 @@ func (c *ClamAV) ScanBatch(ctx context.Context, paths []string) []Result {
 			continue
 		}
 		verdict := line[i+2:]
+		if res[idx].stays(strings.HasSuffix(verdict, " FOUND")) {
+			continue
+		}
 		switch {
 		case verdict == "OK":
 			res[idx] = Result{Path: paths[idx]}
+			if c.isDaemon() && isLink(paths[idx]) {
+				res[idx].Error = linkError
+			}
+		case verdict == "Excluded":
+			res[idx].Error = excludedError
 		case strings.HasSuffix(verdict, " FOUND"):
 			res[idx] = Result{Path: paths[idx], Infected: true, Signature: strings.TrimSuffix(verdict, " FOUND")}
 		case strings.HasSuffix(verdict, " ERROR"):
@@ -154,12 +191,17 @@ func ParseClamOutput(path, out string) Result {
 		line := strings.TrimSpace(sc.Text())
 		switch {
 		case strings.HasSuffix(line, " FOUND"):
-			res.Infected = true
+			if res.stays(true) {
+				continue
+			}
+			res.Infected, res.Error = true, ""
 			if i := strings.LastIndex(line, ": "); i >= 0 {
 				res.Signature = strings.TrimSuffix(line[i+2:], " FOUND")
 			}
 		case strings.HasSuffix(line, " ERROR"):
 			res.Error = line
+		case strings.HasSuffix(line, ": Excluded"):
+			res.Error = excludedError
 		}
 	}
 	return res
@@ -318,11 +360,14 @@ func Run(ctx context.Context, sc Scanner, files []string, st *State) []Result {
 			if end > len(files) {
 				end = len(files)
 			}
-			for _, r := range b.ScanBatch(ctx, files[i:end]) {
-				if r.Error == "" && st != nil {
-					if info, e := os.Stat(r.Path); e == nil {
-						st.record(r.Path, info)
-					}
+			// from before the scan: a file that is written meanwhile is scanned again the next time
+			before := make([]os.FileInfo, end-i)
+			for j, f := range files[i:end] {
+				before[j], _ = os.Stat(f)
+			}
+			for j, r := range b.ScanBatch(ctx, files[i:end]) {
+				if r.Error == "" && st != nil && before[j] != nil {
+					st.record(r.Path, before[j])
 				}
 				out = append(out, r)
 			}
@@ -333,6 +378,7 @@ func Run(ctx context.Context, sc Scanner, files []string, st *State) []Result {
 		if ctx.Err() != nil {
 			break
 		}
+		before, statErr := os.Stat(f)
 		res, err := sc.ScanFile(ctx, f)
 		if err != nil {
 			if res.Error == "" {
@@ -341,10 +387,8 @@ func Run(ctx context.Context, sc Scanner, files []string, st *State) []Result {
 			out = append(out, res)
 			continue
 		}
-		if st != nil {
-			if info, e := os.Stat(f); e == nil {
-				st.record(f, info)
-			}
+		if st != nil && statErr == nil {
+			st.record(f, before)
 		}
 		out = append(out, res)
 	}

@@ -49,7 +49,7 @@ The same as the daemon's port:
 | NetworkManager's dispatcher (`90-heimdall-wifi` starts `heimdall-wifi-check@UUID.service`, sandboxed, as heimdall) | `heimdall-wifi-check --uuid UUID` | nothing; the daemon reads its `results.jsonl` and `current.json`, the notification its `last.json` |
 | NetworkManager's dispatcher (`pre-up.d/50-heimdall-wifi-guard` waits for it; `50-heimdall-wifi-guard` starts it with `systemd-run`) | `heimdall-wifi-guard pre-up|up|down IFACE UUID` | nothing; it acts (nft, nmcli, systemctl) and writes its state and `last.json` |
 | me, in a terminal | `heimdall-wifi-guard status|trust|untrust|vpn-import|vpn-remove|sign-in|ruleset-check` | the text and exit code |
-| my session (`heimdall-wifi-notify.path`, a user unit) | `heimdall-wifi-notify` | nothing; it calls `notify-send`, or for the "Trust this network" button `systemd-run --user` with `heimdall-wifi-notify trust-ask UUID STAMP`, which calls `notify-send -A` and `pkexec /usr/bin/heimdall-wifi-guard trust --uuid UUID` (docs/WIFI_TRUST.md) |
+| my graphical session (`heimdall-wifi-notify.path`, a user unit; once at its start, then at each change) | `heimdall-wifi-notify` | the exit code: 1 when a notice could not be shown, which is then not noted as shown. It calls `notify-send`, or for the "Trust this network" button `systemd-run --user --service-type=notify` with `heimdall-wifi-notify trust-ask UUID STAMP`, which calls `notify-send -p -A` and `pkexec /usr/bin/heimdall-wifi-guard trust --uuid UUID` (docs/WIFI_TRUST.md) |
 | units (timers, daily) | `heimdall-intel-update` (as heimdall), `heimdall-dns-blocklist update`, then `apply` as root | the exit code, the journal |
 | the pacman hook `heimdall-install.hook` (first install; LykanOS's image build), Labyrinth's `bootfinish` | `heimdall-enable-defaults [--force]` | the exit code |
 | NetworkManager's dispatcher (root, every connection event) | `91-heimdall-netid IFACE ACTION` | nothing; the daemon's router watch reads `/run/heimdall-net/netid.jsonl` |
@@ -338,8 +338,9 @@ Proof:
   - **notify** (59 steps): verdicts unsafe, caution, safe (first time, again, already known), every guard event, names and
     messages of every JSON type and with control, zero-width, combining and astral characters, damaged files (not JSON,
     a list, a BOM, not UTF-8, nested 300 deep, a folder), `XDG_STATE_HOME` set and empty, `HOME` with slashes, the state
-    folder not writable, no notify-send, a notify-send that fails, and one that hangs (killed after 10 seconds, as
-    Python's `TimeoutExpired`).
+    folder not writable, no notify-send, a notify-send that fails, and one that hangs (killed after 30 seconds; Python's
+    program gave it 10). Changed since those programs (HEI-110): a notice that could not be shown is not noted as shown, and
+    the exit code is 1.
   - **guard** (509 steps): the eight cases of its first Python tests as whole runs (33 steps), every command and usage
     error as root and as a user (82), wired networks (31), the fixes of the trust levels' review (72), and 291 runs with
     odd input: the router's address from 16 kinds of `ip -j` answers, 26 damaged or oddly typed files each through eight

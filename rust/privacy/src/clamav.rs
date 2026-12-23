@@ -1,8 +1,8 @@
 //! ClamAV for `heimdall-fileguard scan`: clamdscan when the clamd daemon answers (fast: its signatures stay loaded), else
-//! clamscan with explicit limits, else "unavailable". Files are handed over as `/proc/self/fd/N` of descriptors opened here
-//! and inherited by ClamAV: what ClamAV scans is the file this program checked (not whatever the name points at a moment
-//! later), and every line of its answer names one descriptor, whatever the file is called (a name with ": " or a line break
-//! in it cannot confuse the reading).
+//! clamscan with explicit limits, else "unavailable". Files are handed over as descriptors opened here: clamscan inherits them
+//! and gets them as `/proc/self/fd/N`, clamdscan gets each as its standard input (`ask_clamd` says why). What ClamAV scans is
+//! the file this program checked (not whatever the name points at a moment later), and every line of its answer names a
+//! descriptor, whatever the file is called (a name with ": " or a line break in it cannot confuse the reading).
 //!
 //! The limits are said explicitly so a decompression bomb is reported, not silently half-scanned: clamscan gets them on its
 //! command line (it does not read clamd.conf); clamd has them from /etc/clamav/clamd.conf (Labyrinth OS ships one with
@@ -12,7 +12,7 @@
 use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// What ClamAV said about one file.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,6 +34,18 @@ impl Clam {
             Clam::Infected(s) => format!("infected:{s}"),
             Clam::NotFully(_) => "not-fully-scanned".into(),
             Clam::Unavailable(_) => "unavailable".into(),
+        }
+    }
+
+    /// How much an answer says against the file. ClamAV can write several lines about one ("Heuristics.Limits... FOUND", then
+    /// "Virus(es) detected ERROR"): the worst counts, so nothing written beside a find softens it (HEI-117).
+    fn weight(&self) -> u8 {
+        match self {
+            Clam::Unavailable(_) => 0,
+            Clam::Clean => 1,
+            Clam::NotFully(_) => 2,
+            Clam::Infected(sig) if !confident(sig) => 3,
+            Clam::Infected(_) => 4,
         }
     }
 }
@@ -177,10 +189,20 @@ pub fn verdict(rest: &str) -> Clam {
     }
     if let Some(sig) = rest.strip_suffix(" FOUND") {
         let sig = sig.trim();
-        if sig.starts_with("Heuristics.Limits.Exceeded") {
-            return Clam::NotFully(format!("ClamAV stopped at one of its limits ({sig})"));
+        if let Some(limit) = sig.strip_prefix("Heuristics.Limits.Exceeded") {
+            return Clam::NotFully(match limit {
+                ".MaxFileSize" | ".MaxScanSize" => "it, or what is inside it, is too large to be scanned in full".into(),
+                ".MaxFiles" => "it holds too many files to be scanned in full".into(),
+                ".MaxRecursion" => "it holds archives inside archives, too deep to be scanned in full".into(),
+                ".MaxScanTime" => "it takes too long to be scanned in full".into(),
+                _ => format!("ClamAV stopped at one of its limits ({sig})"),
+            });
         }
         return Clam::Infected(sig.to_string());
+    }
+    if rest == "Virus(es) detected ERROR" {
+        // only the words for its exit code, also written for a file that is just too large: no virus is named by them
+        return Clam::NotFully("ClamAV reported something without saying what".into());
     }
     if let Some(e) = rest.strip_suffix(" ERROR") {
         return Clam::NotFully(format!("ClamAV could not scan it ({})", e.trim()));
@@ -188,7 +210,7 @@ pub fn verdict(rest: &str) -> Clam {
     Clam::NotFully(format!("ClamAV gave no clear answer ({rest})"))
 }
 
-/// Scans files, 200 per ClamAV run; one answer per file, in order.
+/// Scans files, 200 per clamscan run; one answer per file, in order.
 pub fn scan(sc: &Scanner, files: &[&Path]) -> Vec<Clam> {
     let Some(prog) = &sc.prog else { return files.iter().map(|_| Clam::Unavailable(None)).collect() };
     let mut out = Vec::with_capacity(files.len());
@@ -204,21 +226,24 @@ fn run(prog: &Path, daemon: bool, files: &[&Path]) -> Vec<Clam> {
     for (i, f) in files.iter().enumerate() {
         use std::os::unix::fs::OpenOptionsExt;
         match std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(f) {
-            Ok(h) => open.push((i, h)),
+            // a pipe reads as an empty file, which is no answer about it
+            Ok(h) if h.metadata().is_ok_and(|m| m.is_file()) => open.push((i, h)),
+            Ok(_) => res[i] = Clam::Unavailable(Some("it is not a regular file".into())),
             Err(e) => res[i] = Clam::Unavailable(Some(format!("it could not be opened: {e}"))),
         }
     }
     if open.is_empty() {
         return res;
     }
+    // a hostile file can keep ClamAV busy: two minutes per file is its own limit, and the whole run stops at 30 minutes
+    let limit = Duration::from_secs((120 + 60 * open.len() as u64).min(1800));
+    if daemon {
+        ask_clamd(prog, open, limit, &mut res);
+        return res;
+    }
     let fds: Vec<i32> = open.iter().map(|(_, f)| f.as_raw_fd()).collect();
     let mut cmd = Command::new(prog);
-    if daemon {
-        cmd.args(["--fdpass", "--no-summary"]);
-    } else {
-        cmd.args(CLAMSCAN_ARGS);
-    }
-    cmd.arg("--");
+    cmd.args(CLAMSCAN_ARGS).arg("--");
     for fd in &fds {
         cmd.arg(format!("/proc/self/fd/{fd}"));
     }
@@ -236,15 +261,12 @@ fn run(prog: &Path, daemon: bool, files: &[&Path]) -> Vec<Clam> {
     let child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
-            let why = format!("ClamAV could not start: {e}");
             for (i, _) in &open {
-                res[*i] = Clam::Unavailable(Some(why.clone()));
+                res[*i] = no_start(&e);
             }
             return res;
         }
     };
-    // a hostile file can keep ClamAV busy: two minutes per file is its own limit, and the whole run stops at 30 minutes
-    let limit = Duration::from_secs((120 + 60 * open.len() as u64).min(1800));
     let out = crate::intake::wait_output(child, limit, 32 << 20);
     let text = String::from_utf8_lossy(&out.stdout);
     let mut by_fd = std::collections::HashMap::new();
@@ -254,26 +276,78 @@ fn run(prog: &Path, daemon: bool, files: &[&Path]) -> Vec<Clam> {
     for line in text.lines() {
         let Some((name, rest)) = line.split_once(": ") else { continue };
         if let Some(&i) = by_fd.get(name) {
-            res[i] = verdict(rest);
-        }
-    }
-    if out.timed_out {
-        for (i, _) in &open {
-            if matches!(res[*i], Clam::Unavailable(_)) {
-                res[*i] = Clam::NotFully("ClamAV took too long".into());
+            let v = verdict(rest);
+            if v.weight() > res[i].weight() {
+                res[i] = v;
             }
         }
-    } else if open.iter().all(|(i, _)| matches!(res[*i], Clam::Unavailable(_))) {
-        // nothing answered: ClamAV could not run (no signatures yet, clamd gone...): its first complaint says why
-        let err = String::from_utf8_lossy(&out.stderr);
-        let why =
-            err.lines().map(str::trim).find(|l| !l.is_empty()).map(|l| format!("ClamAV could not run: {}", crate::lookalike::visible(l)));
+    }
+    if out.timed_out || open.iter().all(|(i, _)| matches!(res[*i], Clam::Unavailable(_))) {
         for (i, _) in &open {
-            res[*i] = Clam::Unavailable(why.clone());
+            if matches!(res[*i], Clam::Unavailable(_)) {
+                res[*i] = no_answer(&out);
+            }
         }
     }
     drop(open);
     res
+}
+
+/// How many files clamd scans for one caller at once (it takes ten, clamd.conf's MaxThreads).
+const AT_ONCE: usize = 4;
+
+/// Each open file to clamd as the standard input (`-`) of a clamdscan of its own, which passes that very descriptor on
+/// (--fdpass). As an argument, /proc/self/fd/N is a link: clamdscan skips links and still answers "OK", and where clamd.conf
+/// says to follow them it opens the file by its name again (clamdscan 1.5.5; HEI-121).
+fn ask_clamd(prog: &Path, open: Vec<(usize, std::fs::File)>, limit: Duration, res: &mut [Clam]) {
+    let end = Instant::now() + limit;
+    let mut open = open.into_iter().peekable();
+    while open.peek().is_some() {
+        let asked: Vec<_> = open
+            .by_ref()
+            .take(AT_ONCE)
+            .map(|(i, f)| {
+                let mut cmd = Command::new(prog);
+                cmd.args(["--fdpass", "--no-summary", "-"]).stdin(f).stdout(Stdio::piped()).stderr(Stdio::piped());
+                (i, cmd.spawn())
+            })
+            .collect();
+        for (i, child) in asked {
+            res[i] = match child {
+                Ok(c) => {
+                    let left = end.saturating_duration_since(Instant::now()).min(Duration::from_secs(180));
+                    clamd_answer(&crate::intake::wait_output(c, left, 1 << 20))
+                }
+                Err(e) => no_start(&e),
+            };
+        }
+    }
+}
+
+/// What clamd said about the file passed to it: it calls it "fd[N]", or "stream" where it listens on the network only.
+fn clamd_answer(out: &crate::intake::Output) -> Clam {
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| l.split_once(": "))
+        .filter(|(name, _)| name.starts_with("fd[") || *name == "stream")
+        .map(|(_, rest)| verdict(rest))
+        .max_by_key(Clam::weight)
+        .unwrap_or_else(|| no_answer(out))
+}
+
+fn no_start(e: &std::io::Error) -> Clam {
+    Clam::Unavailable(Some(format!("ClamAV could not start: {e}")))
+}
+
+/// ClamAV ended without a word about a file: it took too long, or it could not run (no signatures yet, clamd gone...), and
+/// its first complaint says why.
+fn no_answer(out: &crate::intake::Output) -> Clam {
+    if out.timed_out {
+        return Clam::NotFully("ClamAV took too long".into());
+    }
+    let err = String::from_utf8_lossy(&out.stderr);
+    let why = err.lines().map(str::trim).find(|l| !l.is_empty());
+    Clam::Unavailable(why.map(|l| format!("ClamAV could not run: {}", crate::lookalike::visible(l))))
 }
 
 #[cfg(test)]
@@ -295,6 +369,129 @@ mod tests {
                 && !confident("Heuristics.Encrypted.Zip")
                 && !confident("Heuristics.Limits.Exceeded.MaxFileSize")
         );
+    }
+
+    /// clamscan has two lines for one file: past a limit "Heuristics.Limits... FOUND" and then "Virus(es) detected ERROR",
+    /// which names a virus where none was found; a real find can come before or after either (HEI-117).
+    #[test]
+    fn two_answers_about_one_file_count_as_the_worse_one() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("heimdall-clamav-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        // answers each file with the file's own lines
+        let prog = d.join("clamscan");
+        let script = "#!/bin/sh\nseen=\nfor a in \"$@\"; do\n  [ -n \"$seen\" ] || { [ \"$a\" = -- ] && seen=1; continue; }\n  while IFS= read -r l; do echo \"$a: $l\"; done < \"$a\"\ndone\n";
+        std::fs::write(&prog, script).unwrap();
+        std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (limit, virus) = ("Heuristics.Limits.Exceeded.MaxFileSize FOUND", "Virus(es) detected ERROR");
+        let ask = |lines: &[&str]| {
+            let f = d.join("file");
+            std::fs::write(&f, lines.join("\n") + "\n").unwrap();
+            let sc = Scanner { prog: Some(prog.clone()), daemon: false, limits: OURS };
+            scan(&sc, &[&f]).remove(0)
+        };
+        let Clam::NotFully(why) = ask(&[limit, virus]) else { panic!("over a limit is not fully scanned") };
+        assert_eq!(why, "it, or what is inside it, is too large to be scanned in full");
+        // ClamAV's line about the exit code alone: still a warning, and no virus is named
+        let Clam::NotFully(why) = ask(&[virus]) else { panic!("an error is not fully scanned") };
+        assert!(!why.contains("Virus"), "{why}");
+        // a real infection is never softened, whatever comes with it and in whatever order
+        let sure = Clam::Infected("Win.Trojan.Agent-1".into());
+        for lines in [
+            &["Win.Trojan.Agent-1 FOUND", virus][..],
+            &["Win.Trojan.Agent-1 FOUND", limit, virus],
+            &[limit, "Win.Trojan.Agent-1 FOUND", virus],
+            &[limit, virus, "Win.Trojan.Agent-1 FOUND"],
+            &["Win.Trojan.Agent-1 FOUND", "PUA.Win.Tool.Example FOUND"],
+            &["PUA.Win.Tool.Example FOUND", "Win.Trojan.Agent-1 FOUND"],
+            &["Win.Trojan.Agent-1 FOUND", "OK"],
+        ] {
+            assert_eq!(ask(lines), sure, "{lines:?}");
+        }
+        assert_eq!(ask(&["PUA.Win.Tool.Example FOUND", limit, virus]), Clam::Infected("PUA.Win.Tool.Example".into()));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// clamdscan as the real one answers (1.5.5): a link among its arguments is skipped and called "OK" all the same; `-` is
+    /// its standard input, which clamd scans and names "fd[N]". Before it reads, it moves the file `next` over `name`. A file
+    /// `says` holds what it does instead.
+    fn fake_clamdscan(d: &Path) -> Scanner {
+        use std::os::unix::fs::PermissionsExt;
+        let prog = d.join("clamdscan");
+        let script = r#"#!/bin/sh
+cd "${0%/*}" || exit 2
+[ ! -e says ] || { . ./says; exit; }
+[ ! -e next ] || mv next name
+for a in "$@"; do
+  case "$a" in
+    -) if [ -d /proc/self/fd/0 ]; then echo "ERROR: Failed to read from STDIN." >&2
+       elif grep -q KNOWN-BAD; then echo "fd[10]: Win.Trojan.Agent-1 FOUND"
+       else echo "fd[10]: OK"; fi ;;
+    -*) ;;
+    *) if [ -L "$a" ]; then echo "$a: OK"
+       elif grep -q KNOWN-BAD "$a"; then echo "$a: Win.Trojan.Agent-1 FOUND"
+       else echo "$a: OK"; fi ;;
+  esac
+done
+"#;
+        std::fs::write(&prog, script).unwrap();
+        std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+        Scanner { prog: Some(prog), daemon: true, limits: OURS }
+    }
+
+    fn dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("heimdall-clamav-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// clamdscan skips links, and /proc/self/fd/N is one: a file with a known signature counted as clean while clamd ran
+    /// (HEI-121). What is scanned is still the open file, whatever its name points at a moment later.
+    #[test]
+    fn clamd_scans_the_open_file_itself() {
+        let d = dir("open");
+        let sc = fake_clamdscan(&d);
+        let bad = Clam::Infected("Win.Trojan.Agent-1".into());
+        let files: Vec<PathBuf> = (0..9).map(|i| d.join(format!("odd: {i}\nname"))).collect();
+        for (i, f) in files.iter().enumerate() {
+            std::fs::write(f, if i % 3 == 1 { "KNOWN-BAD" } else { "fine" }).unwrap();
+        }
+        let paths: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
+        let want: Vec<Clam> = (0..9).map(|i| if i % 3 == 1 { bad.clone() } else { Clam::Clean }).collect();
+        assert_eq!(scan(&sc, &paths), want, "each file its own answer, in order");
+        std::fs::write(d.join("name"), "KNOWN-BAD").unwrap();
+        std::fs::write(d.join("next"), "fine").unwrap();
+        assert_eq!(scan(&sc, &[&d.join("name")]), [bad], "the file that was opened, not the one its name got since");
+        assert_eq!(std::fs::read_to_string(d.join("name")).unwrap(), "fine");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// No answer about the file, no "clean": nothing said, an answer about something else, a complaint with exit code 0 (as
+    /// clamdscan has for a folder), and a pipe, which would be scanned as an empty file.
+    #[test]
+    fn an_answer_that_scanned_nothing_is_never_clean() {
+        use std::os::unix::ffi::OsStrExt;
+        let d = dir("nothing");
+        let sc = fake_clamdscan(&d);
+        let pipe = d.join("pipe");
+        let c = std::ffi::CString::new(pipe.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        for f in [&d, &pipe] {
+            assert!(matches!(scan(&sc, &[f]).remove(0), Clam::Unavailable(Some(_))), "{f:?}");
+        }
+        let f = d.join("file");
+        std::fs::write(&f, "fine").unwrap();
+        for (says, why) in [
+            ("exit 0", None),
+            ("echo '/proc/self/fd/7: OK'", None),
+            ("echo 'ERROR: Could not connect to clamd' >&2; exit 2", Some("ClamAV could not run: ERROR: Could not connect to clamd")),
+        ] {
+            std::fs::write(d.join("says"), says).unwrap();
+            assert_eq!(scan(&sc, &[&f]), [Clam::Unavailable(why.map(String::from))], "{says}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
