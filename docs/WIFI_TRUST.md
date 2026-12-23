@@ -383,11 +383,13 @@ on a command line of its own.
 
 `notify-send` waits until a notification with a button is answered or closed, while `heimdall-wifi-notify` is a oneshot unit
 that its path unit starts, and everything left in that unit is stopped when it ends. So the notifier hands this one notice to
-a unit of its own, `systemd-run --user --collect --unit=heimdall-wifi-trust-STAMP /usr/bin/heimdall-wifi-notify trust-ask
-UUID STAMP` (STAMP is a digest of the verdict's time), and is done. That unit shows the notice with the button, waits at most an
-hour for the answer, and runs pkexec when the button is pressed. Only the UUID and the stamp are on its command line. If the
-user manager cannot start it, the notice is shown without the button. If a newer verdict has come in by then, that unit shows
-nothing: the newer verdict has its own notice.
+a unit of its own, `systemd-run --user --collect --service-type=notify --unit=heimdall-wifi-trust-STAMP
+/usr/bin/heimdall-wifi-notify trust-ask UUID STAMP` (STAMP is a digest of the verdict's time). That unit shows the notice with
+the button, says so to the user manager once it is on the screen (only then is the notifier done, and the verdict noted as
+shown), waits at most an hour for the answer, and runs pkexec when the button is pressed. It ends with the graphical session.
+Only the UUID and the stamp are on its command line. If the user manager cannot start it, or it cannot show the notice, the
+notice is shown without the button. If a newer verdict has come in by then, that unit shows nothing: the newer verdict has its
+own notice.
 
 To try it, on a WPA2 or WPA3 network I have not trusted:
 
@@ -402,16 +404,43 @@ heimdall-wifi-guard status                        # after the button: "NAME: tru
 `sudo heimdall-wifi-guard untrust NAME` puts it back.
 
 Tests: `notify_trust_button` in `rust/heimdall/tests/cli_wifitools.rs` (fakes of nmcli, systemd-run, notify-send and pkexec:
-the arguments of each call, the cases without a button, the answers, both sides together).
+the arguments of each call, the cases without a button, the answers, both sides together) and
+`the_trust_buttons_side_says_when_it_is_shown`.
 
-The path unit, `heimdall-wifi-notify.path`, is on for every account (`systemctl --global enable` on a first install), as is
-`heimdall-wifi-aps-ask.path` (the "Join it" question, next section; with the package). Since 2026-12-18 both watch only in
-people's accounts (`ConditionUser=!@system`, HEI-108): the login screen's greeter is a system account with a user manager of
-its own, and there, after each Wi-Fi check at the login screen, the notifier would fail to make `/.local/state/heimdall`
-(the greeter's home is `/`; read in its code and run with that home, not yet seen at a real login screen), and the question
-would go where no one could answer it. Started by hand (`systemctl --user start heimdall-wifi-notify.service`), the notifier
-still runs in any account. Test: `UserUnits` in `packaging/tests/test_install_layout.py` (every user unit on for every
-account has the condition; systemd's own answer as the greeter, uid 955 in a virtual machine, and as uids 1000 and 60000).
+## When a notice is shown (HEI-110)
+
+The verdicts, the guard's events and the hidden network's notice are shown by `heimdall-wifi-notify` in my graphical session,
+and nowhere else: a text-only login has nothing that shows a notification. Its path unit (`heimdall-wifi-notify.path`) and its
+service belong to `graphical-session.target`, as the desktop's own user units do. They start and stop with it.
+
+- **At the start of a session** the notifier runs once, so a verdict from before the sign-in is shown then. It waits up to 30
+  seconds for the panel to come up.
+- **Shown means shown.** `~/.local/state/heimdall/wifi-notified.json` notes a notice only when `notify-send` succeeded. One that
+  could not be shown is tried again at the next verdict or event, and at the next start of a session. A session that crashes
+  and starts again shows nothing twice.
+- **A network I have left:** "Disconnect, or turn on a VPN" makes no sense hours later. When the guard knows no Wi-Fi
+  connection and NetworkManager has none either, a verdict that was not shown yet is dropped (the file keeps its time as
+  `left`), and so are the guard's words about the VPN and the router there. "Disconnected from NAME" is still shown.
+- **Another desktop** gets the notices if it starts `graphical-session.target`, as GNOME and Plasma do. A bare window manager
+  that does not start it shows none (the file guard of the privacy pack is started the same way).
+
+The path unit is on for every account (`systemctl --global enable heimdall-wifi-notify.path`, on a first install) and is the one
+switch for both. Up to 2026-12-22 it belonged to `default.target`, so it ran in every login, and in a text-only one a verdict
+failed to show and still counted as shown. An upgrade moves the old link (`packaging/net/heimdall-wifi-notify.hook`); where I
+had switched the unit off, it stays off. A text-only login that is open during the upgrade keeps the old unit until it ends.
+
+`heimdall-wifi-aps-ask.path` (the "Join it" question, next section; with the package) is still on in every login. Since
+2026-12-18 both are only for people's accounts (`ConditionUser=!@system`, HEI-108): the login screen's greeter is a system
+account with a user manager of its own, and there the notifier would fail to make `/.local/state/heimdall` (the greeter's home
+is `/`; read in its code and run with that home, not yet seen at a real login screen), and the question would go where no one
+could answer it. The notifier's service has the same condition, because the path unit also starts it by itself.
+
+Tests: `UserUnits` in `packaging/tests/test_install_layout.py` (every user unit on for every account has the condition;
+systemd's own answer as the greeter, uid 955 in a virtual machine, and as uids 1000 and 60000; the units' targets; the
+upgrade's hook), `what_could_not_be_shown_is_not_noted_as_shown`, `a_verdict_that_comes_while_one_is_shown_is_shown_too` and
+`a_verdict_on_a_network_the_computer_has_left_is_not_shown` in `rust/heimdall/tests/cli_wifitools.rs`. On 2026-12-22 I also
+ran the units in real user managers in a container: a text-only login, a graphical one whose panel took three seconds, a
+session that crashed and started again, a login screen's account, and an upgrade with pacman while two people were signed in.
 
 ## Only access points it has joined (every saved network)
 

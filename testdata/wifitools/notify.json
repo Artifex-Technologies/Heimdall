@@ -140,12 +140,6 @@
   },
   {
     "code": 0,
-    "files": {
-      "/home/owner/.local/": "755 dir",
-      "/home/owner/.local/state/": "755 dir",
-      "/home/owner/.local/state/heimdall/": "755 dir",
-      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {}"
-    },
     "step": "notify-guard-no-time"
   },
   {
@@ -347,23 +341,11 @@
   },
   {
     "code": 1,
-    "files": {
-      "/home/owner/.local/": "755 dir",
-      "/home/owner/.local/state/": "755 dir",
-      "/home/owner/.local/state/heimdall/": "755 dir",
-      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {}"
-    },
     "stderr": "heimdall-wifi-notify: TypeError: 'int' object is not iterable\n",
     "step": "notify-reasons-number"
   },
   {
     "code": 1,
-    "files": {
-      "/home/owner/.local/": "755 dir",
-      "/home/owner/.local/state/": "755 dir",
-      "/home/owner/.local/state/heimdall/": "755 dir",
-      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {}"
-    },
     "stderr": "heimdall-wifi-notify: TypeError: 'NoneType' object is not iterable\n",
     "step": "notify-reasons-null"
   },
@@ -390,37 +372,22 @@
   },
   {
     "code": 0,
-    "files": {
-      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {}"
-    },
     "step": "notify-bad-public-not-json"
   },
   {
     "code": 0,
-    "files": {
-      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {}"
-    },
     "step": "notify-bad-public-list"
   },
   {
     "code": 0,
-    "files": {
-      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {}"
-    },
     "step": "notify-bad-public-string"
   },
   {
     "code": 0,
-    "files": {
-      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {}"
-    },
     "step": "notify-bad-public-bom"
   },
   {
     "code": 0,
-    "files": {
-      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"ssid\": \"caf\\u00e9\"}"
-    },
     "step": "notify-bad-public-latin1"
   },
   {
@@ -434,9 +401,6 @@
   },
   {
     "code": 0,
-    "files": {
-      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {}"
-    },
     "step": "notify-bad-public-trailing"
   },
   {
@@ -457,12 +421,6 @@
   },
   {
     "code": 0,
-    "files": {
-      "/home/owner/.local/": "755 dir",
-      "/home/owner/.local/state/": "755 dir",
-      "/home/owner/.local/state/heimdall/": "755 dir",
-      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {}"
-    },
     "step": "notify-public-folder"
   },
   {
@@ -509,26 +467,14 @@
   },
   {
     "code": 1,
-    "files": {
-      "/home/owner/.local/": "755 dir",
-      "/home/owner/.local/state/": "755 dir",
-      "/home/owner/.local/state/heimdall/": "755 dir",
-      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {}"
-    },
     "stderr": "heimdall-wifi-notify: FileNotFoundError: [Errno 2] No such file or directory: 'notify-send'\n",
     "step": "notify-no-notify-send"
   },
   {
     "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from Wi-Fi] []\nnotify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Wi-Fi is not safe: Cafe <free>] [well-known sites resolve to addresses outside their own networks: x secure connections are being intercepted third\nDisconnect, or turn on a VPN before you do anything else.]\n",
     "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from Wi-Fi \nnotify-send -a Heimdall -u critical -i network-wireless-disconnected -- Wi-Fi is not safe: Cafe <free> well-known sites resolve to addresses outside their own networks: x secure connections are being intercepted third\nDisconnect, or turn on a VPN before you do anything else.\n",
-    "code": 0,
-    "files": {
-      "/home/owner/.local/": "755 dir",
-      "/home/owner/.local/state/": "755 dir",
-      "/home/owner/.local/state/heimdall/": "755 dir",
-      "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"guard\": \"g\", \"679d1e5c2ee398ad\": \"unsafe\", \"last\": \"<TIME>\"}"
-    },
-    "stderr": "oops\noops\n",
+    "code": 1,
+    "stderr": "oops\noops\nheimdall-wifi-notify: RuntimeError: notify-send could not show it (exit 3)\n",
     "stdout": "shown\nshown\n",
     "step": "notify-send-fails"
   }

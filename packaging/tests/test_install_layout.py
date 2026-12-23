@@ -5,6 +5,7 @@ notifier's Python programs are gone since HEI-72; heimdall-wifi-check's stays in
 installed). Without a Rust build the package is not made at all."""
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -260,16 +261,21 @@ def user_units():
     return units, sorted(on)
 
 
-def conditions(unit):
-    """The condition lines of a unit's [Unit] section."""
+def settings(unit, wanted, prefix=""):
+    """The lines of a unit's section (`[Unit]`) that begin with `prefix`, comments left out."""
     section, out = "", []
     for line in unit.splitlines():
         line = line.strip()
         if line.startswith("["):
             section = line
-        elif section == "[Unit]" and line.startswith("Condition"):
+        elif section == wanted and line and not line.startswith("#") and line.startswith(prefix):
             out.append(line)
     return out
+
+
+def conditions(unit):
+    """The condition lines of a unit's [Unit] section."""
+    return settings(unit, "[Unit]", "Condition")
 
 
 def holds_as(uid, conds):
@@ -293,7 +299,8 @@ class UserUnits(unittest.TestCase):
     `greeter`, a system account whose home is /) has a user manager of its own, so heimdall-wifi-notify.path watched there
     too, and after each Wi-Fi check the notifier there failed to make /.local/state/heimdall. The guard is on what is
     switched on, not on the services the path units start: in a system account those are never started, and started by
-    hand they run anywhere."""
+    hand they run anywhere. The Wi-Fi notifier's service has the guard too, because its path unit also starts it once by
+    itself (Wants=, which systemd follows even where the path unit's own condition fails)."""
 
     GUARDED = ["heimdall-fileguard.service", "heimdall-wifi-aps-ask.path", "heimdall-wifi-notify.path"]
 
@@ -303,7 +310,52 @@ class UserUnits(unittest.TestCase):
         for u in self.GUARDED:
             self.assertEqual(conditions(units[u]), ["ConditionUser=!@system"], u)
             if u.endswith(".path"):
-                self.assertEqual(conditions(units[u[:-len(".path")] + ".service"]), [], u)
+                service = u[:-len(".path")] + ".service"
+                started = "Wants=" + service in settings(units[u], "[Unit]")
+                self.assertEqual(conditions(units[service]), ["ConditionUser=!@system"] if started else [], u)
+
+    def test_the_wifi_notifier_belongs_to_the_graphical_session(self):
+        """HEI-110: a text-only login has nothing that shows a notification, so nothing watches there; the notifier runs
+        once when a graphical session starts, for the verdict that came before the sign-in, and ends with the session."""
+        units, _ = user_units()
+        path, service = units["heimdall-wifi-notify.path"], units["heimdall-wifi-notify.service"]
+        self.assertEqual(settings(path, "[Install]"), ["WantedBy=graphical-session.target"])
+        self.assertEqual(settings(service, "[Install]"), [], "one switch for both: the path unit")
+        for unit in (path, service):
+            self.assertIn("PartOf=graphical-session.target", settings(unit, "[Unit]"))
+        self.assertIn("Wants=heimdall-wifi-notify.service", settings(path, "[Unit]"))
+        self.assertIn("After=graphical-session.target", settings(service, "[Unit]"))
+        # a path unit is ordered before paths.target, which the session's target comes after: this would be a cycle
+        self.assertEqual(settings(path, "[Unit]", "After="), [])
+
+    def test_an_upgrade_moves_the_notifier_to_the_graphical_session(self):
+        """HEI-110: the path unit was on for every login (default.target), by a link heimdall-enable-defaults made; it never
+        runs again on an upgrade. The upgrade's hook moves the link, and switches nothing on that was off."""
+        d, r = install(True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(os.path.join(d, "usr/share/libalpm/hooks/20-heimdall-wifi-notify.hook")) as fh:
+            hook = fh.read()
+        self.assertEqual(settings(hook, "[Trigger]"),
+                         ["Operation = Upgrade", "Type = Path", "Target = usr/lib/systemd/user/heimdall-wifi-notify.path"])
+        run = settings(hook, "[Action]", "Exec = ")[0][len("Exec = "):]
+        self.assertIn("When = PostTransaction", settings(hook, "[Action]"))
+        if not shutil.which("systemctl"):
+            self.skipTest("no systemctl here")
+        # the hook's own command on the installed tree instead of this computer
+        run = run.replace("/etc/systemd", d + "/etc/systemd").replace("systemctl ", "systemctl --root=%s " % d)
+        links = os.path.join(d, "etc/systemd/user")
+        unit = "heimdall-wifi-notify.path"
+        old, new = os.path.join(links, "default.target.wants", unit), os.path.join(links, "graphical-session.target.wants", unit)
+
+        def upgrade():
+            r = subprocess.run(shlex.split(run), capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return os.path.lexists(old), os.path.lexists(new)
+        self.assertEqual(upgrade(), (False, False), "switched off: it stays off")
+        os.makedirs(os.path.dirname(old))
+        os.symlink("/usr/lib/systemd/user/" + unit, old)
+        self.assertEqual(upgrade(), (False, True), "on in every login: now in the graphical session")
+        self.assertEqual(upgrade(), (False, True), "the next upgrade changes nothing")
 
     def test_systemd_skips_them_for_a_system_account_and_starts_them_for_a_person(self):
         units, _ = user_units()

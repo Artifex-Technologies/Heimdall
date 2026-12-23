@@ -1,5 +1,10 @@
 [Unit]
 Description=Show Heimdall's verdict on the Wi-Fi network just joined
+PartOf=graphical-session.target
+# the panel, which shows it, starts then too
+After=graphical-session.target
+# the path unit starts this at every session's start (Wants=), even where its own condition keeps it from watching
+ConditionUser=!@system
 
 [Service]
 Type=oneshot
