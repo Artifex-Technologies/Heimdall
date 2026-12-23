@@ -749,6 +749,9 @@ func cmdScanFiles(args []string) int {
 	found, failed := 0, 0
 	for _, r := range scan.Run(context.Background(), sc, files, st) {
 		switch {
+		case r.AtLimit(): // too large (or too deep) for ClamAV is no malware: never an INFECTED line (HEI-117)
+			failed++
+			fmt.Fprintf(os.Stderr, "could not scan %s in full: ClamAV stopped at a limit (%s)\n", r.Path, r.Signature)
 		case r.Infected:
 			found++
 			fmt.Printf("INFECTED %s: %s\n", r.Path, r.Signature)

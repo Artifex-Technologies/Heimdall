@@ -40,6 +40,20 @@ pub struct ScanResult {
     pub error: String,
 }
 
+impl ScanResult {
+    /// ClamAV stopped at one of its limits (`Heuristics.Limits.Exceeded.*`): the file was not fully scanned, and no malware was
+    /// found in it.
+    pub fn at_limit(&self) -> bool {
+        self.signature.starts_with("Heuristics.Limits.Exceeded")
+    }
+
+    /// Whether this answer stays when ClamAV writes another line about the same file ("Virus(es) detected ERROR" after what it
+    /// found, or after the limit it stopped at): a find always, a limit unless the other line is a find.
+    fn stays(&self, found: bool) -> bool {
+        self.infected && !(found && self.at_limit())
+    }
+}
+
 impl Default for ClamAv {
     fn default() -> ClamAv {
         ClamAv::new()
@@ -125,6 +139,9 @@ impl ClamAv {
             let Some(i) = rfind(line, b": ") else { continue };
             let Some(&idx) = index.get(&line[..i]) else { continue };
             let verdict = &line[i + 2..];
+            if res[idx].stays(verdict.ends_with(b" FOUND")) {
+                continue;
+            }
             if verdict == b"OK" {
                 res[idx] = ScanResult { path: paths[idx].clone(), ..Default::default() };
             } else if let Some(sig) = verdict.strip_suffix(b" FOUND") {
@@ -196,6 +213,9 @@ fn parse_output(res: &mut ScanResult, out: &[u8]) {
     for line in scanner_lines(out, 64 * 1024) {
         let line = trim_space_bytes(line);
         if line.ends_with(b" FOUND") {
+            if res.stays(true) {
+                continue;
+            }
             res.infected = true;
             if let Some(i) = rfind(line, b": ") {
                 let v = &line[i + 2..];
@@ -495,5 +515,14 @@ mod tests {
         parse_output(&mut r, b"/tmp/x/sample: Win.Test.EICAR_HDB-1 FOUND\n");
         assert_eq!(super::super::store::reference_answer(&r).unwrap(), "Win.Test.EICAR_HDB-1");
         assert_eq!(super::super::store::reference_answer(&ScanResult::default()).unwrap(), "");
+        // both at once: the find counts, in either order (HEI-117)
+        for out in [
+            "/x: Heuristics.Limits.Exceeded.MaxScanSize FOUND\n/x: Win.Test.EICAR_HDB-1 FOUND\n/x: Virus(es) detected ERROR\n",
+            "/x: Win.Test.EICAR_HDB-1 FOUND\n/x: Heuristics.Limits.Exceeded.MaxScanSize FOUND\n/x: Virus(es) detected ERROR\n",
+        ] {
+            let mut r = ScanResult::default();
+            parse_output(&mut r, out.as_bytes());
+            assert_eq!(super::super::store::reference_answer(&r).as_deref(), Ok("Win.Test.EICAR_HDB-1"), "{out}");
+        }
     }
 }

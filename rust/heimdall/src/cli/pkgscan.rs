@@ -566,6 +566,18 @@ pub enum Verdict {
     Error(String),
 }
 
+impl Verdict {
+    /// ClamAV can write several lines about one file ("Eicar-Signature FOUND", then "Virus(es) detected ERROR"): the worst counts.
+    fn weight(&self) -> u8 {
+        match self {
+            Verdict::Clean => 0,
+            Verdict::Error(_) => 1,
+            Verdict::NotFully(_) => 2,
+            Verdict::Found(_) => 3,
+        }
+    }
+}
+
 /// One line of ClamAV's answer: the path (one of `known`) and its verdict.
 pub fn parse_line(line: &str, known: &BTreeMap<String, usize>) -> Option<(String, Verdict)> {
     let line = line.trim();
@@ -644,7 +656,9 @@ pub fn scan_list(
                     let line = String::from_utf8_lossy(&line);
                     match parse_line(&line, known) {
                         Some((p, v)) => {
-                            verdicts.insert(p, v);
+                            if verdicts.get(&p).is_none_or(|had: &Verdict| v.weight() > had.weight()) {
+                                verdicts.insert(p, v);
+                            }
                         }
                         None => {
                             if other.len() < 2048 && !line.trim().is_empty() {
@@ -1042,6 +1056,25 @@ mod tests {
         );
         assert_eq!(l("/etc/passwd: Eicar-Signature FOUND"), None, "not a file it was given");
         assert_eq!(l("LibClamAV Warning: something"), None);
+    }
+
+    /// clamscan writes "Virus(es) detected ERROR" after the line that names what it found or the limit it stopped at: the worse
+    /// answer counts, so a find is never lost and a file that is only too large is not said to hold a virus (HEI-117).
+    #[test]
+    fn two_lines_about_one_file_count_as_the_worse_one() {
+        let d = tmp("two-lines");
+        let bin = format!("{d}/clamscan");
+        let limit = "Heuristics.Limits.Exceeded.MaxFileSize FOUND";
+        let script = format!(
+            "#!/bin/sh\necho '/x/big: {limit}'\necho '/x/big: Virus(es) detected ERROR'\necho '/x/bad: Eicar-Signature FOUND'\necho '/x/bad: Virus(es) detected ERROR'\necho '/x/both: {limit}'\necho '/x/both: Eicar-Signature FOUND'\necho '/x/both: Virus(es) detected ERROR'\necho '/x/back: Eicar-Signature FOUND'\necho '/x/back: {limit}'\n"
+        );
+        std::fs::write(&bin, script).unwrap();
+        std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let known = ["/x/big", "/x/bad", "/x/both", "/x/back"].map(|p| (p.to_string(), 0));
+        let (v, _, _) = scan_list(&bin, false, "/nonexistent", &BTreeMap::from(known), Duration::from_secs(60));
+        let found = Verdict::Found("Eicar-Signature".into());
+        assert_eq!(v["/x/big"], Verdict::NotFully("Heuristics.Limits.Exceeded.MaxFileSize".into()));
+        assert_eq!((&v["/x/bad"], &v["/x/both"], &v["/x/back"]), (&found, &found, &found));
     }
 
     #[test]

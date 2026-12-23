@@ -137,9 +137,9 @@ carries a severity today, and the most critical one (containment's evidence) is 
 is how to let Heimdall ask at once.
 
 **During a conversation** (HEI-96, 2026-12-02, the Rust heimdalld): an analysis from the queue waits while a conversation
-with Sarina is open, as her advisories do (docs/CONTRACTS.md, "the advisory on a new hold": the same marker, a
-`conv-ID.session` in an account's `/run/user/UID/labyrinth-sarina/` whose last answer is less than 10 minutes old, and the
-same wait, on inotify, 10 minutes at most, then she is asked anyway), so it does not load the model someone is talking to.
+with Sarina is open, as the advisories do (docs/CONTRACTS.md, "the advisory on a new hold": the same markers in an
+account's `/run/user/UID/labyrinth-sarina/`, and the same wait, 10 minutes at most, then Sarina is asked anyway), so it
+does not load the model someone is talking to.
 The file is checked again after the wait (I may have asked by hand meanwhile). One I ask for (`analyze --sarina`) runs at
 once. No held file carries a severity (above), so none skips the wait. `heimdall-requests.service` stays busy meanwhile:
 requests that arrive then wait for it, as they wait for the analysis itself (its time limit of two hours covers both).

@@ -36,6 +36,18 @@ impl Clam {
             Clam::Unavailable(_) => "unavailable".into(),
         }
     }
+
+    /// How much an answer says against the file. ClamAV can write several lines about one ("Heuristics.Limits... FOUND", then
+    /// "Virus(es) detected ERROR"): the worst counts, so nothing written beside a find softens it (HEI-117).
+    fn weight(&self) -> u8 {
+        match self {
+            Clam::Unavailable(_) => 0,
+            Clam::Clean => 1,
+            Clam::NotFully(_) => 2,
+            Clam::Infected(sig) if !confident(sig) => 3,
+            Clam::Infected(_) => 4,
+        }
+    }
 }
 
 /// The limits in force, for knowing when a file is bigger than ClamAV looks.
@@ -177,10 +189,20 @@ pub fn verdict(rest: &str) -> Clam {
     }
     if let Some(sig) = rest.strip_suffix(" FOUND") {
         let sig = sig.trim();
-        if sig.starts_with("Heuristics.Limits.Exceeded") {
-            return Clam::NotFully(format!("ClamAV stopped at one of its limits ({sig})"));
+        if let Some(limit) = sig.strip_prefix("Heuristics.Limits.Exceeded") {
+            return Clam::NotFully(match limit {
+                ".MaxFileSize" | ".MaxScanSize" => "it, or what is inside it, is too large to be scanned in full".into(),
+                ".MaxFiles" => "it holds too many files to be scanned in full".into(),
+                ".MaxRecursion" => "it holds archives inside archives, too deep to be scanned in full".into(),
+                ".MaxScanTime" => "it takes too long to be scanned in full".into(),
+                _ => format!("ClamAV stopped at one of its limits ({sig})"),
+            });
         }
         return Clam::Infected(sig.to_string());
+    }
+    if rest == "Virus(es) detected ERROR" {
+        // only the words for its exit code, also written for a file that is just too large: no virus is named by them
+        return Clam::NotFully("ClamAV reported something without saying what".into());
     }
     if let Some(e) = rest.strip_suffix(" ERROR") {
         return Clam::NotFully(format!("ClamAV could not scan it ({})", e.trim()));
@@ -254,7 +276,10 @@ fn run(prog: &Path, daemon: bool, files: &[&Path]) -> Vec<Clam> {
     for line in text.lines() {
         let Some((name, rest)) = line.split_once(": ") else { continue };
         if let Some(&i) = by_fd.get(name) {
-            res[i] = verdict(rest);
+            let v = verdict(rest);
+            if v.weight() > res[i].weight() {
+                res[i] = v;
+            }
         }
     }
     if out.timed_out {
@@ -295,6 +320,48 @@ mod tests {
                 && !confident("Heuristics.Encrypted.Zip")
                 && !confident("Heuristics.Limits.Exceeded.MaxFileSize")
         );
+    }
+
+    /// clamscan has two lines for one file: past a limit "Heuristics.Limits... FOUND" and then "Virus(es) detected ERROR",
+    /// which names a virus where none was found; a real find can come before or after either (HEI-117).
+    #[test]
+    fn two_answers_about_one_file_count_as_the_worse_one() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("heimdall-clamav-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        // answers each file with the file's own lines
+        let prog = d.join("clamscan");
+        let script = "#!/bin/sh\nseen=\nfor a in \"$@\"; do\n  [ -n \"$seen\" ] || { [ \"$a\" = -- ] && seen=1; continue; }\n  while IFS= read -r l; do echo \"$a: $l\"; done < \"$a\"\ndone\n";
+        std::fs::write(&prog, script).unwrap();
+        std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (limit, virus) = ("Heuristics.Limits.Exceeded.MaxFileSize FOUND", "Virus(es) detected ERROR");
+        let ask = |lines: &[&str]| {
+            let f = d.join("file");
+            std::fs::write(&f, lines.join("\n") + "\n").unwrap();
+            let sc = Scanner { prog: Some(prog.clone()), daemon: false, limits: OURS };
+            scan(&sc, &[&f]).remove(0)
+        };
+        let Clam::NotFully(why) = ask(&[limit, virus]) else { panic!("over a limit is not fully scanned") };
+        assert_eq!(why, "it, or what is inside it, is too large to be scanned in full");
+        // ClamAV's line about the exit code alone: still a warning, and no virus is named
+        let Clam::NotFully(why) = ask(&[virus]) else { panic!("an error is not fully scanned") };
+        assert!(!why.contains("Virus"), "{why}");
+        // a real infection is never softened, whatever comes with it and in whatever order
+        let sure = Clam::Infected("Win.Trojan.Agent-1".into());
+        for lines in [
+            &["Win.Trojan.Agent-1 FOUND", virus][..],
+            &["Win.Trojan.Agent-1 FOUND", limit, virus],
+            &[limit, "Win.Trojan.Agent-1 FOUND", virus],
+            &[limit, virus, "Win.Trojan.Agent-1 FOUND"],
+            &["Win.Trojan.Agent-1 FOUND", "PUA.Win.Tool.Example FOUND"],
+            &["PUA.Win.Tool.Example FOUND", "Win.Trojan.Agent-1 FOUND"],
+            &["Win.Trojan.Agent-1 FOUND", "OK"],
+        ] {
+            assert_eq!(ask(lines), sure, "{lines:?}");
+        }
+        assert_eq!(ask(&["PUA.Win.Tool.Example FOUND", limit, virus]), Clam::Infected("PUA.Win.Tool.Example".into()));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

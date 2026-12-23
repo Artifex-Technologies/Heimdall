@@ -30,6 +30,14 @@ type Result struct {
 	Error     string `json:"error,omitempty"`
 }
 
+// AtLimit says that ClamAV stopped at one of its limits (Heuristics.Limits.Exceeded.*): the file was not fully scanned, and no
+// malware was found in it.
+func (r Result) AtLimit() bool { return strings.HasPrefix(r.Signature, "Heuristics.Limits.Exceeded") }
+
+// stays says whether this answer stays when ClamAV writes another line about the same file ("Virus(es) detected ERROR" after what
+// it found, or after the limit it stopped at): a find always, a limit unless the other line is a find.
+func (r Result) stays(found bool) bool { return r.Infected && !(found && r.AtLimit()) }
+
 // Scanner looks at one file.
 type Scanner interface {
 	Name() string
@@ -134,6 +142,9 @@ func (c *ClamAV) ScanBatch(ctx context.Context, paths []string) []Result {
 			continue
 		}
 		verdict := line[i+2:]
+		if res[idx].stays(strings.HasSuffix(verdict, " FOUND")) {
+			continue
+		}
 		switch {
 		case verdict == "OK":
 			res[idx] = Result{Path: paths[idx]}
@@ -154,6 +165,9 @@ func ParseClamOutput(path, out string) Result {
 		line := strings.TrimSpace(sc.Text())
 		switch {
 		case strings.HasSuffix(line, " FOUND"):
+			if res.stays(true) {
+				continue
+			}
 			res.Infected = true
 			if i := strings.LastIndex(line, ": "); i >= 0 {
 				res.Signature = strings.TrimSuffix(line[i+2:], " FOUND")

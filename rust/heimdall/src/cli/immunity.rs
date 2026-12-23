@@ -847,7 +847,15 @@ pub fn scan_files(args: &[String]) -> Option<i32> {
     let mut out = std::io::stdout().lock();
     use std::io::Write;
     for r in scan::run(&c, &files, &mut state) {
-        if r.infected {
+        if r.at_limit() {
+            // too large (or too deep) for ClamAV is no malware: never an INFECTED line (HEI-117)
+            failed += 1;
+            let _ = out.flush();
+            let mut line = b"could not scan ".to_vec();
+            line.extend_from_slice(&r.path);
+            line.extend_from_slice(format!(" in full: ClamAV stopped at a limit ({})\n", r.signature).as_bytes());
+            let _ = std::io::stderr().write_all(&line);
+        } else if r.infected {
             found += 1;
             let mut line = b"INFECTED ".to_vec();
             line.extend_from_slice(&r.path);

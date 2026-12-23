@@ -45,6 +45,38 @@ func TestParseClamOutput(t *testing.T) {
 	}
 }
 
+// One file can have two lines: a limit ClamAV stopped at or a signature, and then "Virus(es) detected ERROR". The worse answer
+// counts, in whatever order they come (HEI-117).
+func TestTwoAnswersAboutOneFile(t *testing.T) {
+	const limit, virus, sig = "Heuristics.Limits.Exceeded.MaxFileSize FOUND", "Virus(es) detected ERROR", "Test.Virus FOUND"
+	for name, tc := range map[string]struct {
+		lines []string
+		want  string
+	}{
+		"limit":           {[]string{limit, virus}, "Heuristics.Limits.Exceeded.MaxFileSize"},
+		"find":            {[]string{sig, virus}, "Test.Virus"},
+		"limit then find": {[]string{limit, sig, virus}, "Test.Virus"},
+		"find then limit": {[]string{sig, limit, virus}, "Test.Virus"},
+		"find then OK":    {[]string{sig, "OK"}, "Test.Virus"},
+	} {
+		out := ""
+		for _, l := range tc.lines {
+			out += "/x/f: " + l + "\n"
+		}
+		if r := ParseClamOutput("/x/f", out); !r.Infected || r.Signature != tc.want {
+			t.Errorf("%s: one file: %+v", name, r)
+		}
+		dir := t.TempDir()
+		script := filepath.Join(dir, "clamscan")
+		os.WriteFile(filepath.Join(dir, "out"), []byte(out), 0o644)
+		os.WriteFile(script, []byte("#!/bin/sh\ncat '"+dir+"/out'\nexit 1\n"), 0o755)
+		r := (&ClamAV{bin: script}).ScanBatch(context.Background(), []string{"/x/f"})[0]
+		if !r.Infected || r.Signature != tc.want || r.Error != "" {
+			t.Errorf("%s: a batch: %+v", name, r)
+		}
+	}
+}
+
 func TestExcluder(t *testing.T) {
 	e := Excluder{Patterns: []string{"/home/u/Games", "*.iso", "/x/file.bin", ""}}
 	for p, want := range map[string]bool{
