@@ -398,7 +398,7 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
 ## Safe file intake: `heimdall-fileguard scan|extract --json`
 
 - **What:** `heimdall-fileguard scan --json FILE...` prints `{"files":[{"path","verdict":"ok"|"warn"|"refused","reasons":[...],
-  "clamav":"clean"|"infected:SIG"|"unavailable"|"not-fully-scanned"}]}`; `heimdall-fileguard extract --json [--allow-large] [--only EXT,EXT]
+  "clamav":"clean"|"infected:SIG"|"unavailable"|"not-fully-scanned"}]}`; `heimdall-fileguard extract --json [--allow-large] [--only EXT,EXT | --file NAME]
   ARCHIVE OUTDIR` prints `{"files":[{"name","path","size","verdict","reasons","clamav"}],"skipped":[{"name","reason"}],
   "refused":null|"..."}`. Exit 0 nothing refused, 1 refused, 2 usage or reading error. OUTDIR must not exist; on a refusal
   nothing is left. When `refused` is a string (the text older readers show, unchanged) the document also has
@@ -425,9 +425,23 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   full the disk is. Any document has `"scan": "partial"` when ClamAV ran but did not look at everything unpacked (a file over
   its limits is `"not-fully-scanned"`, a warning, not a refusal). A successful run has none of the other extra keys.
   [PRIVACY_PACK.md](PRIVACY_PACK.md), section 5.
+- **One file** (HEI-118, 2026-12-22)**:** `--file NAME` (or `--file=NAME`) takes out only the file with that path in the archive
+  (`docs/readme.txt`), for every format. NAME is cleaned as the archive's own names are before the two are compared, so the
+  name a listing shows is found. The document is the one of any run, with that file alone in `files` and nothing about the
+  others in `skipped`; OUTDIR holds it under its path and nothing else. The names of all entries are checked as ever, and
+  overlapping entries, so an archive that would be refused for them is refused here too. The limits count what is unpacked:
+  the one file, and of a compressed tar all of it, which has to be read to its end. What the other files hold or say they hold
+  does not count, and there may be 100,000 of them. A NAME that is not in the archive, is a folder, is there twice, or is an
+  entry never unpacked (a link, an encrypted file) is an error, not a refusal: exit 2, `"kind":"other"`, `refused` in plain words
+  (`"docs/none.txt is not in the archive"`). `x.tar` is the tar in `x.tar.gz` itself, the one file 7-Zip lists there. Not together
+  with `--only`.
+- **An older Heimdall** does not know `--file`: whatever NAME is, it prints its usage on standard error, nothing on standard
+  output, and exits 2, before it opens or makes anything. One that knows it always answers `--json` with a document. A reader
+  that gets no document takes the whole archive out without `--file` and keeps the one file.
 - **Who:** Yggdrasil Settings (fonts page; `packages/settings/src/fontlib.rs`), Minos (`packages/minos/src/archive.rs`,
   `guard_extract`: reads `refused`, offers Allow on `kind` `"bomb"` with `allowable` true, shows `"write"` as work that could
-  not be done, and names the files a `"partial"` scan did not check in full).
+  not be done, and names the files a `"partial"` scan did not check in full; asks with `--file` for a file that is opened or
+  copied out of an archive, YGG-527).
 - **Where:** `rust/privacy`.
 
 ## The privacy pack's switches and `heimdall-strip`

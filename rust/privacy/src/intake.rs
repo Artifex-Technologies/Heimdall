@@ -2,7 +2,7 @@
 //! it (a new folder, the files written, each one checked by `scan`, everything removed on a refusal), and the waits with a
 //! time limit both use. docs/PRIVACY_PACK.md, "Safe file intake".
 
-use crate::extract::{self, Compression, Format, Options, Outcome, Refusal, Why};
+use crate::extract::{self, Compression, Format, Options, Outcome, Refusal, Tape, Why};
 use crate::{clamav, lookalike, sandbox, scan};
 use serde_json::{json, Value};
 use std::io::Read;
@@ -54,7 +54,7 @@ pub fn wait_output(mut child: Child, limit: Duration, most: u64) -> Output {
 // ---- the engine on an open file ----
 
 /// The decompressors run as programs (inside the sandbox, which lets it run what is under /usr), each with a memory limit.
-fn decompressor(c: Compression, file: std::fs::File) -> Result<(Box<dyn Read>, Option<Child>), Refusal> {
+fn decompressor(c: Compression, file: std::fs::File) -> Result<(Box<dyn Tape>, Option<Child>), Refusal> {
     let (prog, args): (&str, &[&str]) = match c {
         Compression::None => return Ok((Box::new(std::io::BufReader::with_capacity(64 << 10, file)), None)),
         Compression::Gzip => {
@@ -93,7 +93,7 @@ pub fn engine(file: std::fs::File, name: &str, fmt: Format, o: &Options, sink: &
                 Ok(x) => x,
                 Err(e) => return Outcome { refused: Some(e), ..Outcome::default() },
             };
-            let mut out = extract::stream(&mut r, size, &extract::single_name(name), c != Compression::None, o, sink);
+            let mut out = extract::stream(&mut *r, size, &extract::single_name(name), c != Compression::None, o, sink);
             drop(r);
             if let Some(mut ch) = child {
                 // stopped early (the tar's end, or a refusal): it dies of a closed pipe, which is fine; an exit code of its
@@ -184,12 +184,13 @@ fn outcome_from(v: &Value) -> Option<Outcome> {
     })
 }
 
-/// `extract-worker [--dry-run] [--allow-large] [--only EXT,EXT] -- ARCHIVE [OUTDIR]`: the process `extract` and `scan` start. It opens the
-/// archive and the folder, shuts itself in (sandbox::confine), extracts, and prints one JSON line.
+/// `extract-worker [--dry-run] [--allow-large] [--only EXT,EXT | --file NAME] -- ARCHIVE [OUTDIR]`: the process `extract` and
+/// `scan` start. It opens the archive and the folder, shuts itself in (sandbox::confine), extracts, and prints one JSON line.
 pub fn worker_main(args: &[String]) -> i32 {
     let mut dry = false;
     let mut large = false;
     let mut only = vec![];
+    let mut asked: Option<&String> = None;
     let mut rest: Vec<&String> = vec![];
     let mut i = 0;
     while i < args.len() {
@@ -198,6 +199,10 @@ pub fn worker_main(args: &[String]) -> i32 {
             "--allow-large" => large = true,
             "--only" if i + 1 < args.len() => {
                 only = split_only(&args[i + 1]);
+                i += 1;
+            }
+            "--file" if i + 1 < args.len() => {
+                asked = Some(&args[i + 1]);
                 i += 1;
             }
             "--" => {
@@ -215,6 +220,12 @@ pub fn worker_main(args: &[String]) -> i32 {
     };
     let print = |o: &Outcome| println!("{}", outcome_json(o));
     let refuse = |why: Why, reason: String| Outcome { refused: Some(Refusal { why, reason, over: None }), ..Outcome::default() };
+    let limits = if large { extract::Limits::large() } else { extract::Limits::default() };
+    let o = match asked.map(|name| asked_file(name)) {
+        None => Options { only, limits, ..Options::default() },
+        Some(Ok(parts)) => Options { only, file: Some(parts), limits: limits.one_file() },
+        Some(Err(_)) => return 2,
+    };
     let file = match open_archive(&archive) {
         Ok(f) => f,
         Err(e) => {
@@ -251,7 +262,6 @@ pub fn worker_main(args: &[String]) -> i32 {
         eprintln!("heimdall-fileguard: Landlock is not available on this kernel; unpacking under the limits only");
     }
     let name = archive.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let o = Options { only, limits: if large { extract::Limits::large() } else { extract::Limits::default() } };
     let out = match disk.as_mut() {
         Some(d) => engine(file, &name, fmt, &o, d),
         None => engine(file, &name, fmt, &o, &mut extract::Discard),
@@ -263,6 +273,16 @@ pub fn worker_main(args: &[String]) -> i32 {
 /// "ttf, .OTF ,woff2" -> ["ttf", "otf", "woff2"].
 pub fn split_only(s: &str) -> Vec<String> {
     s.split(',').map(|e| e.trim().trim_start_matches('.').to_ascii_lowercase()).filter(|e| !e.is_empty()).collect()
+}
+
+/// The parts of the path `--file` names, as the archive's own names are cleaned; an error when no file can have it.
+fn asked_file(name: &str) -> Result<Vec<String>, String> {
+    let parts = extract::clean_name(name.as_bytes())
+        .map_err(|_| format!("{} is not the path of a file in an archive", lookalike::visible(name)))?;
+    if parts.is_empty() {
+        return Err("--file needs the path of a file in the archive".into());
+    }
+    Ok(parts)
 }
 
 /// Time one unpacking may take: 5 minutes of the clock, 2 of processor time; with `allow_large` (several gigabytes from a slow
@@ -277,7 +297,7 @@ fn time_allowed(allow_large: bool) -> (Duration, u64) {
 
 /// Runs the worker and reads its answer; a worker that crashed, ran out of memory or time is a refusal. `allow_large` runs it
 /// with `Limits::large()` (never in a dry run: `scan` keeps the ordinary limits).
-pub fn run_worker(exe: &Path, archive: &Path, outdir: Option<&Path>, only: &[String], allow_large: bool) -> Outcome {
+pub fn run_worker(exe: &Path, archive: &Path, outdir: Option<&Path>, only: &[String], file: Option<&str>, allow_large: bool) -> Outcome {
     let mut cmd = Command::new(exe);
     cmd.arg("extract-worker");
     if outdir.is_none() {
@@ -288,6 +308,9 @@ pub fn run_worker(exe: &Path, archive: &Path, outdir: Option<&Path>, only: &[Str
     }
     if !only.is_empty() {
         cmd.arg("--only").arg(only.join(","));
+    }
+    if let Some(f) = file {
+        cmd.arg("--file").arg(f);
     }
     cmd.arg("--").arg(archive);
     if let Some(o) = outdir {
@@ -427,15 +450,23 @@ impl Extracted {
 /// `extract`: OUTDIR must not exist; it is made (0700), the archive unpacked into it by the sandboxed worker, and each
 /// file checked by `scan` (ClamAV included). On a refusal everything written is removed, OUTDIR too. `allow_large` lifts the
 /// ratio and ordinary size limits for this run (extract::Limits::large): the absolute caps, the names and the scan stay, and
-/// the disk keeps a reserve (extract::Disk::open_sparing).
+/// the disk keeps a reserve (extract::Disk::open_sparing). `file` takes out only the one at that path in the archive
+/// (HEI-118): nothing else is written or scanned, and when it cannot be given that is an error, not a refusal.
 pub fn extract_command(
     exe: &Path,
     archive: &Path,
     outdir: &Path,
     only: &[String],
+    file: Option<&str>,
     allow_large: bool,
     scanner: &clamav::Scanner,
 ) -> Extracted {
+    if file.is_some() && !only.is_empty() {
+        return Extracted::fail("--file asks for one file and --only for the files of a kind: only one of the two".into());
+    }
+    if let Some(Err(e)) = file.map(asked_file) {
+        return Extracted::fail(e);
+    }
     if let Err(e) = open_archive(archive) {
         return Extracted::fail(format!("{}: {e}", lookalike::visible(&archive.display().to_string())));
     }
@@ -451,7 +482,7 @@ pub fn extract_command(
     let remove = || {
         let _ = std::fs::remove_dir_all(&root);
     };
-    let out = run_worker(exe, archive, Some(&root), only, allow_large);
+    let out = run_worker(exe, archive, Some(&root), only, file, allow_large);
     if let Some(r) = out.refused {
         remove();
         return Extracted {
@@ -459,7 +490,7 @@ pub fn extract_command(
             skipped: out.skipped,
             refused: Some(r.reason),
             why: Some(Cause::Archive(r.why, r.over)),
-            error: false,
+            error: r.why == Why::Asked,
         };
     }
     let paths: Vec<PathBuf> = out.files.iter().map(|w| root.join(&w.path)).collect();
@@ -546,7 +577,7 @@ mod tests {
         std::fs::create_dir_all(&base).unwrap();
         let a = base.join("a.zip");
         std::fs::write(&a, extract::tests::build(&[extract::tests::Raw::stored("a.txt", b"x")])).unwrap();
-        let run = |exe: &str, out: &str| extract_command(Path::new(exe), &a, &base.join(out), &[], false, &clamav::Scanner::none());
+        let run = |exe: &str, out: &str| extract_command(Path::new(exe), &a, &base.join(out), &[], None, false, &clamav::Scanner::none());
         let r = run("/nonexistent/heimdall-fileguard", "out");
         let v = r.json(false);
         assert_eq!((r.code(), v["kind"].as_str()), (1, Some("write")), "{v}");

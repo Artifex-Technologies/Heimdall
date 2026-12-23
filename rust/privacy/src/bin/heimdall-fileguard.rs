@@ -5,7 +5,8 @@
 //!   heimdall-fileguard folders                  the folders `watch` watches
 //!   heimdall-fileguard status --json            {"enabled":bool,"running":bool,"folders":[...]}
 //!   heimdall-fileguard scan [--json] FILE...    check a file before using it: the guard's checks, archives, ClamAV
-//!   heimdall-fileguard extract [--json] [--allow-large] [--only EXT,EXT] ARCHIVE OUTDIR   unpack safely into a new folder
+//!   heimdall-fileguard extract [--json] [--allow-large] [--only EXT,EXT | --file NAME] ARCHIVE OUTDIR   unpack safely into a
+//!                                               new folder: all of it, the files of a kind, or the one at a path in the archive
 //!
 //! It never changes, moves or deletes a file it checks; `extract` writes only into the new folder it makes (and removes that
 //! folder again when it refuses the archive).
@@ -23,9 +24,10 @@ const HELP: &str = "heimdall-fileguard: does a downloaded file contact a server 
   heimdall-fileguard scan [--json] FILE...    check files before using them (names, what they really are, the guard's
                                               checks, archives, ClamAV); exit 0: nothing refused, 1: refused, 2: unreadable
   heimdall-fileguard scan-drive FOLDER        scan a drive's files and show the result in a notice
-  heimdall-fileguard extract [--json] [--allow-large] [--only EXT,EXT] ARCHIVE OUTDIR
+  heimdall-fileguard extract [--json] [--allow-large] [--only EXT,EXT | --file NAME] ARCHIVE OUTDIR
                                               unpack ZIP, tar, tar.gz/.xz/.zst/.bz2 safely into OUTDIR (made new), each
                                               file then checked like scan; exit 0: done, 1: refused, 2: usage or reading;
+                                              --file takes out only the file with that path in the archive;
                                               --allow-large (for this run only) lifts the size, folder and ratio limits
                                               up to 1 TiB and 100,000 files, never the name or trick checks, and
                                               never fills the disk
@@ -110,6 +112,7 @@ fn extract_cmd(args: &[String]) -> i32 {
     let mut as_json = false;
     let mut allow_large = false;
     let mut only = vec![];
+    let mut file: Option<String> = None;
     let mut rest = vec![];
     let mut i = 0;
     while i < args.len() {
@@ -120,11 +123,16 @@ fn extract_cmd(args: &[String]) -> i32 {
                 only = intake::split_only(&args[i + 1]);
                 i += 1;
             }
+            "--file" if i + 1 < args.len() => {
+                file = Some(args[i + 1].clone());
+                i += 1;
+            }
             "--" => {
                 rest.extend(args[i + 1..].iter().cloned());
                 break;
             }
             a if a.starts_with("--only=") => only = intake::split_only(&a[7..]),
+            a if a.starts_with("--file=") => file = Some(a[7..].to_string()),
             _ => rest.push(args[i].clone()),
         }
         i += 1;
@@ -133,7 +141,8 @@ fn extract_cmd(args: &[String]) -> i32 {
         eprintln!("{HELP}");
         return 2;
     }
-    let r = intake::extract_command(&me(), Path::new(&rest[0]), Path::new(&rest[1]), &only, allow_large, &clamav::find(true));
+    let (archive, outdir) = (Path::new(&rest[0]), Path::new(&rest[1]));
+    let r = intake::extract_command(&me(), archive, outdir, &only, file.as_deref(), allow_large, &clamav::find(true));
     if as_json {
         println!("{}", r.json(allow_large));
     } else {
