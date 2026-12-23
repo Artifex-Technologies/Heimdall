@@ -1,16 +1,26 @@
 [Unit]
 Description=Heimdall -- release held files that it can prove were there before (requests from Sarina or the check-up)
 Documentation=https://github.com/Artifex-Technologies/Heimdall/blob/main/docs/IMMUNITY.md
+# accounts ask through heimdalld whenever they like, so no start limit: with systemd's own (5 starts in 10 seconds) the sixth of
+# a few quick requests failed this unit and heimdall-requests.path with it, and the queue stood still until a restart. The pause
+# below is the limit
+StartLimitIntervalSec=0
 
 [Service]
-Type=oneshot
+# not oneshot: while a run waits (below) its start job would stay open, and systemd would call the computer "starting" for as long
+Type=exec
 # root: held files are root's. A request only names a file; the proof is checked here, so no request can release more than the proof
 # covers (and none while Sarina is contained).
 ExecStart=/usr/bin/heimdalld immunity run-requests
+# a rest after every run, a failed one too (ExecStartPost= would leave that out): however fast requests come, or when this cannot
+# run at all, it starts once in two seconds at most. The first request never waits, what comes meanwhile goes into the next run,
+# and the path unit's own limit (200 starts in 2 seconds, then it fails) stays out of reach
+ExecStopPost=/usr/bin/sleep 2
 # at most two analyses in Limbo per run (a fresh guest per file, 25 minutes each at the very most) and one by Sarina (with
 # sarina_analysis "auto": 20 minutes, after a wait of 10 while someone talks to her), 80 minutes in all: a run that was stopped
-# here would lose what it was doing (the requests for Sarina that still wait stay for the next run)
-TimeoutStartSec=2h
+# here would lose what it was doing (the requests for Sarina that still wait stay for the next run). Then, only when something in
+# the folder cannot be removed, 30 minutes at most until the folder changes
+RuntimeMaxSec=2h
 # its own work (checking the proof, copying files) takes a small share when the computer is busy; the guest runs under Limbo
 Nice=10
 CPUWeight=20

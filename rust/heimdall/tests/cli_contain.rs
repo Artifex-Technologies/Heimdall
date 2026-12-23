@@ -79,7 +79,7 @@ fn compare(test: &str, build: impl Fn(&Root), args: &[&str], o: &Opts) -> Option
     let n = |o: &Out| Out { code: o.code, stdout: normalize(&o.stdout), stderr: digits(&normalize(&o.stderr)) };
     assert_same(&format!("{test} {args:?}"), &n(&g), &n(&r));
     let state = |r: &Root| {
-        r.tree(&["/etc/heimdall", "/var/lib/heimdall", "/var/lib/heimdall-requests", "/home/owner"])
+        r.tree(&["/etc/heimdall", "/var/lib/heimdall", "/home/owner"])
             .into_iter()
             .map(|(k, v)| (k, normalize(&v)))
             .collect::<BTreeMap<_, _>>()

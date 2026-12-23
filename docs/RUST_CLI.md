@@ -194,7 +194,11 @@ Not 1:1, on purpose:
   wait for her in the folder until their turn (HEI-97; docs/IMMUNITY.md, "The request queue"). These run the port alone:
   `every_request_of_a_run_is_carried_out_or_refused_with_a_line` (a wrong type, not JSON, a link, a folder, a name that is not
   hex; Sarina contained, failing, switched off), `a_flood_of_requests_is_refused_and_gone` (the limits),
-  `accounts_take_turns_and_what_cannot_be_removed_is_not_run` and `a_stopped_run_leaves_what_waits_for_sarina_to_the_next`.
+  `what_cannot_be_removed_is_not_run`, `a_stopped_run_leaves_what_waits_for_sarina_to_the_next`,
+  `what_is_no_plain_file_is_refused_and_never_followed_or_emptied`, `the_line_of_a_release_names_the_account`,
+  `a_request_that_came_during_the_run_is_not_kept_waiting` and `a_session_that_does_not_answer_is_not_waited_for` (HEI-113).
+- `hold` (and `add`, `suspect`, a containment) makes the requests' folder where there is none, for heimdalld's account, and says
+  when it cannot leave a request (HEI-113: `root_makes_the_folder_for_the_daemon`). Go leaves none then, without a word.
 
 
 

@@ -235,6 +235,8 @@ fn the_api_answers_as_go() {
             }),
             lan_dir: c.get("lan").and_then(Value::as_bool).unwrap_or(false).then(|| format!("{cd}/lan")),
             immunity_dir: Some(format!("{cd}/immunity")),
+            // not in Go, so in no case
+            immunity_requests: None,
             rule_drafts: Some(format!("{cd}/rule-drafts.json")),
             // YARA-X's checker: the case's stand-in (a file yara-check) or none, never the one installed on this computer
             yara_check: format!("{cd}/yara-check"),
@@ -459,5 +461,102 @@ fn deep_bodies_are_answered_as_go_answers_them() {
     let mut out = String::new();
     s.read_to_string(&mut out).unwrap();
     assert!(out.starts_with("HTTP/1.1 200 OK\r\n") && out.ends_with("\r\n\r\nok\n"), "{out}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// HEI-113: `POST /v1/quarantine/requests` asks for the release of a held file. The account is the kernel's word, on a real
+/// connection too; only the form and how much waits are looked at, and what is Heimdall's own cannot be asked for.
+#[test]
+fn an_account_asks_for_a_release_through_the_api() {
+    use heimdall::alert::Ring;
+    use heimdall::api::{read_request, serve, Access, Api, Files, Response};
+    use std::io::{Read, Write};
+    let dir = std::env::temp_dir().join(format!("heimdall-api-release-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let d = dir.to_string_lossy().into_owned();
+    std::fs::write(dir.join("passwd"), "sarina:x:4242:4242::/:/bin/sh\nother:x:4243:4243::/:/bin/sh\nguest:x:4244:4244::/:/bin/sh\n")
+        .unwrap();
+    let api = |requests: Option<String>| {
+        let mut access = Access::new(vec!["sarina".into(), "other".into()], vec![]);
+        access.passwd = format!("{d}/passwd");
+        Api {
+            ring: Arc::new(Mutex::new(Ring::new(10))),
+            incidents: Arc::default(),
+            reviewer: None,
+            grants: None,
+            access: Some(access),
+            alerts: Box::new(|_| {}),
+            files: Files { immunity_requests: requests, ..Default::default() },
+            minutes: None,
+        }
+    };
+    let a = api(Some(format!("{d}/requests")));
+    let ask = |a: &Api, method: &str, uid: u32, body: &str| -> Response {
+        let raw = format!("{method} /v1/quarantine/requests HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+        a.handle(&read_request(&mut raw.as_bytes()).unwrap(), Ok(uid))
+    };
+    let sha = |n: u32| format!("{n:064x}");
+    let waits = || std::fs::read_dir(dir.join("requests")).map(|rd| rd.count()).unwrap_or(0);
+
+    // refused, plainly, and nothing is written
+    let release = |n: u32| format!(r#"{{"release_if_proven":"{}","why":"it was there"}}"#, sha(n));
+    let own = "only release_if_proven can be asked for here: analyze, take_limbo and sarina are Heimdall's own\n";
+    for (method, uid, body, status, says) in [
+        ("GET", 4242, String::new(), 405, "method not allowed, use POST\n"),
+        ("POST", 4244, release(1), 403, "forbidden: this account may not use Heimdall's API (api_users, api_groups)\n"),
+        ("POST", 4242, "{}".into(), 400, "release_if_proven: the held file's 64-character SHA-256 (GET /v1/quarantine)\n"),
+        (
+            "POST",
+            4242,
+            r#"{"release_if_proven":"abababab"}"#.into(),
+            400,
+            "release_if_proven: the held file's 64-character SHA-256 (GET /v1/quarantine)\n",
+        ),
+        ("POST", 4242, format!(r#"{{"release_if_proven":"{}","why":"a\nb"}}"#, sha(1)), 400, "why: one line of at most 1000 bytes\n"),
+        ("POST", 4242, format!(r#"{{"take_limbo":"{}"}}"#, sha(1)), 400, own),
+        ("POST", 4242, format!(r#"{{"release_if_proven":"{}","analyze":"{}"}}"#, sha(1), sha(1)), 400, own),
+        ("POST", 4242, format!(r#"{{"release_if_proven":"{}","Sarina":"x"}}"#, sha(1)), 400, own),
+        ("POST", 4242, format!(r#"{{"why":"{}"}}"#, "x".repeat(9000)), 400, "invalid request body: http: request body too large\n"),
+    ] {
+        let r = ask(&a, method, uid, &body);
+        assert_eq!((r.status, r.body.as_str()), (status, says), "{method} {uid} {body}");
+    }
+    assert_eq!(waits(), 0);
+    // no folder for them: the route is not served
+    assert_eq!(ask(&api(None), "POST", 4242, &release(1)).status, 404);
+
+    // each account's own, whatever the body says about it, and up to its limit; the same again is the same request
+    let named = format!(r#"{{"release_if_proven":"{}","why":"it was there","uid":0}}"#, sha(1));
+    for uid in [4242, 4243] {
+        let r = ask(&a, "POST", uid, &named);
+        assert_eq!((r.status, r.content_type, r.body.as_str()), (200, "application/json", "{\"status\":\"pending\"}\n"));
+        let left: Value =
+            serde_json::from_slice(&std::fs::read(dir.join(format!("requests/release-{uid}-{}.json", sha(1)))).unwrap()).unwrap();
+        assert_eq!(left, serde_json::json!({"release_if_proven": sha(1), "why": "it was there", "uid": uid}));
+    }
+    for uid in [4242, 4243] {
+        (2..=10).for_each(|n| assert_eq!(ask(&a, "POST", uid, &release(n)).status, 200));
+        let r = ask(&a, "POST", uid, &release(11));
+        assert_eq!((r.status, r.body.as_str()), (429, "10 requests of this account wait already: ask again when they are done\n"));
+        assert_eq!(ask(&a, "POST", uid, &release(10)).status, 200);
+    }
+    let r = ask(&a, "POST", 0, &release(1));
+    assert_eq!((r.status, r.body.as_str()), (503, "20 requests wait already: ask again when they are done\n"));
+    assert_eq!(waits(), 20);
+    // what cannot be written is said, not swallowed
+    std::fs::write(dir.join("file"), "").unwrap();
+    assert_eq!(ask(&api(Some(format!("{d}/file"))), "POST", 4242, &release(1)).status, 500);
+
+    // over a real connection the kernel says who asks
+    std::fs::remove_dir_all(dir.join("requests")).unwrap();
+    let addr = serve("127.0.0.1:0", a).unwrap();
+    let mut s = std::net::TcpStream::connect(addr).unwrap();
+    write!(s, "POST /v1/quarantine/requests HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {}\r\n\r\n{named}", named.len()).unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).unwrap();
+    assert!(out.starts_with("HTTP/1.1 200 OK\r\n"), "{out}");
+    let me = rustix::process::getuid().as_raw();
+    assert!(dir.join(format!("requests/release-{me}-{}.json", sha(1))).exists() && waits() == 1);
     let _ = std::fs::remove_dir_all(&dir);
 }

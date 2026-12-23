@@ -1233,17 +1233,6 @@ pub fn analysis_fields(a: &Val) -> (String, String, String, String) {
     (g("status"), g("run_id"), g("error"), g("output"))
 }
 
-/// Go's `QueueAnalysis`: asks the root unit to analyse a held sample.
-pub fn queue_analysis(dir: &str, sha: &str) -> Result<(), String> {
-    if sha.len() != 64 {
-        return Err("a full SHA-256 is needed".into());
-    }
-    let mut b = String::from("{\"analyze\":");
-    crate::gojson::write_str(&mut b, sha);
-    b.push('}');
-    crate::gopath::write_file(&crate::gopath::join(&[dir, &format!("analyze-{}.json", &sha[..16])]), b.as_bytes(), 0o644)
-}
-
 #[cfg(test)]
 mod sinkhole_tests {
     /// HEI-5: what a sealed run tried through the sinkhole goes into the analysis as guest data, each target quoted (control

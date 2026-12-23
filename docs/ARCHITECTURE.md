@@ -68,8 +68,10 @@ agentsource.Watcher  ->  detect.Detector  ->  engine.Engine  ->  alert.Sink
   GUI/service ports. `/healthz`, `/v1/alerts`, `/v1/audit`, `/v1/quarantine`
   and `/v1/incidents` are read-only; `POST /v1/review` (Phase 4,
   `internal/governance`), `POST /v1/requests` (the grant gate: it files a
-  request, it can never approve one) and `POST /v1/rules/drafts` (immunity:
-  it keeps a draft, it can never install one) are the deliberate exceptions.
+  request, it can never approve one), `POST /v1/rules/drafts` (immunity:
+  it keeps a draft, it can never install one) and, in the Rust daemon,
+  `POST /v1/quarantine/requests` (it asks root for a release, which needs a
+  proof) are the deliberate exceptions.
   Since 2026-11-05 every endpoint but `/healthz` answers only root, Heimdall's
   own account, `api_users` (default `sarina`) and members of `api_groups`
   (default `wheel`): the caller's account is read from the kernel's socket
@@ -601,7 +603,7 @@ Limbo limits how often it writes each of these (an anomaly at most once per gues
 per guest), so nothing here counts or times anything: no polling beyond the existing log tail.
 
 **Held files.** `sudo heimdalld immunity take-limbo SHA256` copies a file Limbo held into Heimdall's immunity store
-(`IMMUNITY.md`). Doing it automatically is a proposal there, because the daemon cannot write to root's request queue today.
+(`IMMUNITY.md`). Since 2026-11-07 it also happens by itself: heimdalld asks for it in root's request queue.
 
 ## Running light (phase 0 of the Rust port, 2026-11-09)
 

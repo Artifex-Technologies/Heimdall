@@ -2,9 +2,9 @@
 Description=Requests to Heimdall (release a held file if it can prove the file was there before)
 
 [Path]
-DirectoryNotEmpty=/var/lib/heimdall-requests
-MakeDirectory=yes
-DirectoryMode=1733
+# heimdalld makes the folder (its own, 0700) with its first request, or root does for it; systemd watches for it until then. No
+# MakeDirectory=: that would make a folder of root's, which heimdalld could not write to
+DirectoryNotEmpty=/var/lib/heimdall/immunity-requests
 
 [Install]
 WantedBy=multi-user.target

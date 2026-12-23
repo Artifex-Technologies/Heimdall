@@ -106,6 +106,7 @@ i 644 $p/arch/org.heimdall.respond.policy        usr/share/polkit-1/actions/org.
 # immunity: held files, release requests (proof-checked by root), the daily inventory of programs
 i 644 $p/arch/heimdall-requests.path             usr/lib/systemd/system/heimdall-requests.path
 i 644 $p/arch/heimdall-requests.service          usr/lib/systemd/system/heimdall-requests.service
+# closes and removes the folder the requests came through before (its name replaces the file that made it)
 i 644 $p/arch/heimdall-requests.tmpfiles         usr/lib/tmpfiles.d/heimdall-requests.conf
 i 644 $p/arch/heimdall-inventory.service         usr/lib/systemd/system/heimdall-inventory.service
 i 644 $p/arch/heimdall-inventory.timer           usr/lib/systemd/system/heimdall-inventory.timer

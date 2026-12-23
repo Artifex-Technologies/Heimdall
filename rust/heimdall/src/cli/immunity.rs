@@ -7,8 +7,12 @@ pub mod sarina;
 pub mod scan;
 pub mod store;
 
+use crate::cli::apart;
 use crate::cli::goflag::FlagSet;
 use crate::gostruct::Val;
+use rustix::fs::{AtFlags, Mode, OFlags};
+use rustix::io::Errno;
+use std::ffi::{OsStr, OsString};
 use store::{s, Store};
 
 /// Go's `notifyOwner`: a critical desktop notification to every signed-in user (not in tests: HEIMDALL_IMMUNITY_DIR).
@@ -18,8 +22,17 @@ fn notify_owner(text: &str) {
     }
 }
 
-/// Go's `contain.Real.Notify`: through each signed-in user's session bus, as that user.
+/// Go's `contain.Real.Notify`: through each signed-in user's session bus, as that user. For twenty seconds at most, and each user
+/// for himself: a bus is the account's own, and what listens there need not answer (HEI-113, HEI-119).
 pub fn notify(summary: &str) {
+    let _ = apart::within(std::time::Duration::from_secs(20), || {
+        notify_all(summary);
+        Ok(String::new())
+    });
+}
+
+fn notify_all(summary: &str) {
+    let mut told = Vec::new();
     let Ok(out) =
         std::process::Command::new("loginctl").args(["list-sessions", "--no-legend"]).stderr(std::process::Stdio::null()).output()
     else {
@@ -47,8 +60,11 @@ pub fn notify(summary: &str) {
                 (p.len() >= 4 && p[2] == uid).then(|| p[3].to_string())
             })
             .unwrap_or_else(|| uid.to_string());
-        let _ = std::process::Command::new("setpriv")
+        let one = std::process::Command::new("timeout")
             .args([
+                "--signal=KILL",
+                "10",
+                "setpriv",
                 &format!("--reuid={uid}"),
                 &format!("--regid={gid}"),
                 "--init-groups",
@@ -68,7 +84,11 @@ pub fn notify(summary: &str) {
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
-            .status();
+            .spawn();
+        told.extend(one);
+    }
+    for mut one in told {
+        let _ = one.wait();
     }
 }
 
@@ -222,7 +242,7 @@ pub fn main(args: &[String]) -> Option<i32> {
             println!("{} {} {}", s(&e, "status"), s(&e, "sha256"), s(&e, "original"));
             notify_held(&e);
             if s(&e, "status") == store::HELD {
-                let _ = store::queue_analysis(crate::immunity::REQUEST_DIR, &s(&e, "sha256"));
+                queue("analyze", &s(&e, "sha256"));
                 queue_sarina(&e);
             }
             Some(0)
@@ -442,6 +462,8 @@ static REQUEST: crate::gostruct::Ty = crate::gostruct::Ty::Struct(
         crate::gostruct::Field("analyze", &crate::gostruct::Ty::Str, false),
         crate::gostruct::Field("take_limbo", &crate::gostruct::Ty::Str, false),
         crate::gostruct::Field("sarina", &crate::gostruct::Ty::Str, false),
+        // the account that asked, as the kernel told heimdalld (none: Heimdall itself)
+        crate::gostruct::Field("uid", &crate::gostruct::Ty::Ptr(&crate::gostruct::Ty::Uint32), false),
     ],
 );
 
@@ -486,119 +508,159 @@ fn analyze_held(st: &Store, e: &Val) {
     }
 }
 
-/// What one run takes on (HEI-97), and one analysis by Sarina. Anyone may leave a request, so a flood must not keep root busy:
-/// what is over a limit is refused with a line, never kept for the next run (the path unit would start it at once, for ever).
-/// The time limit of heimdall-requests.service covers all of them.
-const MOST_REQUESTS: usize = 100;
-const MOST_RELEASES: usize = 20;
+/// What one run takes on (HEI-97), and one analysis by Sarina. Accounts can ask for releases (POST /v1/quarantine/requests), so
+/// a flood must not keep root busy: what is over a limit is refused with a line, never kept for the next run (the path unit
+/// would start it at once, for ever). The time limit of heimdall-requests.service covers all of them.
+const MOST_REQUESTS: usize = crate::immunity::MAX_WAITING;
+const MOST_RELEASES: usize = crate::immunity::MAX_ASKED;
 const MOST_TAKEN: usize = 4;
 const MOST_ANALYSED: usize = 2;
+/// The most of a request root reads: a `why` of the longest kind, every letter escaped, fits.
+const MAX_REQUEST: u64 = 16 << 10;
+/// How long a run waits when something in the folder cannot be removed (HEI-113): with the rest it fits into the unit's time
+/// limit.
+const STUCK_WAIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
-/// What a request asks for, with the SHA-256 it names (or its first 8+ characters).
+/// What a request asks for, with the SHA-256 it names.
 enum Ask {
-    /// And why.
-    Release(String, String),
+    /// And why, and the account that asked.
+    Release(String, String, Option<u64>),
     TakeLimbo(String),
     Analyze(String),
     Sarina(String),
 }
 
-/// Reads one request: a plain file (never through a link, 4 KiB at most) that asks for exactly one thing.
-fn read_request(p: &std::ffi::OsStr) -> Result<Ask, String> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let f = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(p)
-        .map_err(|e| format!("it cannot be opened: {}", crate::goerr::text(&e)))?;
-    if !f.metadata().is_ok_and(|m| m.is_file()) {
-        return Err("it is not a plain file".into());
-    }
-    let mut b = Vec::new();
-    std::io::Read::read_to_end(&mut std::io::Read::take(&f, 4096), &mut b)
-        .map_err(|e| format!("it cannot be read: {}", crate::goerr::text(&e)))?;
-    let (r, err) = crate::gostruct::unmarshal(&REQUEST, &b);
-    if err.is_some() {
-        return Err("it is no request Heimdall can read".into());
-    }
-    let f = |k: &str| crate::gostruct::str_field(&REQUEST, &r, k).to_string();
-    let asked: Vec<(&str, String)> =
-        ["take_limbo", "sarina", "analyze", "release_if_proven"].into_iter().map(|k| (k, f(k))).filter(|(_, v)| !v.is_empty()).collect();
-    let [(what, sha)] = asked.as_slice() else {
-        return Err(if asked.is_empty() { "it asks for nothing".into() } else { "it asks for more than one thing".into() });
-    };
-    // whoever wrote it chose the text, and it is printed below: only a fingerprint goes further
-    if !(8..=64).contains(&sha.len()) || !sha.bytes().all(|c| c.is_ascii_hexdigit()) {
-        return Err(format!("{} is not a SHA-256", crate::gotext::quote(crate::advisor::valid_prefix(sha, 80))));
-    }
-    let sha = sha.clone();
-    Ok(match *what {
-        "take_limbo" => Ask::TakeLimbo(sha),
-        "sarina" => Ask::Sarina(sha),
-        "analyze" => Ask::Analyze(sha),
-        _ => Ask::Release(sha, f("why")),
-    })
+/// The folder the requests are in. Its other writer, heimdalld, has less than root's rights: whatever is there instead of a
+/// request, root follows no link, waits for no FIFO and goes into no folder.
+struct Queue {
+    dir: std::fs::File,
+    /// What could not be removed, and why not.
+    stuck: std::collections::BTreeMap<OsString, Errno>,
 }
 
-/// The order the requests (the account that left each, its file's name) are run in: the first of every account (by name),
-/// then the second of every account, and so on, so one account that leaves hundreds does not push another's out of the run.
-/// In a round root and the system's accounts come first (the lower ids).
-fn in_turn(mut all: Vec<(u32, std::ffi::OsString)>) -> Vec<std::ffi::OsString> {
-    all.sort();
-    let (mut round, mut last) = (0usize, None);
-    let mut turns: Vec<(usize, u32, std::ffi::OsString)> = Vec::with_capacity(all.len());
-    for (uid, name) in all {
-        round = if last == Some(uid) { round + 1 } else { 0 };
-        last = Some(uid);
-        turns.push((round, uid, name));
+impl Queue {
+    fn open() -> rustix::io::Result<Queue> {
+        let how = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let dir = rustix::fs::open(crate::immunity::REQUEST_DIR, how, Mode::empty())?;
+        Ok(Queue { dir: dir.into(), stuck: Default::default() })
     }
-    turns.sort();
-    turns.into_iter().map(|(_, _, name)| name).collect()
-}
 
-/// Takes a request out of the folder, whatever it is, or the path unit would start this again and again. Only the run that
-/// took it out may carry it out, so none is run twice; else why not.
-fn take_out(p: &std::path::Path) -> Result<(), String> {
-    if std::fs::remove_file(p).is_ok() || std::fs::remove_dir(p).is_ok() || std::fs::remove_dir_all(p).is_ok() {
-        return Ok(());
+    /// The folder that was opened, whatever has its name now.
+    fn path(&self) -> String {
+        format!("/proc/self/fd/{}", std::os::fd::AsRawFd::as_raw_fd(&self.dir))
     }
-    Err(match std::fs::symlink_metadata(p) {
-        Ok(_) => "it could not be removed, so it would be run again and again".into(),
-        Err(_) => "it is gone: another run took it, or whoever left it took it back".into(),
-    })
+
+    /// What waits, by name; what a writer has not finished (a hidden name) does not.
+    fn names(&self) -> Vec<OsString> {
+        let mut names: Vec<OsString> = std::fs::read_dir(self.path()).into_iter().flatten().flatten().map(|e| e.file_name()).collect();
+        names.retain(|n| !n.as_encoded_bytes().starts_with(b"."));
+        names.sort();
+        names
+    }
+
+    /// Reads one request: a plain file that asks for exactly one thing.
+    fn read(&self, name: &OsStr) -> Result<Ask, String> {
+        let how = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+        let f: std::fs::File = rustix::fs::openat(&self.dir, name, how, Mode::empty())
+            .map_err(|e| format!("it cannot be opened: {}", crate::goerr::text(&e.into())))?
+            .into();
+        if !f.metadata().is_ok_and(|m| m.is_file()) {
+            return Err("it is not a plain file".into());
+        }
+        let mut b = Vec::new();
+        std::io::Read::read_to_end(&mut std::io::Read::take(f, MAX_REQUEST), &mut b)
+            .map_err(|e| format!("it cannot be read: {}", crate::goerr::text(&e)))?;
+        let (r, err) = crate::gostruct::unmarshal(&REQUEST, &b);
+        if err.is_some() {
+            return Err("it is no request Heimdall can read".into());
+        }
+        let f = |k: &str| crate::gostruct::str_field(&REQUEST, &r, k).to_string();
+        let asked: Vec<(&str, String)> = ["take_limbo", "sarina", "analyze", "release_if_proven"]
+            .into_iter()
+            .map(|k| (k, f(k)))
+            .filter(|(_, v)| !v.is_empty())
+            .collect();
+        let [(what, sha)] = asked.as_slice() else {
+            return Err(if asked.is_empty() { "it asks for nothing".into() } else { "it asks for more than one thing".into() });
+        };
+        if !crate::immunity::sha_ok(sha) {
+            return Err(format!("{} is not a SHA-256", crate::gotext::quote(crate::advisor::valid_prefix(sha, 80))));
+        }
+        let sha = sha.clone();
+        let uid = match crate::gostruct::field(&REQUEST, &r, "uid") {
+            Some(Val::Ptr(Some(u))) => {
+                if let Val::Uint(u) = **u {
+                    Some(u)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        Ok(match *what {
+            "take_limbo" => Ask::TakeLimbo(sha),
+            "sarina" => Ask::Sarina(sha),
+            "analyze" => Ask::Analyze(sha),
+            _ => Ask::Release(sha, f("why"), uid),
+        })
+    }
+
+    /// Takes a name out of the folder, or the path unit would start this again and again; else why not. Only the run that took a
+    /// request out may carry it out, so none is run twice.
+    fn take_out(&mut self, name: &OsStr) -> Result<(), String> {
+        let gone = match rustix::fs::unlinkat(&self.dir, name, AtFlags::empty()) {
+            Err(Errno::ISDIR) => rustix::fs::unlinkat(&self.dir, name, AtFlags::REMOVEDIR),
+            other => other,
+        };
+        gone.map_err(|e| {
+            if e == Errno::NOENT {
+                return "it is gone: another run took it".into();
+            }
+            self.stuck.insert(name.to_owned(), e);
+            format!("it could not be removed ({}), so it would be run again and again", crate::goerr::text(&e.into()))
+        })
+    }
+
+    /// Waits while the folder holds nothing but what is stuck. The path unit starts the next run as soon as this one ends and
+    /// the folder is not empty: without the wait it would run for nothing again and again.
+    fn wait_for_a_change(&self) {
+        use crate::sources::inotify::{Inotify, Mask};
+        let Ok(ino) = Inotify::new() else { return };
+        if ino.add(&self.path(), Mask::MOVED_TO | Mask::DELETE | Mask::MOVED_FROM).is_err() {
+            return;
+        }
+        // looked at only now that the folder is watched: a request that came during the run is not missed
+        if self.names().iter().any(|n| !self.stuck.contains_key(n)) {
+            return;
+        }
+        let ts = rustix::event::Timespec { tv_sec: STUCK_WAIT.as_secs() as i64, tv_nsec: 0 };
+        let _ = rustix::event::poll(&mut [rustix::event::PollFd::new(&ino.fd(), rustix::event::PollFlags::IN)], Some(&ts));
+    }
 }
 
 /// Go's `runRequests` (heimdall-requests.service, root). In the Rust heimdalld only (HEI-97) every request is carried out or
 /// refused with a line that says why, within the limits above; Go drops the others without a word.
 fn run_requests(st: &Store) -> Option<i32> {
-    let dir = std::path::Path::new(crate::immunity::REQUEST_DIR);
-    let refuse = |name: &std::ffi::OsStr, why: &str| {
+    let refuse = |name: &OsStr, why: &str| {
         eprintln!("heimdalld immunity: request {} refused: {why}", crate::gotext::quote(&name.to_string_lossy()));
     };
-    let Ok(rd) = std::fs::read_dir(dir) else { return Some(0) };
-    let left_by = |e: &std::fs::DirEntry| e.metadata().map_or(u32::MAX, |m| std::os::unix::fs::MetadataExt::uid(&m));
-    let mut names = in_turn(rd.flatten().map(|e| (left_by(&e), e.file_name())).collect());
+    let mut queue = match Queue::open() {
+        Ok(q) => q,
+        Err(Errno::NOENT) => return Some(0),
+        Err(e) => return fail(&format!("{} cannot be opened: {}", crate::immunity::REQUEST_DIR, crate::goerr::text(&e.into()))),
+    };
+    let mut names = queue.names();
     let over = names.split_off(names.len().min(MOST_REQUESTS));
-    if !over.is_empty() {
-        // one line for all of them: a line each would hand the flood on to the journal
-        let still_there = |p: std::path::PathBuf| take_out(&p).is_err() && std::fs::symlink_metadata(p).is_ok();
-        let left = over.iter().filter(|n| still_there(dir.join(n))).count();
-        eprintln!("heimdalld immunity: {} more requests refused: one run takes {MOST_REQUESTS} at most", over.len());
-        if left > 0 {
-            eprintln!("heimdalld immunity: {left} of them could not be removed");
-        }
-    }
     let contained = crate::contain::read_marker(crate::contain::MARKER_PATH).is_some();
     let proof = store::Proof::load();
     let (mut done, mut taken) = (0, 0);
     let mut analyzed: Vec<String> = Vec::new();
-    let mut for_sarina: Vec<(std::ffi::OsString, String)> = Vec::new();
+    let mut for_sarina = Vec::new();
     for name in names {
-        let p = dir.join(&name);
-        let ask = read_request(p.as_os_str());
+        let ask = queue.read(&name);
         // one for Sarina stays in the folder until her turn, below
         if !matches!(ask, Ok(Ask::Sarina(_))) {
-            if let Err(why) = take_out(&p) {
+            if let Err(why) = queue.take_out(&name) {
                 refuse(&name, &why);
                 continue;
             }
@@ -633,25 +695,27 @@ fn run_requests(st: &Store) -> Option<i32> {
                     analyzed.push(sha);
                 }
             },
-            Ok(Ask::Release(..)) if done == MOST_RELEASES => {
-                refuse(&name, &format!("one run looks at {MOST_RELEASES} releases at most"));
-            }
-            Ok(Ask::Release(sha, why)) => {
+            Ok(Ask::Release(sha, why, uid)) => {
+                let by = uid.map(|u| format!("; asked by uid {u}")).unwrap_or_default();
+                if done == MOST_RELEASES {
+                    refuse(&name, &format!("one run looks at {MOST_RELEASES} releases at most{by}"));
+                    continue;
+                }
                 done += 1;
                 if contained {
-                    eprintln!("heimdalld immunity: no release while Sarina is contained: {sha}");
+                    eprintln!("heimdalld immunity: no release while Sarina is contained: {sha}{by}");
                     continue;
                 }
                 let e = match st.release_if_proven(&sha, &proof) {
                     Ok(e) => e,
                     Err(e) => {
-                        eprintln!("heimdalld immunity: not released: {sha} {e}");
+                        eprintln!("heimdalld immunity: not released: {sha} {e}{by}");
                         continue;
                     }
                 };
                 let why = crate::gotext::fields(&why).collect::<Vec<_>>().join(" ");
                 let why = if why.len() > 200 { crate::gotext::lossy(&why.as_bytes()[..200]) } else { why };
-                println!("released ({}): {}", s(&e, "released_by"), s(&e, "original"));
+                println!("released ({}): {}{by}", s(&e, "released_by"), s(&e, "original"));
                 notify_owner(&format!(
                     "Heimdall released {} from quarantine: {}. Asked because: {why}",
                     s(&e, "original"),
@@ -679,13 +743,31 @@ fn run_requests(st: &Store) -> Option<i32> {
             // the owner may have asked by hand meanwhile, or contained her
             answer = fits();
         }
-        if let Err(why) = take_out(&dir.join(&name)).and(answer) {
+        if let Err(why) = queue.take_out(&name).and(answer) {
             refuse(&name, &why);
             continue;
         }
         tried = true;
         println!("request {}: Sarina is asked about {sha}", crate::gotext::quote(&name.to_string_lossy()));
         ask_sarina(st, &sha, "auto");
+    }
+    // one line for all of them: a line each would hand the flood on to the journal
+    if !over.is_empty() {
+        for name in &over {
+            let _ = queue.take_out(name);
+        }
+        eprintln!("heimdalld immunity: {} more requests refused: one run takes {MOST_REQUESTS} at most", over.len());
+    }
+    if let Some((name, &e)) = queue.stuck.iter().next() {
+        eprintln!(
+            "heimdalld immunity: {} in {} could not be removed, do it by hand: {} ({}) first; this run waits until the folder changes, {} minutes at most",
+            queue.stuck.len(),
+            crate::immunity::REQUEST_DIR,
+            crate::gotext::quote(&name.to_string_lossy()),
+            crate::goerr::text(&e.into()),
+            STUCK_WAIT.as_secs() / 60
+        );
+        queue.wait_for_a_change();
     }
     Some(0)
 }
@@ -711,7 +793,14 @@ fn new_unknown(e: &Val) -> Result<(), String> {
 /// Go's `queueSarina`: a request for Sarina's analysis of a new held file, with sarina_analysis "auto" only.
 fn queue_sarina(e: &Val) {
     if new_unknown(e).is_ok() && heimdall_config().sarina_analysis_mode() == "auto" {
-        let _ = sarina::queue_sarina(crate::immunity::REQUEST_DIR, &s(e, "sha256"));
+        queue("sarina", &s(e, "sha256"));
+    }
+}
+
+/// Leaves a request for heimdall-requests.service, `analyze` or `sarina` (Go: QueueAnalysis, QueueSarina).
+pub fn queue(what: &str, sha: &str) {
+    if let Err(e) = crate::immunity::queue(crate::immunity::REQUEST_DIR, what, what, sha) {
+        eprintln!("heimdalld immunity: no request ({what}) could be left for {sha}: {e}");
     }
 }
 
@@ -874,21 +963,4 @@ pub fn scan_files(args: &[String]) -> Option<i32> {
     } else {
         0
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::in_turn;
-
-    /// HEI-97: an account that leaves hundreds of requests, whatever it names them, does not push another's out of a run.
-    #[test]
-    fn every_account_gets_its_turn() {
-        let mut all: Vec<(u32, std::ffi::OsString)> = (0..300).map(|n| (1000, format!("a{n:03}.json").into())).collect();
-        all.extend([(960, "z1.json".into()), (960, "z2.json".into()), (0, "zz.json".into()), (1001, "y.json".into())]);
-        let got = in_turn(all);
-        assert_eq!(got.len(), 304);
-        assert_eq!(got[..8], ["zz.json", "z1.json", "a000.json", "y.json", "z2.json", "a001.json", "a002.json", "a003.json"]);
-        // one account's: by name, as before
-        assert_eq!(in_turn(vec![(0, "b".into()), (0, "a".into())]), ["a", "b"]);
-    }
 }

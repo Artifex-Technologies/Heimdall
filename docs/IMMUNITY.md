@@ -28,9 +28,9 @@ so a good file not being in it is normal. Immunity is what Heimdall adds from wh
    - A proof: Heimdall itself releases a held file when it can show it was there before: the owner signed exactly this content
      (trust list), or Heimdall's **inventory** had exactly this file at this path a day or more before it was held. For files that
      decide how an AI agent behaves only the owner's signature counts (a planted skill could lie there for a day). `heimdalld contain
-     release` does this for what the containment held; Sarina asks for it when a program that was there before stops working (a
-     failed service, a crash) because its file is held. A request only names the file; root checks the proof, so a request (from
-     Sarina or anyone) can never release more than the proof covers, and nothing is released while Sarina is contained.
+     release` does this for what the containment held; Sarina's check-up asks for it (`POST /v1/quarantine/requests`) when a program
+     that was there before stops working (a failed service, a crash) because its file is held. A request only names the file; root
+     checks the proof, so none can release more than the proof covers, and nothing is released while Sarina is contained.
 5. **Learned.** Malware ClamAV does not know gets a fingerprint (SHA-256 and size) in `/var/lib/clamav/heimdall-immunity.hsb`,
    which ClamAV loads with its own database: every scan from then on catches any copy, anywhere, as `Heimdall.Immunity.<kind>.<id>`.
    When the fingerprints change, the next scan looks at every file again.
@@ -81,40 +81,60 @@ What it does, and what it never does:
 
 ### Taking the copy automatically (built 2026-11-07, approved 2026-11-05)
 
-On each `exchange.held` alert, heimdalld (the unprivileged daemon) leaves `{"take_limbo": "<sha256>"}` in
-`/var/lib/heimdall-requests` (the root request queue, mode 1733), and `heimdall-requests.service` (root) takes the copy, four
-per run at most. For that the daemon's unit can also write the queue (`ReadWritePaths=-/var/lib/heimdall-requests` in
-`heimdall.service`). The request is safe whoever writes it: it can only make root copy a file Limbo already holds, checked
-against its hash, from one root-only folder into another. Disk use is bounded by what Limbo holds and by the 256 MiB sample limit.
+On each `exchange.held` alert, heimdalld (the unprivileged daemon) passes the alert on and then leaves
+`{"take_limbo": "<sha256>"}` in root's request queue (below); `heimdall-requests.service` (root) takes the copy, four per run at
+most. The request is safe whoever writes it: it can only make root copy a file Limbo already holds, checked against its hash,
+from one root-only folder into another. Disk use is bounded by what Limbo holds and by the 256 MiB sample limit.
 
 The guest that tried to hand the file out is also restricted (`limbo-exchange` on `exchange.held` triggers the same Limbo
 quarantine as a network probe; approved 2026-11-05).
 
-### The request queue (`/var/lib/heimdall-requests`)
+### The request queue
 
-Anyone may leave a request there (a file of 4 KiB at most, mode 1733 on the folder); `heimdall-requests.service` runs
-`heimdalld immunity run-requests` as root and takes the folder empty. A request is JSON that asks for one thing, with a file's
-SHA-256: `release_if_proven` (with an optional `why`; the first 8 digits or more are enough), `analyze`, `take_limbo` or
-`sarina` (all 64). It never says more than which file: root checks everything itself. Since HEI-97 (2026-12-22, the Rust
-heimdalld) every request of a run is carried out or refused with a line in the journal that says why
-(`journalctl -u heimdall-requests`); before, what was over a limit, or no request at all, went without a word:
+What the unprivileged parts of Heimdall want root to do waits as a file in `/var/lib/heimdall/immunity-requests`, heimdalld's own
+folder (0700: only that account and root can write there), and `heimdall-requests.service` runs `heimdalld immunity run-requests`
+as root and takes the folder empty. A request is JSON that asks for one thing, with a file's SHA-256. It never says more than
+which file: root checks everything itself.
+
+- `release_if_proven` comes from the accounts that may use Heimdall's API (Sarina's check-up): `POST /v1/quarantine/requests`
+  with `{"release_if_proven": "<sha256>", "why": "one line"}` ([CONTRACTS.md](CONTRACTS.md)). heimdalld checks the form, lets
+  10 requests of one account wait and 20 of all together, and writes the request with the account (`uid`) the kernel names. The
+  line root writes about it ends with `; asked by uid N`.
+- `take_limbo` is heimdalld's (above), `analyze` and `sarina` are left after a hold, by root's own commands. Nobody can ask for
+  these through the API.
+
+Every request of a run is carried out or refused with a line in the journal that says why (`journalctl -u heimdall-requests`;
+HEI-97, 2026-12-22, the Rust heimdalld):
 
 - One run takes 100 requests, and of these at most 20 releases, four copies from Limbo, two analyses in Limbo and one by
   Sarina. An analysis that is refused at once (no such file, not held, analysed already, Sarina contained or busy with one
   asked for by hand) does not count; one by Sarina that fails does, and no request asks for that file again
   (`sudo heimdalld immunity analyze --sarina` does).
 - What is over a limit is refused, not kept for the next run: the folder has to be empty, or systemd would start the next run
-  at once and a flood would keep root busy for ever. The line of a refused analysis names the command that asks by hand. The
-  requests over the 100 share one line that says how many they were.
-- The order: the first request of every account (by its name), then the second of every account, and so on, so an account that
-  leaves hundreds does not push another's out of the run; root and the system's accounts first in each round. The requests
-  for Sarina come last, as she may take half an hour.
+  at once, for ever. The line of a refused analysis names the command that asks by hand. The requests over the 100 share one
+  line. heimdalld and root's commands add none while 100 wait: then the unit does not run.
+- They are taken by name; those for Sarina come last, as she may take half an hour.
 - A request leaves the folder just before it is carried out, one for Sarina too, so a run that is stopped (a shutdown,
   `systemctl stop`) leaves what it has not come to for the next run, and none is run twice. What was under way at that moment
   is lost; for Sarina's the journal has the line that she was asked. With `heimdall-requests.path` running, the next run
-  starts at once: to keep the queue still, stop that unit too.
-- A bad request (not JSON, a link, a folder, nothing asked, two things asked, not a SHA-256) is refused and the run goes on.
-  Its name and its text are printed quoted, so they cannot pass for a line of Heimdall's.
+  starts two seconds later: to keep the queue still, stop that unit too.
+- A bad request (not JSON, nothing asked, two things asked, not a SHA-256) is refused and the run goes on. Its name and its
+  text are printed quoted, so they cannot pass for a line of Heimdall's.
+- A request starts a run at once; after each run the unit rests for two seconds, and what came meanwhile is the next run's. No
+  number of requests stops the queue (HEI-113): with systemd's own limit (five starts in ten seconds) the sixth of a few
+  requests a second apart failed `heimdall-requests.service` and `heimdall-requests.path`, and nothing was taken until a restart.
+- heimdalld's account has less than root's rights, so root trusts the folder no further than it must: it follows no link there,
+  waits for no FIFO and goes into no folder. Only a plain file can be a request; anything else is refused and removed with one
+  call. What cannot be removed that way (a folder with something in it) is named in the journal, and the run waits until the
+  folder changes, 30 minutes at most, as systemd would start the next one at once.
+
+**Until 2026-12-22 the queue was `/var/lib/heimdall-requests`**, a folder any account could write to (mode 1733). What a stranger
+can leave in a folder root empties (a lease, a mount, a snapshot of a huge folder, a million names) costs root minutes, however
+carefully it looks, so that door is gone (HEI-113). When the package is updated the old folder is closed (root's, 0700), and at
+the next start it is removed if it is empty; both are lines for systemd-tmpfiles (`heimdall-requests.conf`). What is left in it
+is not gone through: the folder then stays, closed and read by nothing, with a line `rm /var/lib/heimdall-requests: Directory not
+empty` at every start, until I look at it and remove it: `sudo rm -rf --one-file-system /var/lib/heimdall-requests`, after
+`sudo btrfs subvolume delete` for a snapshot in it (`rm` cannot empty a read-only one).
 
 ## Sarina's analysis (built 2026-11-17)
 
@@ -127,7 +147,7 @@ Labyrinth_OS `docs/REA.md`). Drivers and new malware have no write-ups; reading 
 - `"ask"` (the default): only when I ask, `sudo heimdalld immunity analyze --sarina SHA256`. A new held file is not sent; the
   notification names that command.
 - `"auto"`: also every new held file ClamAV does not know (a hold, or a copy taken from Limbo's exchange): the hold leaves
-  `{"sarina": "<sha256>"}` in the root request queue and `heimdall-requests.service` runs it after the other requests, one per
+  `{"sarina": "<sha256>"}` in root's request queue and `heimdall-requests.service` runs it after the other requests, one per
   run; any other in that run is refused with a line. Root checks again whatever the request says: the switch, that the file is
   held, unknown to ClamAV and not yet looked at.
 - `"off"`, or anything else: never, not even when I ask.

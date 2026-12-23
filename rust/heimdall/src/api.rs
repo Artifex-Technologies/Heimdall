@@ -4,7 +4,7 @@
 //!
 //! Served: GET /healthz, GET /v1/alerts?n=N, POST /v1/review (governance), GET /v1/incidents, GET and POST /v1/requests
 //! (grants), GET /v1/audit (`audit::report`), GET /v1/lan/devices (only with `lan_dir`), GET /v1/quarantine (immunity's
-//! index), GET and POST /v1/rules/drafts. Alerts the API raises (reviews, grant requests, rule drafts) go to the daemon's
+//! index), POST /v1/quarantine/requests (a release root proves), GET and POST /v1/rules/drafts. Alerts the API raises (reviews, grant requests, rule drafts) go to the daemon's
 //! loop as messages, so they pass the correlator and every output like any other alert. Shadow mode serves no API.
 
 use crate::alert::{Alert, Ring};
@@ -173,7 +173,7 @@ pub struct Api {
     pub minutes: Option<crate::anomaly::Shared>,
 }
 
-/// Where GET /v1/audit, /v1/lan/devices, /v1/quarantine and /v1/rules/drafts read.
+/// Where GET /v1/audit, /v1/lan/devices, /v1/quarantine and /v1/rules/drafts read, and POST /v1/quarantine/requests writes.
 #[derive(Default)]
 pub struct Files {
     pub audit: Option<crate::audit::report::Computer>,
@@ -181,6 +181,8 @@ pub struct Files {
     pub lan_dir: Option<String>,
     /// immunity's store (its index, immunity.json).
     pub immunity_dir: Option<String>,
+    /// Where requests wait for the root unit (immunity::REQUEST_DIR).
+    pub immunity_requests: Option<String>,
     pub rule_drafts: Option<String>,
     /// YARA-X's checker for the drafts ("": HEIMDALL_YARA_CHECK, else /usr/bin/heimdall-yara-check).
     pub yara_check: String,
@@ -377,12 +379,47 @@ impl Api {
                 };
                 encoded(&immunity::ENTRIES, &v)
             }
+            "/v1/quarantine/requests" if self.files.immunity_requests.is_some() => self.ask_release(r, uid.unwrap_or(0)),
             "/v1/rules/drafts" if self.files.rule_drafts.is_some() => self.rule_drafts(r, uid.unwrap_or(0)),
             "/v1/telemetry" if self.minutes.is_some() => {
                 let m = self.minutes.as_ref().expect("checked").lock().unwrap_or_else(|p| p.into_inner());
                 json(m.to_json(crate::gotime::Time::now().unix()))
             }
             _ => text(404, "404 page not found"),
+        }
+    }
+
+    /// `POST /v1/quarantine/requests`: an account asks for the release of a held file (HEI-113). Only the form is checked, and
+    /// how much waits; whether the file is held and was there before, root looks at itself (`heimdalld immunity run-requests`),
+    /// so the answer says nothing about the file.
+    fn ask_release(&self, r: &Request, uid: u32) -> Response {
+        if r.method != "POST" {
+            return text(405, "method not allowed, use POST");
+        }
+        let q = match body(r, ReleaseRequest::default()) {
+            Ok(q) => q,
+            Err(refused) => return refused,
+        };
+        if [&q.analyze, &q.take_limbo, &q.sarina].iter().any(|v| !v.is_empty()) {
+            return text(400, "only release_if_proven can be asked for here: analyze, take_limbo and sarina are Heimdall's own");
+        }
+        // the kernel's word for the account, never the body's
+        match immunity::queue_release(self.files.immunity_requests.as_deref().unwrap_or_default(), &q.sha, &q.why, uid) {
+            Ok(()) => {
+                let mut b = String::new();
+                let mut o = gojson::ObjectWriter::new(&mut b);
+                o.str("status", "pending");
+                o.end();
+                json(b)
+            }
+            Err(immunity::NotAsked::Bad(why)) => text(400, why),
+            Err(immunity::NotAsked::TooMany) => {
+                text(429, &format!("{} requests of this account wait already: ask again when they are done", immunity::MAX_ASKED_BY_ONE))
+            }
+            Err(immunity::NotAsked::Full) => {
+                text(503, &format!("{} requests wait already: ask again when they are done", immunity::MAX_ASKED))
+            }
+            Err(immunity::NotAsked::Failed(e)) => text(500, &e),
         }
     }
 
@@ -576,6 +613,17 @@ struct DraftRequest {
 }
 crate::go_struct!(DraftRequest { sample: "sample_sha256", rule: "rule", note: "note" });
 
+/// The body of POST /v1/quarantine/requests. The last three are what else a request to root can ask for, to refuse it by name.
+#[derive(Default)]
+struct ReleaseRequest {
+    sha: String,
+    why: String,
+    analyze: String,
+    take_limbo: String,
+    sarina: String,
+}
+crate::go_struct!(ReleaseRequest { sha: "release_if_proven", why: "why", analyze: "analyze", take_limbo: "take_limbo", sarina: "sarina" });
+
 struct Collect<'a>(&'a mut Vec<Alert>);
 impl crate::alert::Sink for Collect<'_> {
     fn write(&mut self, a: &Alert) -> std::io::Result<()> {
@@ -618,7 +666,7 @@ fn unescape(s: &str) -> Option<String> {
 fn limit(path: &str) -> usize {
     match path {
         "/v1/review" => 64 * 1024,
-        "/v1/requests" => 8 * 1024,
+        "/v1/requests" | "/v1/quarantine/requests" => 8 * 1024,
         "/v1/rules/drafts" => 32 * 1024,
         _ => 64 * 1024,
     }
@@ -689,6 +737,7 @@ fn reason(status: u16) -> &'static str {
         404 => "Not Found",
         405 => "Method Not Allowed",
         411 => "Length Required",
+        429 => "Too Many Requests",
         431 => "Request Header Fields Too Large",
         500 => "Internal Server Error",
         503 => "Service Unavailable",

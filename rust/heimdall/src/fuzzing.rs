@@ -204,6 +204,7 @@ pub fn http_request(data: &[u8]) {
             audit: Some(Default::default()),
             lan_dir: Some("/nonexistent".into()),
             immunity_dir: Some("/nonexistent".into()),
+            immunity_requests: Some("/nonexistent/requests".into()),
             rule_drafts: Some("/nonexistent/rule-drafts.json".into()),
             yara_check: "/nonexistent/heimdall-yara-check".into(),
         },

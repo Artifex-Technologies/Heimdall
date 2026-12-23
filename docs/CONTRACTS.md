@@ -121,19 +121,24 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
 - **Who:** Sarina's service (`docs/ECOSYSTEM.md` §4c); Sarina's ask program and Yggdrasil's panel (the marker).
 - **Where:** `rust/heimdall/src/advisor.rs` (`Conversations`), `response.rs`.
 
-## Requests to root's Heimdall: `/var/lib/heimdall-requests`
+## Asking for a release: `POST /v1/quarantine/requests`
 
-- **What:** a file in that folder (root's, mode 1733: anyone may leave one) holding JSON that asks for one thing with a
-  file's SHA-256: `{"release_if_proven": SHA, "why": TEXT}`, or `analyze`, `take_limbo`, `sarina` (Heimdall's own). Only
-  `release_if_proven` takes a short SHA (the first 8 digits or more, when only one kept file begins with them); `analyze`
-  and `sarina` need all 64 hex digits in lower case, `take_limbo` all 64 in either case. A request is 4 KiB at most, `why`
-  included: more is not read, so a longer one is no request Heimdall can read. It only names a file; root checks the rest.
-  Every request is carried out or refused with a line in the journal (HEI-97, 2026-12-22), and then gone: one run takes 100,
-  of these 20 releases, four copies from Limbo, two analyses in Limbo and one by Sarina. When a run is stopped, what it has
-  not come to stays in the folder for the next. A request that asks for two things, or for something that is not a SHA-256,
-  is refused. [IMMUNITY.md](IMMUNITY.md), "The request queue".
-- **Who:** Sarina's check-up (`release_if_proven`), heimdalld and `heimdalld immunity` themselves.
-- **Where:** `rust/heimdall/src/cli/immunity.rs` (`run_requests`), `packaging/arch/heimdall-requests.*`.
+- **What:** since 2026-12-22 (HEI-113, the Rust heimdalld only) `{"release_if_proven": SHA, "why": TEXT}` asks root to put a
+  held file back if it can prove that the file was there before. `SHA` is all 64 hex digits, as `GET /v1/quarantine` gives
+  them; `why` is one line, 1000 bytes at most, for the notification. The answer is `{"status":"pending"}` (200): the request
+  waits for root, who takes it within seconds and checks the proof. The answer never says whether the file is held or was
+  released: the next `GET /v1/quarantine` and the journal (`heimdall-requests.service`, which names the account's uid) do. The
+  account is the kernel's word, as for every endpoint, never the body's. The same file asked for again while the first request
+  waits is that one. Refused with a plain text: `400` for a body that is no such request, one with `analyze`, `take_limbo` or
+  `sarina` in it too (Heimdall's own requests to root); `429` while 10 requests of the account wait, `503` while 20 wait in
+  all; `500` when it cannot be written. A heimdalld from before answers `404`.
+- **Before:** a file with that JSON in `/var/lib/heimdall-requests`, a folder any account could write to. The package closes
+  that folder when it is updated and takes it away at the next start. Nothing reads it any more, and a request that waited
+  there during the update is lost.
+- **Who:** Sarina's check-up.
+- **Where:** `rust/heimdall/src/api.rs` (`ask_release`), `immunity.rs` (`queue_release`), `cli/immunity.rs` (`run_requests`),
+  `packaging/arch/heimdall-requests.*`. The folder the requests wait in, `/var/lib/heimdall/immunity-requests`, is internal.
+  [IMMUNITY.md](IMMUNITY.md), "The request queue".
 
 ## Heimdall asks Sarina: analysis of a held file
 

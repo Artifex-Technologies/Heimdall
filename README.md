@@ -237,6 +237,7 @@ answers only root, Heimdall's account, the accounts in `api_users` (default `sar
 | `GET /v1/alerts?n=50` | the most recent alerts, newest first (max 500); each with its plain-words `explain` and, where its detector has them, ATT&CK tags (`attack`, names in `explain.attack`: [docs/ATTACK.md](docs/ATTACK.md)) |
 | `GET /v1/audit` | what is open now: package and kernel holes, hardening gaps |
 | `GET /v1/quarantine` | what Heimdall holds, with each file's report |
+| `POST /v1/quarantine/requests` | asks for the release of a held file; root releases it only if it can prove the file was there before ([docs/CONTRACTS.md](docs/CONTRACTS.md)) |
 | `POST /v1/review` | governance: `{"kind","session_id","text"}` → `{"decision":"allow"\|"deny","reasons":[...]}` |
 | `GET /v1/incidents` | related alerts grouped into incidents, newest first |
 | `POST /v1/requests`, `GET /v1/requests` | an AI agent asks for a hand-off or a higher access tier; only the owner decides (`heimdalld grant`) |

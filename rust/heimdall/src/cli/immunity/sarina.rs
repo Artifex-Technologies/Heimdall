@@ -243,17 +243,6 @@ fn clip_text(s: &str, n: usize) -> String {
     crate::advisor::valid_prefix(s, n).to_string()
 }
 
-/// Go's `QueueSarina`: `sarina-<16 hex>.json` holding `{"sarina":"<sha256>"}`, mode 0644.
-pub fn queue_sarina(dir: &str, sha: &str) -> Result<(), String> {
-    if !(sha.len() == 64 && sha.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))) {
-        return Err("a full SHA-256 is needed".into());
-    }
-    let mut b = String::from("{\"sarina\":");
-    gojson::write_str(&mut b, sha);
-    b.push('}');
-    crate::gopath::write_file(&crate::gopath::join(&[dir, &format!("sarina-{}.json", &sha[..16])]), b.as_bytes(), 0o644)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -279,17 +268,5 @@ mod tests {
     fn clip_keeps_whole_letters() {
         assert_eq!(clip_text("éé", 3), "é");
         assert_eq!(clip_text("abc", 3), "abc");
-    }
-
-    #[test]
-    fn queue_sarina_as_go() {
-        let dir = std::env::temp_dir().join(format!("heimdall-queue-sarina-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let d = dir.to_str().unwrap();
-        let sha = "ab".repeat(32);
-        queue_sarina(d, &sha).unwrap();
-        assert_eq!(std::fs::read_to_string(dir.join(format!("sarina-{}.json", &sha[..16]))).unwrap(), format!("{{\"sarina\":\"{sha}\"}}"));
-        assert!(queue_sarina(d, "AB").is_err() && queue_sarina(d, &"AB".repeat(32)).is_err());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

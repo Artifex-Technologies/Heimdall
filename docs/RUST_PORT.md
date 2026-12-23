@@ -396,7 +396,10 @@ round fragmented the same heap and 16.6 MB stayed; the audit thread keeps its ow
 - `heimdalld immunity run-requests` carries out every request of a run or refuses it with a line that says why, and a run
   that is stopped leaves the requests for Sarina to the next (HEI-97, 2026-12-22, the Rust heimdalld only; docs/IMMUNITY.md,
   "The request queue"). The Go reference drops what is over a limit or cannot be read without a word, and all but the first
-  request for Sarina; it takes that one out of the folder first.
+  request for Sarina; it takes that one out of the folder first. When something in the folder cannot be removed the port's run
+  says so and waits until the folder changes, 30 minutes at most (HEI-113); Go's ends, and systemd starts the next at once.
+- `POST /v1/quarantine/requests` (HEI-113, 2026-12-22) is the port's alone, in no fixture: `an_account_asks_for_a_release_
+  through_the_api` (tests/step3.rs).
 - The mesh listener answers one request per connection and serves at most 16 connections at once (Go: keep-alive, no cap);
   its request head may be 16 KiB (Go: 8 KiB). A peer's handshake is refused when its certificate's key is not ed25519 or not
   enrolled, as in Go; the certificate's other contents are not checked by either (Go's x509 parser refuses some malformed

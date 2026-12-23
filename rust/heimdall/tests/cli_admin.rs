@@ -104,7 +104,7 @@ type TtyCase<'a> = (&'a str, Box<dyn Fn(&Root)>, Vec<&'a str>, &'a str, &'a Opts
 /// A fuzz target's name and body.
 type Target = (&'static str, fn(&[u8]));
 
-const DIRS: &[&str] = &["/etc/heimdall", "/var/lib/heimdall", "/var/lib/heimdall-evidence", "/var/lib/heimdall-requests", "/run"];
+const DIRS: &[&str] = &["/etc/heimdall", "/var/lib/heimdall", "/var/lib/heimdall-evidence", "/run"];
 
 /// Runs both binaries on the same system and compares everything; returns the Go run's output for further checks.
 fn same(test: &str, build: impl Fn(&Root), args: &[&str], o: &Opts) -> Option<Out> {

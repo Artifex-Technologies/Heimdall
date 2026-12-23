@@ -655,7 +655,7 @@ fn hold_suspects(paths: &[(String, String)], reason: &str) -> Vec<String> {
             Err(e) => notes.push(format!("not held: {e}")),
             Ok(en) => {
                 if store::s(&en, "status") == store::HELD {
-                    let _ = store::queue_analysis(crate::immunity::REQUEST_DIR, &store::s(&en, "sha256"));
+                    let _ = crate::immunity::queue(crate::immunity::REQUEST_DIR, "analyze", "analyze", &store::s(&en, "sha256"));
                 }
                 notes.push(format!("held: {shown} ({}, {}) {}", store::s(&en, "kind"), store::s(&en, "status"), store::s(&en, "sha256")));
             }

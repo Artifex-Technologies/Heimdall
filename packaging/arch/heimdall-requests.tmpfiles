@@ -1,2 +1,7 @@
-# anyone may leave a request (sticky: nobody can remove another's); root reads them (heimdall-requests.path)
-d /var/lib/heimdall-requests 1733 root root -
+# requests to root came through this folder, which any account could write to, until heimdalld's API took them (HEI-113, 2026-12-22):
+# nothing of Heimdall's reads it any more. z closes it, at the update already. r! takes it away at the next start, in one step and
+# only when it is empty: what others left in it is neither followed nor gone through (a snapshot of a huge folder costs whoever left
+# it nothing, and would hold up every start). It then stays closed, with a line in the journal, until it is removed by hand
+# (docs/IMMUNITY.md, "The request queue")
+z /var/lib/heimdall-requests 0700 root root -
+r! /var/lib/heimdall-requests

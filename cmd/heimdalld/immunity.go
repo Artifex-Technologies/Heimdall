@@ -22,9 +22,9 @@ import (
 	"github.com/Artifex-Technologies/Heimdall/internal/trust"
 )
 
-// RequestDir is where anyone on the computer (Sarina, the check-up) may ask Heimdall to release a held file *if it can prove* the
-// file was there before. The request carries only which file and why; root (heimdall-requests.path) checks the proof itself, so a
-// request can never release anything the proof does not cover. Heimdall also queues the analysis of each held file there.
+// RequestDir is where root (heimdall-requests.path) finds what it is asked: to release a held file *if it can prove* the file was
+// there before (Sarina, the check-up, through the Rust heimdalld's API), and to analyse each held file (Heimdall itself). A request
+// carries only which file and why; root checks the proof itself, so none can release anything the proof does not cover.
 const RequestDir = immunity.RequestDir
 
 func notifyOwner(text string) {
@@ -389,7 +389,7 @@ func runRequests(st immunity.Store) int {
 	sarinaNext := ""
 	for _, ent := range ents {
 		p := filepath.Join(RequestDir, ent.Name())
-		// opened without following links (anyone can write here), read at most 4 KiB
+		// opened without following links, read at most 4 KiB
 		var b []byte
 		if f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0); err == nil {
 			if info, err := f.Stat(); err == nil && info.Mode().IsRegular() {
