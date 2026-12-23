@@ -476,21 +476,27 @@ impl Advisor for IfInstalled {
 
 /// The accounts' runtime folders, where the markers are looked for.
 pub const CONVERSATION_ROOT: &str = "/run/user";
-/// The folder in each account's runtime folder (`$XDG_RUNTIME_DIR`) where Sarina's ask program keeps its conversations.
+/// The folder in each account's runtime folder (`$XDG_RUNTIME_DIR`) where Sarina's programs keep their conversations' markers.
 pub const CONVERSATION_DIR: &str = "labyrinth-sarina";
-/// How long an advisory waits for a conversation at most, and how long after its last answer a marker still counts.
+/// How long an advisory waits for a conversation at most, and how long after its last time a marker still counts.
 pub const CONVERSATION_LONGEST: Duration = Duration::from_secs(600);
 
 /// Sarina's open conversations (HEI-42): an advisory waits while one is open, so it does not load the model someone is
 /// talking to; a critical alert's never waits (response.rs).
 ///
-/// The marker is the ask program's (Sarina `packaging/voice/src/ask.rs`): `conv-ID.session` in each account's
-/// `$XDG_RUNTIME_DIR/labyrinth-sarina`, written after a conversation's first answer and removed by Yggdrasil's panel when
-/// the conversation ends; `conv-ID.session.last` is rewritten after every answer. Heimdall reads them under `/run/user`
-/// (the connection log's read-only CAP_DAC_READ_SEARCH lets it into other accounts' folders; without it no marker is seen
-/// and advisories are asked at once, as before). A marker counts while its newest answer is less than `longest` old, so one
-/// left behind (a crashed panel; the panel also keeps a closed conversation's marker for a follow-up) stops holding
-/// anything by itself.
+/// The markers are files in each account's `$XDG_RUNTIME_DIR/labyrinth-sarina`, a contract of Sarina's (docs/CONTRACTS.md
+/// there and here). Three programs write them:
+/// - the ask program: `conv-ID.session` from before a conversation's first question until Yggdrasil's panel ends the
+///   conversation, its time made now before every later question, and `conv-ID.session.last` rewritten after every answer;
+///   `conv-once-PID-N.session` while a question without a conversation runs;
+/// - the app host: `conv-app.session` while a run of the desktop app is in progress or a conversation is open there, its
+///   time made now every minute;
+/// - a chat in a terminal: `conv-chat.PID-N.session` from its first prompt until it ends, its time made now every minute.
+///
+/// Heimdall reads them under `/run/user` (the connection log's read-only CAP_DAC_READ_SEARCH lets it into other accounts'
+/// folders; without it no marker is seen and advisories are asked at once, as before). A marker counts while its newest time
+/// is less than `longest` old, so one left behind (a crashed panel; the panel also keeps a closed conversation's marker for
+/// a follow-up) stops holding anything by itself. One that names its process counts only while that process runs (`Writer`).
 #[derive(Debug)]
 pub struct Conversations {
     root: std::path::PathBuf,
@@ -512,6 +518,70 @@ pub enum Waited {
     Stopped,
 }
 
+/// What is open now.
+struct Open {
+    /// The folders holding a marker that counts.
+    dirs: Vec<std::path::PathBuf>,
+    /// How long until the soonest of those markers stops counting.
+    soonest: Duration,
+    /// Of each folder, one process whose marker counts; readable when it ends. One is enough: while it runs its folder's
+    /// conversation is open, and when it ends the folders are looked at again. So an account's markers, however many, take
+    /// one descriptor.
+    processes: Vec<std::os::fd::OwnedFd>,
+}
+
+/// The process that `conv-once-PID-N.session` and `conv-chat.PID-N.session` name; any other marker names none.
+fn marker_process(name: &str) -> Option<rustix::process::Pid> {
+    let name = name.strip_suffix(".session")?;
+    let (pid, n) = name.strip_prefix("conv-once-").or_else(|| name.strip_prefix("conv-chat."))?.split_once('-')?;
+    let number = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
+    rustix::process::Pid::from_raw(pid.parse().ok().filter(|_| number(pid) && number(n))?)
+}
+
+/// What became of the process a marker names (HEI-105).
+enum Writer {
+    /// It has ended; its number is free, or another process's.
+    Gone,
+    /// It runs. The descriptor becomes readable when it ends.
+    Runs(std::os::fd::OwnedFd),
+    /// It cannot be told here: the marker counts by its age alone.
+    Unknown,
+}
+
+impl Writer {
+    /// Process `pid` as the writer of a marker of account `owner` whose last time is `age` ago. A number is given to a new
+    /// process once the old one has ended, so it proves nothing by itself: the writer runs as the marker's owner, and it
+    /// started before the marker's last time (one second is left for the clocks' steps).
+    fn of(pid: rustix::process::Pid, owner: u32, age: Duration) -> Writer {
+        use rustix::io::Errno;
+        let fd = match rustix::process::pidfd_open(pid, rustix::process::PidfdFlags::empty()) {
+            Ok(fd) => fd,
+            // INVAL: the number is a thread's, so no process has it
+            Err(Errno::SRCH | Errno::INVAL) => return Writer::Gone,
+            Err(_) => return Writer::Unknown,
+        };
+        let read = |path: String| std::fs::read(path).map(|b| gotext::lossy(&b)).unwrap_or_default();
+        let pid = pid.as_raw_nonzero();
+        let start = crate::cli::respond::parse_stat(&read(format!("/proc/{pid}/stat"))).map(|(_, ticks)| ticks);
+        let status = read(format!("/proc/{pid}/status"));
+        let uid = status.lines().find_map(|l| l.strip_prefix("Uid:")?.split_ascii_whitespace().next()?.parse::<u32>().ok());
+        let uptime = read("/proc/uptime".into()).split(' ').next().and_then(|s| s.parse::<f64>().ok());
+        // looked at last: a process that still runs is the one /proc was read about
+        let mut ended = [rustix::event::PollFd::new(&fd, rustix::event::PollFlags::IN)];
+        if rustix::event::poll(&mut ended, Some(&rustix::event::Timespec { tv_sec: 0, tv_nsec: 0 })).is_ok_and(|n| n > 0) {
+            return Writer::Gone;
+        }
+        let (Some(start), Some(uid), Some(uptime)) = (start, uid, uptime) else { return Writer::Unknown };
+        // SAFETY: sysconf only returns a number
+        let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as f64;
+        let runs_for = uptime - start as f64 / ticks;
+        if uid != owner || runs_for + 1.0 < age.as_secs_f64() {
+            return Writer::Gone;
+        }
+        Writer::Runs(fd)
+    }
+}
+
 impl Conversations {
     /// `root` holds the accounts' runtime folders (`/run/user`), `dir` is the assistant's folder in each.
     pub fn new(root: &str, dir: &str, longest: Duration) -> std::io::Result<Conversations> {
@@ -520,48 +590,59 @@ impl Conversations {
         Ok(Conversations { root: root.into(), dir: dir.into(), longest, stop })
     }
 
-    /// The folders holding a marker that counts, and how long until the soonest of those markers stops counting.
-    fn open(&self) -> (Vec<std::path::PathBuf>, Duration) {
+    /// The markers that count now.
+    fn open(&self) -> Open {
+        use std::os::unix::fs::MetadataExt;
         let now = std::time::SystemTime::now();
         let modified = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-        let (mut dirs, mut soonest) = (Vec::new(), self.longest);
+        let mut open = Open { dirs: Vec::new(), soonest: self.longest, processes: Vec::new() };
         for account in std::fs::read_dir(&self.root).into_iter().flatten().flatten() {
             let dir = account.path().join(&self.dir);
-            let mut here = false;
+            let (mut here, mut process) = (false, None);
             for f in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
                 let name = f.file_name();
                 let Some(name) = name.to_str().filter(|n| n.starts_with("conv-") && n.ends_with(".session")) else { continue };
                 let last = modified(&dir.join(name)).max(modified(&dir.join(format!("{name}.last"))));
                 // gone meanwhile: does not count; a time ahead of the clock counts as now
                 let Some(age) = last.map(|t| now.duration_since(t).unwrap_or_default()) else { continue };
-                if age < self.longest {
-                    here = true;
-                    soonest = soonest.min(self.longest - age);
+                if age >= self.longest {
+                    continue;
                 }
+                if let Some(pid) = marker_process(name) {
+                    let Ok(owner) = f.metadata().map(|m| m.uid()) else { continue };
+                    match Writer::of(pid, owner, age) {
+                        Writer::Gone => continue,
+                        Writer::Runs(fd) => process = process.or(Some(fd)),
+                        Writer::Unknown => {}
+                    }
+                }
+                here = true;
+                open.soonest = open.soonest.min(self.longest - age);
             }
             if here {
-                dirs.push(dir);
+                open.dirs.push(dir);
+                open.processes.extend(process);
             }
         }
-        (dirs, soonest)
+        open
     }
 
     /// Whether a conversation is open now.
     pub fn is_open(&self) -> bool {
-        !self.open().0.is_empty()
+        !self.open().dirs.is_empty()
     }
 
     /// Waits until no conversation is open, the longest wait has passed, or `stop` is called. It sleeps in poll(2) on inotify
-    /// watches of the folders that hold markers (a marker removed, the folder gone at a logout) and on the stop eventfd,
-    /// waking also when the soonest marker stops counting; it never looks again on a timer of its own. Without inotify it
-    /// does not wait.
+    /// watches of the folders that hold markers (a marker removed, the folder gone at a logout), on the processes markers
+    /// name (one that ends) and on the stop eventfd, waking also when the soonest marker stops counting; it never looks again
+    /// on a timer of its own. Without inotify it does not wait.
     pub fn wait(&self) -> Waited {
         use crate::sources::inotify::{Inotify, Mask};
         let until = std::time::Instant::now() + self.longest;
         let Ok(ino) = Inotify::new() else { return Waited::Over };
         let mut watched = std::collections::HashSet::new();
         loop {
-            let (dirs, soonest) = self.open();
+            let Open { dirs, soonest, processes } = self.open();
             if dirs.is_empty() {
                 return Waited::Over;
             }
@@ -584,10 +665,11 @@ impl Conversations {
             let left = left.min(soonest);
             let ts = rustix::event::Timespec { tv_sec: left.as_secs() as i64, tv_nsec: left.subsec_nanos() as i64 };
             let ino_fd = ino.fd();
-            let mut fds = [
+            let mut fds = vec![
                 rustix::event::PollFd::new(&ino_fd, rustix::event::PollFlags::IN),
                 rustix::event::PollFd::new(&self.stop, rustix::event::PollFlags::IN),
             ];
+            fds.extend(processes.iter().map(|p| rustix::event::PollFd::new(p, rustix::event::PollFlags::IN)));
             match rustix::event::poll(&mut fds, Some(&ts)) {
                 Ok(_) if !fds[1].revents().is_empty() => return Waited::Stopped,
                 Ok(_) | Err(rustix::io::Errno::INTR) => {}
@@ -883,6 +965,70 @@ mod tests {
         assert_eq!(waiting.join().unwrap(), Waited::Stopped);
         assert_eq!(conv.wait(), Waited::Stopped);
         assert!(t.elapsed() < Duration::from_secs(20));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// HEI-105: a marker that names its process (a question without a conversation, a chat in a terminal) counts only while
+    /// that process runs, is the marker's account's and started before the marker's time.
+    #[test]
+    fn a_marker_whose_process_is_gone_does_not_count() {
+        use std::time::{Instant, SystemTime};
+        let root = std::env::temp_dir().join(format!("heimdall-conv-pid-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("1000/labyrinth-sarina");
+        std::fs::create_dir_all(&dir).unwrap();
+        let conv = Conversations::new(&root.to_string_lossy(), CONVERSATION_DIR, Duration::from_secs(60)).unwrap();
+        // whether one marker of this name and age counts
+        let counts = |name: &str, secs: u64| {
+            let p = dir.join(name);
+            std::fs::write(&p, "").unwrap();
+            let f = std::fs::File::options().write(true).open(&p).unwrap();
+            f.set_modified(SystemTime::now() - Duration::from_secs(secs)).unwrap();
+            let open = conv.is_open();
+            std::fs::remove_file(&p).unwrap();
+            open
+        };
+        let sleeper = || std::process::Command::new("sleep").arg("60").spawn().unwrap();
+        let mut runs = sleeper();
+        let pid = runs.id();
+        assert!(counts(&format!("conv-once-{pid}-1.session"), 0), "its question is being answered");
+        assert!(counts(&format!("conv-chat.{pid}-12.session"), 0), "its chat is open");
+        // the number was given to a new process after the marker's last time: another one's
+        assert!(!counts(&format!("conv-chat.{pid}-12.session"), 30), "a process younger than the marker");
+        // another account's process (PID 1, older than any marker)
+        use std::os::unix::fs::MetadataExt;
+        if std::fs::metadata("/proc/1").unwrap().uid() != rustix::process::getuid().as_raw() {
+            assert!(!counts("conv-once-1-1.session", 0), "another account's process");
+        }
+        // names of any other form are a conversation's: they count by their age alone, as before
+        for name in
+            ["conv-once-1.session", "conv-chat.1.session", "conv-once--1.session", "conv-once-1-x.session", "conv-chat.0x1-1.session"]
+        {
+            assert!(counts(name, 0), "{name}");
+        }
+        // killed: over at once, even before its parent has collected it, and afterwards
+        runs.kill().unwrap();
+        let t = Instant::now();
+        while counts(&format!("conv-chat.{pid}-12.session"), 0) {
+            assert!(t.elapsed() < Duration::from_secs(20), "a killed chat's marker counts");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        runs.wait().unwrap();
+        assert!(!counts(&format!("conv-once-{pid}-1.session"), 0), "a process that is no more");
+        // killed while an advisory waits: the wait ends then, not when the marker grows old
+        let mut runs = sleeper();
+        let marker = dir.join(format!("conv-once-{}-1.session", runs.id()));
+        std::fs::write(&marker, "").unwrap();
+        let t = Instant::now();
+        let kill = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            runs.kill().unwrap();
+            runs
+        });
+        assert_eq!(conv.wait(), Waited::Over);
+        assert!(t.elapsed() >= Duration::from_millis(200) && t.elapsed() < Duration::from_secs(20), "{:?}", t.elapsed());
+        assert!(marker.exists(), "Heimdall only reads the markers");
+        kill.join().unwrap().wait().unwrap();
         let _ = std::fs::remove_dir_all(&root);
     }
 
