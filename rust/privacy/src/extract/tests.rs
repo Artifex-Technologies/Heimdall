@@ -27,6 +27,8 @@ pub struct Raw {
     pub usize: u32,
     pub made_by: u16,
     pub external: u32,
+    /// The extra fields in the directory.
+    pub extra: Vec<u8>,
 }
 
 impl Raw {
@@ -41,6 +43,7 @@ impl Raw {
             usize: content.len() as u32,
             made_by: 0x0314,
             external: 0o100644 << 16,
+            extra: vec![],
         }
     }
     pub fn stored(name: &str, content: &[u8]) -> Raw {
@@ -83,10 +86,12 @@ pub fn build_at(entries: &[Raw], offsets: Option<&[u32]>) -> Vec<u8> {
         out.extend_from_slice(&(e.data.len() as u32).to_le_bytes());
         out.extend_from_slice(&e.usize.to_le_bytes());
         out.extend_from_slice(&(e.name.len() as u16).to_le_bytes());
-        out.extend_from_slice(&[0; 8]);
+        out.extend_from_slice(&(e.extra.len() as u16).to_le_bytes());
+        out.extend_from_slice(&[0; 6]);
         out.extend_from_slice(&e.external.to_le_bytes());
         out.extend_from_slice(&offsets.map(|o| o[i]).unwrap_or(at[i]).to_le_bytes());
         out.extend_from_slice(&e.name);
+        out.extend_from_slice(&e.extra);
     }
     let cd_len = out.len() as u32 - cd_at;
     out.extend_from_slice(b"PK\x05\x06\0\0\0\0");
@@ -140,11 +145,19 @@ pub fn gzip(b: &[u8]) -> Vec<u8> {
 }
 
 fn small() -> Limits {
-    Limits { total: 8 << 20, per_file: 4 << 20, entries: 100, ratio: 100, entry_allowance: 1 << 20, total_allowance: 2 << 20 }
+    Limits {
+        total: 8 << 20,
+        per_file: 4 << 20,
+        entries: 100,
+        folders: Some(100),
+        ratio: 100,
+        entry_allowance: 1 << 20,
+        total_allowance: 2 << 20,
+    }
 }
 
 fn opts() -> Options {
-    Options { only: vec![], limits: small() }
+    Options { limits: small(), ..Options::default() }
 }
 
 fn dry_zip(z: &[u8], o: &Options) -> Outcome {
@@ -152,8 +165,8 @@ fn dry_zip(z: &[u8], o: &Options) -> Outcome {
 }
 
 fn dry_tar(t: &[u8], compressed: bool, o: &Options) -> Outcome {
-    let mut r: Box<dyn Read> = if compressed { Box::new(flate2::read::MultiGzDecoder::new(t)) } else { Box::new(t) };
-    stream(&mut r, t.len() as u64, "x.tar", compressed, o, &mut Discard)
+    let mut r: Box<dyn Tape> = if compressed { Box::new(flate2::read::MultiGzDecoder::new(t)) } else { Box::new(t) };
+    stream(&mut *r, t.len() as u64, "x.tar", compressed, o, &mut Discard)
 }
 
 fn why(o: &Outcome) -> Option<Why> {
@@ -187,7 +200,11 @@ fn an_ordinary_zip_is_extracted() {
     assert_eq!(std::fs::metadata(out.join("readme.txt")).unwrap().permissions().mode() & 0o777, 0o600, "never runnable");
     // --only fonts: the text file is skipped, its reason said
     let (base2, out2) = place("only");
-    let o = zip(&z.as_slice(), &Options { only: vec!["ttf".into(), "otf".into()], limits: small() }, &mut Disk::open(&out2).unwrap());
+    let o = zip(
+        &z.as_slice(),
+        &Options { only: vec!["ttf".into(), "otf".into()], limits: small(), ..Options::default() },
+        &mut Disk::open(&out2).unwrap(),
+    );
     assert_eq!(o.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["fonts/a.ttf", "deep/er/b.otf"]);
     assert!(o.skipped.iter().any(|s| s.name == "readme.txt" && s.reason.contains("ttf, otf")));
     assert!(!out2.join("readme.txt").exists());
@@ -199,12 +216,12 @@ fn an_ordinary_zip_is_extracted() {
 fn a_classic_zip_bomb_stops_early() {
     // 16 MiB of zeros deflate to about 16 KiB: refused once it passes 100 times its packed size, a few megabytes in
     let z = build(&[Raw::file("zeros.bin", &vec![0u8; 16 << 20])]);
-    let o = dry_zip(&z, &Options { only: vec![], limits: Limits::default() });
+    let o = dry_zip(&z, &Options::default());
     assert_eq!(why(&o), Some(Why::Bomb), "{o:?}");
     assert!(o.unpacked < 4 << 20, "it stopped early ({} bytes)", o.unpacked);
     // on disk too, and the partial file is the caller's to remove (extract_command removes the folder)
     let (base, out) = place("bomb");
-    let o = zip(&z.as_slice(), &Options { only: vec![], limits: Limits::default() }, &mut Disk::open(&out).unwrap());
+    let o = zip(&z.as_slice(), &Options::default(), &mut Disk::open(&out).unwrap());
     assert_eq!(why(&o), Some(Why::Bomb));
     assert!(std::fs::metadata(out.join("zeros.bin")).map(|m| m.len()).unwrap_or(0) < 4 << 20);
     let _ = std::fs::remove_dir_all(&base);
@@ -217,7 +234,7 @@ fn many_small_bombs_are_caught_by_the_overall_ratio() {
     let entries: Vec<Raw> = (0..200).map(|i| Raw { name: format!("z{i}.bin").into_bytes(), ..one.clone() }).collect();
     let z = build(&entries);
     let lim = Limits { entries: 1000, ..Limits::default() };
-    let o = dry_zip(&z, &Options { only: vec![], limits: lim });
+    let o = dry_zip(&z, &Options { limits: lim, ..Options::default() });
     assert_eq!(why(&o), Some(Why::Bomb), "{o:?}");
     assert!(o.unpacked <= 100 * z.len() as u64 + (512 << 10), "bounded: {}", o.unpacked);
 }
@@ -417,8 +434,8 @@ fn tar_and_tar_gz() {
     for compressed in [false, true] {
         let data = if compressed { gzip(&t) } else { t.clone() };
         let (base, out) = place(if compressed { "targz" } else { "tar" });
-        let mut r: Box<dyn Read> = if compressed { Box::new(flate2::read::MultiGzDecoder::new(&data[..])) } else { Box::new(&data[..]) };
-        let o = stream(&mut r, data.len() as u64, "x.tar.gz", compressed, &opts(), &mut Disk::open(&out).unwrap());
+        let mut r: Box<dyn Tape> = if compressed { Box::new(flate2::read::MultiGzDecoder::new(&data[..])) } else { Box::new(&data[..]) };
+        let o = stream(&mut *r, data.len() as u64, "x.tar.gz", compressed, &opts(), &mut Disk::open(&out).unwrap());
         assert_eq!(o.refused, None, "{o:?}");
         assert_eq!(std::fs::read(out.join(&long)).unwrap(), b"L1");
         assert_eq!(std::fs::read(out.join("pax/long/name.txt")).unwrap(), b"P2");
@@ -431,7 +448,7 @@ fn tar_and_tar_gz() {
 fn a_tar_gz_bomb_and_a_single_compressed_file() {
     let t = tar(&[(b"zeros.bin", b'0', &vec![0u8; 16 << 20])]);
     let g = gzip(&t);
-    let o = dry_tar(&g, true, &Options { only: vec![], limits: Limits::default() });
+    let o = dry_tar(&g, true, &Options::default());
     assert_eq!(why(&o), Some(Why::Bomb), "{o:?}");
     assert!(o.unpacked < 8 << 20, "stopped early: {}", o.unpacked);
     // notes.txt.gz holds one file, named without .gz
@@ -498,14 +515,14 @@ fn the_systems_decompressors_stream_under_the_limits() {
         std::fs::write(&f, &packed).unwrap();
         let file = crate::intake::open_archive(&f).unwrap();
         assert_eq!(crate::intake::kind_of(&file), Ok(Some(Format::Tar(c))));
-        let o = crate::intake::engine(file, "a.tar.x", Format::Tar(c), &Options { only: vec![], limits: Limits::default() }, &mut Discard);
+        let o = crate::intake::engine(file, "a.tar.x", Format::Tar(c), &Options::default(), &mut Discard);
         assert_eq!(why(&o), Some(Why::Bomb), "{prog}: {o:?}");
         assert!(o.unpacked < 8 << 20, "{prog} stopped early: {}", o.unpacked);
         let o = crate::intake::engine(
             crate::intake::open_archive(&f).unwrap(),
             "a.tar.x",
             Format::Tar(c),
-            &Options { only: vec!["txt".into()], limits: Limits { ratio: u64::MAX, ..Limits::default() } },
+            &Options { only: vec!["txt".into()], limits: Limits { ratio: u64::MAX, ..Limits::default() }, ..Options::default() },
             &mut Discard,
         );
         assert_eq!(o.refused, None, "{prog}: {o:?}");
@@ -521,7 +538,7 @@ fn over(o: &Outcome) -> Option<(&'static str, u64, u64)> {
 #[test]
 fn a_limit_refusal_carries_which_limit_and_its_numbers() {
     // ratio: 16 MiB of zeros packed into about 16 KiB
-    let o = dry_zip(&build(&[Raw::file("zeros.bin", &vec![0u8; 16 << 20])]), &Options { only: vec![], limits: Limits::default() });
+    let o = dry_zip(&build(&[Raw::file("zeros.bin", &vec![0u8; 16 << 20])]), &Options::default());
     let (limit, value, max) = over(&o).expect("numbers");
     assert_eq!((why(&o), limit, max), (Some(Why::Bomb), "ratio", 100));
     assert!(value > 100, "{value}");
@@ -549,7 +566,7 @@ fn a_limit_refusal_carries_which_limit_and_its_numbers() {
 
 #[test]
 fn large_lifts_the_size_and_ratio_limits_and_nothing_else() {
-    let large = |total, entries| Options { only: vec![], limits: Limits::lifted(total, entries) };
+    let large = |total, entries| Options { limits: Limits::lifted(total, entries), ..Options::default() };
     // big at a low ratio: refused by the ordinary limits, unpacked with the lifted ones
     let noise: Vec<u8> = (0..(3u32 << 20)).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
     let z = build(&[Raw::stored("a", &noise), Raw::stored("b", &noise), Raw::stored("c", &noise)]);
@@ -562,7 +579,7 @@ fn large_lifts_the_size_and_ratio_limits_and_nothing_else() {
     let _ = std::fs::remove_dir_all(&base);
     // a high ratio under the cap is let through too
     let bomb = build(&[Raw::file("zeros.bin", &vec![0u8; 16 << 20])]);
-    assert_eq!(why(&dry_zip(&bomb, &Options { only: vec![], limits: Limits::default() })), Some(Why::Bomb));
+    assert_eq!(why(&dry_zip(&bomb, &Options::default())), Some(Why::Bomb));
     assert!(dry_zip(&bomb, &large(64 << 20, 100)).refused.is_none());
     // the absolute caps hold: a tiny archive that unpacks past them is refused, so are too many entries
     let o = dry_zip(&bomb, &large(8 << 20, 100));
@@ -575,6 +592,14 @@ fn large_lifts_the_size_and_ratio_limits_and_nothing_else() {
     let entries: Vec<Raw> = (0..101).map(|i| Raw::stored(&format!("f{i}"), b"")).collect();
     assert_eq!(over(&dry_zip(&build(&entries), &large(64 << 20, 100))), Some(("entries", 101, 100)));
     assert!(dry_zip(&build(&entries), &large(64 << 20, 101)).refused.is_none());
+    // the reader opens no ZIP with more than 100,000 entries: that is said as the cap it is, not as damage, by a plain ZIP's
+    // number and by a ZIP64's
+    let mut zip64 =
+        [&b"PK\x06\x06"[..], &[0; 28], &100_001u64.to_le_bytes(), &[0; 16], b"PK\x06\x07", &[0; 16], b"PK\x05\x06", &[0; 6]].concat();
+    zip64.extend([0xFF; 12]);
+    zip64.extend([0; 2]);
+    let o = dry_zip(&zip64, &Options { limits: Limits::large(), ..Options::default() });
+    assert_eq!((why(&o), over(&o)), (Some(Why::TooBig), Some(("entries", 100_001, 100_000))), "{o:?}");
     // the real constants are what the documentation says
     let l = Limits::large();
     assert_eq!((l.total, l.per_file, l.entries, l.ratio), (1 << 40, 1 << 40, 100_000, u64::MAX));
@@ -594,4 +619,424 @@ fn large_lifts_the_size_and_ratio_limits_and_nothing_else() {
     let mut r = Raw::file("lie.bin", &vec![0u8; 1 << 20]);
     r.usize = 10;
     assert_eq!(why(&dry_zip(&build(&[r]), &large(64 << 20, 100))), Some(Why::Bomb));
+}
+
+/// A disk with little room that remembers what was made on it.
+struct Small {
+    room: u64,
+    made: Vec<String>,
+}
+
+impl Sink for Small {
+    fn dir(&mut self, _: &[String]) -> io::Result<()> {
+        Ok(())
+    }
+    fn file(&mut self, parts: &[String]) -> io::Result<Box<dyn Write + '_>> {
+        self.made.push(parts.join("/"));
+        Ok(Box::new(io::sink()))
+    }
+    fn room(&self) -> Option<u64> {
+        Some(self.room)
+    }
+}
+
+/// HEI-100: what an archive says it unpacks to is held against the free space before a byte is written.
+#[test]
+fn what_does_not_fit_is_refused_before_anything_is_written() {
+    let large = |only: &[&str]| Options {
+        only: only.iter().map(|s| s.to_string()).collect(),
+        limits: Limits::lifted(64 << 20, 100),
+        ..Options::default()
+    };
+    let small = |room| Small { room, made: vec![] };
+    let mib = vec![7u8; 1 << 20];
+    let secret = Raw { flags: 1, ..Raw::file("secret.bin", &mib) };
+    let z = build(&[Raw::file("a.txt", b"small"), Raw::file("b.bin", &mib), secret, Raw::file("c.bin", &mib)]);
+    let mut disk = small((2 << 20) + 4);
+    let o = zip(&z.as_slice(), &large(&[]), &mut disk);
+    assert_eq!((why(&o), disk.made.len(), o.unpacked), (Some(Why::Write), 0, 0), "{o:?}");
+    assert_eq!(o.refused.unwrap().reason, "the files could not be written: it unpacks to 3 MiB and there is room for 2 MiB on that disk");
+    // the encrypted file is left out, so it needs no room; nor do the files --only leaves out
+    assert_eq!(why(&zip(&z.as_slice(), &large(&[]), &mut small((2 << 20) + 5))), None);
+    assert_eq!(why(&zip(&z.as_slice(), &large(&["txt"]), &mut small(5))), None);
+    // a plain tar: its own size
+    let t = tar(&[(b"a.txt", b'0', b"small"), (b"b.bin", b'0', &mib)]);
+    let mut disk = small(1 << 20);
+    let o = stream(&mut &t[..], t.len() as u64, "x.tar", false, &large(&[]), &mut disk);
+    assert_eq!((why(&o), disk.made.len()), (Some(Why::Write), 0), "{o:?}");
+    assert_eq!(o.refused.unwrap().reason, "the files could not be written: it is 2 MiB and there is room for 1 MiB on that disk");
+    assert_eq!(why(&stream(&mut &t[..], t.len() as u64, "x.tar", false, &large(&["txt"]), &mut small(5))), None);
+    // a compressed tar says nothing in front: each file is held against the room when its header comes
+    let g = gzip(&t);
+    let mut disk = small(1 << 19);
+    let o = stream(&mut flate2::read::MultiGzDecoder::new(&g[..]), g.len() as u64, "x.tar.gz", true, &large(&[]), &mut disk);
+    assert_eq!((why(&o), disk.made), (Some(Why::Write), vec!["a.txt".to_string()]), "{o:?}");
+    // a small one is said in KiB
+    let o = zip(&build(&[Raw::file("a.txt", b"small")]).as_slice(), &large(&[]), &mut small(4));
+    assert_eq!(o.refused.unwrap().reason, "the files could not be written: it unpacks to 1 KiB and there is room for 0 KiB on that disk");
+}
+
+/// HEI-100: what is over a cap no flag lifts is a bomb with its limit, however little room there is: freeing space would not
+/// help. A run without `--allow-large` still finds a bomb in front of a file that is too big.
+#[test]
+fn a_cap_comes_before_the_free_space() {
+    let large = Options { limits: Limits::lifted(64 << 20, 100), ..Options::default() };
+    let claims = |name: &str, mib: u32| Raw { usize: mib << 20, ..Raw::file(name, b"x") };
+    let mut disk = Small { room: 1 << 20, made: vec![] };
+    let o = zip(&build(&[claims("a", 40), claims("b", 40)]).as_slice(), &large, &mut disk);
+    assert_eq!((why(&o), over(&o)), (Some(Why::TooBig), Some(("size", 80 << 20, 64 << 20))), "{o:?}");
+    let o = zip(&build(&[claims("a", 1), claims("b", 65)]).as_slice(), &large, &mut disk);
+    assert_eq!((why(&o), over(&o)), (Some(Why::TooBig), Some(("file-size", 65 << 20, 64 << 20))), "{o:?}");
+    let t = tar(&[(b"a", b'0', &[7u8; 4096])]);
+    let o = stream(&mut &t[..], 65 << 20, "x.tar", false, &large, &mut disk);
+    assert_eq!((why(&o), over(&o)), (Some(Why::TooBig), Some(("size", 65 << 20, 64 << 20))), "{o:?}");
+    assert!(disk.made.is_empty(), "nothing was written: {:?}", disk.made);
+    let zeros = Raw::file("zeros", &vec![0u8; 3 << 20]);
+    assert_eq!(why(&dry_zip(&build(&[zeros, claims("b", 65)]), &opts())), Some(Why::Bomb));
+}
+
+/// HEI-100: a folder and an empty file take room as well: many of them stop at the room, and the free space is looked at
+/// again after enough of them (here the disk is always below its reserve).
+#[test]
+fn folders_and_empty_files_count_against_the_free_space() {
+    let large = Options { limits: Limits::lifted(1 << 30, 10_000), ..Options::default() };
+    // 40 folders in each of 125 entries, and 5,000 files
+    let deep: Vec<String> = (0..125).map(|i| format!("{i:03}{}", "/d".repeat(39))).collect();
+    let flat: Vec<String> = (0..5_000).map(|i| format!("{i:04}")).collect();
+    let packed = |names: &[String], ty: u8| gzip(&tar(&names.iter().map(|n| (n.as_bytes(), ty, &b""[..])).collect::<Vec<_>>()));
+    for (kind, names, ty) in [("folders", &deep, b'5'), ("files", &flat, b'0')] {
+        let g = packed(names, ty);
+        for (what, room, most) in [
+            ("room", Room { left: 1_000 * EACH, reserve: 0, since_look: 0, each: EACH }, 1_000),
+            ("reserve", Room { left: 1 << 40, reserve: u64::MAX, since_look: 0, each: EACH }, LOOK_EVERY / EACH),
+            // an exFAT stick gives each one 32 KiB
+            ("stick", Room { left: 1_000 * EACH, reserve: 0, since_look: 0, each: 8 * EACH }, 125),
+            ("stick-reserve", Room { left: 1 << 40, reserve: u64::MAX, since_look: 0, each: 8 * EACH }, LOOK_EVERY / EACH / 8),
+        ] {
+            let (base, out) = place(&format!("many-{kind}-{what}"));
+            let mut disk = Disk::open(&out).unwrap();
+            disk.room = Some(room);
+            let o = stream(&mut flate2::read::MultiGzDecoder::new(&g[..]), g.len() as u64, "x.tar.gz", true, &large, &mut disk);
+            assert_eq!(why(&o), Some(Why::Write), "{kind}, {what}: {o:?}");
+            assert!(o.refused.unwrap().reason.starts_with("the files could not be written: the disk is nearly full ("), "{kind}, {what}");
+            let made = count(&out);
+            assert!(made >= most && made <= most + 1, "{kind}, {what}: stopped after {made}");
+            let _ = std::fs::remove_dir_all(&base);
+        }
+    }
+}
+
+/// HEI-115: an ordinary run makes only so many folders, also of those an archive names in a file's path and lists nowhere.
+#[test]
+fn an_ordinary_run_makes_only_so_many_folders() {
+    // `n` files, each `deep` folders down, and no folder listed
+    let names = |n: usize, deep: usize| (0..n).map(|i| format!("{i:03}{}/f.txt", "/d".repeat(deep - 1))).collect::<Vec<_>>();
+    let zipped = |names: &[String]| build(&names.iter().map(|n| Raw::stored(n, b"x")).collect::<Vec<_>>());
+    let tarred = |names: &[String]| gzip(&tar(&names.iter().map(|n| (n.as_bytes(), b'0', &b"x"[..])).collect::<Vec<_>>()));
+    let run = |what: &str, archive: &[u8], o: &Options| {
+        let (base, out) = place(&format!("folders-{what}"));
+        let mut disk = Disk::open(&out).unwrap();
+        let got = match archive.starts_with(b"PK") {
+            true => zip(&archive, o, &mut disk),
+            false => stream(&mut flate2::read::MultiGzDecoder::new(archive), archive.len() as u64, "x.tar.gz", true, o, &mut disk),
+        };
+        let made = count(&out);
+        let _ = std::fs::remove_dir_all(&base);
+        (got, made)
+    };
+    let many = names(4, 40);
+    for (what, archive) in [("zip", zipped(&many)), ("tar", tarred(&many))] {
+        let (o, made) = run(what, &archive, &opts());
+        assert_eq!((why(&o), over(&o)), (Some(Why::TooBig), Some(("entries", 120, 100))), "{what}: {o:?}");
+        assert_eq!(o.refused.unwrap().reason, "it holds more than 100 folders");
+        // a ZIP's directory tells it before anything is written; a tar comes one entry after the other
+        assert_eq!(made, if what == "zip" { 0 } else { 2 * 41 }, "{what}");
+        // a run that is allowed to be large makes them, against the free space
+        let (o, made) = run(what, &archive, &Options { limits: Limits::lifted(8 << 20, 100), ..Options::default() });
+        assert_eq!((why(&o), made), (None, 4 * 41), "{what}: {o:?}");
+        // --only makes the folders of the files it keeps, and only those count
+        let (o, made) = run(what, &archive, &Options { only: vec!["ttf".into()], limits: small(), ..Options::default() });
+        assert_eq!((why(&o), made, o.skipped.len()), (None, 0, 4), "{what}: {o:?}");
+        // a folder is counted once, however many files name it, and as many as the limit are fine
+        let shared: Vec<String> = (0..50).flat_map(|i| [format!("a/{i:02}/f.txt"), format!("a/{i:02}/g.txt")]).collect();
+        let (o, made) = run(what, &if what == "zip" { zipped(&shared) } else { tarred(&shared) }, &opts());
+        assert_eq!((why(&o), made), (None, 1 + 50 + 100), "{what}: {o:?}");
+    }
+    // listed folders count as well, with what is above them, and --only makes none of them
+    let dirs: Vec<String> = (0..4).map(|i| format!("{i}{}/", "/d".repeat(39))).collect();
+    let listed = [
+        build(&dirs.iter().map(|n| Raw::dir(n)).collect::<Vec<_>>()),
+        gzip(&tar(&dirs.iter().map(|n| (n.as_bytes(), b'5', &b""[..])).collect::<Vec<_>>())),
+    ];
+    for archive in listed {
+        assert_eq!(over(&run("listed", &archive, &opts()).0), Some(("entries", 120, 100)));
+        assert_eq!(why(&run("listed", &archive, &Options { only: vec!["ttf".into()], limits: small(), ..Options::default() }).0), None);
+    }
+    // exactly the limit, and one more
+    for (deep, want) in [(50, None), (51, Some(("entries", 102, 100)))] {
+        assert_eq!(over(&run("edge", &zipped(&names(2, deep)), &opts()).0), want);
+    }
+    // the dry run of `scan` makes no folder: it goes on and finds the bomb behind them
+    let mut hidden: Vec<Raw> = many.iter().map(|n| Raw::stored(n, b"x")).collect();
+    hidden.push(Raw::file("zeros.bin", &vec![0u8; 3 << 20]));
+    assert_eq!(why(&dry_zip(&build(&hidden), &opts())), Some(Why::Bomb));
+    // as many as the entries, so an archive that lists its folders is never refused for them
+    let l = Limits::default();
+    assert_eq!((l.folders, l.entries, Limits::large().folders), (Some(10_000), 10_000, None));
+}
+
+/// How many files and folders are in a folder, at any depth.
+fn count(dir: &Path) -> u64 {
+    let inside = |e: std::fs::DirEntry| if e.file_type().unwrap().is_dir() { count(&e.path()) } else { 0 };
+    std::fs::read_dir(dir).unwrap().map(|e| 1 + inside(e.unwrap())).sum()
+}
+
+/// HEI-100: writing stops on its own when the room is used up (what no header told, or told wrong), or when the disk is down
+/// to its reserve because something else fills it.
+#[test]
+fn writing_stops_when_space_runs_low() {
+    let large = Options { limits: Limits::lifted(1 << 30, 100), ..Options::default() };
+    let g = gzip(&vec![7u8; 40 << 20]);
+    for (name, room, most) in [
+        ("room", Room { left: 3 << 20, reserve: 0, since_look: 0, each: EACH }, 3 << 20),
+        ("reserve", Room { left: 1 << 40, reserve: u64::MAX, since_look: 0, each: EACH }, LOOK_EVERY),
+    ] {
+        let (base, out) = place(&format!("low-{name}"));
+        let mut disk = Disk::open(&out).unwrap();
+        disk.room = Some(room);
+        let o = stream(&mut flate2::read::MultiGzDecoder::new(&g[..]), g.len() as u64, "sevens", true, &large, &mut disk);
+        assert_eq!(why(&o), Some(Why::Write), "{name}: {o:?}");
+        assert!(o.refused.unwrap().reason.starts_with("the files could not be written: the disk is nearly full ("), "{name}");
+        let written = std::fs::metadata(out.join("sevens")).unwrap().len();
+        assert!(written >= most && written <= most + (128 << 10), "{name}: stopped after {written} bytes");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+    // an ordinary run, 512 MiB at most, counts nothing; a large one knows its room, less than what is free
+    let (base, out) = place("low-none");
+    assert_eq!(Disk::open(&out).unwrap().room(), None);
+    let sparing = Disk::open_sparing(&out).unwrap();
+    let r = sparing.room.as_ref().expect("this filesystem says what is free");
+    let (_, size, block) = space(&sparing.root).unwrap();
+    assert_eq!((r.reserve, r.each), ((1 << 30).min(size / 20), EACH.max(block)));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// ---- one file out of an archive (HEI-118) ----
+
+/// Keeps what a run writes, by name (a folder's ends in "/").
+#[derive(Default, Debug, PartialEq)]
+struct Kept(Vec<(String, Vec<u8>)>);
+
+impl Sink for Kept {
+    fn dir(&mut self, parts: &[String]) -> io::Result<()> {
+        self.0.push((format!("{}/", parts.join("/")), vec![]));
+        Ok(())
+    }
+    fn file(&mut self, parts: &[String]) -> io::Result<Box<dyn Write + '_>> {
+        self.0.push((parts.join("/"), vec![]));
+        Ok(Box::new(&mut self.0.last_mut().unwrap().1))
+    }
+}
+
+fn one(file: &str) -> Options {
+    Options { file: Some(clean_name(file.as_bytes()).unwrap()), limits: small().one_file(), ..Options::default() }
+}
+
+/// `o` on the same entries (a name ending in "/" is a folder) as a ZIP, a tar and a tar.gz: what was written, what came of it.
+fn each_kind(entries: &[(&str, &[u8])], o: &Options) -> Vec<(&'static str, Kept, Outcome)> {
+    let raw: Vec<Raw> = entries.iter().map(|(n, b)| if n.ends_with('/') { Raw::dir(n) } else { Raw::file(n, b) }).collect();
+    let t: Vec<(&[u8], u8, &[u8])> = entries.iter().map(|(n, b)| (n.as_bytes(), if n.ends_with('/') { b'5' } else { b'0' }, *b)).collect();
+    let (z, t) = (build(&raw), tar(&t));
+    let g = gzip(&t);
+    let mut kept = Kept::default();
+    let said = zip(&z.as_slice(), o, &mut kept);
+    let mut out = vec![("zip", kept, said)];
+    let mut kept = Kept::default();
+    let said = stream(&mut &t[..], t.len() as u64, "x.tar.out", false, o, &mut kept);
+    out.push(("tar", kept, said));
+    let mut kept = Kept::default();
+    let said = stream(&mut flate2::read::MultiGzDecoder::new(&g[..]), g.len() as u64, "x.tar", true, o, &mut kept);
+    out.push(("tar.gz", kept, said));
+    out
+}
+
+#[test]
+fn one_file_is_written_and_nothing_else() {
+    let entries: [(&str, &[u8]); 4] = [("docs/", b""), ("docs/readme.txt", b"read me"), ("docs/deep/er.txt", b"deep"), ("top.txt", b"top")];
+    // however the path is written that the archive's own cleaned name is
+    for asked in ["docs/readme.txt", "docs\\readme.txt", "./docs//readme.txt", "do\u{200B}cs/readme.txt"] {
+        for (kind, kept, o) in each_kind(&entries, &one(asked)) {
+            assert_eq!(o.refused, None, "{kind} {asked}");
+            assert_eq!(kept, Kept(vec![("docs/readme.txt".into(), b"read me".to_vec())]), "{kind} {asked}");
+            assert_eq!(o.files, [Written { name: "docs/readme.txt".into(), path: "docs/readme.txt".into(), size: 7 }], "{kind}");
+            assert_eq!(o.skipped, [], "{kind}: nothing is said about the others");
+        }
+    }
+    // a name in an old code page: asked for as a listing shows it (the byte it cannot read replaced), or as it was cleaned
+    let z = build(&[Raw { name: b"M\x81ller.txt".to_vec(), ..Raw::file("", b"hi") }]);
+    for asked in ["M\u{FFFD}ller.txt", "M_ller.txt"] {
+        assert_eq!(dry_zip(&z, &one(asked)).files.len(), 1, "{asked}");
+    }
+}
+
+#[test]
+fn a_file_that_cannot_be_given_is_an_error_about_the_question() {
+    type Entries<'a> = &'a [(&'a str, &'a [u8])];
+    let cases: [(Entries, &str, &str); 6] = [
+        (&[("docs/a.txt", b"x")], "docs/none.txt", "docs/none.txt is not in the archive"),
+        (&[("docs/a.txt", b"x")], "a.txt", "a.txt is not in the archive"),
+        (&[("docs/", b""), ("docs/a.txt", b"x")], "docs", "docs is a folder, not a file"),
+        (&[("docs/a.txt", b"x")], "docs", "docs is a folder, not a file"),
+        (&[], "a.txt", "a.txt is not in the archive"),
+        (
+            &[("a.txt", b"1"), ("b.txt", b"2"), ("a.txt", b"3")],
+            "a.txt",
+            "a.txt is in the archive twice, and which of the two is meant cannot be told",
+        ),
+    ];
+    for (entries, asked, says) in cases {
+        for (kind, _, o) in each_kind(entries, &one(asked)) {
+            assert_eq!((why(&o), o.refused.unwrap().reason.as_str()), (Some(Why::Asked), says), "{kind}");
+        }
+    }
+    // what is never unpacked is not when it is asked for either, and nothing is written
+    let never = [
+        (Raw { external: 0o120777 << 16, ..Raw::stored("x", b"/etc/passwd") }, "x cannot be taken out: a link (links are never made"),
+        (Raw { external: 0o010644 << 16, ..Raw::stored("x", b"") }, "x cannot be taken out: a FIFO"),
+        (Raw { flags: 1, ..Raw::stored("x", b"xxxx") }, "x cannot be taken out: encrypted: Heimdall cannot look inside"),
+        (Raw { method: 12, ..Raw::stored("x", b"xxxx") }, "x cannot be taken out: packed with a method Heimdall does not read (12)"),
+    ];
+    for (entry, says) in never {
+        let mut kept = Kept::default();
+        let o = zip(&build(&[Raw::stored("ok.txt", b"ok"), entry]).as_slice(), &one("x"), &mut kept);
+        assert_eq!((why(&o), &kept), (Some(Why::Asked), &Kept::default()));
+        assert!(o.refused.as_ref().unwrap().reason.starts_with(says), "{o:?}");
+    }
+    for ty in *b"12346S" {
+        let t = tar(&[(b"ok.txt", b'0', b"ok"), (b"x", ty, b"")]);
+        let mut kept = Kept::default();
+        let o = stream(&mut &t[..], t.len() as u64, "x.tar.out", false, &one("x"), &mut kept);
+        assert_eq!((why(&o), kept), (Some(Why::Asked), Kept::default()), "{}", ty as char);
+        assert!(o.refused.unwrap().reason.starts_with("x cannot be taken out: a"));
+    }
+}
+
+/// An archive that is refused is refused whatever is asked of it: the names and the bytes shared are looked at in all of it.
+#[test]
+fn the_other_names_are_checked_for_one_file_too() {
+    for (others, expected) in [
+        ([("../evil.txt", b"x"), ("b.txt", b"x")], Why::Escape),
+        ([("/evil.txt", b"x"), ("b.txt", b"x")], Why::Escape),
+        ([("b.txt", b"x"), ("b.txt", b"x")], Why::Names),
+        ([("b", b"x"), ("b/c", b"x")], Why::Names),
+    ] {
+        let mut entries: Vec<(&str, &[u8])> = vec![("ok.txt", b"ok")];
+        entries.extend(others.iter().map(|(n, b)| (*n, &b[..])));
+        for (kind, _, o) in each_kind(&entries, &one("ok.txt")) {
+            assert_eq!(why(&o), Some(expected), "{kind} {others:?}");
+        }
+    }
+    let ok = Raw::stored("ok.txt", b"ok");
+    let trick = Raw { local_name: Some(b"hidden.exe".to_vec()), ..Raw::file("shown.txt", b"x") };
+    assert_eq!(why(&dry_zip(&build(&[ok.clone(), trick]), &one("ok.txt"))), Some(Why::Trick));
+    let a = Raw::file("a.txt", &vec![b'a'; 4096]);
+    let at = build(std::slice::from_ref(&ok)).windows(4).position(|w| w == b"PK\x01\x02").unwrap() as u32;
+    let z = build_at(&[ok, a.clone(), Raw { name: b"b.txt".to_vec(), ..a }], Some(&[0, at, at]));
+    assert_eq!(why(&dry_zip(&z, &one("ok.txt"))), Some(Why::Bomb));
+}
+
+/// The limits count what a run unpacks. The others of a ZIP are never unpacked, so what they hold, or say they hold, is
+/// nothing to one small file beside them; the stream of a compressed tar is unpacked on the way to it, and counts.
+#[test]
+fn the_limits_count_what_is_unpacked_for_one_file() {
+    let zeros = vec![0u8; 16 << 20];
+    let mut entries: Vec<Raw> = (0..150).map(|i| Raw::stored(&format!("d{i}/f"), b"x")).collect();
+    entries.push(Raw::file("zeros.bin", &zeros));
+    entries.push(Raw { usize: u32::MAX - 1, ..Raw::file("liar.bin", b"x") });
+    entries.push(Raw::stored("ok.txt", b"ok"));
+    let z = build(&entries);
+    assert_eq!(why(&dry_zip(&z, &opts())), Some(Why::TooBig), "153 entries are too many for all of it");
+    let o = dry_zip(&z, &one("ok.txt"));
+    assert_eq!((o.refused, o.files.len(), o.unpacked), (None, 1, 2));
+    // the file asked for has the limits any file has
+    let o = dry_zip(&z, &one("zeros.bin"));
+    assert_eq!(over(&o).map(|v| v.0), Some("file-size"), "{o:?}");
+    let ratio = Options { limits: Limits { per_file: 64 << 20, total: 64 << 20, ..small() }.one_file(), ..one("zeros.bin") };
+    assert_eq!((why(&dry_zip(&z, &ratio)), over(&dry_zip(&z, &ratio)).map(|v| v.0)), (Some(Why::Bomb), Some("ratio")));
+    let o = dry_zip(&build(&[Raw { usize: 10, ..Raw::file("liar.txt", &vec![b'x'; 64 << 10]) }]), &one("liar.txt"));
+    assert_eq!(why(&o), Some(Why::Bomb), "more than its header says");
+    assert_eq!(small().one_file(), Limits { entries: ABSOLUTE_ENTRIES, folders: None, ..small() }, "no other limit moves");
+    // a tar.gz: a bomb on the way to the file is stopped as in any run, and can be allowed
+    let g = gzip(&tar(&[(b"zeros.bin", b'0', &zeros), (b"ok.txt", b'0', b"ok")]));
+    let o = dry_tar(&g, true, &one("ok.txt"));
+    assert_eq!((why(&o), over(&o).map(|v| v.0)), (Some(Why::Bomb), Some("ratio")), "{o:?}");
+    let o = dry_tar(&g, true, &Options { limits: Limits::large().one_file(), ..one("ok.txt") });
+    assert_eq!((o.refused, o.files.len()), (None, 1));
+}
+
+/// A plain tar is a file on disk: what is not asked for is jumped over, so one file comes fast out of a tar of any size.
+#[test]
+fn a_plain_tar_is_jumped_through_to_one_file() {
+    let t = tar(&[(b"big.bin", b'0', &vec![7u8; 9 << 20]), (b"ok.txt", b'0', b"ok"), (b"more.bin", b'0', &vec![7u8; 9 << 20])]);
+    let (base, _) = place("jump");
+    let f = base.join("a.tar");
+    let run = |bytes: &[u8], asked: &str| {
+        std::fs::write(&f, bytes).unwrap();
+        crate::intake::engine(crate::intake::open_archive(&f).unwrap(), "a.tar", Format::Tar(Compression::None), &one(asked), &mut Discard)
+    };
+    let o = run(&t, "ok.txt");
+    assert_eq!((&o.refused, o.files.len()), (&None, 1), "18 MiB of others under a limit of 8 MiB");
+    assert!(o.unpacked < 64 << 10, "only the headers and the file were read: {}", o.unpacked);
+    assert_eq!(why(&run(&t, "none.txt")), Some(Why::Asked));
+    // cut short inside a file that is jumped over: noticed all the same
+    let o = run(&t[..t.len() - (2 << 20)], "ok.txt");
+    assert_eq!((why(&o), o.refused.unwrap().reason.as_str()), (Some(Why::Damaged), "it is cut short"));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// What 7-Zip and others list in a compressed archive is one file, the archive's name without the compression's extension:
+/// asked for by that name it comes out unpacked once, also when it is a tar.
+#[test]
+fn a_compressed_archive_is_one_file_by_its_own_name() {
+    let t = tar(&[(b"a.txt", b'0', b"a"), (b"x.tar", b'0', b"another x.tar")]);
+    for (inside, name) in [(&t[..], "x.tar"), (b"just some notes\n", "notes.txt")] {
+        let g = gzip(inside);
+        let run = |asked: &str| {
+            let mut kept = Kept::default();
+            let o = stream(&mut flate2::read::MultiGzDecoder::new(&g[..]), g.len() as u64, name, true, &one(asked), &mut kept);
+            (o, kept)
+        };
+        let (o, kept) = run(name);
+        assert_eq!((o.refused, kept), (None, Kept(vec![(name.into(), inside.to_vec())])), "{name}");
+        assert_eq!(why(&run("other.txt").0), Some(Why::Asked), "{name}");
+    }
+}
+
+/// Archives made on Windows with a name in an old code page often give it in Unicode too (WinZip, WinRAR, Info-ZIP): that is
+/// the name 7-Zip lists, so it is the one to ask for, and the one the file gets.
+#[test]
+fn a_name_given_in_unicode_too_is_the_name() {
+    let field = |of: &[u8], name: &str| {
+        let mut x = vec![0x75, 0x70];
+        x.extend_from_slice(&(5 + name.len() as u16).to_le_bytes());
+        x.push(1);
+        x.extend_from_slice(&crc(of).to_le_bytes());
+        x.extend_from_slice(name.as_bytes());
+        x
+    };
+    let raw = b"docs/M\x81ller.txt";
+    let entry = |extra: Vec<u8>| build(&[Raw { name: raw.to_vec(), extra, ..Raw::file("", b"hi") }]);
+    let z = entry(field(raw, "docs/M\u{fc}ller.txt"));
+    for o in [opts(), one("docs/M\u{fc}ller.txt")] {
+        let mut kept = Kept::default();
+        let said = zip(&z.as_slice(), &o, &mut kept);
+        assert_eq!((said.refused, kept), (None, Kept(vec![("docs/M\u{fc}ller.txt".into(), b"hi".to_vec())])));
+        assert_eq!(said.files[0].name, "docs/M\u{fc}ller.txt");
+    }
+    // it is a name like any other: checked, and both are
+    assert_eq!(why(&dry_zip(&entry(field(raw, "../M\u{fc}ller.txt")), &opts())), Some(Why::Escape));
+    let slip = Raw { name: b"../a".to_vec(), extra: field(b"../a", "a"), ..Raw::file("", b"hi") };
+    assert_eq!(why(&dry_zip(&build(&[slip]), &opts())), Some(Why::Escape));
+    // one that belongs to another name (its checksum says of which) does not count
+    assert_eq!(dry_zip(&entry(field(b"old.txt", "docs/other.txt")), &opts()).files[0].path, "docs/M_ller.txt");
 }

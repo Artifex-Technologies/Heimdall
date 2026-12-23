@@ -208,7 +208,7 @@ fn archive(c: &mut Checked, f: std::fs::File, name: &str, s: &Settings) {
     let out = match &s.worker {
         Some(exe) => {
             drop(f);
-            intake::run_worker(exe, &c.path, None, &[], false)
+            intake::run_worker(exe, &c.path, None, &[], None, false)
         }
         None => intake::engine(f, name, fmt, &extract::Options::default(), &mut extract::Discard),
     };
@@ -217,7 +217,6 @@ fn archive(c: &mut Checked, f: std::fs::File, name: &str, s: &Settings) {
         match r.why {
             Why::Bomb | Why::Escape | Why::Trick => c.raise(Verdict::Refused, r.reason.clone()),
             Why::TooBig => c.raise(Verdict::Warn, format!("it is too big to check in full: {}", r.reason)),
-            Why::Unsupported if fmt != extract::Format::Zip => {} // a .gz of something that is not ours to open
             _ => c.raise(Verdict::Warn, format!("Extract would refuse it: {}", r.reason)),
         }
     }

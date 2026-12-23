@@ -245,7 +245,7 @@ fn run(prog: &Path, daemon: bool, files: &[&Path]) -> Vec<Clam> {
     };
     // a hostile file can keep ClamAV busy: two minutes per file is its own limit, and the whole run stops at 30 minutes
     let limit = Duration::from_secs((120 + 60 * open.len() as u64).min(1800));
-    let out = crate::intake::wait_output(child, limit);
+    let out = crate::intake::wait_output(child, limit, 32 << 20);
     let text = String::from_utf8_lossy(&out.stdout);
     let mut by_fd = std::collections::HashMap::new();
     for (k, (i, _)) in open.iter().enumerate() {

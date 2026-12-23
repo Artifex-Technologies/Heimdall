@@ -403,25 +403,50 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
 ## Safe file intake: `heimdall-fileguard scan|extract --json`
 
 - **What:** `heimdall-fileguard scan --json FILE...` prints `{"files":[{"path","verdict":"ok"|"warn"|"refused","reasons":[...],
-  "clamav":"clean"|"infected:SIG"|"unavailable"|"not-fully-scanned"}]}`; `heimdall-fileguard extract --json [--allow-large] [--only EXT,EXT]
+  "clamav":"clean"|"infected:SIG"|"unavailable"|"not-fully-scanned"}]}`; `heimdall-fileguard extract --json [--allow-large] [--only EXT,EXT | --file NAME]
   ARCHIVE OUTDIR` prints `{"files":[{"name","path","size","verdict","reasons","clamav"}],"skipped":[{"name","reason"}],
   "refused":null|"..."}`. Exit 0 nothing refused, 1 refused, 2 usage or reading error. OUTDIR must not exist; on a refusal
   nothing is left. When `refused` is a string (the text older readers show, unchanged) the document also has
-  `"kind"`: `"bomb"` (every size, ratio and entry limit, and the overlapping entries and lying headers of a bomb),
+  `"kind"`: `"bomb"` (every size, ratio, entry and folder limit, and the overlapping entries and lying headers of a bomb),
   `"escape"` (a name that climbs out or is absolute), `"trick"` (a file named two ways), `"scan"` (a file unpacked from it was
-  refused by the checks, malware included) or `"other"` (damaged, two entries with one name, unsupported, a write error, a
-  usage error). For a bomb that is a limit it also has `"limit"` (`"size"`: the archive in all; `"file-size"`: one file in it;
-  `"ratio"`; or `"entries"`), `"value"` and `"max"` (numbers: bytes, times its packed size, or files) and `"allowable"`
-  (bool). `value` is what had been counted when the limit was crossed, where unpacking stopped: a lower bound, not the
-  archive's final size (for a ZIP the sizes its directory gives, up to the file that crossed it; for the ratio the ratio at
-  that moment). Only when `allowable` is true may a window offer Allow: it runs the same command again with
-  `--allow-large`, which lifts, for that run only, the ratio limit and the ordinary size limits (512 MiB in all, 256 MiB a
-  file, 10,000 entries) up to caps no flag lifts (1 TiB unpacked in all or in one file, 100,000 entries); `allowable` is
-  false when the refusal came from that run, and when `value` is already over those caps (that run would refuse at once). `--allow-large` never relaxes the
-  `escape`, `trick` or overlapping-entries checks, and every file is scanned as before. A successful run has none of the
-  extra keys. [PRIVACY_PACK.md](PRIVACY_PACK.md), section 5.
+  refused by the checks, malware included), `"write"` (HEI-102, 2026-12-22; `"other"` before: no verdict on the archive, the
+  work could not be done: a full disk, too little room for it, a folder that could not be made, a sandbox that could not
+  start, or a decompressor (xz, zstd, bzip2) that is not installed or could not start) or `"other"` (damaged, two entries
+  with one name, unsupported, a usage error). A reader treats a kind it does not know as `"other"`. For a bomb that is a
+  limit it also has `"limit"` (`"size"`: the archive in all; `"file-size"`: one file in it; `"ratio"`; or `"entries"`: its
+  files, folders and links, or since HEI-115 (2026-12-22) the folders the run would make, those only named in a file's path
+  included), `"value"` and `"max"` (numbers: bytes, times its packed size, entries or folders) and `"allowable"` (bool).
+  `value` is what had been counted when the limit was crossed, where unpacking stopped: a lower bound, not the archive's
+  final size (for a ZIP the sizes its directory gives, up to the file that crossed it; for the ratio the ratio at that
+  moment). Only when `allowable` is true may a window offer Allow: it runs the same command again with `--allow-large`,
+  which lifts, for that run only, the ratio limit, the limit of 10,000 folders (they count against the free space, below)
+  and the ordinary size limits (512 MiB in all, 256 MiB a file, 10,000 entries), these up to caps no flag lifts (1 TiB
+  unpacked in all or in one file, 100,000 entries); `allowable` is false when the refusal came from that run, and when
+  `value` is already over those caps (that run would refuse at once).
+  `--allow-large` never relaxes the `escape`, `trick` or overlapping-entries checks, and every file is scanned as before. It
+  also leaves the disk a reserve (1 GiB, or a twentieth of a disk under 20 GiB): an archive that says it needs more than the
+  rest is refused before anything is written, one that turns out to (every folder and file counts at least 4 KiB besides its bytes) is
+  stopped and removed, both kind `"write"` (HEI-100); one that says it is over the caps is a `"bomb"` with its limit however
+  full the disk is. Any document has `"scan": "partial"` when ClamAV ran but did not look at everything unpacked (a file over
+  its limits is `"not-fully-scanned"`, a warning, not a refusal). A successful run has none of the other extra keys.
+  [PRIVACY_PACK.md](PRIVACY_PACK.md), section 5.
+- **One file** (HEI-118, 2026-12-22)**:** `--file NAME` (or `--file=NAME`) takes out only the file with that path in the archive
+  (`docs/readme.txt`), for every format. NAME is cleaned as the archive's own names are before the two are compared, so the
+  name a listing shows is found. The document is the one of any run, with that file alone in `files` and nothing about the
+  others in `skipped`; OUTDIR holds it under its path and nothing else. The names of all entries are checked as ever, and
+  overlapping entries, so an archive that would be refused for them is refused here too. The limits count what is unpacked:
+  the one file, and of a compressed tar all of it, which has to be read to its end. What the other files hold or say they hold
+  does not count, and there may be 100,000 of them. A NAME that is not in the archive, is a folder, is there twice, or is an
+  entry never unpacked (a link, an encrypted file) is an error, not a refusal: exit 2, `"kind":"other"`, `refused` in plain words
+  (`"docs/none.txt is not in the archive"`). `x.tar` is the tar in `x.tar.gz` itself, the one file 7-Zip lists there. Not together
+  with `--only`.
+- **An older Heimdall** does not know `--file`: whatever NAME is, it prints its usage on standard error, nothing on standard
+  output, and exits 2, before it opens or makes anything. One that knows it always answers `--json` with a document. A reader
+  that gets no document takes the whole archive out without `--file` and keeps the one file.
 - **Who:** Yggdrasil Settings (fonts page; `packages/settings/src/fontlib.rs`), Minos (`packages/minos/src/archive.rs`,
-  `guard_extract`: reads `refused`, and offers Allow on `kind` `"bomb"` with `allowable` true).
+  `guard_extract`: reads `refused`, offers Allow on `kind` `"bomb"` with `allowable` true, shows `"write"` as work that could
+  not be done, and names the files a `"partial"` scan did not check in full; asks with `--file` for a file that is opened or
+  copied out of an archive, YGG-527).
 - **Where:** `rust/privacy`.
 
 ## The privacy pack's switches and `heimdall-strip`

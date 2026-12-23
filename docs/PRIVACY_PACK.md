@@ -104,7 +104,7 @@ heimdall-fileguard folders                  the folders it watches
 heimdall-fileguard status --json            {"enabled":bool,"running":bool,"folders":[...]}
 heimdall-fileguard scan [--json] FILE...    section 5
 heimdall-fileguard scan-drive FOLDER        section 5 (what "Scan this drive" runs)
-heimdall-fileguard extract [--json] [--only EXT,EXT] ARCHIVE OUTDIR   section 5
+heimdall-fileguard extract [--json] [--allow-large] [--only EXT,EXT | --file NAME] ARCHIVE OUTDIR   section 5
 ```
 
 `check --json` prints one line per file: `{"path","kind","found","complete","notes","findings":[{"sure","what","target",
@@ -182,7 +182,7 @@ The one "check this file before I use it". For each file:
 | What it really is: a program (Linux, Windows, macOS, or a `#!` script) named like a font, picture, song, video or document | refused |
 | A font extension (`ttf otf ttc otc woff woff2 pfb pfa`) whose content is not a font | refused |
 | The downloads guard's checks (section 1): something that contacts a server when opened | warn |
-| An archive (ZIP, which Office and OpenDocument files are too, tar, compressed tar, a single `.gz/.xz/.zst/.bz2` file): `extract`'s dry run in its sandbox, nothing written, one level deep | bomb, a name that escapes, a file named two ways: refused; too big to check in full, damaged, two entries with one name: warn; encrypted parts: warn |
+| An archive (ZIP, which Office and OpenDocument files are too, tar, compressed tar, a single `.gz/.xz/.zst/.bz2` file): `extract`'s dry run in its sandbox, nothing written, one level deep | bomb, a name that escapes, a file named two ways: refused; too big to check in full, damaged, two entries with one name, or not looked into because the sandbox or a decompressor could not start: warn; encrypted parts: warn |
 | ClamAV: `clamdscan` when the clamd daemon answers, else `clamscan`, else none | known malware: refused; possibly unwanted or a heuristic guess: warn; stopped at a limit: warn ("not fully scanned"); none: `unavailable` |
 
 `--json` prints one document (the keys are a contract with Yggdrasil):
@@ -199,6 +199,12 @@ wrong. The text form gives one line per file, its reasons under it, and "ClamAV:
 
 ClamAV gets the files as `/proc/self/fd/N` of descriptors this program opened: it scans the very file that was checked, and its
 answer cannot be confused by a name with ": " or a line break in it. `HEIMDALL_CLAMAV=off|clamscan|clamdscan` forces a choice.
+
+**What ClamAV's start costs.** clamd keeps its signatures loaded and answers for a small file at once. clamscan loads all of them
+each time it starts, whatever it is given: 8 to 12 seconds of processor time and 975 MiB on my computer (ClamAV 1.5.5,
+2026-12-22), the same for one small file as for 200. So the files of one run are handed over together, up to 200 to a start,
+and an archive of 200 files costs no more than one file taken out of it with `extract --file`, which is unpacked in a few
+hundredths of a second and then waits for that one start.
 
 ### ClamAV's limits
 
@@ -218,7 +224,7 @@ That name is never malware: `scan` calls it `not-fully-scanned` (a warning), Lab
 NOT FULLY SCANNED without a notice, so a big legitimate archive is never quarantined for its size. Where clamd runs without
 AlertExceedsMax (another distribution), `scan` compares the sizes with clamd's limits itself.
 
-### `heimdall-fileguard extract [--json] [--allow-large] [--only EXT,EXT] ARCHIVE OUTDIR`
+### `heimdall-fileguard extract [--json] [--allow-large] [--only EXT,EXT | --file NAME] ARCHIVE OUTDIR`
 
 Unpacks into OUTDIR, which must not exist: it is made, 0700. The formats: ZIP (stored and deflated entries, ZIP64), tar (ustar,
 GNU long names, pax), tar compressed with gzip (in the program, flate2), xz, zstd or bzip2 (the system's `xz`, `zstd` and
@@ -234,16 +240,57 @@ admits to too much only makes the refusal come sooner):
 | Unpacked in all (for a compressed tar: the whole stream, files skipped by `--only` included) | 512 MiB |
 | One file | 256 MiB (the kernel enforces it too: RLIMIT_FSIZE) |
 | Entries | 10,000 |
+| Folders made, also those only named in a file's path (HEI-115, 2026-12-22) | 10,000 |
 | Growth of one file, and of the archive in all | 100 times, once a file has unpacked to 1 MiB and the archive to 4 MiB (small files compress well and are harmless) |
 | Archives inside | written as files, never opened by `extract`; `scan` then looks into each once, one level deep |
 
+The folders have a limit of their own because one entry can name 63 of them in its path: a `.tar.gz` of 10 kB made 126,000,
+492 MiB on ext4, and 10,000 entries could make 630,000. It is as high as the entries' limit, so an archive that lists its
+folders reaches that one first, and an ordinary archive that lists only its files reaches neither: of the 137 source trees and
+program folders with 300 files or more that I measured (2026-12-22), none has as many folders as files. For a ZIP the refusal
+comes before anything is written, as its directory names them all; for a tar while it is unpacked. `scan` makes no folders, so
+it does not count them: it looks at the whole archive, and finds a bomb behind them.
+
 **`--allow-large`** is for one run, when a person has seen a refusal for a limit and says the archive is theirs (a file of
-several large videos is almost uncompressed and far over 512 MiB). It lifts the ratio limit and the ordinary size limits (in
-all, one file) up to caps no flag lifts: 1 TiB unpacked in all (and per file) and 100,000 entries. It lifts nothing else: names
-that escape, files named two ways, files that share bytes, a header that says less than the data holds, links and devices,
-the checks on each file and ClamAV are as without it, and `scan`'s own look into an archive keeps the ordinary limits.
+several large videos is almost uncompressed and far over 512 MiB). It lifts the ratio limit, the limit on folders (they
+count against the free space, below) and the ordinary limits on size (in all, one file) and entries, these up to caps no
+flag lifts: 1 TiB unpacked in all (and per file) and 100,000 entries. It lifts nothing else: names that escape, files named
+two ways, files that share bytes, a header that says less than the data holds, links and devices, the checks on each file
+and ClamAV are as without it, and `scan`'s own look into an archive keeps the ordinary limits.
 The unpacking is then given 3 hours of the clock and 1 hour of processor time instead of 5 minutes and 2. A real bomb is still
-stopped: its output reaches a cap, or the disk, and everything written is removed.
+stopped: its output reaches a cap, or the end of the free space the run may use, and everything written is removed.
+
+**One file** (`--file NAME`, HEI-118, 2026-12-22) takes out the file with that path in the archive and nothing else, to open or
+copy a single file without unpacking the rest: that file and the folders on its path are written, and only it is scanned. NAME
+is cleaned as the archive's own names are, so the name a listing shows is found. Which checks still make sense:
+
+- The names of all entries (two others with one name refuse the archive too), overlapping entries and headers that give two
+  names: as in any run, over the whole archive.
+- The size, growth and checksum of the file itself: as in any run. `--allow-large` lifts the same limits.
+- What the others hold: nothing of them is unpacked from a ZIP or a plain tar (they are jumped over, so one file comes as fast
+  out of a big tar as out of a small one). Their sizes, declared or real, do not count, a bomb beside the file does nothing,
+  and there may be 100,000 of them, as nothing is made of them.
+- A compressed tar has to be unpacked up to its end, as the file may come last and a later entry may have its name too. None
+  of that is written, but all of it counts against the 512 MiB and the growth limit.
+
+A compressed archive is one file under its own name without the compression's extension: `--file x.tar` on `x.tar.gz` gives the
+tar as it is, which is what 7-Zip lists there. A NAME that is not in the archive, that is a folder, that two entries have, or
+that belongs to an entry never unpacked is an ordinary error (exit 2, kind `other`): it says nothing against the archive.
+
+**The free space** (`--allow-large`, HEI-100, 2026-12-22). A large run never fills the disk: it leaves 1 GiB free, or a
+twentieth of a disk smaller than 20 GiB (a USB stick). What the archive says it unpacks to is held against the rest before
+anything is written: for a ZIP the sizes in its directory (only of the files that will be written: not those left out by
+`--only`, nor encrypted ones), for a plain tar its own size (which also counts what is left out of it, so one that would
+just fit can be refused), in any tar each file's size before that file. The caps come first: an archive that says it holds
+more than 1 TiB is a bomb, however full the disk is. A compressed tar and a single compressed file say nothing in front, and
+a header can lie, so what is really written is counted against the same free space: the bytes, and 4 KiB for every folder
+and file made, or one block of the disk where that is larger, as on an exFAT stick (an archive of folders holds no bytes at
+all). The free space is looked at again after every 16 MiB counted that way, as other programs write too. Either way the
+refusal is kind `write`, and everything written is removed: a bomb in a `.tar.gz` can still use the free space up to the
+reserve before it is stopped. How many files a filesystem can hold is not counted: ext4 has a fixed number and can run out
+of it before its space, which stops the run the same way. A filesystem that does not say how much is free (some network
+ones) is not checked. An ordinary run is not checked either: it writes 512 MiB at most, and its files and folders, 10,000 of
+each at most, take 78 MiB more on ext4.
 
 Refused, the whole archive, before or while writing: a name that is absolute or climbs out with `..` ("zip slip", also when it
 only becomes `..` once cleaned), files that share bytes (overlapping entries, quines), a file whose two headers give two
@@ -251,7 +298,9 @@ names, two entries with one name (or a file and a folder), a name over 255 bytes
 that does not match, a cut-short archive). Left out and listed in `skipped`: links, hard links, devices, FIFOs, sockets (never
 made), encrypted entries (Heimdall cannot look inside), compression methods it does not read, and with `--only` every file of
 another kind (`--only ttf,otf,ttc,woff2` for fonts; folders are then made only for the files kept). Names are cleaned: control
-characters become `_`, invisible and direction-changing characters are removed. Files are written 0600, never runnable: a
+characters become `_`, invisible and direction-changing characters are removed. A ZIP made on Windows may give a name in an
+old code page and once more in Unicode (WinZip, WinRAR, Info-ZIP): the file gets the Unicode one (2026-12-22, HEI-118; it was
+`M_ller.txt` before), and both are checked. Files are written 0600, never runnable: a
 program inside loses its run permission. Each file is then checked by `scan` (ClamAV included).
 
 On any refusal, of the archive or of a file in it, everything written is removed, OUTDIR too, and `refused` says why in plain
@@ -271,24 +320,33 @@ disk, and the document says what kind of refusal it was, next to the text, for a
  "kind":"bomb","limit":"size","value":537001984,"max":536870912,"allowable":true}
 ```
 
-`kind` is `bomb` (every size, ratio and entry limit, and a bomb's overlapping entries or lying headers), `escape`, `trick`,
-`scan` (a file unpacked from it was refused by the checks) or `other` (damaged, two entries with one name, unsupported, a write
-error, a usage error). Only a bomb that is a limit has `limit` (`size` for the archive in all, `file-size` for one file in it, `ratio` or
-`entries`), `value` (what had been counted when the limit was crossed and unpacking stopped: bytes, times the packed size,
-or files; a lower bound, not the archive's final size), `max` (what the limit allowed) and `allowable`: true when another
-run with `--allow-large` might pass that limit, false when this run already had it (it hit the caps) or `value` is already
-over the caps. A window offers Allow only then.
+`kind` is `bomb` (every size, ratio, entry and folder limit, and a bomb's overlapping entries or lying headers), `escape`,
+`trick`, `scan` (a file unpacked from it was refused by the checks), `write` (HEI-102: no verdict on the archive, the work
+could not be done: the disk is full or has too little room for it, OUTDIR could not be made, the sandbox could not start, or
+xz, zstd or bzip2 is not installed or could not start; `other` until 2026-12-22) or `other` (damaged, two entries with one
+name, unsupported, a usage error). Only a bomb that is a limit has `limit` (`size` for the archive in all, `file-size` for
+one file in it, `ratio`, or `entries` for too many entries or too many folders: `refused` says which), `value` (what had
+been counted when the limit was crossed and unpacking stopped: bytes, times the packed size, entries or folders; a lower
+bound, not the archive's final size), `max` (what the limit allowed) and `allowable`: true when another run with
+`--allow-large` might pass that limit, false when this run already had it (it hit the caps) or `value` is already over the
+caps. A window offers Allow only then.
 `files` lists what was checked before the stop (a file `scan` refused names itself in `refused`: "NAME: reason").
-Exit 0 done, 1 refused, 2 a usage or reading error (OUTDIR exists, the archive cannot be read; `--json` still prints the
-document with `refused` saying why).
+
+`"scan": "partial"` is added, whatever the verdict, when ClamAV ran but did not look at everything that was unpacked (HEI-100):
+it keeps its own limits (256 MiB a file, 512 MiB scanned) also after `--allow-large`, so a big video comes back with
+`"clamav":"not-fully-scanned"` and the verdict `warn`; it is not refused. Without the key ClamAV looked at all of it, or, when
+every file says `"clamav":"unavailable"`, at nothing.
+
+Exit 0 done, 1 refused, 2 a usage or reading error (OUTDIR exists, the archive cannot be read, the file asked for with
+`--file` cannot be given; `--json` still prints the document with `refused` saying why).
 
 **The sandbox.** The unpacking runs in a process of its own (`heimdall-fileguard extract-worker`, the same program) that opens
 the archive and OUTDIR, then shuts itself in with **Landlock**: it may create files and folders only inside OUTDIR, read and run
 only what is under `/usr` (the decompressors), nothing else (not my home, not `/etc`); TCP is shut where the kernel's Landlock
 knows networks (version 4), and signals and abstract sockets where it knows scopes (version 6). It also takes an empty network
-namespace when the kernel allows it. The parent sets its limits before it starts: 1 GiB of memory (address space), 120 s of
-processor time, 256 MiB per file, 64 open files, no core dump, and kills it after 300 s. A worker that dies of those limits is a
-refusal ("the archive could not be unpacked safely"). I chose Landlock over bubblewrap: it is in the kernel (5.13 and later,
+namespace when the kernel allows it. The parent sets its limits before it starts: 1 GiB of memory (address space; enough for
+the 100,000 files `--allow-large` may open, which a test unpacks), 120 s of processor time, 256 MiB per file, 64 open files,
+no core dump, and kills it after 300 s. A worker that dies of those limits is a refusal ("the archive could not be unpacked safely"). I chose Landlock over bubblewrap: it is in the kernel (5.13 and later,
 also on the Raspberry Pi), needs nothing installed and costs a few system calls, not a process of its own. Without it (an old
 kernel) the unpacking runs under the limits and the namespace only, and says so on standard error. `scan` runs an archive's dry
 run in the same worker.
@@ -326,18 +384,21 @@ following links) runs in a scope of its own (`systemd-run --user --scope`, 2 GiB
   strips all point at the same bytes is refused.
 - safe file intake (`src/extract/tests.rs`, `src/scan/tests.rs`, `tests/cli.rs`): archives built byte by byte in the tests: a
   classic ZIP bomb, `--allow-large` (a big archive of low ratio and a bomb under the lifted limits unpack; at the caps, with a name that escapes, a file named two ways, overlapping entries or a lying header, the refusal stands; the JSON of each kind), many small bombs that only the overall ratio catches, overlapping entries (Fifield's) and entries sharing one
-  header (a quine), more entries than the limit, a header that says less or more than the file holds, a wrong checksum, two names
+  header (a quine), more entries than the limit, more folders than the limit (named in the files' paths only, listed, in a ZIP
+  and a tar.gz; as many as the limit pass, `--allow-large` makes them all), a header that says less or more than the file holds, a wrong checksum, two names
   for one file, zip slip names (`..`, absolute, `C:`, backslashes, a `..` that only appears once cleaned), links, devices,
   FIFOs, encrypted entries, archives in archives, every cut-short version of a ZIP, a tar and a tar.gz, a tar.gz bomb, GNU and
   pax long names, a base-256 size, and xz, zstd and bzip2 bombs through the system's programs where installed. Every bomb test
   stops after a few megabytes. ClamAV is a stand-in script (the only "virus" is the EICAR test string, put together at run time);
-  the commands' JSON keys and exit codes are checked as Yggdrasil uses them; the sandbox is checked in a child process (the home
+  the commands' JSON keys and exit codes are checked as Yggdrasil uses them; one file out of every format (`--file`): nothing
+  else written, a bomb beside it left alone, bad names elsewhere still refused, a name that is missing, a folder, there twice or
+  a link an error with nothing left behind; the sandbox is checked in a child process (the home
   cannot be read, nothing outside OUTDIR written); the watcher refuses a program dressed as a font copied into Documents and a
   ZIP bomb in Downloads, and follows `folders_guard`.
 
 **Fuzzing.** Seven targets (`src/fuzzing.rs`): the guard under every file name, every cleaner (and its output cleaned again),
 the ZIP reader, the PDF scanner, the markup reader, the look-alike check, and the extraction's dry run (ZIP, tar, gzip, names;
-never more unpacked than its limit). `cargo +nightly fuzz run privacy_guard seeds/privacy_guard` (and `privacy_strip`,
+never more unpacked than its limit, and one file asked for is that one or a refusal). `cargo +nightly fuzz run privacy_guard seeds/privacy_guard` (and `privacy_strip`,
 `privacy_zip`, `privacy_pdf`, `privacy_markup`, `privacy_lookalike`, `privacy_extract`) in
 `rust/fuzz`. In the ordinary tests (`tests/fuzz_smoke.rs`) the same bodies run on the samples, on every cut-short version, on
 mutated versions and on random bytes, and on every `crash-*` file in `rust/fuzz/seeds/privacy_*` (inputs that once broke

@@ -58,29 +58,40 @@ pub fn zip(data: &[u8]) {
 }
 
 /// The extraction (its dry run) on bytes as a ZIP, a tar, a gzipped tar or file, and the name cleaning: never a panic, and
-/// never more unpacked than the limit (and one buffer).
+/// never more unpacked than the limit (and one buffer). One file out of them is that one or a refusal.
 pub fn extract(data: &[u8]) {
     use crate::extract::{self, Discard, Limits, Options};
     let o = Options {
-        only: vec![],
         limits: Limits {
             total: 4 << 20,
             per_file: 1 << 20,
             entries: 64,
+            folders: Some(64),
             ratio: 100,
             entry_allowance: 256 << 10,
             total_allowance: 512 << 10,
         },
+        ..Options::default()
     };
     let bound = o.limits.total + (128 << 10);
-    let z = extract::zip(&data, &o, &mut Discard);
-    assert!(z.unpacked <= bound, "the ZIP reader ran over its limit");
-    let mut r: &[u8] = data;
-    let t = extract::stream(&mut r, data.len() as u64, "x.tar", false, &o, &mut Discard);
-    assert!(t.unpacked <= bound, "the tar reader ran over its limit");
-    let mut g = flate2::read::MultiGzDecoder::new(data);
-    let t = extract::stream(&mut g, data.len() as u64, "x.gz", true, &o, &mut Discard);
-    assert!(t.unpacked <= bound, "the gzip stream ran over its limit");
+    let size = data.len() as u64;
+    let run = |kind: &str, o: &Options| match kind {
+        "ZIP" => extract::zip(&data, o, &mut Discard),
+        "tar" => extract::stream(&mut &data[..], size, "x.tar", false, o, &mut Discard),
+        _ => extract::stream(&mut flate2::read::MultiGzDecoder::new(data), size, "x.gz", true, o, &mut Discard),
+    };
+    for kind in ["ZIP", "tar", "gzip"] {
+        let all = run(kind, &o);
+        assert!(all.unpacked <= bound, "the {kind} reader ran over its limit");
+        for f in all.files.first().into_iter().chain(all.files.last()) {
+            let file = extract::clean_name(f.path.as_bytes()).ok();
+            let one = run(kind, &Options { file, limits: o.limits.one_file(), ..Options::default() });
+            assert!(one.unpacked <= bound, "the {kind} reader ran over its limit for one file");
+            let came: Vec<&str> = one.files.iter().map(|w| w.path.as_str()).collect();
+            assert!(one.refused.is_some() || came == [f.path.as_str()], "{kind}: asked for {}, came {came:?}", f.path);
+            assert!(all.refused.is_some() || one.refused.is_none(), "{kind}: all of it unpacks, {} does not", f.path);
+        }
+    }
     let _ = extract::detect(data);
     let _ = extract::clean_name(&data[..data.len().min(4096)]);
 }
