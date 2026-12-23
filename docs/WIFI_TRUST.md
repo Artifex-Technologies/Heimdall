@@ -414,10 +414,13 @@ and nowhere else: a text-only login has nothing that shows a notification. Its p
 service belong to `graphical-session.target`, as the desktop's own user units do. They start and stop with it.
 
 - **At the start of a session** the notifier runs once, so a verdict from before the sign-in is shown then. It waits up to 30
-  seconds for the panel to come up.
+  seconds for the panel to come up. Where nothing can show a notice yet and `notify-send` fails at once, it tries again for
+  five minutes (`--retry 300` in its service: after 5 seconds, then less often, at last every 30).
 - **Shown means shown.** `~/.local/state/heimdall/wifi-notified.json` notes a notice only when `notify-send` succeeded. One that
-  could not be shown is tried again at the next verdict or event, and at the next start of a session. A session that crashes
-  and starts again shows nothing twice.
+  could not be shown in those five minutes is tried again at the next verdict or event, and at the next start of a session. A
+  session that crashes and starts again shows nothing twice.
+- **Not systemd's `Restart=`.** Tried on 2026-12-22 in a container: once the service reaches its start limit, systemd switches
+  the path unit off too (`unit-start-limit-hit`), and no later verdict is shown in that session.
 - **A network I have left:** "Disconnect, or turn on a VPN" makes no sense hours later. When the guard knows no Wi-Fi
   connection and NetworkManager has none either, a verdict that was not shown yet is dropped (the file keeps its time as
   `left`), and so are the guard's words about the VPN and the router there. "Disconnected from NAME" is still shown.
@@ -427,7 +430,9 @@ service belong to `graphical-session.target`, as the desktop's own user units do
 The path unit is on for every account (`systemctl --global enable heimdall-wifi-notify.path`, on a first install) and is the one
 switch for both. Up to 2026-12-22 it belonged to `default.target`, so it ran in every login, and in a text-only one a verdict
 failed to show and still counted as shown. An upgrade moves the old link (`packaging/net/heimdall-wifi-notify.hook`); where I
-had switched the unit off, it stays off. A text-only login that is open during the upgrade keeps the old unit until it ends.
+had switched the unit off, it stays off. A removed package leaves its link behind, so the hook also runs when the package is
+installed again (which switches the notifier on, as every first install does). A text-only login that is open during the
+upgrade keeps the old unit until it ends.
 
 `heimdall-wifi-aps-ask.path` (the "Join it" question, next section; with the package) is still on in every login. Since
 2026-12-18 both are only for people's accounts (`ConditionUser=!@system`, HEI-108): the login screen's greeter is a system
@@ -437,7 +442,8 @@ could answer it. The notifier's service has the same condition, because the path
 
 Tests: `UserUnits` in `packaging/tests/test_install_layout.py` (every user unit on for every account has the condition;
 systemd's own answer as the greeter, uid 955 in a virtual machine, and as uids 1000 and 60000; the units' targets; the
-upgrade's hook), `what_could_not_be_shown_is_not_noted_as_shown`, `a_verdict_that_comes_while_one_is_shown_is_shown_too` and
+upgrade's hook), `what_could_not_be_shown_is_not_noted_as_shown`,
+`a_notice_that_cannot_be_shown_yet_is_tried_again_for_a_while`, `a_verdict_that_comes_while_one_is_shown_is_shown_too` and
 `a_verdict_on_a_network_the_computer_has_left_is_not_shown` in `rust/heimdall/tests/cli_wifitools.rs`. On 2026-12-22 I also
 ran the units in real user managers in a container: a text-only login, a graphical one whose panel took three seconds, a
 session that crashed and started again, a login screen's account, and an upgrade with pacman while two people were signed in.

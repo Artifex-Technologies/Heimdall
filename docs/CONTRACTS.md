@@ -35,8 +35,9 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   (`internal/attack/tags.tsv`) may change with a note; the reasons and the gap list are in [ATTACK.md](ATTACK.md).
 - **Who:** Yggdrasil Settings > Security (the Explain button; the names from `explain.attack`), the panel's notifications
   ("What to do"; at a sign-in it reads the whole list, `n=500`, and announces the critical alerts the account does not know
-  yet. It knows them by `detector_id`, `event_kind`, `summary`, `event_text` and `session_id`, never by `time`, and leaves
-  out one whose `fields.sha256` `GET /v1/quarantine` lists as `released`), Sarina (both fields, from the API and the file).
+  yet. It knows one by `detector_id`, `event_kind`, `summary`, `event_text`, `session_id` and, of these two, `fields.since`
+  or else `time`; it leaves out one whose `fields.sha256` `GET /v1/quarantine` lists as `released` or `immune`: a person
+  decided about that file), Sarina (both fields, from the API and the file).
   Field names in an alert's `fields` are stable (Sarina reads `verdict` and `verdict_reason` before advising); `hardening`
   alerts may carry `cve`, and `GET /v1/audit`'s `hardening` entries too (omitted when empty). Since 2026-12-02 (HEI-34)
   the detector `package-malware` (always critical, kind `package_malware`, ATT&CK T1195.002) names a file of an installed
@@ -48,6 +49,15 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   of the first such connection only. Since 2026-12-02 (HEI-47) no alert carries a `name` field from a `new_connection`
   event (the name a program looked up, while `heimdalld dns-names` is on): it stays in the daemon's memory, out of the
   alert log, the journal, `/v1/alerts` and the mesh; another event's `name` (a device) is kept as before.
+- **A repeat, or something new:** `fields.since` (RFC 3339, HEI-110, 2026-12-23, the Rust heimdalld only) is on the alerts
+  about something that stands and that heimdalld finds again each time it starts: a remote-access tool's package, module,
+  tunnel interface or start file, a shell on a socket, a hidden process or socket, another machine in the router's place. It
+  is the time heimdalld first saw it. Such an alert comes again at every start with a new `time` and the same `since`; once
+  it was gone while heimdalld ran and came back, `since` is new. An alert without `since` is about something that happened
+  at its `time` (a watched file that changed: `new_hash` says into what), and so are all alerts of an older heimdalld, which
+  repeats what stands with nothing that says so. heimdalld keeps the times in `standing-remote-access.json`,
+  `standing-crossview.json` and `standing-router.json` beside the alert log (root's, 0600, internal); without them what
+  stands is new once.
 - **Waiting for the next alert** (2026-11-30, the Rust heimdalld only): `GET /v1/alerts/wait?after=N&timeout=S` answers
   `{"seq":M}`, the count of alerts raised since the daemon started. With `after` equal to the count now, it answers when
   an alert is raised or after `S` seconds (default 25, at most 60) with the count then; with another `after`, or none, at
@@ -56,7 +66,7 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   the list. At most 8 callers wait at once (`503` for the next: ask `/v1/alerts` as before); a heimdalld from before
   answers `404`. `400` for an `after` or `timeout` that is no whole number. The same accounts as every endpoint.
 - **Where:** `rust/heimdall/src/alert.rs` (`Ring::watch`), `api.rs` (`wait_request`, `wait_elsewhere`), `explain.rs`,
-  `attack.rs`, `verify.rs`.
+  `attack.rs`, `verify.rs`, `sources/standing.rs` (`since`).
 
 ## Telemetry's last hour: `GET /v1/telemetry`
 

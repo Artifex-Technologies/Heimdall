@@ -14,7 +14,7 @@
 
 use crate::event::{Event, Fields};
 use crate::gotime::Time;
-use crate::sources::{Msg, Source};
+use crate::sources::{standing::Standing, Msg, Source};
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
@@ -229,11 +229,19 @@ pub struct CrossView<V: Views> {
     suspects: BTreeSet<String>,
     /// What was reported and is still hidden (not reported again).
     reported: BTreeSet<String>,
+    /// Since when it is hidden (standing.rs).
+    pub standing: Standing,
 }
 
 impl<V: Views> CrossView<V> {
     pub fn new(views: V) -> CrossView<V> {
-        CrossView { views, next: Instant::now() + Duration::from_secs(60), suspects: BTreeSet::new(), reported: BTreeSet::new() }
+        CrossView {
+            views,
+            next: Instant::now() + Duration::from_secs(60),
+            suspects: BTreeSet::new(),
+            reported: BTreeSet::new(),
+            standing: Standing::default(),
+        }
     }
 
     /// One look at both views.
@@ -286,19 +294,23 @@ impl<V: Views> CrossView<V> {
         let mut out = Vec::new();
         for (key, (text, fields)) in &found {
             if self.suspects.contains(key) && !self.reported.contains(key) {
-                out.push(Event {
+                let mut e = Event {
                     source: "crossview".into(),
                     session_id: String::new(),
                     time: Time::now(),
                     kind: "crossview".into(),
                     text: text.clone(),
                     fields: fields.clone(),
-                });
+                };
+                self.standing.mark("hidden", key, &mut e);
+                out.push(e);
                 self.reported.insert(key.clone());
             }
         }
         // what is no longer hidden is forgotten (reported again if it hides again)
         self.reported.retain(|k| found.contains_key(k));
+        self.standing.keep("hidden", |k| found.contains_key(k));
+        self.standing.save();
         self.suspects = found.into_keys().collect();
         out
     }
@@ -392,7 +404,10 @@ mod tests {
         assert!(cv.poll().is_empty());
         cv.views.hide = true;
         assert!(cv.poll().is_empty());
-        assert_eq!(cv.poll().len(), 2, "hidden again: reported again");
+        let back = cv.poll();
+        assert_eq!(back.len(), 2, "hidden again: reported again");
+        // and since when, which a restarted heimdalld keeps (standing.rs)
+        assert!(ev.iter().zip(&back).all(|(e, b)| !e.f("since").is_empty() && e.f("since") != b.f("since")));
         let crit = crate::detect::CrossViewDetector.inspect(&ev[1]);
         assert_eq!(crit.len(), 1);
         assert!(crit[0].summary.contains("rootkit") && crit[0].severity == crate::event::Severity::Critical);

@@ -5,7 +5,11 @@ PartOf=graphical-session.target
 After=graphical-session.target
 # the path unit starts this at every session's start (Wants=), even where its own condition keeps it from watching
 ConditionUser=!@system
+# a Wi-Fi that keeps dropping changes the verdict many times in a few seconds; at systemd's limit (five starts in ten seconds) the
+# path unit would fail too, and no later network would be shown for the rest of the session
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/heimdall-wifi-notify
+# nothing shows notices yet (a panel that is still coming up): again for five minutes, then at the next change or session
+ExecStart=/usr/bin/heimdall-wifi-notify --retry 300

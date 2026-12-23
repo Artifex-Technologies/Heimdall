@@ -85,7 +85,7 @@ class Layout(unittest.TestCase):
             ("usr/lib/systemd/system/heimdall-wifi-check@.service", "ExecStart=/usr/bin/heimdall-wifi-check --uuid %i"),
             ("usr/lib/NetworkManager/dispatcher.d/50-heimdall-wifi-guard", "/usr/bin/heimdall-wifi-guard"),
             ("usr/lib/NetworkManager/dispatcher.d/pre-up.d/50-heimdall-wifi-guard", "/usr/bin/heimdall-wifi-guard pre-up"),
-            ("usr/lib/systemd/user/heimdall-wifi-notify.service", "ExecStart=/usr/bin/heimdall-wifi-notify"),
+            ("usr/lib/systemd/user/heimdall-wifi-notify.service", "ExecStart=/usr/bin/heimdall-wifi-notify --retry 300"),
             ("usr/lib/systemd/system/heimdall-wifi-aps.service", "ExecStart=/usr/bin/heimdall-wifi-aps watch"),
             ("usr/lib/systemd/user/heimdall-wifi-aps-ask.service", "ExecStart=/usr/bin/heimdall-wifi-aps ask"),
             ("usr/lib/systemd/system/heimdall-net-gate-boot.service", "ExecStart=/usr/bin/heimdall-net-gate boot"),
@@ -324,19 +324,28 @@ class UserUnits(unittest.TestCase):
         for unit in (path, service):
             self.assertIn("PartOf=graphical-session.target", settings(unit, "[Unit]"))
         self.assertIn("Wants=heimdall-wifi-notify.service", settings(path, "[Unit]"))
+        # at a start limit the path unit would fail too, and nothing more would be shown in this session
+        self.assertIn("StartLimitIntervalSec=0", settings(service, "[Unit]"))
         self.assertIn("After=graphical-session.target", settings(service, "[Unit]"))
+        # systemd's own Restart= needs a start limit, and one that is reached switches off the path unit too
+        self.assertEqual(settings(service, "[Service]", "Restart"), [])
         # a path unit is ordered before paths.target, which the session's target comes after: this would be a cycle
         self.assertEqual(settings(path, "[Unit]", "After="), [])
 
     def test_an_upgrade_moves_the_notifier_to_the_graphical_session(self):
         """HEI-110: the path unit was on for every login (default.target), by a link heimdall-enable-defaults made; it never
-        runs again on an upgrade. The upgrade's hook moves the link, and switches nothing on that was off."""
+        runs again on an upgrade. The hook moves the link, and switches nothing on that was off. A package that is removed
+        leaves the link, so the hook runs on an install too, before heimdall-enable-defaults switches the unit on."""
         d, r = install(True)
         self.assertEqual(r.returncode, 0, r.stderr)
         with open(os.path.join(d, "usr/share/libalpm/hooks/20-heimdall-wifi-notify.hook")) as fh:
             hook = fh.read()
-        self.assertEqual(settings(hook, "[Trigger]"),
-                         ["Operation = Upgrade", "Type = Path", "Target = usr/lib/systemd/user/heimdall-wifi-notify.path"])
+        self.assertEqual(settings(hook, "[Trigger]"), ["Operation = Install", "Operation = Upgrade", "Type = Path",
+                                                       "Target = usr/lib/systemd/user/heimdall-wifi-notify.path"])
+        # pacman runs the hooks in the order of their names
+        self.assertEqual(sorted(h for h in os.listdir(os.path.join(d, "usr/share/libalpm/hooks"))
+                                if h in ("20-heimdall-wifi-notify.hook", "heimdall-install.hook"))[0],
+                         "20-heimdall-wifi-notify.hook")
         run = settings(hook, "[Action]", "Exec = ")[0][len("Exec = "):]
         self.assertIn("When = PostTransaction", settings(hook, "[Action]"))
         if not shutil.which("systemctl"):
@@ -356,6 +365,13 @@ class UserUnits(unittest.TestCase):
         os.symlink("/usr/lib/systemd/user/" + unit, old)
         self.assertEqual(upgrade(), (False, True), "on in every login: now in the graphical session")
         self.assertEqual(upgrade(), (False, True), "the next upgrade changes nothing")
+        # the old package removed, the new one installed: its link is still there, and what the install step switches on
+        os.remove(new)
+        os.makedirs(os.path.dirname(old), exist_ok=True)
+        os.symlink("/usr/lib/systemd/user/" + unit, old)
+        self.assertEqual(upgrade(), (False, True))
+        r = subprocess.run(["systemctl", "--root=" + d, "--global", "enable", unit], capture_output=True, text=True)
+        self.assertEqual((r.returncode, os.path.lexists(old), os.path.lexists(new)), (0, False, True), r.stderr)
 
     def test_systemd_skips_them_for_a_system_account_and_starts_them_for_a_person(self):
         units, _ = user_units()

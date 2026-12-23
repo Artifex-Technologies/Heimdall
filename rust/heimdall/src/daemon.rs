@@ -479,10 +479,15 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
     // daemon keeps its own beside its alert log (starting from the Go daemon's, read-only)
     let own_dir = std::path::Path::new(&cfg.alert_log_path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     let offsets = |s: sources::files::LinesSource| if own_dir.is_empty() { s } else { s.offset_in(&own_dir) };
+    // what is only heimdalld's: beside the alert log, else in its state folder
+    let state_dir = if own_dir.is_empty() { "/var/lib/heimdall" } else { own_dir.as_str() };
+    let standing = |name: &str| sources::standing::Standing::load(&format!("{state_dir}/standing-{name}.json"), "/proc");
     if !cfg.wifi_results.is_empty() {
         srcs.push(Box::new(offsets(sources::files::LinesSource::wifi(&cfg.wifi_results))));
         let dir = std::path::Path::new(&cfg.wifi_results).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-        srcs.push(Box::new(sources::files::RouterSource::new(&format!("{dir}/current.json"), "/proc")));
+        let mut router = sources::files::RouterSource::new(&format!("{dir}/current.json"), "/proc");
+        router.standing = standing("router");
+        srcs.push(Box::new(router));
         // on every network: a second DHCP server or IPv6 router (the dispatcher's lines and the kernel's IPv6 table; sends nothing)
         srcs.push(Box::new(sources::rogue::RogueSource::new(
             "/run/heimdall-net/netid.jsonl",
@@ -496,9 +501,8 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
         srcs.push(Box::new(offsets(sources::files::LinesSource::lan(&cfg.lan_dir))));
     }
     // what ClamAV found in the files of packages pacman installed (HEI-34, root's heimdall-pkgscan.service); the offset in
-    // the daemon's own folder (the findings' folder is root's): beside the alert log, else its state folder
-    let pkgscan_dir = if own_dir.is_empty() { "/var/lib/heimdall" } else { own_dir.as_str() };
-    srcs.push(Box::new(sources::files::LinesSource::pkgscan(crate::cli::pkgscan::FINDINGS, pkgscan_dir)));
+    // the daemon's own folder (the findings' folder is root's)
+    srcs.push(Box::new(sources::files::LinesSource::pkgscan(crate::cli::pkgscan::FINDINGS, state_dir)));
     if cfg.listen_watch {
         tables.listeners(sources::net::ListenWatcher::new("/proc"), Duration::from_secs(15));
         let ra = crate::remoteaccess::Catalog::builtin();
@@ -506,14 +510,16 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
             "watching for {} remote-access tools (installed packages and tunnel interfaces every 15s, connections by program)",
             ra.providers.len()
         ));
-        srcs.push(Box::new(sources::files::RaSource::new(ra, &cfg.pacman_db, "/sys/class/net")));
+        let mut remote = sources::files::RaSource::new(ra, &cfg.pacman_db, "/sys/class/net");
+        remote.standing = standing("remote-access");
+        srcs.push(Box::new(remote));
         // Tailscale's posture where it is installed (HEI-13): SSH, Funnel, Serve, its web interface, new devices
         srcs.push(Box::new(sources::tailscale::TailscaleSource::new("/usr/bin/tailscale", sources::tailscale::PEERS_FILE)));
         // what /proc and /proc/net leave out but the kernel answers for (a rootkit's mark), every five minutes
-        srcs.push(Box::new(sources::crossview::CrossView::new(sources::crossview::System {
-            proc_dir: "/proc".into(),
-            cgroup_dir: "/sys/fs/cgroup".into(),
-        })));
+        let sys = sources::crossview::System { proc_dir: "/proc".into(), cgroup_dir: "/sys/fs/cgroup".into() };
+        let mut hidden = sources::crossview::CrossView::new(sys);
+        hidden.standing = standing("crossview");
+        srcs.push(Box::new(hidden));
     }
     if !tables.is_empty() {
         srcs.push(Box::new(tables));

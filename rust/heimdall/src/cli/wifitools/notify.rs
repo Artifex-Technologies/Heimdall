@@ -3,16 +3,16 @@
 //! last.json, and hidden.json: a hidden network saved, once per profile) as desktop notifications. Unsafe and needs-care
 //! networks always get one; a safe network only the first time it is checked. Started by the user's heimdall-wifi-notify.path
 //! when one of these files changes, and once when a graphical session starts, for what came before the sign-in; arguments are
-//! ignored. A notice is noted as shown only when notify-send says so: one that could not be shown is tried again at the next
-//! run (HEI-110). The notice of an untrusted network that needs care or is not safe has a "Trust this network" button
-//! (HEI-16, below).
+//! ignored, but for the unit's `--retry SECONDS`. A notice is noted as shown only when notify-send says so: one that could not
+//! be shown is tried again for so long, and then at the next run (HEI-110). The notice of an untrusted network that needs care
+//! or is not safe has a "Trust this network" button (HEI-16, below).
 
 use super::guard::{is_uuid, lock_holds, pending};
 use super::py::{self, Dict, Load, PyErr, PyResult, Val};
 use std::ffi::OsString;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const PUB: &str = "/run/heimdall-wifi/last.json";
 const GUARD: &str = "/run/heimdall-wifi-guard/last.json";
@@ -268,9 +268,13 @@ fn verdict(seen: &mut Dict) -> PyResult<bool> {
 
 /// Shows what is new, one after the other, and notes each as soon as it is shown; one that fails keeps none of the others
 /// back. The path unit does not see a file that changes while this runs (a notice can wait for the panel to start), so it
-/// goes round again until the files are as they were at the start of a round.
-fn notify() -> PyResult<()> {
+/// goes round again until the files are as they were at the start of a round. Where nothing can show a notice yet, it tries
+/// again for `retry`, after 5 seconds and then less often. (Not systemd's Restart=: its start limit would also switch off the
+/// path unit, for the rest of the session, and a notice that was shown but could not be noted would come again and again.)
+fn notify(retry: Duration) -> PyResult<()> {
     let path = seen_path();
+    let until = Instant::now() + retry;
+    let mut nap = Duration::from_secs(5);
     let files = || [GUARD, HIDDEN, PUB].map(|p| std::fs::read(p).ok());
     let mut now = files();
     loop {
@@ -284,9 +288,14 @@ fn notify() -> PyResult<()> {
             }
         }
         let then = std::mem::replace(&mut now, files());
-        if then == now {
+        if then != now {
+            continue;
+        }
+        if failed.is_none() || Instant::now() + nap > until {
             return failed.map_or(Ok(()), Err);
         }
+        std::thread::sleep(nap);
+        nap = (nap * 2).min(Duration::from_secs(30));
     }
 }
 
@@ -435,7 +444,7 @@ fn trust_ask(uuid: &str, want: &str) -> PyResult<()> {
 }
 
 /// The program: exit 0, or 1 where the Python program it replaced stopped with a traceback. Arguments are ignored, but for
-/// the button's side (`trust-ask UUID STAMP`).
+/// the unit's `--retry SECONDS` and the button's side (`trust-ask UUID STAMP`).
 pub fn main(args: &[String]) -> i32 {
     let res = match args {
         [ask, rest @ ..] if ask == TRUST_ASK => match rest {
@@ -447,7 +456,8 @@ pub fn main(args: &[String]) -> i32 {
                 return 2;
             }
         },
-        _ => notify(),
+        [retry, secs, ..] if retry == "--retry" => notify(Duration::from_secs(secs.parse().unwrap_or(0))),
+        _ => notify(Duration::ZERO),
     };
     match res {
         Ok(()) => 0,

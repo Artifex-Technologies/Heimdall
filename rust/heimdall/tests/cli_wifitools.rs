@@ -541,6 +541,24 @@ fn what_could_not_be_shown_is_not_noted_as_shown() {
     assert_eq!((code, asked), (0, 0), "shown twice");
 }
 
+/// A panel that comes up a moment after the session starts: the unit's `--retry` shows the notice then, once, and gives up in
+/// the end. What was shown but cannot be noted is not shown again and again.
+#[test]
+fn a_notice_that_cannot_be_shown_yet_is_tried_again_for_a_while() {
+    let run = |test: &str, notify_send: &str, secs: &str, build: fn(&Root)| {
+        let r = new_root(test);
+        notify_root(&r, Some(r#"{"time": "t1", "ssid": "Cafe", "verdict": "caution", "reasons": ["x"]}"#), None, None);
+        build(&r);
+        recorder(&r, "notify-send", notify_send);
+        let out = r.run_as("/usr/bin/heimdall-wifi-notify", &rust_bin(), &["--retry", secs], &notify_opts());
+        (out.code, r.read_str("/.fake-argv").matches("notify-send [").count(), r.read(SEEN).is_some())
+    };
+    let late = "[ -e /srv/up ] || { : > /srv/up; exit 1; }\n";
+    assert_eq!(run("notify-late", late, "60", |r| _ = r.mkdir("/srv", 0o777)), (0, 2, true), "shown at the second try");
+    assert_eq!(run("notify-never", "exit 1\n", "6", |_| ()), (1, 2, false), "five seconds later once more, then no more");
+    assert_eq!(run("notify-no-state", "exit 0\n", "60", |r| _ = r.write("/home/owner/.local/state", "")), (1, 1, false));
+}
+
 /// A notice can wait for the panel to start, and the path unit does not see what changes meanwhile: a verdict that comes
 /// while one is shown is shown by the same run.
 #[test]
