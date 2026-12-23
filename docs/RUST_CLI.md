@@ -170,10 +170,9 @@ drafts (`rules.rs`).
   and time, never over a file), twice; `release-if-proven` without proof; `forget`, twice; `export`; usage errors; as a user.
   The daily `inventory` twice (programs, units, desktop files; a data file left out); `run-requests` with a proven release
   (the inventory saw the file two days before), an unproven one, a copy of what Limbo held, one that does not hash to its
-  name, an analysis (no Limbo here), a wrong type, not JSON, a link, a folder, a name that is not hex, then again while
-  Sarina is contained; `take-limbo` and `analyze` by hand. `rule`: drafts as a user and as root, a refused draft, an unknown
-  sample, a missing file, `list`, `show`, `test` passing and failing (`--fp` before and after the id), `approve` refused by
-  the guard without a terminal, `reject`. `scan-files`: usage errors, a scan as root and as a user, `--state` remembering
+  name, an analysis (no Limbo here), then again while Sarina is contained; `take-limbo` and `analyze` by hand. `rule`:
+  drafts as a user and as root, a refused draft, an unknown sample, a missing file, `list`, `show`, `test` passing and
+  failing (`--fp` before and after the id), `approve` refused by the guard without a terminal, `reject`. `scan-files`: usage errors, a scan as root and as a user, `--state` remembering
   unchanged files and forgetting them when a rule is added, `--exclude` folders and globs (a malformed one), `--max-mb`, a
   link, an unreadable file, `./` and trailing-slash roots, and a ClamAV that reports nothing.
 - Unit tests: Go's own `filepath.Match` table; every cut and one-byte change of a real program's first 4 KiB through the ELF
@@ -191,6 +190,11 @@ Not 1:1, on purpose:
   its report (no real program has compressed sections there).
 - The analysis's HTTP request to Limbo carries the same method, path and body; its headers are not Go's byte for byte
   (Limbo reads only the body).
+- `run-requests` refuses with a line what Go drops without a word, names each request for Sarina, and leaves those that still
+  wait for her in the folder until their turn (HEI-97; docs/IMMUNITY.md, "The request queue"). These run the port alone:
+  `every_request_of_a_run_is_carried_out_or_refused_with_a_line` (a wrong type, not JSON, a link, a folder, a name that is not
+  hex; Sarina contained, failing, switched off), `a_flood_of_requests_is_refused_and_gone` (the limits),
+  `accounts_take_turns_and_what_cannot_be_removed_is_not_run` and `a_stopped_run_leaves_what_waits_for_sarina_to_the_next`.
 
 
 
