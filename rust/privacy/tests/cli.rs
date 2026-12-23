@@ -497,6 +497,44 @@ fn a_hundred_thousand_files_in_a_tar_gz_unpack_under_the_workers_limits() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// HEI-115: a few KiB that would make 12,400 folders in an ordinary run are refused with a limit a window can show, and Allow
+/// helps. A source tree with a folder for each of its files, none of them listed, is not refused.
+#[test]
+fn an_archive_of_folders_is_refused_and_can_be_allowed() {
+    let h = home("folders");
+    let run = |archive: &Path, extra: &[&str]| {
+        let mut c = cmd(env!("CARGO_BIN_EXE_heimdall-fileguard"), &h);
+        c.env("HEIMDALL_CLAMAV", "off").args(["extract", "--json"]).args(extra).arg(archive).arg(h.join("out")).output().unwrap()
+    };
+    let deep = || (0..200).map(|i| (format!("{i:03}{}/f", "/d".repeat(61)), vec![]));
+    let zip: Vec<(String, Vec<u8>)> = deep().collect();
+    let zip = zip_of(&zip.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect::<Vec<_>>());
+    for (name, bytes) in [("deep.zip", zip), ("deep.tar.gz", tar_gz_of(deep()))] {
+        let a = h.join(name);
+        std::fs::write(&a, bytes).unwrap();
+        let o = run(&a, &[]);
+        let v = json_of(&o);
+        assert_eq!((o.status.code(), v["kind"].as_str(), v["limit"].as_str()), (Some(1), Some("bomb"), Some("entries")), "{name}: {v}");
+        // the 162nd file's folders are the ones too many
+        assert_eq!(
+            (v["value"].as_u64(), v["max"].as_u64(), v["allowable"].as_bool()),
+            (Some(10_044), Some(10_000), Some(true)),
+            "{name}: {v}"
+        );
+        assert_eq!(v["refused"], "it holds more than 10000 folders");
+        assert!(!h.join("out").exists(), "{name}: nothing is left");
+        let o = run(&a, &["--allow-large"]);
+        assert_eq!(o.status.code(), Some(0), "{name}: {}", json_of(&o)["refused"]);
+        assert!(h.join("out/199").join("d/".repeat(61)).join("f").is_file());
+        std::fs::remove_dir_all(h.join("out")).unwrap();
+    }
+    let tree = h.join("tree.tar.gz");
+    std::fs::write(&tree, tar_gz_of((0..9_900).map(|i| (format!("src/{:02}/{i:04}/mod.rs", i % 99), vec![])))).unwrap();
+    let o = run(&tree, &[]);
+    assert_eq!((o.status.code(), json_of(&o)["files"].as_array().unwrap().len()), (Some(0), 9_900), "{}", json_of(&o)["refused"]);
+    let _ = std::fs::remove_dir_all(&h);
+}
+
 /// Whether a test may have a mount namespace of its own (`with_mounts`); says so when it is skipped.
 fn mounts_allowed(test: &str) -> bool {
     let ok = Command::new("unshare").args(["--map-root-user", "--mount", "true"]).status().is_ok_and(|s| s.success());
