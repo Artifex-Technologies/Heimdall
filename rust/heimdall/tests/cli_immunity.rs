@@ -515,6 +515,14 @@ fn scan_files_as_go() {
     let (_, out) = p.step(&["scan-files", "/data/two"], &Opts::default());
     assert_eq!(out.code, 1);
     assert!(out.stdout.starts_with("INFECTED /data/two/big.zip: Heimdall.Test.Evil\n"), "{}", out.stdout);
+    // with clamd: what its settings exclude was not scanned, though clamdscan calls it OK in the end (HEI-121)
+    for r in [&p.rg, &p.rr] {
+        r.write("/run/clamav/clamd.ctl", "");
+        r.tool("clamdscan", "echo '/data/two/big.zip: Excluded'\necho '/data/two/big.zip: OK'\n");
+    }
+    let (_, out) = p.step(&["scan-files", "/data/two"], &Opts::default());
+    let why = "could not scan /data/two/big.zip: clamd's settings exclude it (ExcludePath)\n";
+    assert_eq!((out.code, out.stderr.as_str()), (2, why), "{}", out.stdout);
 }
 
 /// A scripted sarina-service on loopback (never the real one): the create and chat replies, every request it was sent, and

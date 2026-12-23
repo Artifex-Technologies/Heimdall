@@ -26,6 +26,15 @@ pub fn look_path(name: &str) -> Option<String> {
     None
 }
 
+/// clamdscan answers "OK" for these two and scans nothing (HEI-121).
+pub const EXCLUDED: &str = "clamd's settings exclude it (ExcludePath)";
+pub const IS_LINK: &str = "it is a link now, and ClamAV does not follow links";
+
+/// What a file is now: only regular files are given to ClamAV, but one can be swapped for a link before its turn.
+pub fn is_link(path: &[u8]) -> bool {
+    std::fs::symlink_metadata(OsStr::from_bytes(path)).is_ok_and(|m| m.file_type().is_symlink())
+}
+
 /// The scanner: clamdscan or clamscan, or none.
 pub struct ClamAv {
     bin: String,
@@ -48,9 +57,10 @@ impl ScanResult {
     }
 
     /// Whether this answer stays when ClamAV writes another line about the same file ("Virus(es) detected ERROR" after what it
-    /// found, or after the limit it stopped at): a find always, a limit unless the other line is a find.
+    /// found, or after the limit it stopped at): a find always, a limit unless the other line is a find. "OK" comes after
+    /// "Excluded" too; a find there means that a file with a line break in its name has written the "Excluded".
     fn stays(&self, found: bool) -> bool {
-        self.infected && !(found && self.at_limit())
+        self.infected && !(found && self.at_limit()) || !found && self.error == EXCLUDED
     }
 }
 
@@ -87,8 +97,9 @@ impl ClamAv {
 
     fn args(&self) -> Vec<OsString> {
         let mut a: Vec<OsString> = vec!["--no-summary".into()];
-        if self.bin.ends_with("clamdscan") {
-            a.push("--fdpass".into());
+        if self.is_daemon() {
+            // --verbose: it says which files clamd.conf excludes, before it calls them "OK"
+            a.extend(["--fdpass".into(), "--verbose".into()]);
         }
         a.push("--".into());
         a
@@ -104,6 +115,9 @@ impl ClamAv {
         args.push(OsStr::from_bytes(path).to_os_string());
         let (out, code) = combined(&self.bin, &args);
         parse_output(&mut res, &out);
+        if self.is_daemon() && !res.infected && res.error.is_empty() && is_link(path) {
+            res.error = IS_LINK.into();
+        }
         if res.infected || res.error.is_empty() && code == Some(0) {
             return (res, None);
         }
@@ -143,7 +157,10 @@ impl ClamAv {
                 continue;
             }
             if verdict == b"OK" {
-                res[idx] = ScanResult { path: paths[idx].clone(), ..Default::default() };
+                let error = if self.is_daemon() && is_link(&paths[idx]) { IS_LINK.into() } else { String::new() };
+                res[idx] = ScanResult { path: paths[idx].clone(), error, ..Default::default() };
+            } else if verdict == b"Excluded" {
+                res[idx].error = EXCLUDED.into();
             } else if let Some(sig) = verdict.strip_suffix(b" FOUND") {
                 res[idx] =
                     ScanResult { path: paths[idx].clone(), infected: true, signature: crate::gotext::lossy(sig), ..Default::default() };
@@ -217,12 +234,15 @@ fn parse_output(res: &mut ScanResult, out: &[u8]) {
                 continue;
             }
             res.infected = true;
+            res.error.clear();
             if let Some(i) = rfind(line, b": ") {
                 let v = &line[i + 2..];
                 res.signature = crate::gotext::lossy(v.strip_suffix(b" FOUND").unwrap_or(v));
             }
         } else if line.ends_with(b" ERROR") {
             res.error = crate::gotext::lossy(line);
+        } else if line.ends_with(b": Excluded") {
+            res.error = EXCLUDED.into();
         }
     }
 }
@@ -524,5 +544,33 @@ mod tests {
             parse_output(&mut r, out.as_bytes());
             assert_eq!(super::super::store::reference_answer(&r).as_deref(), Ok("Win.Test.EICAR_HDB-1"), "{out}");
         }
+        // "evil: Excluded", a line break and more is a name a file can have
+        let mut r = ScanResult::default();
+        parse_output(&mut r, b"/x: Excluded\n/x: Win.Test.EICAR_HDB-1 FOUND\n");
+        assert!(r.infected && r.error.is_empty(), "{r:?}");
+    }
+
+    /// clamdscan says "OK" for a path clamd.conf excludes and for a link (a file can become one after it was collected), and
+    /// scans neither (HEI-121). The stand-in answers as clamdscan 1.5.5 does, the exclusion with --verbose only.
+    #[test]
+    fn an_answer_that_scanned_nothing_is_never_clean() {
+        let d = std::env::temp_dir().join(format!("heimdall-scan-nothing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let bin = d.join("clamdscan");
+        let script = "#!/bin/sh\nv=\nfor a in \"$@\"; do\n  case \"$a\" in --verbose) v=1 ;; --*) ;;\n    *excluded*) [ -z \"$v\" ] || echo \"$a: Excluded\"; echo \"$a: OK\" ;;\n    *) echo \"$a: OK\" ;;\n  esac\ndone\n";
+        std::fs::write(&bin, script).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        for f in ["clean", "excluded"] {
+            std::fs::write(d.join(f), "fine").unwrap();
+        }
+        std::os::unix::fs::symlink("clean", d.join("link")).unwrap();
+        let c = ClamAv { bin: bin.to_str().unwrap().to_string() };
+        let paths = ["clean", "excluded", "link"].map(|f| d.join(f).into_os_string().into_vec());
+        let batch: Vec<String> = c.scan_batch(&paths).into_iter().map(|r| r.error).collect();
+        assert_eq!(batch, ["", EXCLUDED, IS_LINK]);
+        let one: Vec<bool> = paths.iter().map(|p| c.scan_file(p).1.is_none()).collect();
+        assert_eq!(one, [true, false, false]);
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

@@ -291,7 +291,9 @@ as root, past every place the downloads guard watches.
    installed (`scanned.json`) is not scanned again; one no longer installed is let go.
 4. Every package's files go to ClamAV in one run (`--file-list`): clamdscan with `--fdpass` where clamd's socket is there,
    else clamscan, which then loads its signatures once for the whole list, with the same limits as heimdall-fileguard
-   (below). At most an hour a run: what ClamAV did not reach stays in `pending.json` for the next scan.
+   (below). At most an hour a run: what ClamAV did not reach stays in `pending.json` for the next scan. clamdscan says "OK"
+   for a file clamd.conf excludes (`ExcludePath`) and for a link, and scans neither: both are "could not scan" in the journal
+   here, and in `heimdalld scan-files` (HEI-121).
 5. A file ClamAV knows becomes a line in `findings.jsonl` (root's, readable by all) and in the journal. The daemon reads
    that file once a minute and raises a **critical** `package-malware` alert naming the package, its version, the file
    and the signature (ATT&CK T1195.002). "Heuristics.Limits.Exceeded.*" means not fully scanned (journal only), never a

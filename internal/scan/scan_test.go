@@ -58,6 +58,8 @@ func TestTwoAnswersAboutOneFile(t *testing.T) {
 		"limit then find": {[]string{limit, sig, virus}, "Test.Virus"},
 		"find then limit": {[]string{sig, limit, virus}, "Test.Virus"},
 		"find then OK":    {[]string{sig, "OK"}, "Test.Virus"},
+		// the first line is a neighbour's name: "evil: Excluded", a line break, and more
+		"excluded then find": {[]string{"Excluded", sig, "Virus(es) detected ERROR"}, "Test.Virus"},
 	} {
 		out := ""
 		for _, l := range tc.lines {
@@ -73,6 +75,38 @@ func TestTwoAnswersAboutOneFile(t *testing.T) {
 		r := (&ClamAV{bin: script}).ScanBatch(context.Background(), []string{"/x/f"})[0]
 		if !r.Infected || r.Signature != tc.want || r.Error != "" {
 			t.Errorf("%s: a batch: %+v", name, r)
+		}
+	}
+}
+
+// clamdscan says "OK" for a path clamd.conf excludes and for a link (a file can become one after it was collected), and scans
+// neither (HEI-121). The stand-in answers as clamdscan 1.5.5 does, the exclusion with --verbose only.
+func TestAnAnswerThatScannedNothingIsNeverClean(t *testing.T) {
+	dir := t.TempDir()
+	clean, excluded, link := write(t, dir, "clean", "fine"), write(t, dir, "excluded", "fine"), filepath.Join(dir, "link")
+	if err := os.Symlink("clean", link); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, "clamdscan")
+	os.WriteFile(bin, []byte(`#!/bin/sh
+v=
+for a; do
+  case "$a" in
+    --verbose) v=1 ;;
+    --*) ;;
+    */excluded) [ -z "$v" ] || echo "$a: Excluded"; echo "$a: OK" ;;
+    *) echo "$a: OK" ;;
+  esac
+done
+`), 0o755)
+	c := &ClamAV{bin: bin}
+	r := c.ScanBatch(context.Background(), []string{clean, excluded, link})
+	if r[0].Error != "" || r[1].Error != excludedError || r[2].Error != linkError {
+		t.Errorf("a batch: %+v", r)
+	}
+	for p, ok := range map[string]bool{clean: true, excluded: false, link: false} {
+		if r, err := c.ScanFile(context.Background(), p); (err == nil) != ok {
+			t.Errorf("one file: %+v %v", r, err)
 		}
 	}
 }

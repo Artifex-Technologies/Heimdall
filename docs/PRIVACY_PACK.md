@@ -197,10 +197,15 @@ file is bigger than ClamAV's limits: the verdict is then at least `warn`, and a 
 refused, 1 when something is, 2 when a file could not be read (it is listed as `refused` with the reason) or the command was
 wrong. The text form gives one line per file, its reasons under it, and "ClamAV: ...".
 
-ClamAV gets the files as `/proc/self/fd/N` of descriptors this program opened: it scans the very file that was checked, and its
-answer cannot be confused by a name with ": " or a line break in it. `HEIMDALL_CLAMAV=off|clamscan|clamdscan` forces a choice.
+ClamAV gets the files as descriptors this program opened: it scans the very file that was checked, and its answer cannot be
+confused by a name with ": " or a line break in it. clamscan gets them as `/proc/self/fd/N`. clamdscan gets each as the standard
+input of a run of its own (`clamdscan --fdpass -`), because `/proc/self/fd/N` is a link: clamdscan skips links and still
+answers "OK", so until 2026-12-22 a file with a known signature counted as clean while clamd ran (HEI-121). Told to follow
+links it would open the file by its name again. An answer that is not about the file itself is `unavailable`, never `clean`.
+`HEIMDALL_CLAMAV=off|clamscan|clamdscan` forces a choice.
 
-**What ClamAV's start costs.** clamd keeps its signatures loaded and answers for a small file at once. clamscan loads all of them
+**What ClamAV's start costs.** clamd keeps its signatures loaded and answers for a small file at once; clamdscan's own start is
+a few milliseconds, and four run at a time (400 small files took 1.6 seconds on my busy computer). clamscan loads all of them
 each time it starts, whatever it is given: 8 to 12 seconds of processor time and 975 MiB on my computer (ClamAV 1.5.5,
 2026-12-22), the same for one small file as for 200. So the files of one run are handed over together, up to 200 to a start,
 and an archive of 200 files costs no more than one file taken out of it with `extract --file`, which is unpacked in a few
