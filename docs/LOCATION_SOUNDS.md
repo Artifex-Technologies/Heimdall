@@ -61,7 +61,9 @@ WirePlumber script (`heimdall/private-mic.lua`) then does three things while `he
    what the private microphone listens to; it is the default again when I switch enforcement off.
 2. **Linking.** Any recording stream WirePlumber would link to a device microphone (an app that picks a device by name, a
    remembered per-app choice, an ALSA or JACK program going through PipeWire) is linked to the private microphone instead.
-   The filter's own input is the only stream that reaches a device microphone.
+   The filter's own input is the only stream WirePlumber then links to a device microphone (on LykanOS also Sarina's, when I
+   allow it: below). That keeps apps on the private microphone, but it is no lock: a program running as me can still record
+   the real one, by opening the sound card itself or by switching enforcement off (HEI-33, not solved yet).
 3. **Hiding.** Ordinary PipeWire clients get no permission on device microphones, so device lists offer only "Microphone
    (private)" and nothing can link to a device microphone by hand. pipewire-pulse is one such client, which covers every
    PulseAudio app: browsers (Meet), Teams, Zoom, Webex, Discord, OBS.
