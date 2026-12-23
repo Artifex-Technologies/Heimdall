@@ -3,13 +3,15 @@
 When Sarina (or anything posing as Sarina) may be compromised, Heimdall stops Sarina in steps. Each step goes further only when the one
 before did not hold.
 
-0. **Evidence.** Before anything is stopped, Heimdall saves what is needed to learn what happened, in a root-only folder
+0. **Evidence.** Heimdall saves what is needed to learn what happened, in a root-only folder
    (`/var/lib/heimdall-evidence/<time>/`, `sudo heimdalld contain evidence` lists them): every process (Sarina's with the SHA-256
    of the program actually running, its memory map, open files and environment with secrets hidden), the network connections,
    what is on the graphics card and in the model server, the last hour of the system log, copies of Sarina's behaviour files that are
-   not as approved, and Sarina's newest sessions. Capped at 256 MiB; it takes seconds.
-1. **Contain.** A lock (`/etc/heimdall/contained`) is written first, so a Sarina that is just starting refuses. Then Sarina's service,
-   timers and every Sarina process are stopped, and the AI models are unloaded from the graphics card (Ollama, `keep_alive 0`).
+   not as approved, and Sarina's newest sessions. Capped at 256 MiB; it takes seconds. What only running processes can show is
+   saved before Sarina is stopped, and Sarina runs on for five seconds at most for it; the rest is saved after.
+1. **Contain.** A lock (`/etc/heimdall/contained`) is written first, so a Sarina that is just starting refuses. Then every Sarina
+   process is killed, Sarina's service and timers are stopped, and the AI models are unloaded from the graphics card (Ollama,
+   `keep_alive 0`).
    The lock survives a restart: nothing comes back until the owner releases Sarina. Limbo stops the runs Sarina's agents started
    and refuses new ones while the lock exists.
 2. **Check.** A minute later: is a Sarina process back, or a model loaded again? If not, containment held, and the desktop, games
@@ -18,6 +20,18 @@ before did not hold.
    restore`, see TRUST.md), so a file the attacker changed cannot corrupt Sarina when Sarina comes back. The login screen (and with it the
    desktop) and the model server are stopped, every program using the graphics card is killed (games too), an NVIDIA card is reset
    (its memory is cleared), and the computer restarts. The lock stays, so the restart does not bring Sarina back.
+
+## Nobody can hold it up
+
+Part of the evidence is in the hands of ordinary accounts: their processes, their folders, a file system whose program never
+answers. Whatever looks at these works in a process of its own that is left behind when it takes too long (HEI-119):
+
+- What Sarina's running processes show is waited for four seconds, the rest a minute, and moving one suspicious file into
+  quarantine two minutes. `notes.json` in the evidence folder names what did not answer in time, and the line in the journal counts it.
+- The check comes a minute after the stop, whatever the evidence does. After it, the evidence gets ten more minutes; before the
+  emergency step puts files back, two.
+- A Sarina process that was killed and cannot end yet, because such a file system does not answer it, runs no more: the check counts
+  it as stopped.
 
 ## Who does what
 

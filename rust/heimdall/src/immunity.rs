@@ -446,8 +446,8 @@ pub fn queue_release(dir: &str, sha: &str, why: &str, uid: u32) -> Result<(), No
     leave_request(dir, &name, &b).map_err(NotAsked::Failed)
 }
 
-/// A sink that, for each file Limbo held as malware (limbo-exchange, exchange.held), asks for its copy before passing the
-/// alert on (Go: takeHeld in cmd/heimdalld; owner decision 2026-11-05). In charge only.
+/// A sink that, for each file Limbo held as malware (limbo-exchange, exchange.held), passes the alert on and then asks for the
+/// copy (Go: takeHeld in cmd/heimdalld asks first; owner decision 2026-11-05). In charge only.
 pub struct TakeHeld {
     pub next: Box<dyn crate::alert::Sink>,
     pub dir: String,
@@ -456,13 +456,14 @@ pub struct TakeHeld {
 
 impl crate::alert::Sink for TakeHeld {
     fn write(&mut self, a: &crate::alert::Alert) -> std::io::Result<()> {
+        let r = self.next.write(a);
         if a.detector_id == "limbo-exchange" && a.event_kind == "exchange.held" && a.source == "limbo" {
             let sha = a.fields.get("sha256").map(String::as_str).unwrap_or("");
             if let Err(e) = queue_take_limbo(&self.dir, sha) {
                 (self.log)(&format!("could not ask for a copy of the held file {}: {e}", crate::gotext::quote(sha)));
             }
         }
-        self.next.write(a)
+        r
     }
 }
 
@@ -601,6 +602,30 @@ mod tests {
         std::fs::remove_file(format!("{dir}/release-1000-{}.json", sha(3))).unwrap();
         ask(1, 1002).unwrap();
         assert_eq!((ask(2, 1002), ask(11, 1000)), (Err(NotAsked::Full), Err(NotAsked::Full)));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// HEI-119: the alert goes on first; the request for the copy is left after.
+    #[test]
+    fn an_alert_is_passed_on_before_the_copy_is_asked_for() {
+        struct Next(String, std::sync::Arc<Mutex<Vec<bool>>>);
+        impl crate::alert::Sink for Next {
+            fn write(&mut self, _: &crate::alert::Alert) -> std::io::Result<()> {
+                self.1.lock().unwrap().push(std::path::Path::new(&self.0).exists());
+                Err(std::io::Error::other("the output's own answer"))
+            }
+        }
+        let (d, dir) = state_folder("alert-first");
+        let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let mut t = TakeHeld { next: Box::new(Next(dir.clone(), seen.clone())), dir: dir.clone(), log: |m| panic!("{m}") };
+        let a = format!(
+            r#"{{"time":"2026-01-01T00:00:00Z","detector_id":"limbo-exchange","severity":"warning","summary":"held","source":"limbo","event_kind":"exchange.held","fields":{{"sha256":"{}"}}}}"#,
+            "ab".repeat(32)
+        );
+        let r = crate::alert::Sink::write(&mut t, &crate::alert::Alert::from_json(a.as_bytes()).unwrap());
+        assert_eq!(r.unwrap_err().to_string(), "the output's own answer");
+        assert_eq!(*seen.lock().unwrap(), [false], "nothing was asked for when the alert went on");
+        assert_eq!(waiting(&dir), [format!("take-{}.json", "ab".repeat(8))]);
         let _ = std::fs::remove_dir_all(&d);
     }
 

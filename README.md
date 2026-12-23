@@ -69,7 +69,8 @@ change is info). In enforce mode Sarina also refuses unapproved files. Every sig
 
 Each step goes further only when the step before did not hold:
 
-0. **Evidence first.** Before anything is stopped, Heimdall saves what it needs to learn what happened, in a root-only folder:
+0. **Evidence.** Heimdall saves what it needs to learn what happened, in a root-only folder, and lets Sarina run on
+   for it for five seconds at most:
    - every process (Sarina's with the hash of the program that is really running);
    - connections, the graphics card and the loaded models;
    - the last hour of logs and Sarina's newest sessions;

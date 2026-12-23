@@ -436,11 +436,8 @@ impl Store {
 
     /// Go's `KeepAs`: kept as a suspect (or the entry already there).
     pub fn keep_as(&self, path: &str, original: &str, reason: &str, source: &str) -> Result<Val, String> {
-        let proc_exe = path
-            .strip_prefix("/proc/")
-            .and_then(|r| r.strip_suffix("/exe"))
-            .is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()));
-        let mut f = if proc_exe {
+        // (a program a containment found running: open already)
+        let mut f = if path.starts_with("/proc/self/fd/") {
             std::fs::File::open(path).map_err(|e| goerr::path("open", path, &e))?
         } else {
             crate::safefs::open_no_links(path, rustix::fs::OFlags::RDONLY, 0)?

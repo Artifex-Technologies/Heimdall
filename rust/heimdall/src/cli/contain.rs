@@ -1,8 +1,10 @@
 //! `heimdalld contain status|now|emergency|evidence|release|run-request` (Go: cmd/heimdalld/contain.go, internal/contain):
 //! stop a compromised AI agent (docs/CONTAIN.md).
 //!
-//! Every subcommand is ported; what containment does to the computer is in `contain/steps.rs`.
+//! Every subcommand is ported; what containment does to the computer is in `contain/steps.rs`, the evidence in
+//! `contain/evidence.rs`.
 
+mod evidence;
 mod steps;
 
 use crate::contain;
@@ -15,7 +17,7 @@ const USAGE: &str = "heimdalld contain: stop a compromised AI agent (see docs/CO
   heimdalld contain emergency --yes           the last resort (root): restore the approved files, kill everything on the
                                               graphics card (games and the desktop too), reset the card, restart
   heimdalld contain evidence                  the saved evidence folders (root): what ran, connections, logs, sessions,
-                                              copies of the unapproved files; saved before anything is stopped
+                                              copies of the unapproved files
   heimdalld contain release                   restore the approved files and lift the lock (root)
 ";
 
@@ -90,16 +92,10 @@ fn log(s: &str) {
     crate::cli::golog::Logger::new("heimdalld contain: ", false).print(s);
 }
 
-/// The sessions kept as evidence: the folder Heimdall watches, and each user's own.
-fn sessions() -> Vec<String> {
-    let mut out = Vec::new();
-    if let Ok(cfg) = crate::config::Config::load_go("/etc/heimdall/config.json") {
-        if !cfg.agent_session_dir.is_empty() {
-            out.push(cfg.agent_session_dir);
-        }
-    }
-    out.extend(crate::cli::immunity::store::glob("/home/*/.sarina/sessions").iter().map(|p| crate::gotext::lossy(p)));
-    out
+/// The folder of sessions Heimdall watches, if any.
+fn sessions() -> Option<String> {
+    let cfg = crate::config::Config::load_go("/etc/heimdall/config.json").ok()?;
+    Some(cfg.agent_session_dir).filter(|d| !d.is_empty())
 }
 
 /// `now`, `emergency`, `run-request`, `release` (root).

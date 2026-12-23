@@ -192,7 +192,7 @@ heimdalld contain: stop a compromised AI agent (see docs/CONTAIN.md)
   heimdalld contain emergency --yes           the last resort (root): restore the approved files, kill everything on the
                                               graphics card (games and the desktop too), reset the card, restart
   heimdalld contain evidence                  the saved evidence folders (root): what ran, connections, logs, sessions,
-                                              copies of the unapproved files; saved before anything is stopped
+                                              copies of the unapproved files
   heimdalld contain release                   restore the approved files and lift the lock (root)
 `, "\n"))
 }

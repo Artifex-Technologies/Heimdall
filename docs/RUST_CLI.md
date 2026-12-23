@@ -199,6 +199,8 @@ Not 1:1, on purpose:
   `a_request_that_came_during_the_run_is_not_kept_waiting` and `a_session_that_does_not_answer_is_not_waited_for` (HEI-113).
 - `hold` (and `add`, `suspect`, a containment) makes the requests' folder where there is none, for heimdalld's account, and says
   when it cannot leave a request (HEI-113: `root_makes_the_folder_for_the_daemon`). Go leaves none then, without a word.
+- `hold`, `add` and `suspect` look at the file apart (HEI-119): after ten seconds without an answer from its file system or ClamAV
+  they say so, after five minutes they give up (`a_hold_says_that_nothing_answers`). Go waits for ever, without a word.
 
 
 
@@ -232,8 +234,8 @@ Not 1:1, on purpose:
   `ReadMarker`). 17 runs: no lock, a lock as Go writes it, an emergency lock, a lock that is not JSON (Go shows the zero
   time in the local zone of year 1), an empty one, a folder in its place, the switches partly damaged or spelled in
   another case, `HEIMDALL_CONTAIN_MARKER`, the evidence folders newest first, none, and one a user cannot read.
-- **contain now, emergency, run-request, release** (`src/cli/contain/steps.rs`: Go's Runner, Real and evidence): the lock,
-  the evidence folder saved first (processes, a running Sarina's maps, environment with secrets hidden and open files,
+- **contain now, emergency, run-request, release** (`src/cli/contain/steps.rs`: Go's Runner and Real; `evidence.rs`): the lock,
+  the evidence folder (processes, a running Sarina's maps, environment with secrets hidden and open files,
   `ss`, `nvidia-smi`, the model server's list, the journal, unapproved behaviour files, her latest sessions, the index and
   notes), Sarina stopped (systemctl, Limbo's agent runs, SIGKILL), the models unloaded, the check a minute later, the
   emergency step (the approved files restored, the desktop and model server stopped, `fuser -k` on the graphics devices,
@@ -244,6 +246,12 @@ Not 1:1, on purpose:
   `sarina` process (stopped, held in immunity, evidence saved, "containment held"); `emergency --yes` with every outside
   tool failing. Compared: output (pids aside), exit codes, the lock and requests, immunity's index, the evidence folder (its
   name, times and the process table's numbers aside) and every tool called.
+  Not as Go does it, since HEI-119: the evidence is collected apart (`src/cli/apart.rs`: a process of its own, a thread for
+  each thing it looks at); Sarina is stopped as soon as the evidence no longer needs it running, the processes killed first
+  and the units stopped after; what does not answer in time is left out and named in notes.json. The lines and the tools are
+  the same, their order is not, so the tests compare them sorted. `nothing_another_account_holds_up_keeps_sarina_running`
+  runs a containment, and the emergency step, beside a file system that never answers, a process whose memory nobody can
+  look at and an `nvidia-smi` that hangs.
 - Not 1:1 inside, the same outside: the daemon's JSON reader names a config's wrong type differently from Go
   ("number 5 into Go struct field net_ports"); the commands print Go's text (`cli::maintenance::go_config_error`). The
   daemon's own message on a damaged config (`run`) is unchanged.

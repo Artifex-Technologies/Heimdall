@@ -9,7 +9,7 @@ pub mod store;
 
 use crate::cli::apart;
 use crate::cli::goflag::FlagSet;
-use crate::gostruct::Val;
+use crate::gostruct::{self, Val};
 use rustix::fs::{AtFlags, Mode, OFlags};
 use rustix::io::Errno;
 use std::ffi::{OsStr, OsString};
@@ -166,6 +166,23 @@ fn notify_held(e: &Val) {
     notify_owner(&what);
 }
 
+/// How long the file of `immunity hold`, `add` or `suspect` is waited for, and after how long that is said.
+const TAKE: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+const TAKE_SAID: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// `work` with a file somebody named, done apart: behind its path can be a file system whose program never answers (HEI-119).
+fn take(work: impl FnOnce() -> Result<Val, String>) -> Result<Val, String> {
+    let begun = std::time::Instant::now();
+    let mut asked = apart::Asked::start(|| Ok(gostruct::to_json(&crate::immunity::ENTRY, &work()?).unwrap_or_default()))?;
+    let answer = asked.answer(begun + TAKE_SAID).or_else(|| {
+        eprintln!("heimdalld immunity: no answer yet from the file system the file is on, or from ClamAV; waiting up to five minutes");
+        asked.answer(begun + TAKE)
+    });
+    let entry =
+        answer.unwrap_or_else(|| Err("given up after five minutes without an answer; the file may still be where it was".into()))?;
+    Ok(gostruct::unmarshal(&crate::immunity::ENTRY, entry.as_bytes()).0)
+}
+
 /// `heimdalld immunity ...`
 pub fn main(args: &[String]) -> Option<i32> {
     let Some(sub) = args.first() else {
@@ -203,15 +220,21 @@ pub fn main(args: &[String]) -> Option<i32> {
             }
             let path = fs.args()[0].clone();
             let reason = fs.get_str("reason");
-            if !fs.get_bool("force") {
-                if let Some(pkg) = store::owned_by_package(&path) {
-                    return fail(&format!(
-                        "{path} belongs to the package {pkg}: a fingerprint of it would flag every copy of that package (--force if it really is malware)"
-                    ));
+            let keep = || {
+                if !fs.get_bool("force") {
+                    if let Some(pkg) = store::owned_by_package(&path) {
+                        return Err(format!(
+                            "{path} belongs to the package {pkg}: a fingerprint of it would flag every copy of that package (--force if it really is malware)"
+                        ));
+                    }
                 }
-            }
-            let r = if sub == "suspect" { st.keep_as(&path, &path, &reason, "owner") } else { st.hold(&path, &path, &reason, "owner") };
-            let e = match r {
+                if sub == "suspect" {
+                    st.keep_as(&path, &path, &reason, "owner")
+                } else {
+                    st.hold(&path, &path, &reason, "owner")
+                }
+            };
+            let e = match take(keep) {
                 Ok(e) => e,
                 Err(e) => return fail(&e),
             };
@@ -235,7 +258,7 @@ pub fn main(args: &[String]) -> Option<i32> {
                 return Some(2);
             }
             let p = fs.args()[0].clone();
-            let e = match st.hold(&p, &p, &fs.get_str("reason"), "owner") {
+            let e = match take(|| st.hold(&p, &p, &fs.get_str("reason"), "owner")) {
                 Ok(e) => e,
                 Err(e) => return fail(&e),
             };
