@@ -186,10 +186,13 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
 
 - **What:** `heimdalld trust status|sign|restore` and the files it keeps (Sarina's `trust` reads the same files);
   `heimdalld origin IP...` prints `IP  ORIGIN` lines; `heimdalld maintenance on|off|status`; `heimdalld scan-files` prints
-  `INFECTED PATH: SIGNATURE` lines with exit codes 0 (clean), 1 (found), 2 (error). A file past ClamAV's limits holds no
-  malware ClamAV knows of: it has no `INFECTED` line, and counts as one that could not be scanned (HEI-117). So does a file
-  that clamd's own settings exclude (`ExcludePath`), which clamdscan calls "OK" without a look (HEI-121).
-- **Who:** Sarina (trust, origin), Labyrinth OS (`labyrinth-agent` uses maintenance; the downloads scan uses scan-files).
+  `INFECTED PATH: SIGNATURE` lines with exit codes 0 (nothing found), 1 (found), 2 (it did not run, or a file could not be
+  scanned). Its last line on standard output is `scanned N files in T: X infected, Y could not be scanned`. A file past
+  ClamAV's limits holds no malware ClamAV knows of: it has no `INFECTED` line (HEI-117) and is no error. The last line then
+  ends in `, Z not scanned in full`, and standard error names the file. So with a file that clamd's own settings exclude
+  (`ExcludePath`), which clamdscan calls "OK" without a look (HEI-121). Readers take 2 as "the scan did not run".
+- **Who:** Sarina (trust, origin), Labyrinth OS (`labyrinth-agent` uses maintenance; the downloads scan uses scan-files),
+  Yggdrasil Settings > Security ("Scan now", through `labyrinth-security-setting scan`).
 - **Where:** `rust/heimdall/src/cli/trust.rs`, `cli/maintenance.rs`, `cli/scan.rs`, `ipintel.rs`.
 
 ## Held files: `heimdalld immunity release|confirm`

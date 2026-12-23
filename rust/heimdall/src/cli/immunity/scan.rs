@@ -509,11 +509,11 @@ pub fn clean_bytes(p: &[u8]) -> Vec<u8> {
 pub fn run(c: &ClamAv, files: &[Vec<u8>], st: &mut State) -> Vec<ScanResult> {
     let mut out = Vec::new();
     for chunk in files.chunks(200) {
-        for r in c.scan_batch(chunk) {
-            if r.error.is_empty() {
-                if let Ok(m) = std::fs::metadata(OsStr::from_bytes(&r.path)) {
-                    st.record(&r.path, &m);
-                }
+        // from before the scan: a file that is written meanwhile is scanned again the next time
+        let before: Vec<_> = chunk.iter().map(|f| std::fs::metadata(OsStr::from_bytes(f)).ok()).collect();
+        for (r, m) in c.scan_batch(chunk).into_iter().zip(before) {
+            if let Some(m) = m.filter(|_| r.error.is_empty()) {
+                st.record(&r.path, &m);
             }
             out.push(r);
         }

@@ -234,6 +234,23 @@ fn scan_command_contract() {
 }
 
 #[test]
+fn a_name_that_is_not_utf8_is_scanned_like_any_other() {
+    use std::os::unix::ffi::OsStrExt;
+    let h = home("not-utf8");
+    let path = clam_stub(&h);
+    let odd = h.join(std::ffi::OsStr::from_bytes(b"nonutf\xff\xfe"));
+    std::fs::write(&odd, "fine").unwrap();
+    let run = |command: &str| {
+        let bin = env!("CARGO_BIN_EXE_heimdall-fileguard");
+        cmd(bin, &h).env("PATH", &path).env("HEIMDALL_CLAMAV", "clamscan").arg(command).arg(&odd).output().unwrap()
+    };
+    let o = run("scan");
+    assert_eq!(o.status.code(), Some(0), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    let o = run("check");
+    assert_eq!((o.status.code(), o.stdout.is_empty()), (Some(2), true), "{}", String::from_utf8_lossy(&o.stderr));
+}
+
+#[test]
 fn extract_command_contract() {
     use std::os::unix::fs::PermissionsExt;
     let h = home("extract");

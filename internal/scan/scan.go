@@ -360,11 +360,14 @@ func Run(ctx context.Context, sc Scanner, files []string, st *State) []Result {
 			if end > len(files) {
 				end = len(files)
 			}
-			for _, r := range b.ScanBatch(ctx, files[i:end]) {
-				if r.Error == "" && st != nil {
-					if info, e := os.Stat(r.Path); e == nil {
-						st.record(r.Path, info)
-					}
+			// from before the scan: a file that is written meanwhile is scanned again the next time
+			before := make([]os.FileInfo, end-i)
+			for j, f := range files[i:end] {
+				before[j], _ = os.Stat(f)
+			}
+			for j, r := range b.ScanBatch(ctx, files[i:end]) {
+				if r.Error == "" && st != nil && before[j] != nil {
+					st.record(r.Path, before[j])
 				}
 				out = append(out, r)
 			}
@@ -375,6 +378,7 @@ func Run(ctx context.Context, sc Scanner, files []string, st *State) []Result {
 		if ctx.Err() != nil {
 			break
 		}
+		before, statErr := os.Stat(f)
 		res, err := sc.ScanFile(ctx, f)
 		if err != nil {
 			if res.Error == "" {
@@ -383,10 +387,8 @@ func Run(ctx context.Context, sc Scanner, files []string, st *State) []Result {
 			out = append(out, res)
 			continue
 		}
-		if st != nil {
-			if info, e := os.Stat(f); e == nil {
-				st.record(f, info)
-			}
+		if st != nil && statErr == nil {
+			st.record(f, before)
 		}
 		out = append(out, res)
 	}

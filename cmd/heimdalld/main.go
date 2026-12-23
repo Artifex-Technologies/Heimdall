@@ -746,22 +746,31 @@ func cmdScanFiles(args []string) int {
 		fmt.Fprintln(os.Stderr, "heimdalld scan-files:", err)
 		return 2
 	}
-	found, failed := 0, 0
+	found, failed, partly := 0, 0, 0
 	for _, r := range scan.Run(context.Background(), sc, files, st) {
 		switch {
 		case r.AtLimit(): // too large (or too deep) for ClamAV is no malware: never an INFECTED line (HEI-117)
-			failed++
+			partly++
 			fmt.Fprintf(os.Stderr, "could not scan %s in full: ClamAV stopped at a limit (%s)\n", r.Path, r.Signature)
 		case r.Infected:
 			found++
 			fmt.Printf("INFECTED %s: %s\n", r.Path, r.Signature)
 		case r.Error != "":
-			failed++
+			if r.Excluded() {
+				partly++
+			} else {
+				failed++
+			}
 			fmt.Fprintf(os.Stderr, "could not scan %s: %s\n", r.Path, r.Error)
 		}
 	}
 	_ = st.Save()
-	fmt.Printf("scanned %d files in %s: %d infected, %d could not be scanned\n", len(files), scan.Elapsed(start), found, failed)
+	fmt.Printf("scanned %d files in %s: %d infected, %d could not be scanned", len(files), scan.Elapsed(start), found, failed)
+	if partly > 0 {
+		fmt.Printf(", %d not scanned in full", partly)
+	}
+	fmt.Println()
+	// a limit or an exclusion is no failure: 2 is read as "the scan did not run" (Settings, Labyrinth's scan log)
 	switch {
 	case found > 0:
 		return 1
