@@ -140,7 +140,15 @@ pub fn gzip(b: &[u8]) -> Vec<u8> {
 }
 
 fn small() -> Limits {
-    Limits { total: 8 << 20, per_file: 4 << 20, entries: 100, ratio: 100, entry_allowance: 1 << 20, total_allowance: 2 << 20 }
+    Limits {
+        total: 8 << 20,
+        per_file: 4 << 20,
+        entries: 100,
+        folders: Some(100),
+        ratio: 100,
+        entry_allowance: 1 << 20,
+        total_allowance: 2 << 20,
+    }
 }
 
 fn opts() -> Options {
@@ -703,6 +711,65 @@ fn folders_and_empty_files_count_against_the_free_space() {
             let _ = std::fs::remove_dir_all(&base);
         }
     }
+}
+
+/// HEI-115: an ordinary run makes only so many folders, also of those an archive names in a file's path and lists nowhere.
+#[test]
+fn an_ordinary_run_makes_only_so_many_folders() {
+    // `n` files, each `deep` folders down, and no folder listed
+    let names = |n: usize, deep: usize| (0..n).map(|i| format!("{i:03}{}/f.txt", "/d".repeat(deep - 1))).collect::<Vec<_>>();
+    let zipped = |names: &[String]| build(&names.iter().map(|n| Raw::stored(n, b"x")).collect::<Vec<_>>());
+    let tarred = |names: &[String]| gzip(&tar(&names.iter().map(|n| (n.as_bytes(), b'0', &b"x"[..])).collect::<Vec<_>>()));
+    let run = |what: &str, archive: &[u8], o: &Options| {
+        let (base, out) = place(&format!("folders-{what}"));
+        let mut disk = Disk::open(&out).unwrap();
+        let got = match archive.starts_with(b"PK") {
+            true => zip(&archive, o, &mut disk),
+            false => stream(&mut flate2::read::MultiGzDecoder::new(archive), archive.len() as u64, "x.tar.gz", true, o, &mut disk),
+        };
+        let made = count(&out);
+        let _ = std::fs::remove_dir_all(&base);
+        (got, made)
+    };
+    let many = names(4, 40);
+    for (what, archive) in [("zip", zipped(&many)), ("tar", tarred(&many))] {
+        let (o, made) = run(what, &archive, &opts());
+        assert_eq!((why(&o), over(&o)), (Some(Why::TooBig), Some(("entries", 120, 100))), "{what}: {o:?}");
+        assert_eq!(o.refused.unwrap().reason, "it holds more than 100 folders");
+        // a ZIP's directory tells it before anything is written; a tar comes one entry after the other
+        assert_eq!(made, if what == "zip" { 0 } else { 2 * 41 }, "{what}");
+        // a run that is allowed to be large makes them, against the free space
+        let (o, made) = run(what, &archive, &Options { only: vec![], limits: Limits::lifted(8 << 20, 100) });
+        assert_eq!((why(&o), made), (None, 4 * 41), "{what}: {o:?}");
+        // --only makes the folders of the files it keeps, and only those count
+        let (o, made) = run(what, &archive, &Options { only: vec!["ttf".into()], limits: small() });
+        assert_eq!((why(&o), made, o.skipped.len()), (None, 0, 4), "{what}: {o:?}");
+        // a folder is counted once, however many files name it, and as many as the limit are fine
+        let shared: Vec<String> = (0..50).flat_map(|i| [format!("a/{i:02}/f.txt"), format!("a/{i:02}/g.txt")]).collect();
+        let (o, made) = run(what, &if what == "zip" { zipped(&shared) } else { tarred(&shared) }, &opts());
+        assert_eq!((why(&o), made), (None, 1 + 50 + 100), "{what}: {o:?}");
+    }
+    // listed folders count as well, with what is above them, and --only makes none of them
+    let dirs: Vec<String> = (0..4).map(|i| format!("{i}{}/", "/d".repeat(39))).collect();
+    let listed = [
+        build(&dirs.iter().map(|n| Raw::dir(n)).collect::<Vec<_>>()),
+        gzip(&tar(&dirs.iter().map(|n| (n.as_bytes(), b'5', &b""[..])).collect::<Vec<_>>())),
+    ];
+    for archive in listed {
+        assert_eq!(over(&run("listed", &archive, &opts()).0), Some(("entries", 120, 100)));
+        assert_eq!(why(&run("listed", &archive, &Options { only: vec!["ttf".into()], limits: small() }).0), None);
+    }
+    // exactly the limit, and one more
+    for (deep, want) in [(50, None), (51, Some(("entries", 102, 100)))] {
+        assert_eq!(over(&run("edge", &zipped(&names(2, deep)), &opts()).0), want);
+    }
+    // the dry run of `scan` makes no folder: it goes on and finds the bomb behind them
+    let mut hidden: Vec<Raw> = many.iter().map(|n| Raw::stored(n, b"x")).collect();
+    hidden.push(Raw::file("zeros.bin", &vec![0u8; 3 << 20]));
+    assert_eq!(why(&dry_zip(&build(&hidden), &opts())), Some(Why::Bomb));
+    // as many as the entries, so an archive that lists its folders is never refused for them
+    let l = Limits::default();
+    assert_eq!((l.folders, l.entries, Limits::large().folders), (Some(10_000), 10_000, None));
 }
 
 /// How many files and folders are in a folder, at any depth.

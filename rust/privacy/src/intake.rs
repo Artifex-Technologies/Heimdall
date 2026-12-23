@@ -353,8 +353,8 @@ pub enum Cause {
 }
 
 impl Cause {
-    /// "bomb" (every size, ratio and entry limit, and what only a bomb does), "escape", "trick", "scan", "write" (no verdict
-    /// on the archive: the disk is full or too small for it, or the sandbox or a decompressor could not start), or "other".
+    /// "bomb" (every size, ratio, entry and folder limit, and what only a bomb does), "escape", "trick", "scan", "write" (no
+    /// verdict on the archive: the disk is full or too small for it, or the sandbox or a decompressor could not start), or "other".
     pub fn kind(self) -> &'static str {
         match self {
             Cause::Archive(Why::Bomb | Why::TooBig, _) => "bomb",

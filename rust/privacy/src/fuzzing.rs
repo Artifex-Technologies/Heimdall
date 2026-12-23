@@ -67,6 +67,7 @@ pub fn extract(data: &[u8]) {
             total: 4 << 20,
             per_file: 1 << 20,
             entries: 64,
+            folders: Some(64),
             ratio: 100,
             entry_allowance: 256 << 10,
             total_allowance: 512 << 10,

@@ -234,14 +234,23 @@ admits to too much only makes the refusal come sooner):
 | Unpacked in all (for a compressed tar: the whole stream, files skipped by `--only` included) | 512 MiB |
 | One file | 256 MiB (the kernel enforces it too: RLIMIT_FSIZE) |
 | Entries | 10,000 |
+| Folders made, also those only named in a file's path (HEI-115, 2026-12-22) | 10,000 |
 | Growth of one file, and of the archive in all | 100 times, once a file has unpacked to 1 MiB and the archive to 4 MiB (small files compress well and are harmless) |
 | Archives inside | written as files, never opened by `extract`; `scan` then looks into each once, one level deep |
 
+The folders have a limit of their own because one entry can name 63 of them in its path: a `.tar.gz` of 10 kB made 126,000,
+492 MiB on ext4, and 10,000 entries could make 630,000. It is as high as the entries' limit, so an archive that lists its
+folders reaches that one first, and an ordinary archive that lists only its files reaches neither: of the 137 source trees and
+program folders with 300 files or more that I measured (2026-12-22), none has as many folders as files. For a ZIP the refusal
+comes before anything is written, as its directory names them all; for a tar while it is unpacked. `scan` makes no folders, so
+it does not count them: it looks at the whole archive, and finds a bomb behind them.
+
 **`--allow-large`** is for one run, when a person has seen a refusal for a limit and says the archive is theirs (a file of
-several large videos is almost uncompressed and far over 512 MiB). It lifts the ratio limit and the ordinary size limits (in
-all, one file) up to caps no flag lifts: 1 TiB unpacked in all (and per file) and 100,000 entries. It lifts nothing else: names
-that escape, files named two ways, files that share bytes, a header that says less than the data holds, links and devices,
-the checks on each file and ClamAV are as without it, and `scan`'s own look into an archive keeps the ordinary limits.
+several large videos is almost uncompressed and far over 512 MiB). It lifts the ratio limit, the limit on folders (they
+count against the free space, below) and the ordinary limits on size (in all, one file) and entries, these up to caps no
+flag lifts: 1 TiB unpacked in all (and per file) and 100,000 entries. It lifts nothing else: names that escape, files named
+two ways, files that share bytes, a header that says less than the data holds, links and devices, the checks on each file
+and ClamAV are as without it, and `scan`'s own look into an archive keeps the ordinary limits.
 The unpacking is then given 3 hours of the clock and 1 hour of processor time instead of 5 minutes and 2. A real bomb is still
 stopped: its output reaches a cap, or the end of the free space the run may use, and everything written is removed.
 
@@ -257,8 +266,8 @@ all). The free space is looked at again after every 16 MiB counted that way, as 
 refusal is kind `write`, and everything written is removed: a bomb in a `.tar.gz` can still use the free space up to the
 reserve before it is stopped. How many files a filesystem can hold is not counted: ext4 has a fixed number and can run out
 of it before its space, which stops the run the same way. A filesystem that does not say how much is free (some network
-ones) is not checked. An ordinary run is not checked either: it writes 512 MiB at most, but the folders it makes are not
-counted, and an archive made to hold very many can take more room than that.
+ones) is not checked. An ordinary run is not checked either: it writes 512 MiB at most, and its files and folders, 10,000 of
+each at most, take 78 MiB more on ext4.
 
 Refused, the whole archive, before or while writing: a name that is absolute or climbs out with `..` ("zip slip", also when it
 only becomes `..` once cleaned), files that share bytes (overlapping entries, quines), a file whose two headers give two
@@ -286,15 +295,16 @@ disk, and the document says what kind of refusal it was, next to the text, for a
  "kind":"bomb","limit":"size","value":537001984,"max":536870912,"allowable":true}
 ```
 
-`kind` is `bomb` (every size, ratio and entry limit, and a bomb's overlapping entries or lying headers), `escape`, `trick`,
-`scan` (a file unpacked from it was refused by the checks), `write` (HEI-102: no verdict on the archive, the work could not be
-done: the disk is full or has too little room for it, OUTDIR could not be made, the sandbox could not start, or xz, zstd or
-bzip2 is not installed or could not start; `other` until 2026-12-22) or `other` (damaged, two entries with one name,
-unsupported, a usage error). Only a bomb that is a limit has `limit` (`size` for the archive in all, `file-size` for one
-file in it, `ratio` or `entries`), `value` (what had been counted when the limit was crossed and unpacking stopped: bytes,
-times the packed size, or files; a lower bound, not the archive's final size), `max` (what the limit allowed) and
-`allowable`: true when another run with `--allow-large` might pass that limit, false when this run already had it (it hit
-the caps) or `value` is already over the caps. A window offers Allow only then.
+`kind` is `bomb` (every size, ratio, entry and folder limit, and a bomb's overlapping entries or lying headers), `escape`,
+`trick`, `scan` (a file unpacked from it was refused by the checks), `write` (HEI-102: no verdict on the archive, the work
+could not be done: the disk is full or has too little room for it, OUTDIR could not be made, the sandbox could not start, or
+xz, zstd or bzip2 is not installed or could not start; `other` until 2026-12-22) or `other` (damaged, two entries with one
+name, unsupported, a usage error). Only a bomb that is a limit has `limit` (`size` for the archive in all, `file-size` for
+one file in it, `ratio`, or `entries` for too many entries or too many folders: `refused` says which), `value` (what had
+been counted when the limit was crossed and unpacking stopped: bytes, times the packed size, entries or folders; a lower
+bound, not the archive's final size), `max` (what the limit allowed) and `allowable`: true when another run with
+`--allow-large` might pass that limit, false when this run already had it (it hit the caps) or `value` is already over the
+caps. A window offers Allow only then.
 `files` lists what was checked before the stop (a file `scan` refused names itself in `refused`: "NAME: reason").
 
 `"scan": "partial"` is added, whatever the verdict, when ClamAV ran but did not look at everything that was unpacked (HEI-100):
@@ -349,7 +359,8 @@ following links) runs in a scope of its own (`systemd-run --user --scope`, 2 GiB
   strips all point at the same bytes is refused.
 - safe file intake (`src/extract/tests.rs`, `src/scan/tests.rs`, `tests/cli.rs`): archives built byte by byte in the tests: a
   classic ZIP bomb, `--allow-large` (a big archive of low ratio and a bomb under the lifted limits unpack; at the caps, with a name that escapes, a file named two ways, overlapping entries or a lying header, the refusal stands; the JSON of each kind), many small bombs that only the overall ratio catches, overlapping entries (Fifield's) and entries sharing one
-  header (a quine), more entries than the limit, a header that says less or more than the file holds, a wrong checksum, two names
+  header (a quine), more entries than the limit, more folders than the limit (named in the files' paths only, listed, in a ZIP
+  and a tar.gz; as many as the limit pass, `--allow-large` makes them all), a header that says less or more than the file holds, a wrong checksum, two names
   for one file, zip slip names (`..`, absolute, `C:`, backslashes, a `..` that only appears once cleaned), links, devices,
   FIFOs, encrypted entries, archives in archives, every cut-short version of a ZIP, a tar and a tar.gz, a tar.gz bomb, GNU and
   pax long names, a base-256 size, and xz, zstd and bzip2 bombs through the system's programs where installed. Every bomb test

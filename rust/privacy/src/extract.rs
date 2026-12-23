@@ -27,6 +27,11 @@ pub struct Limits {
     pub per_file: u64,
     /// Most entries (files, folders, links).
     pub entries: usize,
+    /// Most folders made, also those only named in a file's path (HEI-115): one entry can name 63, so 10,000 could make
+    /// 630,000, each a block of the disk. As many as the entries: an archive that lists its folders never reaches it, nor
+    /// does an ordinary one that does not (source trees have fewer folders than files). None with `--allow-large`, where
+    /// every folder counts against the free space (`Disk::open_sparing`).
+    pub folders: Option<usize>,
     /// Most times a file (and the archive in all) may grow when unpacked...
     pub ratio: u64,
     /// ...once a file has unpacked to more than this (small files compress well and are harmless)...
@@ -37,7 +42,15 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { total: 512 << 20, per_file: 256 << 20, entries: 10_000, ratio: 100, entry_allowance: 1 << 20, total_allowance: 4 << 20 }
+        Limits {
+            total: 512 << 20,
+            per_file: 256 << 20,
+            entries: 10_000,
+            folders: Some(10_000),
+            ratio: 100,
+            entry_allowance: 1 << 20,
+            total_allowance: 4 << 20,
+        }
     }
 }
 
@@ -55,7 +68,7 @@ const LOOK_EVERY: u64 = 16 << 20;
 const EACH: u64 = 4096;
 
 impl Limits {
-    /// The limits of `--allow-large`: no ratio limit, and size and entries only up to the absolute caps. Everything else
+    /// The limits of `--allow-large`: no ratio or folder limit, and size and entries only up to the absolute caps. Everything else
     /// (names, links, overlapping entries, headers that lie, what each file is scanned for) is untouched.
     pub fn large() -> Limits {
         Limits::lifted(ABSOLUTE_TOTAL, ABSOLUTE_ENTRIES)
@@ -63,7 +76,7 @@ impl Limits {
 
     /// `large` with the caps given, so tests can reach them without writing a terabyte.
     pub(crate) fn lifted(total: u64, entries: usize) -> Limits {
-        Limits { total, per_file: total, entries, ratio: u64::MAX, ..Limits::default() }
+        Limits { total, per_file: total, entries, folders: None, ratio: u64::MAX, ..Limits::default() }
     }
 }
 
@@ -120,7 +133,8 @@ impl Why {
 /// Which size, ratio or entry limit was passed, and the numbers, for a window to show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Over {
-    /// "size" (bytes: the archive in all), "file-size" (bytes: one file in it), "ratio" (times its packed size) or "entries".
+    /// "size" (bytes: the archive in all), "file-size" (bytes: one file in it), "ratio" (times its packed size) or "entries"
+    /// (the archive's entries, or the folders made for them).
     pub limit: &'static str,
     /// What was counted when the limit was crossed, not the final size: unpacking stops there (for the ratio: the ratio at
     /// that moment; for a ZIP's sizes, the sizes its directory gives up to the file that crossed it).
@@ -283,6 +297,10 @@ pub trait Sink {
     fn room(&self) -> Option<u64> {
         None
     }
+    /// Whether it makes the folders, so that their number is limited.
+    fn makes_folders(&self) -> bool {
+        true
+    }
 }
 
 /// Refuses what is known not to fit before any of it is written: `what` ("it unpacks to", "a file inside is") takes `need`
@@ -298,7 +316,8 @@ fn fits(sink: &dyn Sink, what: &str, need: u64) -> Result<(), Refusal> {
     }
 }
 
-/// The dry run: every limit is counted, nothing is written.
+/// The dry run: every limit is counted, nothing is written. Only the folders are not: it makes none, and to stop at their
+/// number would hide a bomb behind them from `scan`.
 pub struct Discard;
 
 impl Sink for Discard {
@@ -307,6 +326,9 @@ impl Sink for Discard {
     }
     fn file(&mut self, _: &[String]) -> io::Result<Box<dyn Write + '_>> {
         Ok(Box::new(io::sink()))
+    }
+    fn makes_folders(&self) -> bool {
+        false
     }
 }
 
@@ -509,10 +531,21 @@ pub fn clean_name(raw: &[u8]) -> Result<Vec<String>, Refusal> {
     Ok(parts)
 }
 
+/// What a name in the archive is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Named {
+    File,
+    Folder,
+    /// A folder the run makes.
+    Made,
+}
+
 /// The names seen so far: a second entry with a name (or a file where a folder is) refuses the archive.
 #[derive(Default)]
 struct Names {
-    seen: HashMap<String, bool>,
+    seen: HashMap<String, Named>,
+    /// How many of them are `Named::Made`.
+    made: usize,
 }
 
 impl Names {
@@ -520,24 +553,38 @@ impl Names {
         for i in 1..parts.len() {
             let p = parts[..i].join("/");
             match self.seen.get(&p) {
-                Some(false) => {
+                Some(Named::File) => {
                     return no(Why::Names, format!("a file and a folder inside have the same name ({})", lookalike::visible(&p)))
                 }
-                Some(true) => {}
+                Some(_) => {}
                 None => {
-                    self.seen.insert(p, true);
+                    self.seen.insert(p, Named::Folder);
                 }
             }
         }
         let full = parts.join("/");
         match self.seen.get(&full) {
-            Some(true) if dir => Ok(()),
+            Some(Named::Folder | Named::Made) if dir => Ok(()),
             Some(_) => no(Why::Names, format!("two entries inside have the same name ({})", lookalike::visible(&full))),
             None => {
-                self.seen.insert(full, dir);
+                self.seen.insert(full, if dir { Named::Folder } else { Named::File });
                 Ok(())
             }
         }
+    }
+
+    /// The folders on the path `dirs` are made for an entry that is kept (`add` has seen it): each counts once, against `most`.
+    fn make(&mut self, dirs: &[String], most: Option<usize>) -> Result<(), Refusal> {
+        let Some(most) = most else { return Ok(()) };
+        for i in 1..=dirs.len() {
+            if self.seen.insert(dirs[..i].join("/"), Named::Made) != Some(Named::Made) {
+                self.made += 1;
+            }
+        }
+        if self.made > most {
+            return over(Why::TooBig, "entries", self.made as u64, most as u64, format!("it holds more than {most} folders"));
+        }
+        Ok(())
     }
 }
 
@@ -784,6 +831,15 @@ fn zip_inner(src: &dyn Source, o: &Options, sink: &mut dyn Sink, m: &mut Meter, 
         names.add(&parts, kind == ZipKind::Dir)?;
         plan.push((i, parts, kind));
     }
+    // the folders of all that will be written, before the first is made
+    let folders = lim.folders.filter(|_| sink.makes_folders());
+    for (i, parts, kind) in &plan {
+        if *kind == ZipKind::Dir && o.only.is_empty() {
+            names.make(parts, folders)?;
+        } else if *kind == ZipKind::File && zip_skips(&a.entries[*i], parts, *kind, o).is_none() {
+            names.make(&parts[..parts.len() - 1], folders)?;
+        }
+    }
     if sink.room().is_some() {
         // a large run: all the sizes before anything is written, first against the caps (more room would not help there), then
         // against the free space. Not in an ordinary or a dry run: there a bomb in front of a file that is too big is found first
@@ -1002,6 +1058,7 @@ fn stream_inner<R: Read>(
         fits(sink, "it is", c.m.archive)?;
     }
     let mut names = Names::default();
+    let folders = lim.folders.filter(|_| sink.makes_folders());
     let mut entries = 0usize;
     let mut long_name: Option<Vec<u8>> = None;
     let mut pax_path: Option<Vec<u8>> = None;
@@ -1099,6 +1156,7 @@ fn stream_inner<R: Read>(
             b'0' | 0 | b'7' => None,
             b'5' => {
                 if o.only.is_empty() {
+                    names.make(&parts, folders)?;
                     sink.dir(&parts).map_err(unwritten)?;
                 }
                 skip(c, padded)?;
@@ -1121,6 +1179,7 @@ fn stream_inner<R: Read>(
             return over(Why::TooBig, "file-size", size, lim.per_file, format!("a file inside is bigger than {}", mib(lim.per_file)));
         }
         fits(sink, "a file inside is", size)?;
+        names.make(&parts[..parts.len() - 1], folders)?;
         let caps = Caps { packed: None, declared: None, count: false };
         let mut w = sink.file(&parts).map_err(unwritten)?;
         let n = {
