@@ -521,6 +521,50 @@ fn scan_files_as_go() {
         r.tool("clamscan", "exit 0\n");
     }
     p.step(&["scan-files", "/data/a"], &user);
+    // a file past ClamAV's limits holds no virus it knows of: never an INFECTED line, and the scan ran (2 is read as "did not
+    // run"); with a find beside the limit, one (HEI-117)
+    for r in [&p.rg, &p.rr] {
+        r.write("/data/two/big.zip", "big");
+        r.tool("clamscan", "echo '/data/two/big.zip: Heuristics.Limits.Exceeded.MaxFileSize FOUND'\necho '/data/two/big.zip: Virus(es) detected ERROR'\nexit 2\n");
+    }
+    let (_, out) = p.step(&["scan-files", "/data/two"], &Opts::default());
+    let why = "could not scan /data/two/big.zip in full: ClamAV stopped at a limit (Heuristics.Limits.Exceeded.MaxFileSize)\n";
+    assert_eq!((out.code, out.stderr.as_str()), (0, why), "{}", out.stdout);
+    assert!(!out.stdout.contains("INFECTED"), "{}", out.stdout);
+    assert!(out.stdout.ends_with(": 0 infected, 0 could not be scanned, 1 not scanned in full\n"), "{}", out.stdout);
+    for r in [&p.rg, &p.rr] {
+        r.tool("clamscan", "echo '/data/two/big.zip: Heuristics.Limits.Exceeded.MaxFileSize FOUND'\necho '/data/two/big.zip: Heimdall.Test.Evil FOUND'\necho '/data/two/big.zip: Virus(es) detected ERROR'\nexit 2\n");
+    }
+    let (_, out) = p.step(&["scan-files", "/data/two"], &Opts::default());
+    assert_eq!(out.code, 1);
+    assert!(out.stdout.starts_with("INFECTED /data/two/big.zip: Heimdall.Test.Evil\n"), "{}", out.stdout);
+    // with clamd: what its settings exclude was not scanned, though clamdscan calls it OK in the end (HEI-121)
+    for r in [&p.rg, &p.rr] {
+        r.write("/run/clamav/clamd.ctl", "");
+        r.tool("clamdscan", "echo '/data/two/big.zip: Excluded'\necho '/data/two/big.zip: OK'\n");
+    }
+    let (_, out) = p.step(&["scan-files", "/data/two"], &Opts::default());
+    let why = "could not scan /data/two/big.zip: clamd's settings exclude it (ExcludePath)\n";
+    assert_eq!((out.code, out.stderr.as_str()), (0, why), "{}", out.stdout);
+    assert!(out.stdout.ends_with(", 1 not scanned in full\n"), "{}", out.stdout);
+    // a file that could not be read, or was swapped for a link, still ends in 2
+    for r in [&p.rg, &p.rr] {
+        r.write("/data/two/gone", "fine");
+        r.tool(
+            "clamdscan",
+            "ln -sf big.zip /data/two/gone\necho '/data/two/big.zip: Excluded'\necho '/data/two/big.zip: OK'\necho '/data/two/gone: OK'\n",
+        );
+    }
+    let (_, out) = p.step(&["scan-files", "/data/two"], &Opts::default());
+    assert_eq!(out.code, 2, "{}{}", out.stdout, out.stderr);
+    assert!(out.stdout.ends_with(": 0 infected, 1 could not be scanned, 1 not scanned in full\n"), "{}", out.stdout);
+    // a file with a line break in its name writes a line of its own choice about its neighbour: a find counts all the same
+    for r in [&p.rg, &p.rr] {
+        r.tool("clamdscan", "echo '/data/two/big.zip: Excluded'\necho '/data/two/big.zip: Heimdall.Test.Evil FOUND'\nexit 1\n");
+    }
+    let (_, out) = p.step(&["scan-files", "/data/two"], &Opts::default());
+    assert_eq!(out.code, 1, "{}{}", out.stdout, out.stderr);
+    assert!(out.stdout.starts_with("INFECTED /data/two/big.zip: Heimdall.Test.Evil\n"), "{}", out.stdout);
 }
 
 /// A scripted sarina-service on loopback (never the real one): the create and chat replies, every request it was sent, and

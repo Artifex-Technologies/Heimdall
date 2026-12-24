@@ -1155,18 +1155,30 @@ pub fn scan_files(args: &[String]) -> Option<i32> {
     state.use_signatures(&format!("{}{}", scan::file_stamp(store::DEFAULT_SIGNATURES), scan::rules_stamp("/var/lib/clamav")));
     let ex = scan::Excluder { patterns: fs.get_list("exclude") };
     let files = scan::collect(fs.args(), &ex, fs.get_int("max-mb").wrapping_shl(20), &state);
-    let (mut found, mut failed) = (0, 0);
+    let (mut found, mut failed, mut partly) = (0, 0, 0);
     let mut out = std::io::stdout().lock();
     use std::io::Write;
     for r in scan::run(&c, &files, &mut state) {
-        if r.infected {
+        if r.at_limit() {
+            // too large (or too deep) for ClamAV is no malware: never an INFECTED line (HEI-117)
+            partly += 1;
+            let _ = out.flush();
+            let mut line = b"could not scan ".to_vec();
+            line.extend_from_slice(&r.path);
+            line.extend_from_slice(format!(" in full: ClamAV stopped at a limit ({})\n", r.signature).as_bytes());
+            let _ = std::io::stderr().write_all(&line);
+        } else if r.infected {
             found += 1;
             let mut line = b"INFECTED ".to_vec();
             line.extend_from_slice(&r.path);
             line.extend_from_slice(format!(": {}\n", r.signature).as_bytes());
             let _ = out.write_all(&line);
         } else if !r.error.is_empty() {
-            failed += 1;
+            if r.error == scan::EXCLUDED {
+                partly += 1;
+            } else {
+                failed += 1;
+            }
             let _ = out.flush();
             let mut line = b"could not scan ".to_vec();
             line.extend_from_slice(&r.path);
@@ -1178,7 +1190,9 @@ pub fn scan_files(args: &[String]) -> Option<i32> {
     // Go: time.Since(start).Round(time.Millisecond).String()
     let ms = (start.elapsed().as_nanos() as i64 + 500_000) / 1_000_000 * 1_000_000;
     let _ =
-        writeln!(out, "scanned {} files in {}: {found} infected, {failed} could not be scanned", files.len(), crate::gotext::duration(ms));
+        write!(out, "scanned {} files in {}: {found} infected, {failed} could not be scanned", files.len(), crate::gotext::duration(ms));
+    let _ = if partly > 0 { writeln!(out, ", {partly} not scanned in full") } else { writeln!(out) };
+    // a limit or an exclusion is no failure: 2 is read as "the scan did not run" (Settings, Labyrinth's scan log)
     Some(if found > 0 {
         1
     } else if failed > 0 {

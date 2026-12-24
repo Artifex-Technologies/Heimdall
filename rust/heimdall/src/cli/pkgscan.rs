@@ -24,7 +24,7 @@
 //! run's summary. A rule file counts only when it and its folder are root's and writable by root alone; otherwise it is
 //! ignored with a warning, since a rule anyone could write would hide any package from the scan.
 
-use crate::cli::immunity::scan::ClamAv;
+use crate::cli::immunity::scan::{is_link, ClamAv, EXCLUDED, IS_LINK};
 use crate::gojson::{self, Value};
 use crate::gotime::Time;
 use std::collections::{BTreeMap, BTreeSet};
@@ -566,6 +566,18 @@ pub enum Verdict {
     Error(String),
 }
 
+impl Verdict {
+    /// ClamAV can write several lines about one file ("Eicar-Signature FOUND", then "Virus(es) detected ERROR"): the worst counts.
+    fn weight(&self) -> u8 {
+        match self {
+            Verdict::Clean => 0,
+            Verdict::Error(_) => 1,
+            Verdict::NotFully(_) => 2,
+            Verdict::Found(_) => 3,
+        }
+    }
+}
+
 /// One line of ClamAV's answer: the path (one of `known`) and its verdict.
 pub fn parse_line(line: &str, known: &BTreeMap<String, usize>) -> Option<(String, Verdict)> {
     let line = line.trim();
@@ -584,6 +596,8 @@ pub fn parse_line(line: &str, known: &BTreeMap<String, usize>) -> Option<(String
         }
     } else if rest.ends_with("ERROR") {
         Verdict::Error(rest.to_string())
+    } else if rest == "Excluded" {
+        Verdict::Error(EXCLUDED.into())
     } else {
         return None;
     };
@@ -608,8 +622,9 @@ pub fn scan_list(
     }
     let (mut rf, wo) = unsafe { (std::fs::File::from_raw_fd(fds[0]), std::fs::File::from_raw_fd(fds[1])) };
     let Ok(we) = wo.try_clone() else { return (verdicts, false, "cannot make a pipe".into()) };
+    // --verbose: clamdscan says which files clamd.conf excludes, before it calls them "OK"
     let mut args: Vec<String> =
-        if daemon { vec!["--no-summary".into(), "--fdpass".into()] } else { CLAMSCAN_ARGS.iter().map(|s| s.to_string()).collect() };
+        if daemon { &["--no-summary", "--fdpass", "--verbose"] } else { CLAMSCAN_ARGS }.iter().map(|s| s.to_string()).collect();
     args.push(format!("--file-list={list}"));
     let child = Command::new(bin).args(&args).stdin(Stdio::null()).stdout(wo).stderr(we).spawn();
     let mut child = match child {
@@ -643,8 +658,13 @@ pub fn scan_list(
                     let line: Vec<u8> = pending.drain(..=i).collect();
                     let line = String::from_utf8_lossy(&line);
                     match parse_line(&line, known) {
-                        Some((p, v)) => {
-                            verdicts.insert(p, v);
+                        Some((p, mut v)) => {
+                            if daemon && v == Verdict::Clean && is_link(p.as_bytes()) {
+                                v = Verdict::Error(IS_LINK.into());
+                            }
+                            if verdicts.get(&p).is_none_or(|had: &Verdict| v.weight() > had.weight()) {
+                                verdicts.insert(p, v);
+                            }
                         }
                         None => {
                             if other.len() < 2048 && !line.trim().is_empty() {
@@ -1042,6 +1062,43 @@ mod tests {
         );
         assert_eq!(l("/etc/passwd: Eicar-Signature FOUND"), None, "not a file it was given");
         assert_eq!(l("LibClamAV Warning: something"), None);
+    }
+
+    /// clamscan writes "Virus(es) detected ERROR" after the line that names what it found or the limit it stopped at: the worse
+    /// answer counts, so a find is never lost and a file that is only too large is not said to hold a virus (HEI-117).
+    #[test]
+    fn two_lines_about_one_file_count_as_the_worse_one() {
+        let d = tmp("two-lines");
+        let bin = format!("{d}/clamscan");
+        let limit = "Heuristics.Limits.Exceeded.MaxFileSize FOUND";
+        let script = format!(
+            "#!/bin/sh\necho '/x/big: {limit}'\necho '/x/big: Virus(es) detected ERROR'\necho '/x/bad: Eicar-Signature FOUND'\necho '/x/bad: Virus(es) detected ERROR'\necho '/x/both: {limit}'\necho '/x/both: Eicar-Signature FOUND'\necho '/x/both: Virus(es) detected ERROR'\necho '/x/back: Eicar-Signature FOUND'\necho '/x/back: {limit}'\n"
+        );
+        std::fs::write(&bin, script).unwrap();
+        std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let known = ["/x/big", "/x/bad", "/x/both", "/x/back"].map(|p| (p.to_string(), 0));
+        let (v, _, _) = scan_list(&bin, false, "/nonexistent", &BTreeMap::from(known), Duration::from_secs(60));
+        let found = Verdict::Found("Eicar-Signature".into());
+        assert_eq!(v["/x/big"], Verdict::NotFully("Heuristics.Limits.Exceeded.MaxFileSize".into()));
+        assert_eq!((&v["/x/bad"], &v["/x/both"], &v["/x/back"]), (&found, &found, &found));
+    }
+
+    /// clamdscan says "OK" for a path clamd.conf excludes and for a link, and scans neither (HEI-121).
+    #[test]
+    fn an_answer_that_scanned_nothing_is_never_clean() {
+        let d = tmp("nothing");
+        let (bin, link) = (format!("{d}/clamdscan"), format!("{d}/link"));
+        std::os::unix::fs::symlink("nowhere", &link).unwrap();
+        let script = format!(
+            "#!/bin/sh\ncase \"$*\" in *--verbose*) echo '/x/a: Excluded' ;; esac\necho '/x/a: OK'\necho '{link}: OK'\necho '/x/b: OK'\n"
+        );
+        std::fs::write(&bin, script).unwrap();
+        std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let known = ["/x/a", "/x/b", &link].map(|p| (p.to_string(), 0));
+        let (v, _, _) = scan_list(&bin, true, "/nonexistent", &BTreeMap::from(known), Duration::from_secs(60));
+        assert_eq!(v["/x/a"], Verdict::Error(EXCLUDED.into()));
+        assert_eq!(v[&link], Verdict::Error(IS_LINK.into()));
+        assert_eq!(v["/x/b"], Verdict::Clean);
     }
 
     #[test]

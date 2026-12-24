@@ -199,6 +199,7 @@ i 644 $p/net/heimdall-dns-names-off.hook         usr/share/libalpm/hooks/heimdal
 helper heimdall-wifi-notify
 i 644 $p/net/user-units/heimdall-wifi-notify.path    usr/lib/systemd/user/heimdall-wifi-notify.path
 i 644 $p/net/user-units/heimdall-wifi-notify.service usr/lib/systemd/user/heimdall-wifi-notify.service
+i 644 $p/net/heimdall-wifi-notify.hook           usr/share/libalpm/hooks/20-heimdall-wifi-notify.hook
 
 # switched on by itself on a fresh install (never again on upgrades, so the owner's choices stay)
 l heimdalld                                      usr/bin/heimdall-enable-defaults

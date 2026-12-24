@@ -2,20 +2,27 @@
 //! (/run/heimdall-wifi/last.json, written by heimdall-wifi-check) and the Wi-Fi guard's events (/run/heimdall-wifi-guard/
 //! last.json, and hidden.json: a hidden network saved, once per profile) as desktop notifications. Unsafe and needs-care
 //! networks always get one; a safe network only the first time it is checked. Started by the user's heimdall-wifi-notify.path
-//! when one of these files changes; arguments are ignored. The notice of an untrusted network that needs care or is not safe
-//! has a "Trust this network" button (HEI-16, below).
+//! when one of these files changes, and once when a graphical session starts, for what came before the sign-in; arguments are
+//! ignored, but for the unit's `--retry SECONDS`. A notice is noted as shown only when notify-send says so: one that could not
+//! be shown is tried again for so long, and then at the next run (HEI-110). The notice of an untrusted network that needs care
+//! or is not safe has a "Trust this network" button (HEI-16, below).
 
-use super::guard::{is_uuid, lock_holds};
+use super::guard::{is_uuid, lock_holds, pending};
 use super::py::{self, Dict, Load, PyErr, PyResult, Val};
 use std::ffi::OsString;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const PUB: &str = "/run/heimdall-wifi/last.json";
 const GUARD: &str = "/run/heimdall-wifi-guard/last.json";
 /// The guard's notice that a hidden network is saved (HEI-29), shown once per profile.
 const HIDDEN: &str = "/run/heimdall-wifi-guard/hidden.json";
+
+/// The times of the last verdict and the last guard's event that were about a network the computer had left before they could
+/// be shown: they are not shown any more, on the next network neither.
+const LEFT: &str = "left";
+const GUARD_LEFT: &str = "guard left";
 
 /// `os.path.expanduser("~")` without the trailing slashes: $HOME, else the account's home folder; None when neither is
 /// known (Python then keeps "~/.local/state" as it is).
@@ -81,11 +88,33 @@ fn read_dict(p: &Path) -> PyResult<Option<Dict>> {
     }
 }
 
+/// How long a notification may take to show: right after a sign-in it waits for the panel to start (D-Bus gives that 25
+/// seconds).
+const SHOW_WITHIN: Duration = Duration::from_secs(30);
+
+/// Shows a notification; an error when it was not shown (no notification service, notify-send missing or stuck).
 fn notify_send(args: &[String]) -> PyResult<()> {
     let mut argv = py::argv(&["notify-send", "-a", "Heimdall"]);
     argv.extend_from_slice(args);
-    py::run(&py::Run { argv: &argv, env: None, input: None, capture: false, timeout: Some(Duration::from_secs(10)) })?;
+    let done = py::run(&py::Run { argv: &argv, env: None, input: None, capture: false, timeout: Some(SHOW_WITHIN) })?;
+    if done.code != 0 {
+        return Err(PyErr::new("RuntimeError", format!("notify-send could not show it (exit {})", done.code)));
+    }
     Ok(())
+}
+
+/// Whether the computer is on no Wi-Fi network and joining none: the guard keeps none, and NetworkManager has a Wi-Fi device
+/// and none connected (either alone could be wrong, and a true warning must not be lost). A verdict can be hours old when a
+/// session starts, and "disconnect" is no true word about a network the computer has left.
+fn off_wifi() -> bool {
+    let Some(st) = read_dict(Path::new(GUARD_STATE)).ok().flatten() else { return false };
+    if st.get("wifi").is_none_or(Val::truthy) || !pending(&st).is_empty() {
+        return false;
+    }
+    let argv = py::argv(&["nmcli", "-t", "-f", "TYPE,STATE", "device"]);
+    let Ok(out) = py::capture(&argv, Some(Duration::from_secs(10))) else { return false };
+    let mut wifi = py::splitlines(&out.stdout).into_iter().filter_map(|l| l.strip_prefix("wifi:")).peekable();
+    out.code == 0 && wifi.peek().is_some() && wifi.all(|state| !state.starts_with("connect"))
 }
 
 /// The name shown: printable characters only, at most `n`, or `fallback`.
@@ -99,18 +128,22 @@ fn name(v: &Val, n: usize, fallback: &str) -> String {
 }
 
 /// The Wi-Fi guard's events: the VPN came on, or the Wi-Fi was dropped because the VPN could not protect it; on a wired network,
-/// that it uses a hardware address of its own from the next connection on.
-fn guard(seen: &mut Dict) -> PyResult<()> {
-    let Some(g) = read_dict(Path::new(GUARD))? else { return Ok(()) };
+/// that it uses a hardware address of its own from the next connection on. Whether there is something to note, as for the two
+/// below.
+fn guard(seen: &mut Dict) -> PyResult<bool> {
+    let Some(g) = read_dict(Path::new(GUARD))? else { return Ok(false) };
     let time = g.get("time").cloned().unwrap_or(Val::None);
-    if py::eq(seen.get("guard").unwrap_or(&Val::None), &time) {
-        return Ok(());
+    if py::eq(seen.get("guard").unwrap_or(&Val::None), &time) || seen.get(GUARD_LEFT).is_some_and(|t| py::eq(t, &time)) {
+        return Ok(false);
     }
-    seen.set("guard", time);
     let ssid = name(g.get("ssid").unwrap_or(&py::s("")), 64, "Wi-Fi");
     let msg = py::prefix(&py::str_of(g.get("message").unwrap_or(&py::s(""))), 300);
     let ev = g.get("event").cloned().unwrap_or(Val::None);
     let is = |w: &str| py::eq(&ev, &py::s(w));
+    if (is("vpn-up") || is("no-vpn") || is("router-changed")) && off_wifi() {
+        seen.set(GUARD_LEFT, time);
+        return Ok(true);
+    }
     if is("dropped") {
         notify_send(&py::argv(&[
             "-u",
@@ -128,22 +161,24 @@ fn guard(seen: &mut Dict) -> PyResult<()> {
     } else if is("wired") {
         notify_send(&py::argv(&["-u", "normal", "-i", "network-wired", "--", &format!("Wired: {ssid}"), &msg]))?;
     }
-    Ok(())
+    seen.set("guard", time);
+    Ok(true)
 }
 
 /// The guard's notice that a hidden network is saved (HEI-29): the guard writes it each time such a profile comes up, and it is
 /// shown once for each profile (remembered in the seen file by a digest of the profile's UUID, not the network's name).
-fn hidden(seen: &mut Dict) -> PyResult<()> {
-    let Some(h) = read_dict(Path::new(HIDDEN))? else { return Ok(()) };
+fn hidden(seen: &mut Dict) -> PyResult<bool> {
+    let Some(h) = read_dict(Path::new(HIDDEN))? else { return Ok(false) };
     let uuid = py::str_of(h.get("uuid").unwrap_or(&py::s("")));
     let key = format!("hidden {}", crate::cli::wifitools::sha16(&uuid));
     if uuid.is_empty() || seen.get(&key).is_some_and(Val::truthy) {
-        return Ok(());
+        return Ok(false);
     }
-    seen.set(&key, Val::Bool(true));
     let ssid = name(h.get("ssid").unwrap_or(&py::s("")), 64, "Wi-Fi");
     let msg = py::prefix(&py::str_of(h.get("message").unwrap_or(&py::s(""))), 300);
-    notify_send(&py::argv(&["-u", "normal", "-i", "network-wireless", "--", &format!("Hidden network saved: {ssid}"), &msg]))
+    notify_send(&py::argv(&["-u", "normal", "-i", "network-wireless", "--", &format!("Hidden network saved: {ssid}"), &msg]))?;
+    seen.set(&key, Val::Bool(true));
+    Ok(true)
 }
 
 fn write_seen(path: &Path, seen: &Dict) -> PyResult<()> {
@@ -208,19 +243,18 @@ fn notice(r: &Dict, seen: &Dict) -> PyResult<Notice> {
     Ok(Notice { key, verdict, args })
 }
 
-fn notify() -> PyResult<()> {
-    let seen_p = seen_path();
-    let mut seen = read_dict(&seen_p)?.unwrap_or_default();
-    guard(&mut seen)?;
-    hidden(&mut seen)?;
-    write_seen(&seen_p, &seen)?;
-    let Some(r) = read_dict(Path::new(PUB))? else { return Ok(()) };
-    let mut seen = read_dict(&seen_p)?.unwrap_or_default();
+/// The check's verdict on the network joined.
+fn verdict(seen: &mut Dict) -> PyResult<bool> {
+    let Some(r) = read_dict(Path::new(PUB))? else { return Ok(false) };
     let time = r.get("time").cloned().unwrap_or(Val::None);
-    if py::eq(seen.get("last").unwrap_or(&Val::None), &time) {
-        return Ok(()); // already shown
+    if py::eq(seen.get("last").unwrap_or(&Val::None), &time) || seen.get(LEFT).is_some_and(|t| py::eq(t, &time)) {
+        return Ok(false); // already shown, or about a network the computer had left by then
     }
-    let n = notice(&r, &seen)?;
+    if off_wifi() {
+        seen.set(LEFT, time);
+        return Ok(true);
+    }
+    let n = notice(&r, seen)?;
     if let Some(a) = &n.args {
         // with the button, the notification is shown by the button's side (it waits for the answer); without it, here
         if !trust_uuid(&n.verdict).is_some_and(|u| start_trust_ask(&u, &time)) {
@@ -229,7 +263,40 @@ fn notify() -> PyResult<()> {
     }
     seen.set(&n.key, n.verdict);
     seen.set("last", time);
-    write_seen(&seen_p, &seen)
+    Ok(true)
+}
+
+/// Shows what is new, one after the other, and notes each as soon as it is shown; one that fails keeps none of the others
+/// back. The path unit does not see a file that changes while this runs (a notice can wait for the panel to start), so it
+/// goes round again until the files are as they were at the start of a round. Where nothing can show a notice yet, it tries
+/// again for `retry`, after 5 seconds and then less often. (Not systemd's Restart=: its start limit would also switch off the
+/// path unit, for the rest of the session, and a notice that was shown but could not be noted would come again and again.)
+fn notify(retry: Duration) -> PyResult<()> {
+    let path = seen_path();
+    let until = Instant::now() + retry;
+    let mut nap = Duration::from_secs(5);
+    let files = || [GUARD, HIDDEN, PUB].map(|p| std::fs::read(p).ok());
+    let mut now = files();
+    loop {
+        let mut failed = None;
+        for show in [guard, hidden, verdict] {
+            let mut seen = read_dict(&path)?.unwrap_or_default();
+            match show(&mut seen) {
+                Ok(true) => write_seen(&path, &seen)?,
+                Ok(false) => {}
+                Err(e) => failed = failed.or(Some(e)),
+            }
+        }
+        let then = std::mem::replace(&mut now, files());
+        if then != now {
+            continue;
+        }
+        if failed.is_none() || Instant::now() + nap > until {
+            return failed.map_or(Ok(()), Err);
+        }
+        std::thread::sleep(nap);
+        nap = (nap * 2).min(Duration::from_secs(30));
+    }
 }
 
 // ---- "Trust this network" (HEI-16)
@@ -276,15 +343,75 @@ fn trust_uuid(verdict: &Val) -> Option<String> {
     (key.code == 0 && lock_holds(None, py::strip(&key.stdout))).then(|| uuid.clone())
 }
 
-/// Starts the button's side in a unit of its own. Only the UUID (checked) and the stamp go on its command line, never the
-/// network's name: systemd expands `$NAME` there. False when it could not be started (no user manager, no systemd-run): the
-/// notification is then shown without the button.
+/// Starts the button's side in a unit of its own, which ends with the graphical session. Only the UUID (checked) and the stamp
+/// go on its command line, never the network's name: systemd expands `$NAME` there. systemd-run returns once the button's side
+/// says its notification is on the screen (`ready`). False when it could not be started (no user manager, no systemd-run) or
+/// could not show it: the notification is then shown without the button.
 fn start_trust_ask(uuid: &str, time: &Val) -> bool {
     let st = stamp(time);
     let unit = format!("--unit=heimdall-wifi-trust-{st}");
-    let argv = py::argv(&["systemd-run", "--user", "--quiet", "--collect", &unit, "--", ME, TRUST_ASK, uuid, &st]);
-    py::run(&py::Run { argv: &argv, env: None, input: None, capture: true, timeout: Some(Duration::from_secs(10)) })
-        .is_ok_and(|d| d.code == 0)
+    let within = format!("--property=TimeoutStartSec={}", SHOW_WITHIN.as_secs());
+    let mut argv = py::argv(&["systemd-run", "--user", "--quiet", "--collect", "--service-type=notify", &within]);
+    argv.extend(py::argv(&["--property=PartOf=graphical-session.target", &unit, "--", ME, TRUST_ASK, uuid, &st]));
+    // systemd's own limit first: its unit is then gone, and nothing is shown twice
+    let limit = SHOW_WITHIN + Duration::from_secs(10);
+    py::run(&py::Run { argv: &argv, env: None, input: None, capture: true, timeout: Some(limit) }).is_ok_and(|d| d.code == 0)
+}
+
+/// Tells the unit's manager (`Type=notify`) that the notification is on the screen, or that none is needed.
+fn ready() {
+    let Some(path) = std::env::var_os("NOTIFY_SOCKET") else { return };
+    let Ok(socket) = std::os::unix::net::UnixDatagram::unbound() else { return };
+    // a user manager's socket has a path; an abstract one (its name begins with "@") would leave the notice without a button
+    let _ = socket.send_to(b"READY=1", path);
+}
+
+/// notify-send with a button: its answer ("" when the notification was closed), or None when it could not be shown, or was not
+/// answered within the hour. `shown` is called once it is on the screen: notify-send prints its number (`-p`) then, 0 for one
+/// it could not show.
+fn ask(args: Vec<String>, shown: impl Fn()) -> Option<String> {
+    use rustix::event::{poll, PollFd, PollFlags, Timespec};
+    use std::io::Read;
+    let mut child = std::process::Command::new("notify-send")
+        .args(["-a", "Heimdall", "-p", "-A", "trust=Trust this network"])
+        .args(args)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .ok()?;
+    let mut out = child.stdout.take()?;
+    let until = std::time::Instant::now() + ASK_FOR;
+    let (mut said, mut buf) = (Vec::new(), [0u8; 256]);
+    loop {
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        let ts = Timespec { tv_sec: left.as_secs() as i64, tv_nsec: left.subsec_nanos() as i64 };
+        let answered = poll(&mut [PollFd::new(&out, PollFlags::IN)], Some(&ts));
+        if answered == Err(rustix::io::Errno::INTR) {
+            continue;
+        }
+        let n = if answered == Ok(0) { None } else { out.read(&mut buf).ok() };
+        let Some(n) = n else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        };
+        if n == 0 {
+            break;
+        }
+        let had = number(&said);
+        said.extend_from_slice(&buf[..n]);
+        if had.is_none() && number(&said).is_some() {
+            shown();
+        }
+    }
+    let _ = child.wait();
+    number(&said).map(|(_, answer)| answer)
+}
+
+/// The number of a notification on the screen and what follows its line, from notify-send's output so far.
+fn number(said: &[u8]) -> Option<(u32, String)> {
+    let said = String::from_utf8_lossy(said);
+    let (number, rest) = said.split_once('\n')?;
+    Some((number.trim().parse().ok().filter(|&n| n != 0)?, rest.trim().to_string()))
 }
 
 /// The button's side: the verdict's notification with "Trust this network", if the verdict is still the one the notifier saw
@@ -293,21 +420,19 @@ fn start_trust_ask(uuid: &str, time: &Val) -> bool {
 fn trust_ask(uuid: &str, want: &str) -> PyResult<()> {
     let Some(r) = read_dict(Path::new(PUB))? else { return Ok(()) };
     if stamp(r.get("time").unwrap_or(&Val::None)) != want {
-        return Ok(()); // a newer verdict: its own notification shows it
+        ready(); // a newer verdict: its own notification shows it
+        return Ok(());
     }
     let n = notice(&r, &Dict::new())?;
     let Some(args) = n.args.filter(|_| py::eq(&n.verdict, &py::s("unsafe")) || py::eq(&n.verdict, &py::s("caution"))) else {
         return Ok(());
     };
-    let mut argv = py::argv(&["notify-send", "-a", "Heimdall", "-A", "trust=Trust this network"]);
-    argv.extend(args);
-    let run = |argv: &[String], t: Duration| py::run(&py::Run { argv, env: None, input: None, capture: true, timeout: Some(t) });
-    // no answer within the hour, or no notify-send: nothing to do
-    let Ok(answer) = run(&argv, ASK_FOR) else { return Ok(()) };
-    if py::strip(&answer.stdout) != "trust" {
+    if ask(args, ready).as_deref() != Some("trust") {
         return Ok(());
     }
-    let Ok(done) = run(&py::argv(&["pkexec", GUARD_BIN, "trust", "--uuid", uuid]), Duration::from_secs(600)) else { return Ok(()) };
+    let argv = py::argv(&["pkexec", GUARD_BIN, "trust", "--uuid", uuid]);
+    let run = py::Run { argv: &argv, env: None, input: None, capture: true, timeout: Some(Duration::from_secs(600)) };
+    let Ok(done) = py::run(&run) else { return Ok(()) };
     let ssid = name(r.get("ssid").unwrap_or(&py::s("")), 64, "this network");
     let first = |t: &str| py::printable_prefix(py::splitlines(t).first().copied().unwrap_or(""), 300);
     let (urgency, summary, body) = match done.code {
@@ -319,7 +444,7 @@ fn trust_ask(uuid: &str, want: &str) -> PyResult<()> {
 }
 
 /// The program: exit 0, or 1 where the Python program it replaced stopped with a traceback. Arguments are ignored, but for
-/// the button's side (`trust-ask UUID STAMP`).
+/// the unit's `--retry SECONDS` and the button's side (`trust-ask UUID STAMP`).
 pub fn main(args: &[String]) -> i32 {
     let res = match args {
         [ask, rest @ ..] if ask == TRUST_ASK => match rest {
@@ -331,7 +456,8 @@ pub fn main(args: &[String]) -> i32 {
                 return 2;
             }
         },
-        _ => notify(),
+        [retry, secs, ..] if retry == "--retry" => notify(Duration::from_secs(secs.parse().unwrap_or(0))),
+        _ => notify(Duration::ZERO),
     };
     match res {
         Ok(()) => 0,

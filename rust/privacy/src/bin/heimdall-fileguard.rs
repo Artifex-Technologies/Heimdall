@@ -90,7 +90,7 @@ fn me() -> std::path::PathBuf {
     std::env::current_exe().unwrap_or_else(|_| "/usr/bin/heimdall-fileguard".into())
 }
 
-fn scan_cmd(args: &[String]) -> i32 {
+fn scan_cmd(args: &[std::ffi::OsString]) -> i32 {
     let as_json = args.iter().any(|a| a == "--json");
     let files: Vec<std::path::PathBuf> = args.iter().filter(|a| *a != "--json").map(std::path::PathBuf::from).collect();
     if files.is_empty() {
@@ -165,10 +165,16 @@ fn extract_cmd(args: &[String]) -> i32 {
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let given: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    if given.first().is_some_and(|a| a == "scan") {
+        std::process::exit(scan_cmd(&given[1..]));
+    }
+    let Ok(args) = given.into_iter().map(|a| a.into_string()).collect::<Result<Vec<String>, _>>() else {
+        eprintln!("heimdall-fileguard: only scan takes names that are not UTF-8");
+        std::process::exit(2);
+    };
     let rc = match args.first().map(String::as_str) {
         Some("check") => check(&args[1..]),
-        Some("scan") => scan_cmd(&args[1..]),
         Some("scan-drive") if args.len() == 2 => watch::scan_drive(Path::new(&args[1])),
         Some("extract") => extract_cmd(&args[1..]),
         Some("extract-worker") => intake::worker_main(&args[1..]),

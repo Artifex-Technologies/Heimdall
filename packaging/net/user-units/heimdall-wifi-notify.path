@@ -1,8 +1,11 @@
 [Unit]
 Description=Show Heimdall's verdict on a Wi-Fi network when it is checked
-# on for every account (systemctl --global enable, heimdall-enable-defaults), so it also watched in the login screen's
-# greeter, a system account whose home is /: after each Wi-Fi check at the login screen the notifier there could not make
-# /.local/state/heimdall and failed (HEI-108). People's accounts only; the service still runs anywhere when started by hand
+# only in a graphical session: a text-only login has nothing that shows a notification (HEI-110)
+PartOf=graphical-session.target
+# once when the session starts: a network was often joined, and checked, before the sign-in
+Wants=heimdall-wifi-notify.service
+# on for every account (systemctl --global enable, heimdall-enable-defaults), so also for the login screen's greeter, a system
+# account whose home is /, where the notifier cannot keep what it has shown (HEI-108). People's accounts only
 ConditionUser=!@system
 
 [Path]
@@ -11,4 +14,4 @@ PathChanged=/run/heimdall-wifi-guard/last.json
 PathChanged=/run/heimdall-wifi-guard/hidden.json
 
 [Install]
-WantedBy=default.target
+WantedBy=graphical-session.target

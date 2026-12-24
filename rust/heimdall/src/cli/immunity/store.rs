@@ -170,7 +170,7 @@ pub(crate) fn reference_answer(r: &super::scan::ScanResult) -> Result<String, St
     if !r.infected {
         return Ok(String::new());
     }
-    if r.signature.starts_with("Heuristics.Limits.Exceeded") {
+    if r.at_limit() {
         return Err(format!("not fully scanned: ClamAV stopped at a limit ({})", r.signature));
     }
     Ok(r.signature.clone())

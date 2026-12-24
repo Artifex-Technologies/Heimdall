@@ -149,6 +149,13 @@ impl FootholdWatch {
         out
     }
 
+    /// Whether "FILE|TARGET" (an event's `file` and `target`) still stands: the file is there and still names it.
+    pub fn holds(&self, key: &str) -> bool {
+        let path = format!("{}{key}", self.root.trim_end_matches('/'));
+        // (a file's own name may hold a '|')
+        self.seen.contains(&path) && path.match_indices('|').any(|(i, _)| self.stamp.contains_key(&path[..i]))
+    }
+
     /// Go's poll: each file's commands that point at a catalog tool, a temporary place or a hidden folder (once per file and
     /// path while the file holds it), and every ld.so.preload entry.
     pub fn poll(&mut self, catalog: &Catalog) -> Vec<Event> {
@@ -278,6 +285,10 @@ mod tests {
         let again = w.poll(&cat);
         assert_eq!(again.len(), 1);
         assert_eq!(again[0].f("target"), "/tmp/.x/upd");
+        write("etc/systemd/system/a|b.service", "[Service]\nExecStart=/tmp/.x/odd\n");
+        assert_eq!(w.poll(&cat).len(), 1);
+        assert!(w.holds("/etc/systemd/system/update-helper.service|/tmp/.x/upd") && w.holds("/etc/systemd/system/a|b.service|/tmp/.x/odd"));
+        assert!(!w.holds("/etc/systemd/system/update-helper.service|/tmp/.x/odd"));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -446,7 +446,7 @@ fn notify_runs() {
     let no_tool = Opts { env: vec![("PATH".into(), "/opt/none".into())], ..notify_opts() };
     let without = |r: &Root| notify_root(r, Some(unsafe_), None, None);
     case(&rec, "notify-no-notify-send", NOTIFY, &without, &[], &no_tool, &["/home/owner", "/run"]);
-    // a notify-send that prints and fails: its output passes through, its failure is ignored
+    // a notify-send that prints and fails: its output passes through, and nothing is noted as shown (HEI-110)
     let loud = |r: &Root| {
         notify_root(r, Some(unsafe_), Some(r#"{"time": "g", "event": "dropped"}"#), None);
         recorder(r, "notify-send", "echo shown; echo oops >&2; exit 3\n");
@@ -491,16 +491,141 @@ fn notify_protected() {
 }
 
 #[test]
-fn notify_send_that_hangs_is_killed_after_ten_seconds() {
+fn notify_send_that_hangs_is_killed_after_thirty_seconds() {
     let hang = |r: &Root| {
         notify_root(r, Some(r#"{"time": "t", "ssid": "s", "verdict": "unsafe"}"#), None, None);
-        recorder(r, "notify-send", "exec sleep 30\n");
+        recorder(r, "notify-send", "exec sleep 90\n");
     };
-    let o = Opts { pid: true, timeout: std::time::Duration::from_secs(40), ..notify_opts() };
+    let o = Opts { pid: true, timeout: std::time::Duration::from_secs(70), ..notify_opts() };
     let rec = Recorded::new("notify-hang");
     let (out, _) = case(&rec, "notify-hang", NOTIFY, &hang, &[], &o, &["/home/owner", "/run"]);
     assert_eq!(exception(&out.stderr, false).as_deref(), Some("TimeoutExpired"));
     rec.finish();
+}
+
+const SEEN: &str = "/home/owner/.local/state/heimdall/wifi-notified.json";
+
+/// HEI-110: a login no notification can be shown in (a text-only one, or before the panel is up): what was not shown is not
+/// noted as shown, one notice that fails keeps none of the others back, and the next run shows each of them once.
+#[test]
+fn what_could_not_be_shown_is_not_noted_as_shown() {
+    let r = new_root("notify-not-shown");
+    let o = notify_opts();
+    notify_root(
+        &r,
+        Some(r#"{"time": "t1", "ssid": "Cafe", "verdict": "unsafe", "reasons": ["x"]}"#),
+        Some(r#"{"time": "g1", "event": "dropped", "ssid": "Cafe", "message": "m"}"#),
+        None,
+    );
+    r.write("/run/heimdall-wifi-guard/hidden.json", r#"{"uuid": "u-1", "ssid": "Example Lab", "message": "h"}"#);
+    recorder(&r, "notify-send", "echo 'Failed to show notification: no such name' >&2; exit 1\n");
+    let run = || {
+        std::fs::write(r.host("/.fake-argv"), "").unwrap();
+        let out = r.run_as("/usr/bin/heimdall-wifi-notify", &rust_bin(), &[], &o);
+        (out.code, r.read_str("/.fake-argv").matches("notify-send [").count(), out)
+    };
+    let (code, asked, out) = run();
+    assert_eq!((code, asked), (1, 3), "{out:?}");
+    let seen = r.read(SEEN).map(|b| String::from_utf8(b).unwrap()).unwrap_or_default();
+    assert!(!seen.contains("t1") && !seen.contains("g1") && !seen.contains("hidden "), "noted without being shown: {seen}");
+    // one of them can be shown: it is noted, and only it
+    recorder(&r, "notify-send", "case \"$*\" in *Disconnected*) exit 0 ;; esac\nexit 1\n");
+    assert_eq!(run().0, 1);
+    let seen = r.read_str(SEEN);
+    assert!(seen.contains("g1") && !seen.contains("t1") && !seen.contains("hidden "), "{seen}");
+    // a login that can show them (the notifier runs when its session starts): the rest, once
+    recorder(&r, "notify-send", "exit 0\n");
+    let (code, asked, out) = run();
+    assert_eq!((code, asked), (0, 2), "{out:?}");
+    let (code, asked, _) = run();
+    assert_eq!((code, asked), (0, 0), "shown twice");
+}
+
+/// A panel that comes up a moment after the session starts: the unit's `--retry` shows the notice then, once, and gives up in
+/// the end. What was shown but cannot be noted is not shown again and again.
+#[test]
+fn a_notice_that_cannot_be_shown_yet_is_tried_again_for_a_while() {
+    let run = |test: &str, notify_send: &str, secs: &str, build: fn(&Root)| {
+        let r = new_root(test);
+        notify_root(&r, Some(r#"{"time": "t1", "ssid": "Cafe", "verdict": "caution", "reasons": ["x"]}"#), None, None);
+        build(&r);
+        recorder(&r, "notify-send", notify_send);
+        let out = r.run_as("/usr/bin/heimdall-wifi-notify", &rust_bin(), &["--retry", secs], &notify_opts());
+        (out.code, r.read_str("/.fake-argv").matches("notify-send [").count(), r.read(SEEN).is_some())
+    };
+    let late = "[ -e /srv/up ] || { : > /srv/up; exit 1; }\n";
+    assert_eq!(run("notify-late", late, "60", |r| _ = r.mkdir("/srv", 0o777)), (0, 2, true), "shown at the second try");
+    assert_eq!(run("notify-never", "exit 1\n", "6", |_| ()), (1, 2, false), "five seconds later once more, then no more");
+    assert_eq!(run("notify-no-state", "exit 0\n", "60", |r| _ = r.write("/home/owner/.local/state", "")), (1, 1, false));
+}
+
+/// A notice can wait for the panel to start, and the path unit does not see what changes meanwhile: a verdict that comes
+/// while one is shown is shown by the same run.
+#[test]
+fn a_verdict_that_comes_while_one_is_shown_is_shown_too() {
+    let r = new_root("notify-meanwhile");
+    notify_root(&r, Some(r#"{"time": "t1", "ssid": "Cafe", "verdict": "caution", "reasons": ["x"]}"#), None, None);
+    r.write_mode("/run/heimdall-wifi/last.json", r#"{"time": "t1", "ssid": "Cafe", "verdict": "caution", "reasons": ["x"]}"#, 0o666);
+    recorder(
+        &r,
+        "notify-send",
+        "case \"$*\" in *Cafe*) echo '{\"time\": \"t2\", \"ssid\": \"Hotel\", \"verdict\": \"unsafe\", \"reasons\": [\"y\"]}' > /run/heimdall-wifi/last.json ;; esac\n",
+    );
+    let out = r.run_as("/usr/bin/heimdall-wifi-notify", &rust_bin(), &[], &notify_opts());
+    assert_eq!(out.code, 0, "{out:?}");
+    let argv = r.read_str("/.fake-argv");
+    assert_eq!(argv.matches("notify-send [").count(), 2, "{argv}");
+    assert!(argv.contains("[Be careful on Cafe]") && argv.contains("[Wi-Fi is not safe: Hotel]"), "{argv}");
+    assert!(r.read_str(SEEN).contains("\"last\": \"t2\""));
+}
+
+/// The notifier runs when a session starts, which can be hours after the verdict: what is said about being on a network
+/// ("Disconnect, or turn on a VPN") is not said once the computer has left it, nor when it joins another one.
+#[test]
+fn a_verdict_on_a_network_the_computer_has_left_is_not_shown() {
+    let o = notify_opts();
+    let r = new_root("notify-left");
+    let verdict = r#"{"time": "t1", "ssid": "Cafe", "verdict": "unsafe", "reasons": ["x"]}"#;
+    let note = |ev: &str| format!(r#"{{"time": "g-{ev}", "event": "{ev}", "ssid": "Cafe", "message": "m"}}"#);
+    let left = r#"{"wifi": null, "iface": null, "trusted": null, "level": null, "pending": null}"#;
+    let state = "/run/heimdall-wifi-guard/state.json";
+    recorder(&r, "nmcli", "[ \"$LANG\" = C ] || exit 9\ncat /srv/devices\n");
+    r.write("/srv/devices", "wifi:disconnected\nethernet:connected\nwifi-p2p:disconnected\n");
+    let run = || {
+        std::fs::write(r.host("/.fake-argv"), "").unwrap();
+        let out = r.run_as("/usr/bin/heimdall-wifi-notify", &rust_bin(), &[], &o);
+        assert_eq!(out.code, 0, "{out:?}");
+        r.read_str("/.fake-argv").lines().filter(|l| !l.starts_with("nmcli ")).map(|l| format!("{l}\n")).collect::<String>()
+    };
+    for ev in ["no-vpn", "vpn-up", "router-changed"] {
+        notify_root(&r, Some(verdict), Some(&note(ev)), None);
+        r.write(state, left);
+        assert_eq!(run(), "", "{ev}");
+        assert!(!r.read_str(SEEN).contains("\"last\"") && !r.read_str(SEEN).contains("\"guard\""), "noted as shown: {}", r.read_str(SEEN));
+        // on its way to another network, and there, before that one's own verdict: still nothing about the one left
+        r.write(state, r#"{"wifi": null, "pending": "0e3f5a1c-2222-4333-8444-955566667777"}"#);
+        assert_eq!(run(), "", "{ev}");
+        r.write(state, r#"{"wifi": "0e3f5a1c-2222-4333-8444-955566667777", "level": "untrusted", "pending": null}"#);
+        assert_eq!(run(), "", "{ev}");
+    }
+    // the next verdict, on the network it is on now, is shown
+    notify_root(&r, Some(&verdict.replace("t1", "t2")), None, None);
+    assert!(run().contains("[Wi-Fi is not safe: Cafe]"));
+    // the guard keeps no network (it stopped on an error), but NetworkManager says it is connected, or connecting, or nothing:
+    // the warning is shown
+    for (t, devices) in [("t3", "wifi:connected\n"), ("t4", "wifi:connecting (getting IP configuration)\n"), ("t5", "")] {
+        notify_root(&r, Some(&verdict.replace("t1", t)), None, None);
+        r.write(state, left);
+        r.write("/srv/devices", devices);
+        assert!(run().contains("[Wi-Fi is not safe: Cafe]"), "{devices}");
+    }
+    r.write("/srv/devices", "wifi:unavailable\n");
+    // what happened stays true after the network is gone
+    for ev in ["dropped", "same-phone", "wired"] {
+        notify_root(&r, None, Some(&note(ev)), None);
+        r.write(state, left);
+        assert_eq!(run().matches("notify-send [").count(), 1, "{ev}");
+    }
 }
 
 /// HEI-16 (newer than the port): "Trust this network" on the notices of a network that needs care or is not safe. The
@@ -533,17 +658,24 @@ fn notify_trust_button() {
         argv,
         format!(
             "nmcli [-g] [802-11-wireless-security.key-mgmt] [connection] [show] [uuid] [{uuid}]\n\
-             systemd-run [--user] [--quiet] [--collect] [--unit=heimdall-wifi-trust-{stamp}] [--] [/usr/bin/heimdall-wifi-notify] \
+             systemd-run [--user] [--quiet] [--collect] [--service-type=notify] [--property=TimeoutStartSec=30] \
+             [--property=PartOf=graphical-session.target] [--unit=heimdall-wifi-trust-{stamp}] [--] [/usr/bin/heimdall-wifi-notify] \
              [trust-ask] [{uuid}] [{stamp}]\n"
         ),
         "the button's side started, nothing shown here"
     );
     assert!(r.read_str("/home/owner/.local/state/heimdall/wifi-notified.json").contains("\"last\": \"t-button\""), "remembered as shown");
-    // no user manager to start it: the notification without the button
+    // no user manager to start it, or its side could not show it: the notification without the button
     let r = mk("no-manager", caution, Some(state("untrusted", uuid)), "wpa-psk", "echo 'Failed to connect to bus' >&2; exit 1\n");
     assert_eq!(notifier(&r).code, 0);
     let argv = r.read_str("/.fake-argv");
     assert!(argv.ends_with("notify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on --help] [open network\nA VPN is a good idea here.]\n"), "{argv}");
+    // that one cannot be shown either: not noted as shown (HEI-110)
+    recorder(&r, "notify-send", "exit 1\n");
+    r.write("/run/heimdall-wifi/last.json", caution.replace("t-button", "t-again"));
+    assert_eq!(notifier(&r).code, 1);
+    let seen = r.read_str(SEEN);
+    assert!(seen.contains("t-button") && !seen.contains("t-again"), "{seen}");
     // no button: a safe or protected verdict, a network the guard trusts (or home), no UUID or not one as NetworkManager writes
     // it, a network without a password (the guard would refuse it), NetworkManager not answering, no state at all
     let safe = r#"{"time": "t-safe", "ssid": "Cafe", "verdict": "safe", "reasons": []}"#;
@@ -583,7 +715,7 @@ fn notify_trust_button() {
     let ask = |tag: &str, answer: &str, pkexec: &str, public: &str, args: &[&str]| {
         let r = new_root(&format!("notify-ask-{tag}"));
         notify_root(&r, Some(public), None, None);
-        recorder(&r, "notify-send", &format!("case \"$*\" in *trust=Trust*) printf '{answer}' ;; esac\nexit 0\n"));
+        recorder(&r, "notify-send", &format!("case \"$*\" in *trust=Trust*) printf '7\\n{answer}' ;; esac\nexit 0\n"));
         recorder(&r, "pkexec", pkexec);
         let out = r.run_as("/usr/bin/heimdall-wifi-notify", &rust_bin(), args, &o);
         (out, r.read_str("/.fake-argv"))
@@ -595,7 +727,7 @@ fn notify_trust_button() {
     assert_eq!(
         argv,
         format!(
-            "notify-send [-a] [Heimdall] [-A] [trust=Trust this network] [-u] [normal] [-i] [network-wireless] [--] [Be careful on --help] \
+            "notify-send [-a] [Heimdall] [-p] [-A] [trust=Trust this network] [-u] [normal] [-i] [network-wireless] [--] [Be careful on --help] \
              [open network\nA VPN is a good idea here.]\n\
              pkexec [/usr/bin/heimdall-wifi-guard] [trust] [--uuid] [{uuid}]\n\
              notify-send [-a] [Heimdall] [-u] [low] [-i] [network-wireless] [--] [Wi-Fi trusted: --help] \
@@ -606,7 +738,7 @@ fn notify_trust_button() {
     let unsafe_b = r#"{"time": "t-button", "ssid": "Cafe", "verdict": "unsafe", "reasons": ["intercepted"]}"#;
     let (_, argv) = ask("unsafe", "trust\\n", trusted, unsafe_b, &args);
     assert!(
-        argv.starts_with("notify-send [-a] [Heimdall] [-A] [trust=Trust this network] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Wi-Fi is not safe: Cafe]"),
+        argv.starts_with("notify-send [-a] [Heimdall] [-p] [-A] [trust=Trust this network] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Wi-Fi is not safe: Cafe]"),
         "{argv}"
     );
     // refused by the guard (no longer the network connected now): what it said
@@ -644,12 +776,50 @@ fn notify_trust_button() {
     // both sides together: the notifier starts the button's side (a systemd-run that runs it), which asks and trusts
     let r =
         mk("together", caution, Some(state("untrusted", uuid)), "wpa-psk", "while [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n");
-    recorder(&r, "notify-send", "case \"$*\" in *trust=Trust*) echo trust ;; esac\nexit 0\n");
+    recorder(&r, "notify-send", "case \"$*\" in *trust=Trust*) echo 7; echo trust ;; esac\nexit 0\n");
     recorder(&r, "pkexec", trusted);
     assert_eq!(notifier(&r).code, 0);
     let argv = r.read_str("/.fake-argv");
     assert!(argv.contains(&format!("pkexec [/usr/bin/heimdall-wifi-guard] [trust] [--uuid] [{uuid}]")), "{argv}");
     assert!(argv.contains("[Wi-Fi trusted: --help]"), "{argv}");
+}
+
+/// The button's side tells its unit's manager (systemd-run --service-type=notify) when its notification is on the screen, and
+/// only then: the notifier notes the verdict as shown on that word (HEI-110).
+#[test]
+fn the_trust_buttons_side_says_when_it_is_shown() {
+    let uuid = "0e3f5a1c-2222-4333-8444-955566667777";
+    let caution = r#"{"time": "t-button", "ssid": "Cafe", "verdict": "caution", "reasons": ["open network"]}"#;
+    let stamp = heimdall::cli::wifitools::sha16("\"t-button\"");
+    // what the manager heard, and whether the notification was still unanswered then
+    let heard = |tag: &str, public: &str, notify_send: &str| {
+        let r = new_root(&format!("notify-ready-{tag}"));
+        notify_root(&r, Some(public), None, None);
+        recorder(&r, "notify-send", notify_send);
+        // the root's own path is too long for a socket's address
+        let run = std::fs::File::open(r.host("/run")).unwrap();
+        let short = format!("/proc/self/fd/{}/manager", std::os::fd::AsRawFd::as_raw_fd(&run));
+        let socket = std::os::unix::net::UnixDatagram::bind(&short).unwrap();
+        std::fs::set_permissions(r.host("/run/manager"), std::os::unix::fs::PermissionsExt::from_mode(0o666)).unwrap();
+        socket.set_read_timeout(Some(std::time::Duration::from_secs(60))).unwrap();
+        let answered = r.host("/tmp/answered");
+        let manager = std::thread::spawn(move || {
+            let mut b = [0u8; 64];
+            let n = socket.recv(&mut b).unwrap();
+            (String::from_utf8_lossy(&b[..n]).into_owned(), !answered.exists())
+        });
+        let o = Opts { env: vec![("NOTIFY_SOCKET".into(), "/run/manager".into())], ..notify_opts() };
+        let out = r.run_as("/usr/bin/heimdall-wifi-notify", &rust_bin(), &["trust-ask", uuid, &stamp], &o);
+        assert_eq!(out.code, 0, "{out:?}");
+        // the program has ended: what it had to say is said, and this ends the manager's wait when that was nothing
+        let _ = std::os::unix::net::UnixDatagram::unbound().unwrap().send_to(b"(nothing)", &short);
+        manager.join().unwrap()
+    };
+    assert_eq!(heard("shown", caution, "echo 7\nsleep 1\ntouch /tmp/answered\n"), ("READY=1".into(), true));
+    // notify-send 0.8 prints the number 0 for one it could not show
+    assert_eq!(heard("failed", caution, "echo 'Failed to show notification' >&2\necho 0\nexit 1\n").0, "(nothing)");
+    // a newer verdict has its own notification: the older one needs none
+    assert_eq!(heard("newer", &caution.replace("t-button", "t-later"), "exit 1\n").0, "READY=1");
 }
 
 // ---- heimdall-wifi-guard
