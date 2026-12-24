@@ -157,7 +157,7 @@ fn serve_api(
             immunity_dir: Some(std::env::var("HEIMDALL_IMMUNITY_DIR").unwrap_or_else(|_| crate::immunity::DEFAULT_DIR.into())),
             immunity_requests: Some(crate::immunity::REQUEST_DIR.into()),
             rule_drafts: Some(cfg.rule_drafts_path.clone()),
-            yara_check: String::new(),
+            ..Default::default()
         },
         minutes: Some(minutes),
     };

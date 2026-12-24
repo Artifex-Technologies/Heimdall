@@ -125,9 +125,14 @@ pub static RULE: Ty = Ty::Struct(
 );
 pub static RULES: Ty = Ty::Slice(&RULE);
 
+/// The file with the entries, in the store `dir`.
+pub fn index(dir: &str) -> String {
+    format!("{dir}/immunity.json")
+}
+
 /// The index of what is held, newest first (Go: Store.Load): None for no file; Err for anything else that went wrong.
 pub fn load_entries(dir: &str) -> Result<Option<Val>, String> {
-    let path = format!("{dir}/immunity.json");
+    let path = index(dir);
     let b = match std::fs::read(&path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(crate::sources::go_path_error("open", &path, &e)),
@@ -426,6 +431,9 @@ pub fn queue_release(dir: &str, sha: &str, why: &str, uid: u32) -> Result<(), No
     if why.len() > MAX_WHY || why.chars().any(char::is_control) {
         return Err(NotAsked::Bad("why: one line of at most 1000 bytes"));
     }
+    // counted and left by one caller at a time, or several at once would leave more than they may
+    static ASKING: Mutex<()> = Mutex::new(());
+    let _one = ASKING.lock().unwrap_or_else(|p| p.into_inner());
     let own = format!("release-{uid}-");
     let name = format!("{own}{sha}.json");
     let asked: Vec<String> = waiting(dir).into_iter().filter(|n| n.starts_with("release-")).collect();
@@ -602,6 +610,19 @@ mod tests {
         std::fs::remove_file(format!("{dir}/release-1000-{}.json", sha(3))).unwrap();
         ask(1, 1002).unwrap();
         assert_eq!((ask(2, 1002), ask(11, 1000)), (Err(NotAsked::Full), Err(NotAsked::Full)));
+        let _ = std::fs::remove_dir_all(&d);
+
+        // many at once (the API answers its callers beside each other): not one more
+        let (d, dir) = state_folder("release-at-once");
+        std::thread::scope(|sc| {
+            (0..40).for_each(|n| {
+                drop(sc.spawn({
+                    let (dir, sha) = (&dir, sha(n));
+                    move || queue_release(dir, &sha, "why", 1000)
+                }))
+            })
+        });
+        assert_eq!(waiting(&dir).len(), MAX_ASKED_BY_ONE);
         let _ = std::fs::remove_dir_all(&d);
     }
 

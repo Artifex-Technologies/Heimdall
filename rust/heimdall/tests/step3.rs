@@ -59,7 +59,7 @@ fn the_correlator_passes_on_and_groups_as_go() {
             steps += 1;
         }
         let mut body = String::from("[");
-        for (i, inc) in c.state.lock().unwrap().incidents().iter().enumerate() {
+        for (i, inc) in c.state.lock().unwrap().incidents().enumerate() {
             if i > 0 {
                 body.push(',');
             }
@@ -149,7 +149,7 @@ fn a_real_loopback_caller_is_identified_by_the_kernel() {
     assert!(r.starts_with("HTTP/1.1 200 OK\r\n") && r.ends_with("\r\n\r\n[]\n"), "{r}");
     // tables that do not hold the connection: the caller is unknown, refused (but /healthz is open)
     let mut blind = Access::new(vec![], vec![]);
-    blind.proc_tcp = vec!["/nonexistent".into()];
+    blind.sockets = heimdall::api::Sockets::Tables(vec!["/nonexistent".into()]);
     let addr = serve("127.0.0.1:0", mk(blind)).unwrap();
     assert!(get(addr, "/v1/alerts").starts_with("HTTP/1.1 403 Forbidden\r\n"));
     assert!(get(addr, "/healthz").ends_with("\r\n\r\nok\n"));
@@ -240,6 +240,7 @@ fn the_api_answers_as_go() {
             rule_drafts: Some(format!("{cd}/rule-drafts.json")),
             // YARA-X's checker: the case's stand-in (a file yara-check) or none, never the one installed on this computer
             yara_check: format!("{cd}/yara-check"),
+            ..Default::default()
         };
         let mut access = Access::new(vec!["sarina".into()], vec!["wheel".into()]);
         access.passwd = format!("{d}/passwd");

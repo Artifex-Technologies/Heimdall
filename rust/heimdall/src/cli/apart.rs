@@ -121,12 +121,18 @@ pub fn within(limit: Duration, work: impl FnOnce() -> Result<String, String>) ->
     answer.unwrap_or_else(|| Err(format!("no answer within {} seconds", limit.as_secs())))
 }
 
+/// The tests of one program run at once, and whatever is forked off holds every descriptor the others have open: a test that forks
+/// writes this, one that needs a descriptor of its own to be really closed reads it.
+#[cfg(test)]
+pub static FORKS: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn work_apart_says_what_it_found_and_is_left_behind() {
+        let _alone = FORKS.write().unwrap_or_else(|p| p.into_inner());
         let soon = || Instant::now() + Duration::from_secs(20);
         let mut a = Apart::start(|say| {
             say.say("one\ntwo");

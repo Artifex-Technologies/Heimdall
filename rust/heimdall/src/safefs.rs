@@ -11,6 +11,7 @@ use rustix::fs::{Mode, OFlags, ResolveFlags, CWD};
 use std::fs::File as StdFile;
 use std::io::{Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::time::{Duration, Instant};
 
 /// The hidden command that does a write already running as the file's owner (`write_as`).
 pub const CHILD_COMMAND: &str = "__write-as-owner";
@@ -32,6 +33,21 @@ pub fn open_no_links(path: &str, flags: OFlags, mode: u32) -> Result<StdFile, St
                 .map_err(|e| goerr::path("open", path, &e.into()))
         }
         Err(e) => Err(goerr::path("open", path, &e.into())),
+    }
+}
+
+/// Takes the lock of `f` (flock), tried for `limit`: whoever holds it and hangs does not hold this up for ever.
+pub fn lock_within(f: &StdFile, limit: Duration) -> std::io::Result<()> {
+    let until = Instant::now() + limit;
+    loop {
+        match rustix::fs::flock(f, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
+            Err(rustix::io::Errno::WOULDBLOCK) if Instant::now() < until => std::thread::sleep(Duration::from_millis(10)),
+            Err(rustix::io::Errno::WOULDBLOCK) => {
+                return Err(std::io::Error::other(format!("another program has held its lock for {} seconds", limit.as_secs())))
+            }
+            Err(rustix::io::Errno::INTR) => {}
+            other => return Ok(other?),
+        }
     }
 }
 

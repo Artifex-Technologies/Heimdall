@@ -207,6 +207,7 @@ pub fn http_request(data: &[u8]) {
             immunity_requests: Some("/nonexistent/requests".into()),
             rule_drafts: Some("/nonexistent/rule-drafts.json".into()),
             yara_check: "/nonexistent/heimdall-yara-check".into(),
+            ..Default::default()
         },
         minutes: None,
     };

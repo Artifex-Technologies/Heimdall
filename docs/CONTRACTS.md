@@ -18,11 +18,23 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
 ## The API and who may call it
 
 - **What:** HTTP on `127.0.0.1:8930`. Every endpoint but `/healthz` answers only root, heimdalld's account, `api_users`
-  (default `sarina`) and members of `api_groups` (default `wheel`), identified by the kernel from `/proc/net/tcp`; clients
-  send nothing extra. A client running as another account needs adding to `api_users`.
+  (default `sarina`) and members of `api_groups` (default `wheel`), identified by the kernel from the socket at
+  the other end; clients send nothing extra. A client running as another account needs adding to `api_users`.
+- **Keep the connection open until the answer is there** (since 2026-12-23, HEI-122, the Rust heimdalld): a request whose
+  sender has closed its socket is nobody's and refused (`403`). Ending only the sending side is fine.
+- **Limits** (since 2026-12-23, HEI-123, the Rust heimdalld): connections are answered beside each other, 12 of one account
+  (`429` for the next) and 48 in all (`503`), each at once and with a line of text; ask again in a moment. A whole request
+  has 10 seconds to arrive, its answer 10 to be taken. An account that may not use the API is refused without a wait; it
+  gets `/healthz` answered too, from 4 places that all these accounts share, each for 2 seconds: when they are taken, a check
+  from such an account is told `403`. Draft rules: one of an account at a time and two in all (`503`). An answer of more than
+  1 MiB (many alerts with long texts), and one made from a file of more than 128 KiB (held files, draft rules, the network's
+  devices), goes out one at a time for an account and two at a time in all; the next one waits up to 10 seconds for its turn
+  and is then told `503`: ask again, or for fewer alerts (`n=10`). Somebody who opens connections as fast as they can may
+  still make others wait for a moment, never for longer than their own turn takes.
 - **Who:** Sarina (service and CLI), Yggdrasil's panel and Settings, Labyrinth OS's `labyrinth-sarina-checkup` and
   `labyrinth-selfcheck` (`/healthz`), LykanOS's `lykanos-security.conf` (`api`).
-- **Where:** `rust/heimdall/src/api.rs`; Go `internal/api` (`access.go`, `status.go`'s `ListenAndServeLoopback`).
+- **Where:** `rust/heimdall/src/api.rs`, `api/peer.rs` (whose a connection is), `api/serve.rs` (the limits); Go `internal/api`
+  (`access.go`, `status.go`'s `ListenAndServeLoopback`).
 
 ## Alerts: `GET /v1/alerts` and `/var/lib/heimdall/alerts.jsonl`
 
@@ -51,9 +63,10 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   an alert is raised or after `S` seconds (default 25, at most 60) with the count then; with another `after`, or none, at
   once. A caller keeps the count it was told, waits on it, and reads `/v1/alerts` when the answer differs: no asking
   again every few seconds. A restarted daemon counts from 0 again, which differs from any count kept, so the caller reads
-  the list. At most 8 callers wait at once (`503` for the next: ask `/v1/alerts` as before); a heimdalld from before
-  answers `404`. `400` for an `after` or `timeout` that is no whole number. The same accounts as every endpoint.
-- **Where:** `rust/heimdall/src/alert.rs` (`Ring::watch`), `api.rs` (`wait_request`, `wait_elsewhere`), `explain.rs`,
+  the list. At most 8 callers of one account and 16 in all wait at once (`503` for the next: ask `/v1/alerts` as before);
+  those who wait do not count among the connections above. A heimdalld from before answers `404`. `400` for an `after` or
+  `timeout` that is no whole number. The same accounts as every endpoint.
+- **Where:** `rust/heimdall/src/alert.rs` (`Ring::watch`), `api.rs` (`wait_request`), `api/serve.rs`, `explain.rs`,
   `attack.rs`, `verify.rs`.
 
 ## Telemetry's last hour: `GET /v1/telemetry`

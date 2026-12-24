@@ -382,6 +382,10 @@ round fragmented the same heap and 16.6 MB stayed; the audit thread keeps its ow
   refused with 411); Go's server keeps connections open and reads chunked bodies. Heimdall's clients (Sarina's Go client,
   Python's urllib, Settings) send a length and open a connection per request. Alerts the API raises reach the outputs a
   moment later, through the daemon's loop (Go writes them before answering).
+- The API's callers (HEI-122, HEI-123, 2026-12-23; docs/CONTRACTS.md, "The API and who may call it"): whose a connection is, is
+  looked up right after the accept, not after reading, and a socket that was closed already has no account (Go takes the uid 0 the
+  kernel lists it with for root). Connections have limits, for each account and in all, and a whole request has ten seconds (Go has
+  neither). The audit report is made once for everybody who asks meanwhile.
 
 - The Sarina advisory speaks plain HTTP/1.1 to `sarina_url`, one request per connection; an `https://` URL turns the
   advisory off with a log line (Go would speak TLS to it; sarina-service listens on plain HTTP on loopback). A consultation

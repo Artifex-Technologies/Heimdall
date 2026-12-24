@@ -77,6 +77,11 @@ agentsource.Watcher  ->  detect.Detector  ->  engine.Engine  ->  alert.Sink
   (default `wheel`): the caller's account is read from the kernel's socket
   table (`/proc/net/tcp`, the client end of the loopback connection), so no
   client sends a token and none had to change (`internal/api/access.go`).
+  The Rust daemon looks right after the accept and asks the kernel for that
+  one socket (`api/peer.rs`, HEI-122): a socket nobody holds any more is
+  nobody's, not root's. It answers connections beside each other within
+  limits for each account and in all, and one time limit covers a whole
+  request (`api/serve.rs`, HEI-123); [CONTRACTS.md](CONTRACTS.md) has them.
 
 ## Phase 1 — Agent-behavior monitoring (built)
 
@@ -247,7 +252,8 @@ else 15 s) and hands the same read to each; a watcher with a longer interval
 looks at every read that is at least that far, less half an interval, after
 its last. Each keeps its behaviour (this check and the listener check learn on
 their first look). The API's caller check (`internal/api/access.go`) still
-reads the table itself: it needs the socket of the request being answered.
+looks itself: it needs the socket of the request being answered. The Rust
+daemon asks the kernel for that one alone.
 
 **Unlike FIM, this state is not persisted to disk, and that's deliberate,
 not an oversight** — verified by testing both side by side on real Arch

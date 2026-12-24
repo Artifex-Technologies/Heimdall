@@ -9,6 +9,7 @@ use crate::gojson::{self, FromGo, ObjectWriter, Value};
 use crate::gotime::Time;
 use std::collections::VecDeque;
 use std::io::Write;
+use std::sync::Arc;
 
 /// A finding plus the time Heimdall raised it.
 #[derive(Clone, Debug, PartialEq)]
@@ -234,7 +235,7 @@ pub type Watch = std::sync::Arc<(std::sync::Mutex<u64>, std::sync::Condvar)>;
 
 /// The last N alerts, newest first on reading (for the status API).
 pub struct Ring {
-    buf: VecDeque<Alert>,
+    buf: VecDeque<Arc<Alert>>,
     size: usize,
     watch: Watch,
 }
@@ -250,8 +251,8 @@ impl Ring {
         self.watch.clone()
     }
 
-    /// Up to n most recent alerts, newest first (n <= 0: all).
-    pub fn recent(&self, n: i64) -> Vec<Alert> {
+    /// Up to n most recent alerts, newest first (n <= 0: all). They are the ring's own: each may hold 64 KiB of text.
+    pub fn recent(&self, n: i64) -> Vec<Arc<Alert>> {
         let n = if n <= 0 || n as usize > self.buf.len() { self.buf.len() } else { n as usize };
         self.buf.iter().rev().take(n).cloned().collect()
     }
@@ -262,7 +263,7 @@ impl Sink for Ring {
         if self.buf.len() == self.size {
             self.buf.pop_front();
         }
-        self.buf.push_back(a.clone());
+        self.buf.push_back(Arc::new(a.clone()));
         let (count, bell) = &*self.watch;
         *count.lock().unwrap_or_else(|p| p.into_inner()) += 1;
         bell.notify_all();
@@ -347,7 +348,7 @@ mod tests {
             a.detector_id = d.into();
             r.write(&a).unwrap();
         }
-        let ids: Vec<_> = r.recent(0).into_iter().map(|a| a.detector_id).collect();
+        let ids: Vec<_> = r.recent(0).iter().map(|a| a.detector_id.clone()).collect();
         assert_eq!(ids, ["c", "b"]);
     }
 }
