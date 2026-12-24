@@ -1182,15 +1182,16 @@ fn root_makes_the_folder_for_the_daemon() {
             &Opts { setup, ..Opts::default() },
         );
         assert!(o.code == 0 && o.stderr.is_empty(), "{o:?}");
-        let meta = |p: &str| std::fs::metadata(r.host(p)).map(|m| (m.mode() & 0o7777, m.uid(), m.gid())).unwrap();
-        let (daemon, folder) = (meta("/var/lib/heimdall"), meta("/var/lib/heimdall/immunity-requests"));
-        assert_eq!((daemon.0, folder.0), (0o750, 0o700));
-        assert_eq!((folder.1, folder.2), (daemon.1, daemon.2), "the daemon can write there");
-        assert_eq!(waits(&r), [format!("analyze-{}.json", &sha[..16])]);
-        r.write("/var/lib/heimdall/immunity-requests/.release-1000.json.77", "{\"rel");
+        // (looked at from the inside: the folder is closed to others)
+        let [daemon, folder] = ["", "/immunity-requests"].map(|p| r.sh(&format!("stat -c '%a %u %g' \"$R/var/lib/heimdall{p}\"")));
+        assert!(daemon.starts_with("750 ") && folder.starts_with("700 "), "{daemon}{folder}");
+        assert_eq!(folder[4..], daemon[4..], "the daemon can write there");
+        let waiting = || r.sh("ls -A \"$R/var/lib/heimdall/immunity-requests\"");
+        assert_eq!(waiting(), format!("analyze-{}.json\n", &sha[..16]));
+        r.sh("printf '{\"rel' > \"$R/var/lib/heimdall/immunity-requests/.release-1000.json.77\"");
         let o = r.run(&rust_bin(), &["immunity", "run-requests"], &Opts::default());
         assert!(o.code == 0 && o.stdout.contains("analysed ") && o.stderr.is_empty(), "{o:?}");
-        assert_eq!(waits(&r), [".release-1000.json.77"], "{o:?}");
+        assert_eq!(waiting(), ".release-1000.json.77\n", "{o:?}");
     }
 }
 
@@ -1786,14 +1787,14 @@ fn each_copy_goes_back_as_it_was() {
     hold(&[tool, copy, system_s]);
     let sha = sha_of(&content);
     // something else is where the first one was
-    r.write(tool, "in the way");
+    r.sh(&format!("printf 'in the way' > \"$R{tool}\""));
     let o = immunity(&["release", &sha], &Opts::default());
     assert_eq!((o.code, o.stdout.as_str()), (1, format!("released: {copy}\nreleased: {system_s}\n").as_str()), "{o:?}");
     let left = format!("open {tool}: file exists (if something is there now, move it away first)\n");
     assert!(o.stderr.starts_with(&format!("heimdalld immunity: {tool}: ")) && o.stderr.ends_with(&left), "{o:?}");
     assert!(o.stderr.lines().count() == 1 && r.read_str(tool) == "in the way", "{o:?}");
     assert_eq!([copy, system_s].map(was), [before[1], before[2]]);
-    std::fs::remove_file(r.host(tool)).unwrap();
+    r.sh(&format!("rm \"$R{tool}\""));
     let o = immunity(&["release", &sha], &Opts::default());
     assert_eq!((o.code, o.stdout, o.stderr), (0, format!("released: {tool}\n"), String::new()));
     assert_eq!([tool, copy, system_s].map(was), before);

@@ -1079,7 +1079,8 @@ fn a_strangers_place_that_does_not_answer_keeps_no_other_from_coming_back() {
     es[0]["original"] = theirs.into();
     es[0]["uid"] = 1002.into();
     es[0]["copies"] = serde_json::json!([file]);
-    es[0]["copies_as"] = serde_json::json!([{"path": file, "uid": 1000, "gid": 1000, "mode": 0o600, "mtime": 1}]);
+    // (a mode with which the account that runs the test, which is not the owner in here, can read what came back)
+    es[0]["copies_as"] = serde_json::json!([{"path": file, "uid": 1000, "gid": 1000, "mode": 0o644, "mtime": 1}]);
     r.write(index, serde_json::to_vec(&es).unwrap());
     let since = std::time::Instant::now();
     let o = Opts { setup: mute(), ..opts("") };
