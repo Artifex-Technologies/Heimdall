@@ -141,14 +141,14 @@ fn the_owner_side_writes_what_go_writes() {
 
 const KEY_SEED: [u8; 32] = [7; 32];
 
-/// A system with Sarina's files for the owner (uid 1000), Heimdall's config and /etc/sarina.
+/// A system with Sarina's files for the owner (uid 1000), Heimdall's config and /etc/sarina. (No link among them: Go passes over
+/// those without a word, `links_and_pipes_in_a_folder_are_said_and_never_signed`.)
 fn system(r: &Root) {
     r.write("/home/owner/.sarina/policy.json", "{\"allow\":[]}\n");
     r.write("/home/owner/.sarina/mcp.json", "{}\n");
     r.write("/home/owner/.sarina/skills/a.md", "skill a\n");
     r.write("/home/owner/.sarina/skills/sub/b.md", "skill b\n");
     r.write("/home/owner/.sarina/skills/c.md", "skill c <&> ünï\n");
-    r.symlink("/etc/passwd", "/home/owner/.sarina/skills/link.md");
     r.write("/home/owner/.sarina/agents/x.md", "agent x\n");
     r.write("/etc/heimdall/config.json", "{\"agent_session_dir\":\"/var/lib/sarina/sessions\"}\n");
     r.write("/etc/sarina/service.conf", "port=8765\n");
@@ -400,6 +400,55 @@ fn a_signed_path_that_is_no_file_any_more_is_changed() {
     rustix::fs::mknodat(rustix::fs::CWD, &pipe, rustix::fs::FileType::Fifo, rustix::fs::Mode::RWXU, 0).unwrap();
     let said = format!("ok       {}\nCHANGED  {}\nCHANGED  {}\n", stays.display(), folder.display(), pipe.display());
     assert_eq!(trust(&["verify"]), (Some(1), said));
+    // and a pipe in the place of the whole folder
+    std::fs::remove_dir_all(d.join("files")).unwrap();
+    rustix::fs::mknodat(rustix::fs::CWD, d.join("files"), rustix::fs::FileType::Fifo, rustix::fs::Mode::RWXU, 0).unwrap();
+    let said = format!("MISSING  {}\nMISSING  {}\nMISSING  {}\n", stays.display(), folder.display(), pipe.display());
+    assert_eq!(trust(&["verify"]), (Some(1), said));
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// HEI-130: an agent reads through a link, and a pipe holds up whoever opens it. Neither can be signed, and `verify` tells of
+/// both; Go passes over them without a word (docs/RUST_CLI.md).
+#[test]
+fn links_and_pipes_in_a_folder_are_said_and_never_signed() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = std::env::temp_dir().join(format!("heimdall-cli-trust-links-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let trust = |args: &[&str]| {
+        let mut port = std::process::Command::new("timeout");
+        let port = port.args(["-s", "KILL", "60", env!("CARGO_BIN_EXE_heimdalld-rs"), "trust"]).args(args);
+        let o = port.env("HEIMDALL_TRUST_DIR", d.join("trust")).output().unwrap();
+        (o.status.code(), String::from_utf8(o.stdout).unwrap(), String::from_utf8(o.stderr).unwrap())
+    };
+    let skills = d.join("skills");
+    let at = |name: &str| skills.join(name).to_str().unwrap().to_string();
+    std::fs::create_dir_all(skills.join("closed")).unwrap();
+    std::fs::write(at("a.md"), "what I signed").unwrap();
+    std::fs::write(d.join("other.md"), "somebody else's").unwrap();
+    std::os::unix::fs::symlink(d.join("other.md"), at("link.md")).unwrap();
+    std::os::unix::fs::symlink("nowhere", at("dead.md")).unwrap();
+    rustix::fs::mknodat(rustix::fs::CWD, skills.join("pipe.md"), rustix::fs::FileType::Fifo, rustix::fs::Mode::RWXU, 0).unwrap();
+    std::fs::set_permissions(at("closed"), std::fs::Permissions::from_mode(0o000)).unwrap();
+    // (root reads every folder)
+    let closed = if std::fs::read_dir(at("closed")).is_ok() {
+        String::new()
+    } else {
+        format!("heimdalld trust: not looked at: what is in {}: permission denied\n", at("closed"))
+    };
+    assert_eq!(trust(&["init"]).0, Some(0));
+    let left_out =
+        |name: &str, what: &str| format!("heimdalld trust: left out: {} is {what} (only a plain file can be signed)\n", at(name));
+    let said = [
+        left_out("dead.md", "a link to nowhere, where nothing is"),
+        left_out("link.md", &format!("a link to {}", d.join("other.md").display())),
+        left_out("pipe.md", "a named pipe"),
+        closed.clone(),
+    ];
+    assert_eq!(trust(&["sign", skills.to_str().unwrap()]), (Some(0), format!("signed   {}\n", at("a.md")), said.concat()));
+    let listed = format!("ok       {}\nUNSIGNED {}\nUNSIGNED {}\nUNSIGNED {}\n", at("a.md"), at("dead.md"), at("link.md"), at("pipe.md"));
+    assert_eq!(trust(&["verify", skills.to_str().unwrap()]), (Some(1), listed, closed));
+    std::fs::set_permissions(at("closed"), std::fs::Permissions::from_mode(0o700)).unwrap();
     std::fs::remove_dir_all(&d).unwrap();
 }
 

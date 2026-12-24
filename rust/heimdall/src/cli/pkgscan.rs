@@ -24,6 +24,9 @@
 //! run's summary. A rule file counts only when it and its folder are root's and writable by root alone; otherwise it is
 //! ignored with a warning, since a rule anyone could write would hide any package from the scan.
 
+// run by root's units on what others may have left: no open that can wait (clippy.toml)
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 use crate::cli::immunity::scan::{is_link, ClamAv, EXCLUDED, IS_LINK};
 use crate::gojson::{self, Value};
 use crate::gotime::Time;
@@ -160,7 +163,7 @@ fn own_dir(path: &str, mode: u32) -> Result<(), String> {
 fn write_new(dir: &str, name: &str, data: &[u8], mode: u32) -> std::io::Result<()> {
     let tmp = format!("{dir}/.{name}.tmp");
     let _ = std::fs::remove_file(&tmp);
-    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(mode).custom_flags(libc::O_NOFOLLOW).open(&tmp)?;
+    let mut f = crate::safefs::new_file(&tmp, mode)?;
     f.write_all(data)?;
     f.sync_all()?;
     drop(f);
@@ -259,7 +262,7 @@ crate::go_struct!(Scanned { version: "version", time: "time", files: "files", sk
 /// Reads the member `key` of the JSON object in the file at `path` into `out`; a missing or unreadable file, or one that
 /// is not such an object, leaves `out` as it was (a fresh start).
 fn read_member<T: gojson::FromGo>(path: &str, key: &str, out: &mut T) {
-    let Ok(b) = std::fs::read(path) else { return };
+    let Ok(b) = crate::state::read(path) else { return };
     let Ok(v) = gojson::parse(&b) else { return };
     let Value::Object(members) = &v else { return };
     for (k, x) in members {
@@ -324,15 +327,12 @@ fn take_queue(p: &Paths, pending: &mut BTreeSet<String>) -> std::io::Result<()> 
             continue;
         }
         let path = format!("{q}/{name}");
-        let is_file = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file());
-        if is_file {
-            if let Ok(f) = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(&path) {
-                let mut b = Vec::new();
-                let _ = f.take(4 << 20).read_to_end(&mut b);
-                for n in names(&b) {
-                    if pending.len() < MAX_NAMES {
-                        pending.insert(n);
-                    }
+        if let Ok(f) = crate::safefs::open_plain(&path) {
+            let mut b = Vec::new();
+            let _ = f.take(4 << 20).read_to_end(&mut b);
+            for n in names(&b) {
+                if pending.len() < MAX_NAMES {
+                    pending.insert(n);
                 }
             }
         }
@@ -708,6 +708,7 @@ fn finding_line(t: &Time, pkg: &str, version: &str, path: &str, sig: &str) -> St
 }
 
 /// Appends the findings to `findings.jsonl` (root's, readable by all: package and file names and ClamAV's signature names).
+#[expect(clippy::disallowed_methods, reason = "in root's folder")]
 fn append_findings(path: &str, lines: &str) -> std::io::Result<()> {
     let mut f = std::fs::OpenOptions::new().append(true).create(true).mode(0o644).custom_flags(libc::O_NOFOLLOW).open(path)?;
     f.write_all(lines.as_bytes())?;
@@ -722,6 +723,7 @@ pub fn run(p: &Paths, tools: &Tools) -> i32 {
         return 1;
     }
     // one scan at a time (the unit is one, but a scan can be started by hand too)
+    #[expect(clippy::disallowed_methods, reason = "in root's folder")]
     let lock = match std::fs::OpenOptions::new().write(true).create(true).truncate(false).mode(0o600).open(p.at("lock")) {
         Ok(f) => f,
         Err(e) => {

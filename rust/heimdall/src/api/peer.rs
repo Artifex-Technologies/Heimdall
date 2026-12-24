@@ -93,7 +93,7 @@ fn in_tables<P: AsRef<str>>(files: &[P], local: SocketAddr, remote: SocketAddr) 
     let is = |ip: IpAddr, port: u16, of: SocketAddr| port == of.port() && ip.to_canonical() == of.ip().to_canonical();
     (0..3).find_map(|_| {
         files.iter().find_map(|f| {
-            let text = std::fs::read_to_string(f.as_ref()).ok()?;
+            let text = crate::state::kernel_text(f.as_ref()).ok()?;
             let rows = crate::sources::net::parse_proc_net(&text);
             let row = rows.into_iter().find(|s| is(s.local, s.local_port, local) && is(s.remote, s.remote_port, remote))?;
             Some(End { state: row.state, uid: row.uid as u32, inode: row.inode })

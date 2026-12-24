@@ -143,11 +143,53 @@ fn scan_says_when_it_could_not_look_everywhere() {
             ),
             // the vault gone, Limbo's log gone
             after("rm -r \"$R/home/owner/vault\" \"$R/var/lib/limbo/state/events.jsonl\"", cfg),
-            // Limbo's log a folder
-            after("mkdir \"$R/var/lib/limbo/state/events.jsonl\"", cfg),
             // the session folder gone
-            after("rm -r \"$R/var/lib/limbo/state/events.jsonl\" \"$R/var/lib/sarina/sessions\"", cfg),
+            after("rm -r \"$R/var/lib/sarina/sessions\"", cfg),
         ],
     );
     eprintln!("{n} steps");
+}
+
+/// HEI-130: nothing the scan reads can hold it up, and what it could not look into it says (Go waits at a named pipe for ever;
+/// a folder in the place of Limbo's log it reads as an empty log on some file systems).
+#[test]
+fn scan_waits_for_nobody() {
+    let r = Root::new("scan-pipes");
+    planted(&r);
+    r.write("/etc/heimdall/config.json", config("").replace("\"/etc/watched/b.conf\"", "\"/etc/watched/b.conf\",\"/etc/folder\""));
+    r.mkdir("/etc/folder", 0o755);
+    let scan = |before: &str| {
+        let o = Opts { net: true, setup: before.into(), ..Opts::default() };
+        r.run(&rust_bin(), &["scan", "--config", "/etc/heimdall/config.json"], &o)
+    };
+    let log = "\"$R/var/lib/limbo/state/events.jsonl\"";
+    // (one look reads 4 MiB of Limbo's log at most, and the scan the whole of it)
+    let behind = format!("{{ yes \"$(printf %01000d 0)\" | head -c 5000000; echo; cat {log}; }} >\"$R/log\"; mv \"$R/log\" {log}");
+    let first = scan(&format!("rm -r \"$R/var/lib/sarina/sessions\"/* \"$R/home/owner/vault\"/*; {behind}"));
+    assert!(first.code == 1 && first.stdout.contains("exchange.held"), "{} {}", first.code, first.stderr);
+    for thing in ["mkfifo", "mkdir"] {
+        let got = scan(&format!("rm -rf {log}; {thing} {log}"));
+        let said = "heimdalld: limbo event log: open /var/lib/limbo/state/events.jsonl: not a regular file\n";
+        assert_eq!((got.code, got.stderr.as_str()), (2, said), "{thing}");
+    }
+    // a pipe wherever else it looks, and watched files that nobody reads to their end, one with a name that begins a line
+    let got = scan(&format!(
+        "rm -rf {log}; mkfifo \"$R/var/lib/sarina/sessions/p.json\" \"$R/home/owner/vault/p.md\"; \
+         rm \"$R/etc/watched/a.conf\"; mkfifo \"$R/etc/watched/a.conf\"; \
+         truncate -s 1025M \"$R/etc/watched/b.conf\" \"$R/etc/folder/$(printf 'a\\nline')\""
+    ));
+    let finding = |what: &str| got.stdout.lines().any(|l| l.contains("file-integrity") && l.contains(what));
+    assert!(finding("/etc/watched/a.conf is now a named pipe, so its content cannot be checked any more"), "{}", got.stdout);
+    assert!(finding("/etc/watched/b.conf is now a file larger than 1 GiB, so its content cannot be checked any more"), "{}", got.stdout);
+    let large = |path| format!("heimdalld: warning: watched files: {path} is a file larger than 1 GiB: not looked into\n");
+    let said = large(r"/etc/folder/a\nline") + &large("/etc/watched/b.conf");
+    assert!(got.code == 1 && got.stderr.ends_with(&said), "{} {}", got.code, got.stderr);
+    // the next scan does not find them again, but could not look into them either (and into everything else it can)
+    let again = scan("rm \"$R/var/lib/sarina/sessions/p.json\" \"$R/home/owner/vault/p.md\"");
+    assert!(
+        again.code == 2 && !again.stdout.contains("file-integrity") && again.stderr.ends_with(&said),
+        "{} {}",
+        again.code,
+        again.stderr
+    );
 }

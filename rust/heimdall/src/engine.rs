@@ -63,6 +63,7 @@ impl Engine {
     }
 
     fn write(&mut self, mut f: Finding) {
+        crate::watchdog::alive(); // (one message can be 32 MiB, and each alert about it takes a second)
         if f.severity != Severity::Info && !f.firm && self.softened.contains(&f.detector_id) {
             if let Some(w) = self.window.as_ref().and_then(maintenance::Watcher::active) {
                 f.severity = Severity::Info;

@@ -1,5 +1,5 @@
 //! Go's `path/filepath` and the `os` calls the one-shot commands lean on, with Go's results and error texts: `Clean`, `Dir`,
-//! `Base`, `Join`, `os.MkdirAll`, `os.WriteFile`, `os.ReadFile`.
+//! `Base`, `Join`, `os.MkdirAll`, `os.WriteFile`.
 
 use crate::goerr;
 use std::os::unix::fs::DirBuilderExt;
@@ -118,11 +118,6 @@ pub fn mkdir_all(path: &str, perm: u32) -> Result<(), String> {
     Ok(())
 }
 
-/// Go's `os.ReadFile`.
-pub fn read_file(path: &str) -> Result<Vec<u8>, std::io::Error> {
-    std::fs::read(path)
-}
-
 /// Go's `os.ReadFile` error text for `e` ("open PATH: no such file or directory"; a read error is "read PATH: ...").
 pub fn read_err(path: &str, e: &std::io::Error) -> String {
     if e.raw_os_error() == Some(libc::EISDIR) {
@@ -132,6 +127,7 @@ pub fn read_err(path: &str, e: &std::io::Error) -> String {
 }
 
 /// Go's `os.WriteFile(path, data, perm)`: created with perm (before the umask) or truncated, never chmod-ed when it exists.
+#[expect(clippy::disallowed_methods, reason = "written in root's folders and our own only")]
 pub fn write_file(path: &str, data: &[u8], perm: u32) -> Result<(), String> {
     use std::io::Write;
     let mut f = std::fs::OpenOptions::new()

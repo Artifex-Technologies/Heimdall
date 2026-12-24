@@ -4,6 +4,9 @@
 //! Every subcommand is ported; what containment does to the computer is in `contain/steps.rs`, the evidence in
 //! `contain/evidence.rs`.
 
+// run by root's units on what others may have left: no open that can wait (clippy.toml)
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 mod evidence;
 pub(super) mod hers;
 mod steps;
@@ -97,7 +100,7 @@ pub fn main(args: &[String]) -> Option<i32> {
 /// all of it was saved or held, or some of it could not be written.
 fn mark(dir: &std::path::Path) -> &'static [u8] {
     use crate::gojson::Value;
-    let Ok(b) = std::fs::read(dir.join("notes.json")) else {
+    let Ok(b) = crate::state::read(dir.join("notes.json")) else {
         return if dir.is_dir() { b"  (not finished)" } else { b"" };
     };
     let notes = crate::gojson::parse(&b).unwrap_or(Value::Null);

@@ -145,7 +145,7 @@ impl RogueSource {
 
     /// Go: kind. The kind of network the owner set for uuid; none set is a home router.
     fn kind(&self, uuid: &str) -> &'static str {
-        let Ok(b) = std::fs::read(&self.trusted) else { return "home-router" };
+        let Ok(b) = crate::state::read(&self.trusted) else { return "home-router" };
         let Ok(doc) = crate::gojson::parse(&b) else { return "home-router" };
         let crate::gojson::Value::Object(t) = &doc else { return "home-router" };
         for (k, v) in t.iter().rev() {
@@ -171,13 +171,14 @@ impl RogueSource {
         let started = *self.started.get_or_insert(now);
         if !self.loaded {
             self.loaded = true;
-            if let Ok(b) = std::fs::read(&self.state_path) {
+            if let Ok(b) = crate::state::read(&self.state_path) {
                 if let Ok(s) = crate::gojson::unmarshal(&b, State::default()) {
                     self.state = s;
                 }
             }
         }
-        let cur = std::fs::read(&self.current).ok().and_then(|b| crate::gojson::unmarshal(&b, Current::default()).ok()).unwrap_or_default();
+        let cur =
+            crate::state::read(&self.current).ok().and_then(|b| crate::gojson::unmarshal(&b, Current::default()).ok()).unwrap_or_default();
         let mut out = Vec::new();
         let mut changed = false;
         for l in self.new_lines() {
@@ -186,9 +187,9 @@ impl RogueSource {
             out.extend(ev);
             changed |= ch;
         }
-        let table = std::fs::read_to_string(format!("{}/net/ipv6_route", self.proc_root)).unwrap_or_default();
+        let table = crate::state::kernel_text(format!("{}/net/ipv6_route", self.proc_root)).unwrap_or_default();
         // Go: readARP (IP address, HW type, Flags, HW address, Mask, Device; flags 0x0 means incomplete)
-        let arp: Vec<(String, String, String)> = std::fs::read_to_string(format!("{}/net/arp", self.proc_root))
+        let arp: Vec<(String, String, String)> = crate::state::kernel_text(format!("{}/net/arp", self.proc_root))
             .unwrap_or_default()
             .lines()
             .skip(1)
@@ -211,8 +212,8 @@ impl RogueSource {
     }
 
     fn new_lines(&mut self) -> Vec<Line> {
-        let Ok(mut f) = std::fs::File::open(&self.netid) else { return Vec::new() };
-        if f.metadata().is_ok_and(|m| m.len() < self.off) {
+        let Ok((mut f, size)) = crate::safefs::open_file(&self.netid) else { return Vec::new() };
+        if size < self.off {
             self.off = 0;
         }
         if f.seek(SeekFrom::Start(self.off)).is_err() {
@@ -452,10 +453,9 @@ impl RogueSource {
             s.push_str("}}");
         }
         s.push_str("}}\n");
-        use std::os::unix::fs::OpenOptionsExt;
         let tmp = format!("{}.tmp", self.state_path);
         let _ = std::fs::remove_file(&tmp);
-        let ok = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp).and_then(|mut f| {
+        let ok = crate::safefs::new_file(&tmp, 0o600).and_then(|mut f| {
             use std::io::Write;
             f.write_all(s.as_bytes())
         });

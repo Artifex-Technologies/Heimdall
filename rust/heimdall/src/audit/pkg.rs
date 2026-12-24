@@ -8,7 +8,6 @@ use crate::gojson;
 use crate::gotext;
 use crate::gotime::Time;
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
 
 /// One entry of the tracker (an "AVG").
@@ -116,9 +115,7 @@ pub fn installed(db_dir: &str) -> std::io::Result<BTreeMap<Vec<u8>, Vec<u8>>> {
         p.push(b'/');
         p.extend_from_slice(&entry);
         p.extend_from_slice(b"/desc");
-        let Ok(mut f) = std::fs::File::open(std::ffi::OsStr::from_bytes(&p)) else { continue };
-        let mut b = Vec::new();
-        let _ = f.read_to_end(&mut b); // a read error ends the reading there, as Go's scanner does
+        let Ok(b) = crate::state::read(std::ffi::OsStr::from_bytes(&p)) else { continue };
         let (name, ver, base) = parse_desc(&b);
         if !name.is_empty() && !ver.is_empty() {
             out.insert(name.to_vec(), ver.to_vec());
@@ -134,7 +131,7 @@ pub fn installed(db_dir: &str) -> std::io::Result<BTreeMap<Vec<u8>, Vec<u8>>> {
 
 /// Reads the tracker's all.json.
 pub fn load_tracker(path: &str) -> Result<Vec<Group>, AuditError> {
-    let b = std::fs::read(path).map_err(|e| AuditError::io("open", path, &e))?;
+    let b = crate::state::read(path).map_err(|e| AuditError::io("open", path, &e))?;
     gojson::unmarshal(&b, Vec::<Group>::new()).map_err(|e| AuditError::other(format!("the security tracker file is not readable: {e}")))
 }
 

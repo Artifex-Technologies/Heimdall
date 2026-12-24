@@ -1,6 +1,9 @@
 //! heimdalld-rs: Heimdall's always-on daemon in Rust (installed as /usr/bin/heimdalld), and every one-shot command
 //! (src/cli). The helpers are this program under their own names.
 
+// as in the library: no open that can wait (clippy.toml)
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 use heimdall::{config::Config, replay, rules};
 use std::process::ExitCode;
 
@@ -69,13 +72,17 @@ fn main() -> ExitCode {
         }
         Some("rules") if args.get(2).map(String::as_str) == Some("check") => {
             let (name, b) = match args.get(3) {
-                Some(p) => match std::fs::read(p) {
-                    Ok(b) => (p.clone(), b),
-                    Err(e) => {
-                        eprintln!("heimdalld-rs: {p}: {e}");
-                        return ExitCode::from(2);
+                Some(p) => {
+                    #[expect(clippy::disallowed_methods, reason = "named on the command line, by hand: a pipe is meant")]
+                    let read = std::fs::read(p);
+                    match read {
+                        Ok(b) => (p.clone(), b),
+                        Err(e) => {
+                            eprintln!("heimdalld-rs: {p}: {e}");
+                            return ExitCode::from(2);
+                        }
                     }
-                },
+                }
                 None => ("the built-in rules".to_string(), rules::BUILTIN.as_bytes().to_vec()),
             };
             match rules::load(&b) {

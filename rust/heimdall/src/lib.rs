@@ -4,12 +4,18 @@
 //! The Go daemon stays installed until the switch; this one runs beside it in shadow mode first (writing its own alert log,
 //! taking no responses).
 
+// no open that can wait for somebody (clippy.toml): the daemon does all its work in one loop
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 pub mod advisor;
 pub mod alert;
 pub mod anomaly;
 pub mod api;
+pub mod aside;
 pub mod attack;
 pub mod audit;
+// (commands of a few seconds; those that look as root at what others left switch it on again)
+#[allow(clippy::disallowed_methods)]
 pub mod cli;
 pub mod config;
 pub mod contain;
@@ -47,3 +53,4 @@ pub mod state;
 pub mod toolrules;
 pub mod trust;
 pub mod verify;
+pub mod watchdog;

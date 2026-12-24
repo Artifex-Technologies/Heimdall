@@ -163,6 +163,7 @@ pub struct Db {
 
 impl Db {
     /// Maps the file read-only (or reads it, where it cannot be mapped).
+    #[expect(clippy::disallowed_methods, reason = "in our own folder, and only ever replaced by a rename")]
     pub fn open(path: &str) -> R<Db> {
         let f = std::fs::File::open(path).map_err(|e| crate::sources::go_path_error("open", path, &e))?;
         let md = f.metadata().map_err(|e| e.to_string())?;
@@ -173,7 +174,7 @@ impl Db {
                 return Db::from_buf(Buf::Mapped(m, f));
             }
         }
-        let b = std::fs::read(path).map_err(|e| e.to_string())?;
+        let b = crate::state::read(path).map_err(|e| e.to_string())?;
         Db::from_buf(Buf::Owned(b))
     }
 
@@ -606,7 +607,7 @@ impl Lists {
         self.lists = files
             .iter()
             .filter_map(|f| {
-                let b = std::fs::read(f).ok()?;
+                let b = crate::state::read(f).ok()?;
                 let name = f.rsplit('/').next().unwrap_or(f).trim_end_matches(".list");
                 parse_list(name, &b)
             })

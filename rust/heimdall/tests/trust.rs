@@ -116,7 +116,7 @@ fn the_file_watch_judges_behaviour_files_against_the_signed_list() {
     let mut det = FileIntegrityDetector { verify: None, trust: Some(Box::new(Judge { store: st })) };
     let mut look = |w: &mut fim::Watcher| -> Vec<String> {
         std::thread::sleep(std::time::Duration::from_millis(20));
-        let evs = w.poll().0;
+        let evs = w.poll().0.events;
         evs.iter().flat_map(|e| det.inspect(e)).map(|f| format!("{} {} firm={}", f.severity.as_str(), f.summary, f.firm)).collect()
     };
     assert!(look(&mut w).is_empty(), "the first look sets the baseline");

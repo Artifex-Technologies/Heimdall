@@ -118,6 +118,7 @@ pub fn free(st: &Store) -> Result<(), String> {
 /// Go's `lockSarina`: the store's Sarina lock, held while the file lives.
 fn lock(st: &Store) -> Result<std::fs::File, String> {
     let p = crate::gopath::join(&[&st.dir, "sarina.lock"]);
+    #[expect(clippy::disallowed_methods, reason = "in the store's own folder")]
     let f = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -145,13 +146,7 @@ fn lend(st: &Store, sha: &str, share: &str) -> Result<(String, String), String> 
     let name = format!("{sha}.sample");
     let p = crate::gopath::join(&[share, &name]);
     let _ = std::fs::remove_file(&p); // a copy left by an analysis that was killed
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o440)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(&p)
-        .map_err(|e| crate::sources::go_path_error("open", &p, &e))?;
+    let mut f = crate::safefs::new_file(&p, 0o440).map_err(|e| crate::sources::go_path_error("open", &p, &e))?;
     if let Err(e) = f.write_all(&b) {
         drop(f);
         let _ = std::fs::remove_file(&p);

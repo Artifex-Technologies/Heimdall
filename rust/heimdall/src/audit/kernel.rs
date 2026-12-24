@@ -43,7 +43,7 @@ crate::go_struct!(File { generated: "generated", source: "source", vulns: "vulns
 
 /// Reads the compact file.
 pub fn load(path: &str) -> Result<File, AuditError> {
-    let b = std::fs::read(path).map_err(|e| AuditError::io("open", path, &e))?;
+    let b = crate::state::read(path).map_err(|e| AuditError::io("open", path, &e))?;
     gojson::unmarshal(&b, File::default()).map_err(|e| AuditError::other(e.to_string()))
 }
 

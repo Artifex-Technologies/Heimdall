@@ -1,6 +1,9 @@
 //! `heimdalld immunity ...` and `heimdalld scan-files` (Go: cmd/heimdalld/immunity.go, rules.go, main.go's cmdScanFiles;
 //! internal/immunity, internal/scan): the same arguments, output, files, calls to ClamAV and the desktop, and exit codes.
 
+// run by root's units on what others may have left: no open that can wait (clippy.toml)
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 mod elf;
 mod gomatch;
 pub mod sarina;
@@ -42,7 +45,7 @@ fn notify_all(summary: &str) {
     if !out.status.success() {
         return;
     }
-    let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
+    let passwd = crate::state::read_text("/etc/passwd").unwrap_or_default();
     let mut seen = std::collections::BTreeSet::new();
     for line in String::from_utf8_lossy(&out.stdout).split('\n') {
         let f: Vec<&str> = crate::gotext::fields(line).collect();
@@ -480,7 +483,9 @@ pub fn main(args: &[String]) -> Option<i32> {
         }
         "check" => {
             let Some(path) = one("check FILE") else { return Some(2) };
-            let mut f = match std::fs::File::open(&path) {
+            #[expect(clippy::disallowed_methods, reason = "named on the command line, by hand: a pipe is meant")]
+            let opened = std::fs::File::open(&path);
+            let mut f = match opened {
                 Ok(f) => f,
                 Err(e) => return fail(&crate::goerr::path("open", &path, &e)),
             };
@@ -499,7 +504,7 @@ pub fn main(args: &[String]) -> Option<i32> {
             }
             let hex: String = h.finalize().iter().map(|x| format!("{x:02x}")).collect();
             let want = format!("{hex}:{n}:");
-            let b = std::fs::read(&st.signatures).unwrap_or_default();
+            let b = crate::state::read(&st.signatures).unwrap_or_default();
             for l in crate::gotext::lossy(&b).split('\n') {
                 if let Some(rest) = l.strip_prefix(&want) {
                     println!("known: {rest}");
@@ -607,10 +612,8 @@ struct Queue {
 }
 
 impl Queue {
-    fn open() -> rustix::io::Result<Queue> {
-        let how = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-        let dir = rustix::fs::open(crate::immunity::REQUEST_DIR, how, Mode::empty())?;
-        Ok(Queue { dir: dir.into(), stuck: Default::default() })
+    fn open() -> std::io::Result<Queue> {
+        Ok(Queue { dir: crate::safefs::open_folder(crate::immunity::REQUEST_DIR)?, stuck: Default::default() })
     }
 
     /// The folder that was opened, whatever has its name now.
@@ -629,6 +632,7 @@ impl Queue {
     /// Reads one request: a plain file that asks for exactly one thing.
     fn read(&self, name: &OsStr) -> Result<Ask, String> {
         let how = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+        #[expect(clippy::disallowed_methods, reason = "with O_NONBLOCK, in the folder that was opened")]
         let f: std::fs::File = rustix::fs::openat(&self.dir, name, how, Mode::empty())
             .map_err(|e| format!("it cannot be opened: {}", crate::goerr::text(&e.into())))?
             .into();
@@ -895,8 +899,8 @@ impl Run<'_> {
 fn run_requests(st: &Store) -> Option<i32> {
     let queue = match Queue::open() {
         Ok(q) => q,
-        Err(Errno::NOENT) => return Some(0),
-        Err(e) => return fail(&format!("{} cannot be opened: {}", crate::immunity::REQUEST_DIR, crate::goerr::text(&e.into()))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(0),
+        Err(e) => return fail(&format!("{} cannot be opened: {}", crate::immunity::REQUEST_DIR, crate::goerr::text(&e))),
     };
     let mut names = queue.names();
     names.sort_by_key(|n| !is_release(n)); // of more than one run takes, not the releases are refused

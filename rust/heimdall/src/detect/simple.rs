@@ -35,6 +35,14 @@ fn verb(kind: &str) -> &'static str {
     }
 }
 
+/// The path an event is about, and where it leads if it is a link.
+fn link_named(e: &Event) -> String {
+    match e.f("link") {
+        "" => e.f("path").into(),
+        to => format!("{} (a link to {to})", e.f("path")),
+    }
+}
+
 impl Detector for FileIntegrityDetector {
     fn id(&self) -> &'static str {
         "file-integrity"
@@ -44,18 +52,21 @@ impl Detector for FileIntegrityDetector {
         let id = self.id();
         let path = e.f("path");
         let kind = e.kind.as_str();
+        // the path as it is told; what lies there when that is no plain file (`now`), which nobody can check or approve
+        let (named, now) = (link_named(e), e.f("now"));
         if let Some(t) = &self.trust {
             if matches!(kind, "file_modified" | "file_created" | "file_deleted") {
                 let (verdict, why) = t.judge(path, e.f("new_hash"), kind == "file_deleted");
                 match verdict.as_str() {
                     "approved" => {
-                        return one(id, Severity::Info, format!("{path}: {}, approved (it matches the signed list)", verb(kind)), e)
+                        return one(id, Severity::Info, format!("{named}: {}, approved (it matches the signed list)", verb(kind)), e)
                     }
                     "unsigned" => {
+                        let why = if now.is_empty() { why } else { format!("what lies there is {now}: its content cannot be checked") };
                         let mut f = Finding::new(
                             id,
                             Severity::Critical,
-                            format!("{path}: {} without approval ({why}); it decides how an AI agent behaves", verb(kind)),
+                            format!("{named}: {} without approval ({why}); it decides how an AI agent behaves", verb(kind)),
                             e,
                         );
                         f.firm = true;
@@ -66,33 +77,41 @@ impl Detector for FileIntegrityDetector {
             }
         }
         match kind {
+            "file_created" if !now.is_empty() => {
+                let what = format!("a new file appeared in a watched folder: {path} is {now}, so its content cannot be checked");
+                one(id, Severity::Critical, what, e)
+            }
+            "file_modified" if !now.is_empty() => {
+                let what = format!("watched file changed unexpectedly: {path} is now {now}, so its content cannot be checked any more");
+                one(id, Severity::Critical, what, e)
+            }
             "file_created" => {
                 if let Some(v) = &self.verify {
                     let (pkg, sha, owned) = v.expected(path);
                     if owned && !sha.is_empty() && sha == e.f("new_hash") {
-                        return one(id, Severity::Info, format!("a new file in a watched folder, installed by package {pkg}: {path}"), e);
+                        return one(id, Severity::Info, format!("a new file in a watched folder, installed by package {pkg}: {named}"), e);
                     }
                 }
-                one(id, Severity::Critical, format!("a new file appeared in a watched folder: {path}"), e)
+                one(id, Severity::Critical, format!("a new file appeared in a watched folder: {named}"), e)
             }
             "file_modified" => {
                 if let Some(v) = &self.verify {
                     let (pkg, sha, owned) = v.expected(path);
                     if owned {
                         if !sha.is_empty() && sha == e.f("new_hash") {
-                            return one(id, Severity::Info, format!("{path} changed and now matches package {pkg} (a package update)"), e);
+                            return one(id, Severity::Info, format!("{named} changed and now matches package {pkg} (a package update)"), e);
                         }
                         if !sha.is_empty() {
                             return one(
                                 id,
                                 Severity::Critical,
-                                format!("{path} differs from what package {pkg} shipped (not a package update)"),
+                                format!("{named} differs from what package {pkg} shipped (not a package update)"),
                                 e,
                             );
                         }
                     }
                 }
-                one(id, Severity::Critical, format!("watched file changed unexpectedly: {path}"), e)
+                one(id, Severity::Critical, format!("watched file changed unexpectedly: {named}"), e)
             }
             "file_deleted" => one(id, Severity::Critical, format!("watched file was deleted: {path}"), e),
             _ => Vec::new(),

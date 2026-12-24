@@ -2,6 +2,10 @@
 //! and a user's files only as that user (heimdalld started again as them, the hidden `__write-as-owner` command). Trust's
 //! restore and immunity's hold and release go through it. The error texts are Go's.
 //!
+//! And how it reads there (HEI-130): only what is a plain file, without waiting for anybody, and never more than a limit.
+//! Whoever may write in a folder can lay a named pipe in the place of a file, and the open of one waits until somebody writes
+//! into it. clippy.toml refuses the other ways to open a file that Rust code takes; each exception says why it is one.
+//!
 //! One difference from Go, on purpose: the child started as the file's owner has no supplementary groups (Rust's
 //! `Command::uid` drops root's), where Go's `NoSetGroups` let it keep root's. The file written is the same (its owner and
 //! group come from the user and group given); the child only has fewer rights while it writes.
@@ -22,8 +26,10 @@ fn dir_of(p: &str) -> String {
 }
 
 /// Opens `path` refusing a link anywhere on it (openat2 with RESOLVE_NO_SYMLINKS and RESOLVE_NO_MAGICLINKS). On a kernel
-/// without openat2 it falls back to O_NOFOLLOW on the last part and a check of every folder on the way.
+/// without openat2 it falls back to O_NOFOLLOW on the last part and a check of every folder on the way. It waits for nobody.
+#[expect(clippy::disallowed_methods, reason = "one of the doors: with O_NONBLOCK, or O_PATH, which opens nothing")]
 pub fn open_no_links(path: &str, flags: OFlags, mode: u32) -> Result<StdFile, String> {
+    let flags = if flags.contains(OFlags::PATH) { flags } else { flags | OFlags::NONBLOCK };
     let how = ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS;
     match rustix::fs::openat2(CWD, path, flags | OFlags::CLOEXEC, Mode::from_raw_mode(mode & 0o777), how) {
         Ok(fd) => Ok(StdFile::from(fd)),
@@ -38,30 +44,262 @@ pub fn open_no_links(path: &str, flags: OFlags, mode: u32) -> Result<StdFile, St
 }
 
 /// Opens a plain file somebody with fewer rights left for root: the last part no link, nothing that waits (a FIFO).
-pub fn open_plain(path: &str) -> std::io::Result<StdFile> {
+#[expect(clippy::disallowed_methods, reason = "one of the doors: with O_NONBLOCK")]
+pub fn open_plain(path: impl AsRef<std::path::Path>) -> std::io::Result<StdFile> {
     use std::os::unix::fs::OpenOptionsExt;
-    let f = StdFile::options().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)?;
-    if f.metadata()?.is_file() {
-        Ok(f)
-    } else {
-        Err(std::io::ErrorKind::InvalidInput.into())
+    let f = StdFile::options().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(&path)?;
+    let m = f.metadata()?;
+    if !m.is_file() {
+        return Err(std::io::Error::other("not a regular file"));
     }
+    not_in_proc(path.as_ref(), &f, m.len())?;
+    Ok(f)
+}
+
+/// Refuses what a link that somebody laid leads to in /proc: a process's command line is a plain file there too (of size 0), and
+/// is read from the memory of the process, which can keep it to itself for ever.
+fn not_in_proc(path: &std::path::Path, f: &StdFile, size: u64) -> std::io::Result<()> {
+    if size == 0 && !path.starts_with("/proc") && rustix::fs::fstatfs(f)?.f_type == rustix::fs::PROC_SUPER_MAGIC {
+        return Err(std::io::Error::other("it lies in /proc"));
+    }
+    Ok(())
 }
 
 /// Opens a regular file, wherever a link leads, and its size. What it is gets known before it is opened to be read: opening a
 /// device or a FIFO can do something, or wait.
+#[expect(clippy::disallowed_methods, reason = "one of the doors: O_PATH opens nothing")]
 pub fn open_file(path: impl AsRef<std::path::Path>) -> std::io::Result<(StdFile, u64)> {
     let f = StdFile::from(rustix::fs::open(path.as_ref(), OFlags::PATH | OFlags::CLOEXEC, Mode::empty())?);
     let m = f.metadata()?;
     if !m.is_file() {
         return Err(std::io::Error::other("not a regular file"));
     }
+    not_in_proc(path.as_ref(), &f, m.len())?;
     Ok((reopen(&f)?, m.len()))
 }
 
-/// The file `f` (opened with O_PATH), to be read.
+/// Opens a plain file that was seen in the open folder `dir` (`name`: its path from there), and its size: by no link on the way,
+/// as whoever may write there can have laid one since.
+#[expect(clippy::disallowed_methods, reason = "one of the doors: with O_NONBLOCK")]
+pub fn open_in(dir: &StdFile, name: &std::path::Path) -> std::io::Result<(StdFile, u64)> {
+    let how = ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS;
+    let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    let f = StdFile::from(rustix::fs::openat2(dir, name, flags, Mode::empty(), how)?);
+    let m = f.metadata()?;
+    if !m.is_file() {
+        return Err(std::io::Error::other("not a regular file"));
+    }
+    Ok((f, m.len()))
+}
+
+/// The plain file `f` (opened with O_PATH), to be read. (Its owner may hold a lease on it, which another open waits for.)
+#[expect(clippy::disallowed_methods, reason = "one of the doors: with O_NONBLOCK")]
 pub fn reopen(f: &StdFile) -> std::io::Result<StdFile> {
-    StdFile::open(format!("/proc/self/fd/{}", std::os::fd::AsRawFd::as_raw_fd(f)))
+    use std::os::unix::fs::OpenOptionsExt;
+    let at = format!("/proc/self/fd/{}", std::os::fd::AsRawFd::as_raw_fd(f));
+    StdFile::options().read(true).custom_flags(libc::O_NONBLOCK).open(at)
+}
+
+/// Makes a new file. What lies at the path already, a pipe or a link too, is an error and stays as it is.
+#[expect(clippy::disallowed_methods, reason = "one of the doors: O_EXCL opens nothing that was there")]
+pub fn new_file(path: impl AsRef<std::path::Path>, mode: u32) -> std::io::Result<StdFile> {
+    use std::os::unix::fs::OpenOptionsExt;
+    StdFile::options().write(true).create_new(true).mode(mode).open(path)
+}
+
+/// Opens a folder, the last part of its path no link: O_DIRECTORY refuses all else before it is opened.
+#[expect(clippy::disallowed_methods, reason = "one of the doors: O_DIRECTORY never waits")]
+pub fn open_folder(path: impl AsRef<std::path::Path>) -> std::io::Result<StdFile> {
+    let how = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    Ok(rustix::fs::open(path.as_ref(), how, Mode::empty())?.into())
+}
+
+/// A plain file as a whole, wherever a link leads; one that holds more than `most`, or grows to it, is an error that says so.
+pub fn read_file(path: impl AsRef<std::path::Path>, most: u64) -> std::io::Result<Vec<u8>> {
+    read_open(open_file(path)?, most)
+}
+
+/// The same of a file that is open already (with its size).
+pub fn read_open((f, size): (StdFile, u64), most: u64) -> std::io::Result<Vec<u8>> {
+    let mut b = Vec::new();
+    if size <= most {
+        f.take(most + 1).read_to_end(&mut b)?;
+    }
+    if size > most || b.len() as u64 > most {
+        return Err(larger_than(most));
+    }
+    Ok(b)
+}
+
+/// The most of a file that its hash is made of: a larger one is not read, however long somebody would like that to take.
+pub const MAX_HASHED: u64 = 1 << 30;
+
+/// The SHA-256 of a file (hex); None when it is larger than `most` (by now: an account can make it grow).
+pub fn hash(f: StdFile, most: u64) -> std::io::Result<Option<String>> {
+    use sha2::Digest;
+    let (mut sum, mut f, mut b, mut size) = (sha2::Sha256::new(), f.take(most + 1), vec![0; 64 << 10], 0);
+    loop {
+        match f.read(&mut b) {
+            Ok(0) => return Ok((size <= most).then(|| crate::state::hex(&sum.finalize()))),
+            Ok(n) => {
+                sum.update(&b[..n]);
+                size += n as u64;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// What is said of a file of which more than `most` would have to be read.
+pub fn larger_than(most: u64) -> std::io::Error {
+    let (n, unit) = if most >= 1 << 30 { (most >> 30, "GiB") } else { (most >> 20, "MiB") };
+    std::io::Error::other(format!("larger than {n} {unit}"))
+}
+
+/// What lies at a path.
+#[derive(Debug)]
+pub enum Lies {
+    /// Nothing, not even a link.
+    Nothing,
+    /// A plain file, there or where a link leads.
+    File(std::fs::Metadata),
+    /// Something else, in plain words: "a named pipe", "a link to /x, where nothing is".
+    Thing(String),
+    /// Nobody can say: a folder on the way may not be entered, a drive does not answer.
+    Hidden(std::io::Error),
+}
+
+/// Looks at what lies at a path, without opening it.
+pub fn lies_at(path: impl AsRef<std::path::Path>) -> Lies {
+    let path = path.as_ref();
+    let nothing = |e: &std::io::Error| matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ENOTDIR));
+    let what = match std::fs::metadata(path) {
+        Ok(m) if m.is_file() => return Lies::File(m),
+        Ok(m) => what_it_is(m.file_type()).into(),
+        Err(e) => match std::fs::symlink_metadata(path) {
+            Ok(m) if m.is_symlink() => match e.raw_os_error() {
+                Some(libc::ELOOP) => return Lies::Thing("a link that leads in a circle".into()),
+                _ if nothing(&e) => "where nothing is".into(),
+                _ => format!("which cannot be looked at ({})", goerr::text(&e)),
+            },
+            Err(_) if nothing(&e) => return Lies::Nothing,
+            _ => return Lies::Hidden(e),
+        },
+    };
+    Lies::Thing(match link_at(path) {
+        Some(to) => format!("a link to {to}, {what}"),
+        None => what,
+    })
+}
+
+/// The words for a folder; for a link to one they are the last.
+pub const A_FOLDER: &str = "a folder";
+
+fn what_it_is(t: std::fs::FileType) -> &'static str {
+    use std::os::unix::fs::FileTypeExt;
+    match t {
+        t if t.is_dir() => A_FOLDER,
+        t if t.is_fifo() => "a named pipe",
+        t if t.is_socket() => "a socket",
+        _ => "a device",
+    }
+}
+
+/// Where the link at `path` leads, for a line of text: what does not print escaped, and cut where somebody made it long.
+pub fn link_at(path: impl AsRef<std::path::Path>) -> Option<String> {
+    let to = std::fs::read_link(path).ok()?;
+    let mut to = crate::gotext::escaped(&crate::gotext::lossy(to.as_os_str().as_encoded_bytes()));
+    if let Some((cut, _)) = to.char_indices().nth(200) {
+        to.truncate(cut);
+        to.push_str("...");
+    }
+    Some(to)
+}
+
+/// What `walk` comes across.
+#[derive(Debug)]
+pub enum Found<'a> {
+    /// A folder it is about to go into.
+    Folder,
+    File,
+    /// A link: where it leads is not looked at.
+    Link,
+    /// A named pipe, a socket or a device.
+    Other,
+    /// A folder it cannot list to the end, and why.
+    Unread(&'a std::io::Error),
+}
+
+/// The most names of one folder that `walk` keeps in memory, to sort them.
+const MAX_NAMES: usize = 100_000;
+
+/// Goes through a folder in the order of Go's filepath.WalkDir (the names in each folder sorted) and tells `f` what is there,
+/// until that says false. The folders it is in are a list, not calls: an account can nest more of them than a stack holds.
+pub fn walk(top: &[u8], f: &mut dyn FnMut(&[u8], Found) -> bool) {
+    let mut at = top.to_vec();
+    if !f(&at, Found::Folder) {
+        return;
+    }
+    // the folders it is in: how long the path of each is, what is still to be seen in it, and what went wrong in it
+    let (names, trouble) = names_in(&at);
+    let mut within = vec![(at.len(), names, trouble)];
+    while let Some((len, names, trouble)) = within.last_mut() {
+        at.truncate(*len);
+        let Some((name, kind)) = names.next() else {
+            if trouble.take().is_some_and(|e| !f(&at, Found::Unread(&e))) {
+                return;
+            }
+            within.pop();
+            continue;
+        };
+        if !at.ends_with(b"/") {
+            at.push(b'/');
+        }
+        at.extend_from_slice(&name);
+        let found = match kind {
+            t if t.is_dir() => Found::Folder,
+            t if t.is_file() => Found::File,
+            t if t.is_symlink() => Found::Link,
+            _ => Found::Other,
+        };
+        let folder = matches!(found, Found::Folder);
+        if !f(&at, found) {
+            return;
+        }
+        if folder {
+            let (names, trouble) = names_in(&at);
+            within.push((at.len(), names, trouble));
+        }
+    }
+}
+
+type Names = std::vec::IntoIter<(Vec<u8>, std::fs::FileType)>;
+
+/// What is in a folder, sorted by name, and why that is not everything.
+fn names_in(dir: &[u8]) -> (Names, Option<std::io::Error>) {
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    let (mut names, mut trouble) = (Vec::new(), None);
+    match std::fs::read_dir(OsStr::from_bytes(dir)) {
+        // (gone since it was seen)
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => trouble = Some(e),
+        Ok(rd) => {
+            for e in rd {
+                if names.len() == MAX_NAMES {
+                    trouble = Some(std::io::Error::other(format!("more than {MAX_NAMES} names are in it")));
+                    break;
+                }
+                match e.and_then(|e| Ok((e.file_name().into_vec(), e.file_type()?))) {
+                    Ok(x) => names.push(x),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => trouble = Some(e),
+                }
+            }
+        }
+    }
+    names.sort_by(|a: &(Vec<u8>, _), b| a.0.cmp(&b.0));
+    (names.into_iter(), trouble)
 }
 
 /// Which file something is: its file system and inode as stat gives them (/proc/PID/maps has other numbers on btrfs and
@@ -392,5 +630,152 @@ mod tests {
         for d in [d.clone(), format!("{d}-moved")] {
             std::fs::remove_dir_all(d).unwrap();
         }
+    }
+
+    /// Runs `f` on a thread: a door that waits fails the test, and does not hang it.
+    fn at_once<T: Send + 'static>(what: &str, f: impl FnOnce() -> T + Send + 'static) -> T {
+        let (tell, told) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tell.send(f()));
+        told.recv_timeout(Duration::from_secs(20)).unwrap_or_else(|_| panic!("{what} waited"))
+    }
+
+    fn fifo(p: &str) {
+        rustix::fs::mknodat(CWD, p, rustix::fs::FileType::Fifo, Mode::RWXU, 0).unwrap();
+    }
+
+    /// HEI-130: a named pipe in the place of a file held up whoever opened it, for ever.
+    #[test]
+    fn only_a_plain_file_is_opened_and_nobody_is_waited_for() {
+        use std::os::unix::fs::symlink;
+        let d = tmp("doors");
+        let at = |name: &str| format!("{d}/{name}");
+        std::fs::write(at("plain"), "what is in it").unwrap();
+        symlink("plain", at("link")).unwrap();
+        fifo(&at("pipe"));
+        std::fs::create_dir(at("folder")).unwrap();
+        drop(std::os::unix::net::UnixListener::bind(at("socket")).unwrap());
+        for (name, to) in [("to-pipe", "pipe"), ("dead", "nowhere"), ("circle", "circle"), ("to-device", "/dev/zero")] {
+            symlink(to, at(name)).unwrap();
+        }
+        let things = [
+            ("pipe", "a named pipe"),
+            ("folder", "a folder"),
+            ("socket", "a socket"),
+            ("to-pipe", "a link to pipe, a named pipe"),
+            ("dead", "a link to nowhere, where nothing is"),
+            ("circle", "a link that leads in a circle"),
+            ("to-device", "a link to /dev/zero, a device"),
+        ];
+        for (name, words) in things {
+            let p = at(name);
+            assert!(matches!(lies_at(&p), Lies::Thing(w) if w == words), "{name}: {:?}", lies_at(&p));
+            assert!(at_once(name, move || open_file(&p).is_err() && open_plain(&p).is_err() && read_file(&p, 9).is_err()), "{name}");
+            // (to be written too: a pipe's other end waits as well)
+            let p = at(name);
+            for flags in [OFlags::RDONLY, OFlags::WRONLY] {
+                let p = p.clone();
+                let _ = at_once(name, move || open_no_links(&p, flags, 0));
+            }
+            assert!(new_file(at(name), 0o600).is_err(), "{name}: something is there");
+            assert_eq!(open_folder(at(name)).is_ok(), name == "folder", "{name}");
+        }
+        assert!(matches!(lies_at(at("plain")), Lies::File(_)) && matches!(lies_at(at("link")), Lies::File(_)));
+        assert!(matches!(lies_at(at("none")), Lies::Nothing) && matches!(lies_at(at("plain/none")), Lies::Nothing));
+        assert_eq!(read_file(at("link"), 99).unwrap(), b"what is in it");
+        // a command line in /proc is a plain file, and its process can keep it to itself: not by way of a link that somebody laid
+        symlink(format!("/proc/{}/cmdline", std::process::id()), at("to-process")).unwrap();
+        assert_eq!(open_file(at("to-process")).unwrap_err().to_string(), "it lies in /proc");
+        symlink("/proc/self", at("to-processes-folder")).unwrap();
+        assert_eq!(open_plain(at("to-processes-folder/cmdline")).unwrap_err().to_string(), "it lies in /proc");
+        assert!(!read_file("/proc/self/cmdline", 1 << 20).unwrap().is_empty(), "nor one that is asked for by its own name");
+        assert!(open_plain(at("plain")).is_ok() && open_plain(at("link")).is_err(), "the last part no link");
+        symlink("folder", at("to-folder")).unwrap();
+        assert!(open_folder(at("to-folder")).is_err());
+        // what was seen in a folder, and is by now a link, or lies behind one
+        std::fs::write(at("folder/in"), "x").unwrap();
+        let here = open_folder(&d).unwrap();
+        let there = |name: &str| open_in(&here, std::path::Path::new(name)).map(|(_, size)| size).ok();
+        assert_eq!(
+            [there("plain"), there("folder/in"), there("link"), there("to-folder/in"), there("pipe")],
+            [Some(13), Some(1), None, None, None]
+        );
+        // its owner has it for himself: an open waits 45 seconds for that to end (/proc/sys/fs/lease-break-time)
+        let mine = StdFile::options().write(true).open(at("plain")).unwrap();
+        let fcntl = |what, with: libc::c_int| {
+            // SAFETY: plain calls on a descriptor that is open here.
+            unsafe { libc::fcntl(std::os::fd::AsRawFd::as_raw_fd(&mine), what, with) }
+        };
+        const F_SETSIG: libc::c_int = 10; // (not in libc)
+        assert_eq!(fcntl(F_SETSIG, libc::SIGURG), 0, "(the signal of a lease about to end would end this program)");
+        assert_eq!(fcntl(libc::F_SETLEASE, libc::F_WRLCK as libc::c_int), 0);
+        let p = at("plain");
+        let e = at_once("a lease", move || read_file(p, 99)).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::WouldBlock);
+        drop(mine);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// HEI-132, point 2: nobody makes heimdalld read for as long as he likes.
+    #[test]
+    fn nothing_is_read_past_its_limit() {
+        let d = tmp("limits");
+        let p = format!("{d}/f");
+        let mib = 1 << 20;
+        std::fs::write(&p, vec![b'x'; mib]).unwrap();
+        let open = || open_file(&p).unwrap().0;
+        assert_eq!(read_file(&p, mib as u64).unwrap().len(), mib);
+        let whole = hash(open(), mib as u64).unwrap().unwrap();
+        assert_eq!(whole, "8f990ba0b577b51cf009ea049368c16bbda1b21e1b93be07a824758bb253c39b");
+        std::fs::write(&p, vec![b'x'; mib + 1]).unwrap();
+        assert_eq!(read_file(&p, mib as u64).unwrap_err().to_string(), "larger than 1 MiB");
+        assert_eq!(hash(open(), mib as u64).unwrap(), None);
+        assert_eq!(larger_than(MAX_HASHED).to_string(), "larger than 1 GiB");
+        // one that says it is small, and has no end (one that grows while it is read)
+        assert_eq!(at_once("a file without an end", move || hash(StdFile::open("/dev/zero").unwrap(), mib as u64)).unwrap(), None);
+        assert!(read_file("/proc/self/status", 9).is_err());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// In the order of Go's filepath.WalkDir, whatever is there, and a folder that cannot be listed is not left out.
+    #[test]
+    fn a_walk_tells_of_everything_that_is_there() {
+        let d = tmp("walk");
+        for f in ["b/two", "b/a/one", "b.x", "c/closed/unseen"] {
+            std::fs::create_dir_all(format!("{d}/{}", dir_of(f))).unwrap();
+            std::fs::write(format!("{d}/{f}"), "").unwrap();
+        }
+        std::os::unix::fs::symlink("b", format!("{d}/a-link")).unwrap();
+        fifo(&format!("{d}/b/pipe"));
+        std::fs::set_permissions(format!("{d}/c/closed"), std::fs::Permissions::from_mode(0o000)).unwrap();
+        let go = |until: &str| {
+            let mut met = Vec::new();
+            walk(d.as_bytes(), &mut |p, found| {
+                let p = String::from_utf8_lossy(p).replacen(&d, "", 1);
+                met.push(format!("{p} {}", format!("{found:?}").split('(').next().unwrap()));
+                p != until
+            });
+            met
+        };
+        let mut want =
+            vec![" Folder", "/a-link Link", "/b Folder", "/b/a Folder", "/b/a/one File", "/b/pipe Other", "/b/two File", "/b.x File"];
+        assert_eq!(go("/b.x"), want, "and no further than the caller wants");
+        // (root can read it, unless it lacks the right to read what is closed)
+        let open = std::fs::read_dir(format!("{d}/c/closed")).is_ok();
+        let closed = if open { "/c/closed/unseen File" } else { "/c/closed Unread" };
+        want.extend(["/c Folder", "/c/closed Folder", closed]);
+        assert_eq!(go("-"), want);
+        std::fs::set_permissions(format!("{d}/c/closed"), std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::remove_dir_all(&d).unwrap();
+        assert_eq!(go("-"), [" Folder"], "gone: nothing is in it");
+        // nested deeper than a path can be long
+        std::fs::create_dir(&d).unwrap();
+        let (name, mut at) = ("n".repeat(250), open_folder(&d).unwrap());
+        for _ in 0..20 {
+            rustix::fs::mkdirat(&at, &*name, Mode::RWXU).unwrap();
+            at = rustix::fs::openat(&at, &*name, OFlags::RDONLY | OFlags::DIRECTORY, Mode::empty()).unwrap().into();
+        }
+        let met = go("-");
+        assert!(met.len() < 20 && met.last().unwrap().ends_with("n Unread"), "{} of 20, then {:?}", met.len(), met.last());
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

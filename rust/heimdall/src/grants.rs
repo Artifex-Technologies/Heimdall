@@ -235,7 +235,7 @@ static LOCK: Mutex<()> = Mutex::new(());
 
 /// Reads a file without following a link, at most 4 MiB (Go: readJSON).
 fn read_nofollow(path: &str) -> std::io::Result<Vec<u8>> {
-    let f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(path)?;
+    let f = crate::safefs::open_plain(path)?;
     let mut b = Vec::new();
     f.take(4 << 20).read_to_end(&mut b)?;
     Ok(b)
@@ -288,6 +288,7 @@ impl Store {
 
     fn with_lock<T>(&self, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
         let _g = LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        #[expect(clippy::disallowed_methods, reason = "the lock is in our own folder")]
         let lf = std::fs::OpenOptions::new()
             .read(true)
             .create(true)

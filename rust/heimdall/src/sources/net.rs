@@ -3,13 +3,15 @@
 //! (an inode not seen before), the programs that already hold connections first.
 
 use super::{Msg, Source};
+use crate::aside::Aside;
 use crate::event::{Event, Fields};
 use crate::gojson;
 use crate::gonet;
 use crate::gotime::Time;
 use crate::ipintel::{Lists, Resolver};
-use crate::remoteaccess::Identifier;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use crate::remoteaccess::{Identifier, Tool};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::io::Read;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::{Duration, Instant};
 
@@ -91,7 +93,7 @@ pub fn read_tables(paths: &[String]) -> std::io::Result<Vec<Socket>> {
     let mut last = None;
     let mut opened = 0;
     for p in paths {
-        match std::fs::read_to_string(p) {
+        match crate::state::kernel_text(p) {
             Ok(t) => {
                 opened += 1;
                 out.extend(parse_proc_net(&t));
@@ -207,7 +209,7 @@ impl ListenWatcher {
             out.push(k);
         }
         let (mut lo, mut hi) = (32768i64, 60999i64);
-        if let Ok(s) = std::fs::read_to_string(format!("{}/sys/net/ipv4/ip_local_port_range", self.proc_root)) {
+        if let Ok(s) = crate::state::kernel_text(format!("{}/sys/net/ipv4/ip_local_port_range", self.proc_root)) {
             let mut it = s.split_whitespace();
             if let Some(l) = it.next().and_then(gonet::sscan_int) {
                 lo = l;
@@ -217,7 +219,7 @@ impl ListenWatcher {
             }
         }
         for f in ["net/udp", "net/udp6"] {
-            let Ok(t) = std::fs::read_to_string(format!("{}/{f}", self.proc_root)) else { continue };
+            let Ok(t) = crate::state::kernel_text(format!("{}/{f}", self.proc_root)) else { continue };
             for e in parse_proc_net(&t) {
                 let p = e.local_port as i64;
                 if e.local.is_loopback()
@@ -262,10 +264,14 @@ impl ListenWatcher {
 
 const INTERPRETERS: [&str; 8] = ["python", "python3", "ruby", "perl", "java", "node", "bash", "sh"];
 
+fn is_interpreter(exe: &str) -> bool {
+    let b = crate::remoteaccess::base(exe);
+    INTERPRETERS.contains(&b) || INTERPRETERS.contains(&b.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.'))
+}
+
 /// The file an interpreter runs (Go: scriptOf): never other arguments.
 pub fn script_of(exe: &str, argv: &[String], cwd: &str) -> String {
-    let b = crate::remoteaccess::base(exe);
-    if !INTERPRETERS.contains(&b) && !INTERPRETERS.contains(&b.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.')) {
+    if !is_interpreter(exe) {
         return String::new();
     }
     let join = |a: &str, b: &str| super::clean_path(&format!("{a}/{b}"));
@@ -303,7 +309,7 @@ pub fn agent_ancestor(proc_root: &str, mut pid: i64) -> String {
         if pid <= 1 {
             break;
         }
-        let Ok(b) = std::fs::read(format!("{proc_root}/{pid}/stat")) else { return String::new() };
+        let Ok(b) = crate::state::kernel(format!("{proc_root}/{pid}/stat")) else { return String::new() };
         let s = crate::gotext::lossy(&b);
         let (Some(open), Some(close)) = (s.find('('), s.rfind(')')) else { return String::new() };
         if close < open {
@@ -323,10 +329,40 @@ pub fn agent_ancestor(proc_root: &str, mut pid: i64) -> String {
     String::new()
 }
 
-fn argv_of(proc_root: &str, pid: i64) -> Vec<String> {
-    let Ok(b) = std::fs::read(format!("{proc_root}/{pid}/cmdline")) else { return Vec::new() };
-    let s = crate::gotext::lossy(&b);
-    s.trim_end_matches('\0').split('\0').map(str::to_owned).collect()
+/// The command lines of processes. The kernel reads one out of the memory of its process, and waits for that as long as the
+/// process likes: so it is asked aside, and while one is away there is none for any other process.
+#[derive(Default)]
+struct CommandLines(Aside<Vec<u8>>);
+
+impl CommandLines {
+    fn of(&mut self, proc_root: &str, pid: i64) -> Vec<String> {
+        // (one that was late is of a connection that is told by now)
+        self.0.back();
+        let path = format!("{proc_root}/{pid}/cmdline");
+        let read = move || {
+            #[expect(clippy::disallowed_methods, reason = "it may wait here: this thread does nothing else")]
+            let f = std::fs::File::open(path);
+            let mut b = Vec::new();
+            // (the script stands at its beginning)
+            let _ = f.and_then(|f| f.take(64 << 10).read_to_end(&mut b));
+            b
+        };
+        match self.0.ask("cmdline", read) {
+            Some(b) if !b.is_empty() => crate::gotext::lossy(&b).trim_end_matches('\0').split('\0').map(str::to_owned).collect(),
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// The most connections that wait to be told what their program is built from.
+const MAX_UNSURE: usize = 256;
+
+/// Writes on a connection which remote-access tool its program is.
+fn tag(f: &mut Fields, (p, signal): Tool, exe: &str) {
+    for (k, v) in [("ra_provider", p.id), ("provider_name", p.name), ("ra_kind", p.kind), ("ra_signal", signal.into())] {
+        f.insert(k.into(), v);
+    }
+    f.insert("exe".into(), exe.to_owned());
 }
 
 fn readlink(p: &str) -> String {
@@ -367,6 +403,10 @@ pub struct ConnWatcher {
     /// only.
     pub names: Option<super::dnsnames::Names>,
     owned: HashMap<u64, Option<Owner>>,
+    lines: CommandLines,
+    /// Connections that were told before it was known what their program (the first word) is built from, as its file did not
+    /// answer in time. The first one's is being looked at.
+    unsure: VecDeque<(String, Event)>,
 }
 
 /// systemd's app slice name of a cgroup line (Settings' per-app network policy), sanitised as Go does.
@@ -399,12 +439,28 @@ impl ConnWatcher {
             remote_access: None,
             names: None,
             owned: HashMap::new(),
+            lines: CommandLines::default(),
+            unsure: VecDeque::new(),
+        }
+    }
+
+    /// Tells the connections of `unsure` once more whose program turns out to be a remote-access tool.
+    fn sure_by_now(&mut self, events: &mut Vec<Event>) {
+        let Some(id) = &mut self.remote_access else { return };
+        while let Some((exe, _)) = self.unsure.front() {
+            let Some(found) = id.by_file(exe) else { return };
+            let Some((exe, mut e)) = self.unsure.pop_front() else { return };
+            if let Some(tool) = found {
+                tag(&mut e.fields, tool, &exe);
+                e.time = Time::now();
+                events.push(e);
+            }
         }
     }
 
     fn load(&mut self) {
         self.loaded = true;
-        match std::fs::read(&self.state_path) {
+        match crate::state::read(&self.state_path) {
             Err(_) => self.learning = true,
             Ok(b) => {
                 if let Ok(s) = gojson::unmarshal(&b, StateFile::default()) {
@@ -437,12 +493,12 @@ impl ConnWatcher {
             rules: BTreeMap<String, BTreeMap<String, String>>,
         }
         crate::go_struct!(Policy { rules: "rules" });
-        let Ok(b) = std::fs::read(&self.policy_path) else { return HashSet::new() };
+        let Ok(b) = crate::state::read(&self.policy_path) else { return HashSet::new() };
         let Ok(p) = gojson::unmarshal(&b, Policy::default()) else { return HashSet::new() };
         p.rules.values().flat_map(|apps| apps.iter().filter(|(_, m)| *m == "block").map(|(a, _)| sanitize_app(a))).collect()
     }
 
-    fn sockets_of(&self, pid: i64, want: &HashSet<u64>, out: &mut HashMap<u64, Owner>) -> bool {
+    fn sockets_of(&mut self, pid: i64, want: &HashSet<u64>, out: &mut HashMap<u64, Owner>) -> bool {
         let fd_dir = format!("{}/{pid}/fd", self.proc_root);
         let Ok(rd) = std::fs::read_dir(&fd_dir) else { return false };
         let mut o: Option<Owner> = None;
@@ -456,13 +512,14 @@ impl ConnWatcher {
             }
             let owner = o.get_or_insert_with(|| {
                 let base = format!("{}/{pid}", self.proc_root);
-                let comm = std::fs::read(format!("{base}/comm"))
+                let comm = crate::state::kernel(format!("{base}/comm"))
                     .map(|b| crate::gotext::trim_space(&crate::gotext::lossy(&b)).to_owned())
                     .unwrap_or_default();
-                let cg = std::fs::read(format!("{base}/cgroup")).map(|b| crate::gotext::lossy(&b)).unwrap_or_default();
+                let cg = crate::state::kernel(format!("{base}/cgroup")).map(|b| crate::gotext::lossy(&b)).unwrap_or_default();
                 let exe = readlink(&format!("{base}/exe"));
                 let cwd = readlink(&format!("{base}/cwd"));
-                let script = script_of(&exe, &argv_of(&self.proc_root, pid), &cwd);
+                let argv = if is_interpreter(&exe) { self.lines.of(&self.proc_root, pid) } else { Vec::new() };
+                let script = script_of(&exe, &argv, &cwd);
                 Owner { pid, comm, app: app_of(&cg), agent: agent_ancestor(&self.proc_root, pid), exe, script }
             });
             out.insert(ino, owner.clone());
@@ -532,6 +589,7 @@ impl ConnWatcher {
         let owners = self.resolve(&want);
         let blocked = self.blocked_apps();
         let mut events = Vec::new();
+        self.sure_by_now(&mut events);
         let mut fresh = false;
         for e in entries {
             let o = owners.get(&e.inode);
@@ -589,16 +647,21 @@ impl ConnWatcher {
             if !ow.app.is_empty() && blocked.contains(&ow.app) {
                 f.insert("blocked".into(), "1".into());
             }
+            let mut unsure = None;
             if let (Some(id), Some(o)) = (&mut self.remote_access, o) {
-                if let Some((p, sig)) = id.identify(&o.exe, &o.comm) {
-                    f.insert("ra_provider".into(), p.id);
-                    f.insert("provider_name".into(), p.name);
-                    f.insert("ra_kind".into(), p.kind);
-                    f.insert("ra_signal".into(), sig.into());
-                    f.insert("exe".into(), o.exe.clone());
+                let found = id.by_name(&o.exe, &o.comm).map(Some);
+                // (while one is away no other is asked for)
+                match found.or_else(|| self.unsure.is_empty().then(|| id.by_file(&o.exe)).flatten()) {
+                    Some(Some(tool)) => tag(&mut f, tool, &o.exe),
+                    Some(None) => {}
+                    None => unsure = Some(o.exe.clone()),
                 }
             }
-            events.push(net_event("new_connection", text, f));
+            let e = net_event("new_connection", text, f);
+            if let Some(exe) = unsure.filter(|_| self.unsure.len() < MAX_UNSURE) {
+                self.unsure.push_back((exe, e.clone()));
+            }
+            events.push(e);
         }
         self.learning = false;
         let err = if fresh { self.save().err() } else { None };
@@ -695,6 +758,20 @@ impl Source for Tables {
                 UserKind::Listen(w) => w.observe(&entries),
                 UserKind::Conns(w) => {
                     let (ev, err) = w.observe(&entries);
+                    if w.remote_access.as_mut().is_some_and(Identifier::was_late) {
+                        out.push(Msg::Log(
+                            "connection watch: the file of a program does not come back (it may lie on a drive that does not answer): \
+                             until it does, a remote-access tool is only known by its name; what comes to light then is told then"
+                                .into(),
+                        ));
+                    }
+                    if std::mem::take(&mut w.lines.0.late) {
+                        out.push(Msg::Log(
+                            "connection watch: the command line of a process does not come back (its memory is held): until it \
+                             does, no connection says which script made it"
+                                .into(),
+                        ));
+                    }
                     if let Some(e) = err {
                         out.push(Msg::Log(format!("connection watch error: {}", super::go_errno(&e))));
                     }
@@ -987,6 +1064,86 @@ mod tests {
         let accepted = ev.iter().find(|e| e.fields["remote_addr"] == "5.0.0.10").expect("the accepted connection");
         assert_eq!(accepted.fields.get("direction").map(String::as_str), Some("in"));
         assert_eq!(accepted.fields.get("name"), None, "an accepted connection got the name of a lookup");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The kernel reads a process's command line out of its memory, and the process can keep that to itself for ever (HEI-130).
+    /// Here a named pipe is in the file's place.
+    #[test]
+    fn a_command_line_that_does_not_come_holds_up_one_look_for_a_moment() {
+        let root = fake_proc("held-line");
+        let pid = format!("{root}/4242");
+        std::os::unix::fs::symlink("/usr/bin/python3.14", format!("{pid}/exe")).unwrap();
+        std::os::unix::fs::symlink("/opt/tool", format!("{pid}/cwd")).unwrap();
+        let line = format!("{pid}/cmdline");
+        rustix::fs::mknodat(rustix::fs::CWD, &line, rustix::fs::FileType::Fifo, rustix::fs::Mode::RWXU, 0).unwrap();
+        let mut w = ConnWatcher::new(&root, "", "");
+        let mut looks = |socket: u32| {
+            // (another socket to another address: a new connection of the same process)
+            let tcp = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n";
+            let row = format!(
+                "   0: 0100007F:C000 {socket:02X}000005:01BB 01 00000000:00000000 00:00000000 00000000  1000        0 {socket} 1\n"
+            );
+            std::fs::write(format!("{root}/net/tcp"), format!("{tcp}{row}")).unwrap();
+            let _ = std::fs::remove_file(format!("{pid}/fd/5"));
+            std::os::unix::fs::symlink(format!("socket:[{socket}]"), format!("{pid}/fd/5")).unwrap();
+            let ev = poll(&mut w, &root);
+            let e = ev.iter().find(|e| e.f("remote_addr") == format!("5.0.0.{socket}")).expect("the connection is told all the same");
+            (e.f("script").to_string(), std::mem::take(&mut w.lines.0.late))
+        };
+        let since = Instant::now();
+        assert_eq!(looks(20), (String::new(), true));
+        assert!(since.elapsed() < Duration::from_secs(20), "the look waited for it: {:?}", since.elapsed());
+        // while that one is away nobody else is asked (that would be late as well)
+        assert_eq!(looks(21), (String::new(), false));
+        // it comes back: the next is asked again
+        std::fs::write(&line, "too late").unwrap();
+        std::fs::remove_file(&line).unwrap();
+        std::fs::write(&line, "python3\0run.py\0").unwrap();
+        let until = Instant::now() + Duration::from_secs(20);
+        let mut socket = 22;
+        while looks(socket).0 != "/opt/tool/run.py" {
+            assert!(Instant::now() < until && socket < 250, "never asked again");
+            socket += 1;
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A program on a drive that does not answer holds up one look for a moment too. Its connection is told at once, and once
+    /// more when it turns out to be a remote-access tool; so is that of a program nobody could look at meanwhile.
+    #[test]
+    fn a_program_whose_file_does_not_answer_is_recognised_later() {
+        let root = fake_proc("held-program");
+        let program = format!("{root}/program");
+        std::os::unix::fs::symlink(&program, format!("{root}/4242/exe")).unwrap();
+        rustix::fs::mknodat(rustix::fs::CWD, &program, rustix::fs::FileType::Fifo, rustix::fs::Mode::RWXU, 0).unwrap();
+        let mut w = ConnWatcher::new(&root, "", "");
+        w.remote_access = Some(Identifier::of_a_drive_that_does_not_answer());
+        let look = |w: &mut ConnWatcher| {
+            let since = Instant::now();
+            let ev = poll(w, &root);
+            assert!(since.elapsed() < Duration::from_secs(20), "the look waited for it: {:?}", since.elapsed());
+            let told = |e: &Event| [e.f("remote_addr"), e.f("ra_provider"), e.f("ra_signal")].join(" ").trim().to_string();
+            (ev.iter().map(told).collect::<Vec<_>>(), w.remote_access.as_mut().unwrap().was_late())
+        };
+        let (mut told, late) = look(&mut w);
+        told.sort();
+        assert_eq!((told, late), (vec!["5.0.0.10".to_string(), "5.0.0.11".to_string()], true));
+        assert_eq!(look(&mut w), (vec![], false), "and only the first look waited");
+        // the drive is back (the pipe's reader has it open still)
+        std::fs::write(&program, "golang.ngrok.com/ngrok").unwrap();
+        std::fs::remove_file(&program).unwrap();
+        std::fs::write(&program, "golang.ngrok.com/ngrok").unwrap();
+        let (mut later, until) = (Vec::new(), Instant::now() + Duration::from_secs(20));
+        while later.len() < 2 {
+            assert!(Instant::now() < until, "never told: {later:?}");
+            later.extend(look(&mut w).0);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        later.sort();
+        assert_eq!(later, ["5.0.0.10 ngrok gomod", "5.0.0.11 ngrok gomod"]);
+        assert_eq!(look(&mut w), (vec![], false));
         let _ = std::fs::remove_dir_all(&root);
     }
 

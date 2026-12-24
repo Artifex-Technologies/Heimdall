@@ -153,6 +153,23 @@ python -c "import json,sys; json.load(open(sys.argv[1]))" /path/to/.port_session
 heimdalld scan --config /etc/heimdall/config.json                          # exit 2 + warnings = incomplete
 ```
 
+## The file watch, and heimdalld itself
+
+The watched files (`fim_paths`, and the agents' behaviour files while trust is on, [TRUST.md](TRUST.md)) are looked at every
+30 s on a thread of their own, so nothing there holds up the rest of heimdalld. A watched file that changed is an alert of the
+detector `file-integrity`, and so is one that is no plain file any more. What the watch cannot do is an alert of these, each once
+while it lasts (`fim.json` remembers it over a restart):
+
+| Failure mode | Code | Symptom | How Heimdall detects it | Remedy |
+| --- | --- | --- | --- | --- |
+| A watched folder, one in it, or one on the way to a watched file cannot be read; or something else lies in a watched folder's place | `fim_unreadable` | what is in it is not watched | listing it fails, or it is no folder | let heimdalld's user read it, or take it off the list; if nobody meant to change it, find out who did |
+| More than 5,000 files in a watched folder | `fim_too_many` | those past the limit are not watched, unless they were known before | counted, with links, pipes and folders that cannot be read | watch the files that matter by name, or a folder with fewer |
+| A file or folder does not answer (a network drive, a dying disk) | `fim_look_hangs` | no change of a watched file is seen until it does; everything else goes on | the look has not come back after 5 minutes; told once an hour at most (another one within that hour is told at its end, if it still hangs), and the log says when it is back | see whether that drive answers; take what lies on it off the list |
+| heimdalld crashed, was killed, or its loop stood still for 15 minutes and systemd ended it | `daemon_ended_unasked` | nothing was watched until systemd started it again | the file `running` beside the alert log is still there at the next start (not after a start of the computer; once an hour at most) | `journalctl -u heimdall -b`: `Failed with result 'watchdog'` means it stood still |
+
+`heimdalld scan` prints `heimdalld: warning: watched files: ...` for a watched file or folder it cannot read and exits 2, unless
+it found something (1).
+
 ## Sarina consulting Heimdall (`POST /v1/review`)
 
 Heimdall only answers; failures here show on Sarina's side (Sarina fails open on

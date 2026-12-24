@@ -79,8 +79,9 @@ takes too long and at the latest when the containment ends:
   not in quarantine, with the reason; of more than 200 of a kind it names 200 and says how many more there are. The line in the
   journal counts them. It also says when processes of Sarina's had ended before they could be looked at, and when nothing of
   Sarina's was running at all, nor had to be stopped.
-- A behaviour file that cannot be opened or read is named there with the reason, and so is a folder of them that cannot be gone
-  through. A device or a FIFO in the place of a behaviour file is not opened, also where a link leads to it (`not a regular file`).
+- A behaviour file that cannot be opened or read is named there with the reason, and so is a folder of them, or one in it, that cannot
+  be gone through. A device or a FIFO in the place of a behaviour file is not opened, also where a link leads to it (`not a regular
+  file`). A link in such a folder is compared by the file it leads to; that file is copied when it is not as approved, and never moved.
 - What is found when nothing can be held any more, right before the emergency step restarts the computer, is named too.
 - As soon as Sarina is stopped `notes.json` lists the programs that are `to be held`, before the first file goes into quarantine the
   behaviour files too, and it is written again after each. A containment that is killed meanwhile leaves this list, beginning with
@@ -145,8 +146,6 @@ What this does not cover:
   start others without a pause that was mostly enough, and all were gone within two seconds. In one of them some got through and ran
   until the check, which stopped them and said that the containment did not hold. The check goes through the processes once: a program
   that goes on in a new process every fraction of a millisecond can be missed there, and then the line says "held" while it runs.
-- A folder inside a folder of behaviour files that cannot be read is passed over without a word, and so is one whose path is longer
-  than 4096 characters.
 - A program outside Sarina's services that carries another name, itself and its file, is not found. So is one in a folder so deep
   that the path of its file cannot be read, when its own name is another.
 

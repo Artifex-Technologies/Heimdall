@@ -12,6 +12,10 @@ Group=heimdall
 ExecStart=/usr/local/bin/heimdalld-rs run --shadow --config /etc/heimdall/shadow-config.json
 Restart=on-failure
 RestartSec=5
+# as heimdall.service: ended and started again when its loop stands still, without a core dump
+WatchdogSec=15min
+WatchdogSignal=SIGKILL
+LimitCORE=0
 # its log lines in the journal under their own name; the alerts also go to stdout as with the Go daemon
 SyslogIdentifier=heimdalld-rs
 

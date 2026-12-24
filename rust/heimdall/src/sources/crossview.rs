@@ -68,7 +68,7 @@ impl Views for System {
         let mut out = BTreeSet::new();
         let mut dirs = vec![std::path::PathBuf::from(&self.cgroup_dir)];
         while let Some(d) = dirs.pop() {
-            if let Ok(t) = std::fs::read_to_string(d.join("cgroup.procs")) {
+            if let Ok(t) = crate::state::kernel_text(d.join("cgroup.procs")) {
                 out.extend(t.lines().filter_map(|l| l.trim().parse::<u32>().ok()).filter(|p| *p != 0));
             }
             if let Ok(rd) = std::fs::read_dir(&d) {
@@ -82,13 +82,13 @@ impl Views for System {
     fn answers(&self, pid: u32) -> Option<String> {
         let dir = format!("{}/{pid}", self.proc_dir);
         std::fs::metadata(&dir).ok()?;
-        Some(std::fs::read_to_string(format!("{dir}/comm")).map(|s| s.trim().to_string()).unwrap_or_default())
+        Some(crate::state::kernel_text(format!("{dir}/comm")).map(|s| s.trim().to_string()).unwrap_or_default())
     }
 
     fn listed_sockets(&self) -> BTreeMap<u64, String> {
         let mut out = BTreeMap::new();
         for (file, proto) in [("tcp", "tcp"), ("tcp6", "tcp"), ("udp", "udp"), ("udp6", "udp")] {
-            let Ok(text) = std::fs::read_to_string(format!("{}/net/{file}", self.proc_dir)) else { continue };
+            let Ok(text) = crate::state::kernel_text(format!("{}/net/{file}", self.proc_dir)) else { continue };
             for s in super::net::parse_proc_net(&text) {
                 if s.inode != 0 && (proto == "udp" || s.state == TCP_LISTEN) {
                     out.insert(s.inode, socket_text(proto, &s.local, s.local_port));

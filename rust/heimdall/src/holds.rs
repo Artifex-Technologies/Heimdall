@@ -30,7 +30,7 @@ crate::go_struct!(Switch { auto_hold: "auto_hold" });
 
 /// Whether automatic holds are switched on.
 pub fn switched_on(path: &str) -> bool {
-    std::fs::read(path).ok().and_then(|b| gojson::unmarshal(&b, Switch::default()).ok()).is_some_and(|s| s.auto_hold)
+    crate::state::read(path).ok().and_then(|b| gojson::unmarshal(&b, Switch::default()).ok()).is_some_and(|s| s.auto_hold)
 }
 
 /// The switch's text: `{"auto_hold": true}` or `false`, one line.
@@ -47,7 +47,7 @@ fn switch_text(on: bool) -> &'static str {
 /// the folder synced. The daemon and the root unit read the old switch or the new one, never half of one.
 pub fn write_switch(path: &str, on: bool) -> Result<(), String> {
     use std::io::Write;
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     let p = std::path::Path::new(path);
     let dir = p.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(std::path::Path::new("/"));
     let dir_s = dir.to_string_lossy();
@@ -66,12 +66,7 @@ pub fn write_switch(path: &str, on: bool) -> Result<(), String> {
     let tmp_s = tmp.to_string_lossy().into_owned();
     // a leftover of a run that was killed with this same process id
     let _ = std::fs::remove_file(&tmp);
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o644)
-        .open(&tmp)
-        .map_err(|e| crate::sources::go_path_error("open", &tmp_s, &e))?;
+    let mut f = crate::safefs::new_file(&tmp, 0o644).map_err(|e| crate::sources::go_path_error("open", &tmp_s, &e))?;
     let done = f
         .write_all(switch_text(on).as_bytes())
         .and_then(|()| std::os::unix::fs::fchown(&f, Some(0), Some(0)))
@@ -84,6 +79,7 @@ pub fn write_switch(path: &str, on: bool) -> Result<(), String> {
     }
     done?;
     // the rename itself kept across a power cut; the switch is changed by now, so a folder that cannot be synced is no error
+    #[expect(clippy::disallowed_methods, reason = "root's folder, by root")]
     let _ = std::fs::File::open(dir).and_then(|d| d.sync_all());
     Ok(())
 }

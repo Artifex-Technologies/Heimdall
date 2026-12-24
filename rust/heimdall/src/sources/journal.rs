@@ -203,7 +203,7 @@ pub struct JournalSource {
 
 impl JournalSource {
     pub fn new(cursor_path: &str, parser: Parser, restart: Duration) -> JournalSource {
-        let at = std::fs::read_to_string(cursor_path)
+        let at = crate::state::read_text(cursor_path)
             .ok()
             .map(|c| crate::gotext::trim_space(&c).to_owned())
             .filter(|c| c.len() <= 512 && !c.contains(['\n', '\0']))

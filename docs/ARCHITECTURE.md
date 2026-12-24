@@ -124,7 +124,8 @@ every 10 minutes in case an event was missed; while the folder cannot be
 watched (missing, unreadable, no inotify) it is polled every interval as
 before. The state file of read positions is written only when one changed.
 Phase 2's FIM watcher still polls: a short, explicit list of files, one `stat`
-each every 30 s.
+each every 30 s (in the Rust daemon on a thread of its own, see "The loop waits
+for nobody").
 
 **The text detectors run a pattern only where it can match (2026-11-09).**
 Each `injection-phrase` and `credential-shape` pattern has the words it cannot
@@ -188,6 +189,37 @@ out).
   separate `FIMWatcher` instances the way two separate process invocations
   would, and confirms the second one detects a change the first one
   couldn't have known about.
+
+  **What is told of a watched path (2026-12-24, HEI-130 and HEI-132, the
+  Rust daemon).** The Go code above passes over whatever is no plain file
+  without a word, and that is what an attacker would put there. Now:
+  - Something else in the place of a watched file is told once, as loudly as
+    a change of it, with what it is in plain words: a named pipe, a folder, a
+    socket, a device, a link that leads nowhere, in a circle or to one of
+    these, a file larger than 1 GiB (which is not read, also when it grows
+    while it is read), a file that cannot be read. None of them is opened,
+    and as there is no hash, no entry of the signed list can approve it. When
+    a plain file is back, it is compared with the hash from before.
+  - The same in watched folders, for new things too. A link there is told
+    when it appears, with where it leads; from then on the file it leads to is
+    watched as if it lay there, since that is what an agent reads. A link to a
+    folder is told and not followed.
+  - A folder that cannot be looked into, one with more than 5,000 files and
+    something else in a watched folder's place is an alert of its own, once
+    (`INTEGRATION-FAILURES.md`).
+  - What a path of `fim_paths` is known as, a file or a folder, that it stays:
+    a folder in the place of a file is told, and not watched instead. When I
+    change it on purpose, the entry has to be off the list for one start. A
+    file in the place of a folder is told as well, and watched from then on.
+  - `fim.json` keeps what was told (`now`), so a restart tells nothing again,
+    and a change is written there only after it was told (when heimdalld is
+    asked to end, just before the last ones are told). The first look after the
+    update takes the links and other things it finds in watched folders as they
+    are; one line of the log says how many, and names the first five.
+
+  This costs nothing more at a look: 5,000 watched files in 50 folders took
+  10.7 ms before and 7.8 ms now (medians of five rounds in turn, 300 looks
+  each), 5,000 given by their names 10.5 and 10.2 ms.
 
 - **Host telemetry (`telemetry.go`).** Reads `/proc/meminfo` (`MemAvailable`,
   not `MemFree` — it already accounts for reclaimable cache) and
@@ -661,6 +693,47 @@ now a full look every 10 minutes (11.4 ms) and 0.56 µs plus the file for a save
 4.6 µs when nothing is new, 0.76 ms for a new connection; the text detectors about 30 times less work on ordinary text;
 `journalctl` 4.2 ms CPU per start, 4 starts a minute before, the follower 0.009 % of a core.
 
+## The loop waits for nobody (HEI-130, 2026-12-24)
+
+The Rust daemon's sources, engine and alert writers share one loop. That is what makes it light, and it means that one call that
+waits stops everything. An ordinary open waits at a named pipe until somebody writes into it, so any program of my account could
+lay a pipe over one of the agents' behaviour files, and Heimdall stood still without a word to anybody. Three things prevent that.
+
+- **No open that waits.** A file is opened by the few functions of `rust/heimdall/src/safefs.rs`: looked at first without opening
+  it (`O_PATH`), refused when it is no plain file, then opened without waiting for a program that has it for itself (a lease),
+  and read up to a limit. Our own and root's files go the same way (`state::read`), the kernel's in `/proc` and `/sys` have a
+  function of their own. clippy refuses every other open in the daemon, and in the commands that look as root at what others
+  left (`rust/heimdall/clippy.toml`, switched on in `src/lib.rs` and `src/main.rs`); an exception stands at its line with the reason.
+- **What can hang all the same is asked on a thread.** The look at the watched files: a network drive or a dying disk can hold up
+  even a `stat`. There is one such thread and never a second; the loop asks it for a look, and what it found comes back over a
+  pipe. After five minutes without an answer one alert names the path it waits at (`fim_look_hangs`, once an hour at most) and a
+  line in the log says when it is back. Everything else goes on meanwhile, and the loop ends as usual when it is asked to; the
+  process itself can stay until the drive answers, or until systemd kills it. The watched files' thread costs 0.1 MB (25 files;
+  with 5,000 heimdalld needs no more than before, 8.5 MB).
+
+  Two more questions are asked aside (`src/aside.rs`), and the loop waits half a second for their answers. A process's command
+  line is read from its memory, and a program can keep that to itself for as long as it likes: without it the connection does not
+  say which script made it. And the file of a program that has a connection, where a renamed remote-access tool is recognised by
+  what it is built from, may lie on such a drive: the connection is told at once, and once more when the answer comes and it is
+  such a tool. No program is looked at below `/proc`. The kernel starts none from there, but one with a view of the file system
+  of its own can give itself such a path, and what lies there for heimdalld is a process's command line.
+- **If the loop stands still nevertheless, systemd ends heimdalld and starts it again** (`WatchdogSec=15min` in
+  `heimdall.service`). The loop gives the word that systemd waits for by going on: between its sources, messages and alerts, and at
+  each file of a look that can take long. No thread does, as it would go on while the loop stands still. The next start tells that
+  the last run ended without being asked to (`daemon_ended_unasked`), also after a crash or a kill. The core dump that systemd
+  would ask for is off: heimdalld's memory holds what it read of sessions and notes.
+
+  Why 15 minutes: the longest honest silence I found is one message of 30 MiB made of nothing but attack text, 1.8 s for one step
+  of it, 14 s with a fifth of a processor core and 35 s with a twentieth. 10,000 sessions at the first look, a million entries of
+  threat lists and 5,000 changed files stay under half a second. I count on a small Raspberry Pi being ten times slower than my PC
+  (I have not measured one). The time does not pass while a laptop sleeps.
+
+Not covered: Sarina's sessions, the vaults and Limbo's log are read by the loop itself. A pipe or an endless file there holds up
+nothing, a drive that does not answer does, until systemd ends heimdalld. A heimdalld that is started by hand beside the service
+and writes to the same alert log takes the service's mark for its own: it tells a `daemon_ended_unasked` that did not happen. And
+clippy's list is long, not complete: a few ways to open a file that nobody uses here (`libc::open64`, `creat`, `fopen`, some of
+memmap2's maps) pass it.
+
 ## The Rust port (2026-11-10, in progress)
 
 The always-on daemon is being ported to Rust (`rust/`, `heimdalld-rs`) for less memory and CPU while I game and run a local
@@ -669,7 +742,8 @@ leniency, Go's `%q`, Unicode tables generated from Go and Go's ASCII meaning of 
 tests are exported as fixtures both languages run (`internal/parity`, `testdata/parity`), and the regex and engine
 differentials compare the two on hundreds of thousands of inputs. The text detectors' patterns are a typed rule file there
 (`rust/heimdall/rules/text.json`), checked at load, kept equal to the patterns here by a Go test. Step 1 (detectors, engine,
-alerts, config) and step 2 (every source on one thread, the 6-hourly audits on a second, behind game time) are done, and of
+alerts, config) and step 2 (every source on one thread but the watched files' looks, which have their own; the 6-hourly audits on
+another, behind game time) are done, and of
 step 3 the correlator, governance, the API with its caller check and grants; the shadow week beside this daemon runs on my
 PC (`docs/RUST_SHADOW.md`). Next: the last API endpoints and the Limbo responder, then mesh and trust. Plan, decisions and
 numbers: `docs/RUST_PORT.md`.

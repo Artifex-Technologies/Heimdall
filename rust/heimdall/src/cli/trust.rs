@@ -3,6 +3,9 @@
 //! (the key and the signature in Go's base64, the list as Go's `json.MarshalIndent` writes it), so Sarina's go/trust and the
 //! Go heimdalld read what this writes and the other way round.
 
+// looks as root at what others may have left: no open that can wait (clippy.toml)
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 use super::goflag::FlagSet;
 use crate::trust::{self, Store, WatchList};
 use std::io::Write;
@@ -58,6 +61,17 @@ pub fn home_of(name: &str) -> Result<String, String> {
     }
     // SAFETY: on success pw_dir points into buf, a NUL-terminated string.
     Ok(unsafe { std::ffi::CStr::from_ptr(pwd.pw_dir) }.to_string_lossy().into_owned())
+}
+
+/// A path somebody else may have named, for a line on standard error.
+fn shown(path: &[u8]) -> String {
+    crate::gotext::escaped(&crate::gotext::lossy(path))
+}
+
+fn say_unlisted(found: &trust::Named) {
+    for (d, why) in &found.unlisted {
+        eprintln!("heimdalld trust: not looked at: what is in {}: {why}", shown(d));
+    }
 }
 
 fn euid() -> u32 {
@@ -185,11 +199,16 @@ fn run(args: &[String]) -> i32 {
             }
             match cmd {
                 "sign" => {
-                    let (done, err) = st.sign(&paths);
-                    for f in done {
-                        out(&[b"signed   ".as_slice(), &f].concat());
+                    let done = st.sign(&paths);
+                    for f in &done.files {
+                        out(&[b"signed   ".as_slice(), f].concat());
                     }
-                    if let Some(e) = err {
+                    // (a link may lead to a file that only root can read: whoever laid it there must not get that approved)
+                    for (f, what) in &done.others {
+                        eprintln!("heimdalld trust: left out: {} is {what} (only a plain file can be signed)", shown(f));
+                    }
+                    say_unlisted(&done);
+                    if let Some(e) = done.trouble {
                         return fail(&e);
                     }
                 }
@@ -224,23 +243,28 @@ fn run(args: &[String]) -> i32 {
                 Err(e) => return fail(&e),
             };
             let mut files: Vec<Vec<u8>> = Vec::new();
+            // (with what is no plain file, and links: an agent reads through those)
+            let mut under = |found: trust::Named| {
+                say_unlisted(&found);
+                files.extend(found.files.into_iter().chain(found.others.into_iter().map(|(f, _)| f)));
+            };
             if args.len() > 1 {
                 for p in &args[1..] {
-                    let (exp, err) = trust::expand(p);
-                    if let Some(e) = err {
+                    let mut found = trust::expand(p);
+                    if let Some(e) = found.trouble.take() {
                         return fail(&e);
                     }
-                    files.extend(exp);
+                    under(found);
                 }
             } else {
                 let w = st.watch();
-                files.extend(w.files.into_iter().flatten().map(String::into_bytes));
                 for d in w.dirs.into_iter().flatten() {
-                    let (exp, err) = trust::expand(&d);
-                    if err.is_none() {
-                        files.extend(exp);
+                    let found = trust::expand(&d);
+                    if found.trouble.is_none() {
+                        under(found);
                     }
                 }
+                files.extend(w.files.into_iter().flatten().map(String::into_bytes));
                 files.extend(m.files.keys().cloned());
             }
             files.sort();
@@ -253,9 +277,13 @@ fn run(args: &[String]) -> i32 {
                         bad += 1;
                         "MISSING  "
                     }
-                    Err(_) if trust::no_file(&f) && m.has(&f) => {
+                    Err(_) if trust::no_file(&f) => {
                         bad += 1;
-                        "CHANGED  "
+                        if m.has(&f) {
+                            "CHANGED  "
+                        } else {
+                            "UNSIGNED "
+                        }
                     }
                     Err(_) => continue,
                     Ok(s) if m.matches(&f, s) => "ok       ",

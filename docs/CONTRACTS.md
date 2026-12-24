@@ -70,6 +70,14 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   repeats what stands with nothing that says so. heimdalld keeps the times in `standing-remote-access.json`,
   `standing-crossview.json` and `standing-router.json` beside the alert log (root's, 0600, internal); without them what
   stands is new once.
+- **A watched path that is no plain file any more** (since 2026-12-24, HEI-130, the Rust heimdalld): a `file-integrity` alert
+  may carry `now`, what lies there instead, in plain words for people (`a named pipe`, `a folder`, `a link to X, where nothing
+  is`, `a file larger than 1 GiB`): it has no `new_hash` then. `link` says where a link at the path leads when that is a plain
+  file, and `new_hash` is that file's. Both are absent otherwise. New `error_code`s of `integration` alerts: `fim_unreadable`,
+  `fim_too_many`, `fim_look_hangs`, `daemon_ended_unasked` ([INTEGRATION-FAILURES.md](INTEGRATION-FAILURES.md)).
+- **A connection told twice** (since 2026-12-24, HEI-130, the Rust heimdalld): when the file of a connection's program does not
+  answer within half a second (a drive that does not), the alert comes without what the file would tell. If the program turns out
+  to be a remote-access tool later, the same connection is told again, with the `remote-access` alert and a new `time`.
 - **Waiting for the next alert** (2026-11-30, the Rust heimdalld only): `GET /v1/alerts/wait?after=N&timeout=S` answers
   `{"seq":M}`, the count of alerts raised since the daemon started. With `after` equal to the count now, it answers when
   an alert is raised or after `S` seconds (default 25, at most 60) with the count then; with another `after`, or none, at
@@ -232,7 +240,9 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
 
 ## Trust, origin, maintenance (commands others run)
 
-- **What:** `heimdalld trust status|sign|restore` and the files it keeps (Sarina's `trust` reads the same files);
+- **What:** `heimdalld trust status|sign|restore` and the files it keeps (Sarina's `trust` reads the same files). Since
+  2026-12-24 (HEI-130) `sign` names on standard error what it leaves out of a folder (links, pipes and such; Go passed over
+  them without a word); its standard output, its exit code and the list are as before. No link is ever on the list;
   `heimdalld origin IP...` prints `IP  ORIGIN` lines; `heimdalld maintenance on|off|status`; `heimdalld scan-files` prints
   `INFECTED PATH: SIGNATURE` lines with exit codes 0 (nothing found), 1 (found), 2 (it did not run, or a file could not be
   scanned). Its last line on standard output is `scanned N files in T: X infected, Y could not be scanned`. A file past

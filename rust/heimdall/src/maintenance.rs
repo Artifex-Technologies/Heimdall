@@ -26,7 +26,7 @@ impl Window {
 
 /// The window in the file (None when there is none or it does not read), capped at MAX_DURATION after it opened.
 pub fn read(path: &str) -> Option<Window> {
-    let b = std::fs::read(path).ok()?;
+    let b = crate::state::read(path).ok()?;
     let v = gojson::parse(&b).ok()?;
     let mut w = Window::default();
     w.read_into(&v, "").ok()?;

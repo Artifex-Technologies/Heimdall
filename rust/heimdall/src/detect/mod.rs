@@ -97,8 +97,8 @@ pub fn valid_peer(p: &Peer) -> bool {
 /// The enrolled mesh peers (Go: mesh.LoadPeers): root's file (or the reading account's), writable by nobody else; a missing
 /// file is no peers; invalid entries skipped, never guessed.
 pub fn load_peers_checked(path: &str) -> Result<Vec<Peer>, String> {
-    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-    let f = match std::fs::OpenOptions::new().read(true).custom_flags(libc_o_nofollow()).open(path) {
+    use std::os::unix::fs::MetadataExt;
+    let f = match crate::safefs::open_plain(path) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(crate::sources::go_path_error("open", path, &e)),
@@ -118,10 +118,6 @@ pub fn load_peers_checked(path: &str) -> Result<Vec<Peer>, String> {
 
 fn load_peers(path: &str) -> Vec<Peer> {
     load_peers_checked(path).unwrap_or_default()
-}
-
-fn libc_o_nofollow() -> i32 {
-    rustix::fs::OFlags::NOFOLLOW.bits() as i32
 }
 
 /// Go's mesh.IsPeerHost: the name of the enrolled peer at an IP address (the file is read on each call, as in Go).
@@ -160,7 +156,7 @@ impl Approvals {
         if mtime != g.0 {
             g.0 = mtime;
             g.1.clear();
-            if let Ok(b) = std::fs::read(&self.path) {
+            if let Ok(b) = crate::state::read(&self.path) {
                 if let Ok(f) = gojson::unmarshal(&b, ApprovalsFile::default()) {
                     g.1.extend(f.approved);
                 }
