@@ -307,6 +307,14 @@ impl Root {
         String::from_utf8_lossy(&self.read(p).unwrap_or_default()).into_owned()
     }
 
+    /// A shell line about the files in here (`$R` is the root's folder), with the rights root has inside: what another user owns
+    /// there is closed to the account that runs the tests, unless that is root. Returns what it printed.
+    pub fn sh(&self, line: &str) -> String {
+        let out = Command::new("unshare").args(userns_args()).args(["sh", "-ec", line]).env("R", &self.path).output().expect("unshare");
+        assert!(out.status.success(), "{line}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    }
+
     /// A fake tool in /usr/bin (over the real one, if any): the shell script given, after a line recording the call.
     pub fn tool(&self, name: &str, script: &str) -> &Root {
         let p = self.fakes.join(name);

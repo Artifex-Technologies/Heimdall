@@ -144,6 +144,20 @@ pub fn byte_prefix(s: &str, n: usize) -> String {
     out
 }
 
+/// Text of somebody else's for one line of ours (a path): what does not print is written as `quote` writes it, so that it neither
+/// begins a line nor moves the cursor.
+pub fn escaped(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if is_print(c) {
+            out.push(c);
+        } else {
+            quote_char(&mut out, c);
+        }
+    }
+    out
+}
+
 /// Go's `strconv.Quote` (`%q`) of a valid string.
 pub fn quote(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
@@ -316,6 +330,13 @@ mod tests {
         assert_eq!(quote("a\u{200b}b\u{a0}c\u{1}é"), "\"a\x5Cu200bb\x5Cu00a0c\x5Cx01é\"");
         assert_eq!(quote("\u{E0041}"), r#""\U000e0041""#);
         assert_eq!(quote("K\"\\\n"), "\"K\\\"\\\\\\n\"");
+    }
+
+    #[test]
+    fn a_line_holds_somebody_elses_text_without_doing_what_it_says() {
+        assert_eq!(escaped("/a\nreleased: /b\r\u{1b}[2J \u{202e}c\u{a0}"), "/a\\nreleased: /b\\r\\x1b[2J \\u202ec\\u00a0");
+        let plain = r#"/an "ordinary" path\ with é; and more"#;
+        assert_eq!((escaped(plain).as_str(), escaped(&escaped("\t")).as_str()), (plain, "\\t"));
     }
 
     #[test]

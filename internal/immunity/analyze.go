@@ -132,9 +132,10 @@ func (l Limbo) run(s Store, sha string) Analysis {
 	return fail("timeout", "the analysis did not finish in time")
 }
 
-// RequestDir is where requests to root's Heimdall unit go (heimdall-requests.path): "release if proven" from anyone, "analyze" from
-// Heimdall itself after a hold.
-const RequestDir = "/var/lib/heimdall-requests"
+// RequestDir is where requests to root's Heimdall unit go (heimdall-requests.path): a folder only heimdalld's account and root can
+// write to (HEI-113). "Release if proven" comes there from the accounts through the Rust heimdalld's API, the rest from Heimdall
+// itself.
+const RequestDir = "/var/lib/heimdall/immunity-requests"
 
 // QueueAnalysis asks the root unit to analyse a held sample in Limbo (it takes a minute or more, so the hold does not wait for it).
 // QueueTakeLimbo asks the root unit (heimdall-requests.service) to keep a copy of a file Limbo held at a guest's exchange

@@ -146,8 +146,8 @@ pub struct State {
 
 impl State {
     /// The live incidents, newest first (GET /v1/incidents).
-    pub fn incidents(&self) -> Vec<Incident> {
-        self.incidents.iter().rev().cloned().collect()
+    pub fn incidents(&self) -> impl Iterator<Item = &Incident> {
+        self.incidents.iter().rev()
     }
 }
 

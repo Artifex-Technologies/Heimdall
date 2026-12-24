@@ -3,6 +3,7 @@
 //!
 //! `dispatch` answers None for a command there is none of; `main` then refuses it with the usage.
 
+pub(crate) mod apart;
 pub mod goflag;
 pub mod golog;
 pub mod tabwriter;

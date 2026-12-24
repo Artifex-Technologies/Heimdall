@@ -1,10 +1,10 @@
-//! The loopback API (Go: internal/api): a thread of its own with a plain HTTP/1.1 server over std's TcpListener (one request
-//! per connection, no async). Guards as Go's: only a loopback Host and no browser headers (Origin, Sec-Fetch-Site); every
-//! endpoint but /healthz only for the accounts `Access` allows, identified by the kernel from /proc/net/tcp{,6}.
+//! The loopback API (Go: internal/api): a plain HTTP/1.1 server over std's TcpListener (one request per connection, no async;
+//! the threads and their limits: `serve`). Guards as Go's: only a loopback Host and no browser headers (Origin,
+//! Sec-Fetch-Site); every endpoint but /healthz only for the accounts `Access` allows, by the kernel's word (`peer`).
 //!
 //! Served: GET /healthz, GET /v1/alerts?n=N, POST /v1/review (governance), GET /v1/incidents, GET and POST /v1/requests
 //! (grants), GET /v1/audit (`audit::report`), GET /v1/lan/devices (only with `lan_dir`), GET /v1/quarantine (immunity's
-//! index), GET and POST /v1/rules/drafts. Alerts the API raises (reviews, grant requests, rule drafts) go to the daemon's
+//! index), POST /v1/quarantine/requests (a release root proves), GET and POST /v1/rules/drafts. Alerts the API raises (reviews, grant requests, rule drafts) go to the daemon's
 //! loop as messages, so they pass the correlator and every output like any other alert. Shadow mode serves no API.
 
 use crate::alert::{Alert, Ring};
@@ -18,9 +18,15 @@ use crate::grants;
 use crate::immunity;
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, SocketAddr, TcpStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+mod peer;
+mod serve;
+pub use peer::Sockets;
+pub use serve::serve;
 
 /// One request, as far as the handlers need it.
 #[derive(Clone, Debug, Default)]
@@ -50,6 +56,11 @@ fn text(status: u16, msg: &str) -> Response {
     Response { status, content_type: "text/plain; charset=utf-8", body: format!("{msg}\n") }
 }
 
+/// What an account is told that may not use the API.
+fn not_allowed() -> Response {
+    text(403, "forbidden: this account may not use Heimdall's API (api_users, api_groups)")
+}
+
 fn json(body: String) -> Response {
     Response { status: 200, content_type: "application/json", body: body + "\n" }
 }
@@ -75,12 +86,14 @@ pub struct Access {
     /// The account database (tests: a made-up one).
     pub passwd: String,
     pub group: String,
-    /// The kernel's socket tables.
-    pub proc_tcp: Vec<String>,
+    /// Who holds the other end of a connection.
+    pub sockets: Sockets,
     cache: Mutex<HashMap<u32, (bool, Instant)>>,
 }
 
 const CACHE_FOR: Duration = Duration::from_secs(60);
+/// More accounts than this are not kept (an account can have 65,536 more of its own).
+const CACHE_MAX: usize = 1024;
 
 impl Access {
     pub fn new(users: Vec<String>, groups: Vec<String>) -> Access {
@@ -89,28 +102,26 @@ impl Access {
             groups,
             passwd: "/etc/passwd".into(),
             group: "/etc/group".into(),
-            proc_tcp: vec!["/proc/net/tcp".into(), "/proc/net/tcp6".into()],
+            sockets: Sockets::Kernel,
             cache: Mutex::new(HashMap::new()),
         }
     }
 
-    /// The account that owns the client end of a loopback connection: the socket whose local end is the client's address
-    /// and whose remote end is the server's.
-    pub fn peer_uid(&self, client: SocketAddr, server: SocketAddr) -> Result<u32, String> {
-        let canon = |ip: IpAddr| ip.to_canonical();
-        for path in &self.proc_tcp {
-            let Ok(text) = std::fs::read_to_string(path) else { continue };
-            for s in crate::sources::net::parse_proc_net(&text) {
-                if s.local_port == client.port()
-                    && s.remote_port == server.port()
-                    && canon(s.local) == canon(client.ip())
-                    && canon(s.remote) == canon(server.ip())
-                {
-                    return Ok(s.uid as u32);
-                }
-            }
+    /// The account behind a connection that was just accepted. Our own end is looked at last: see `peer`.
+    fn caller(&self, s: &TcpStream) -> Result<u32, String> {
+        let ends = s.peer_addr().and_then(|client| Ok((client, s.local_addr()?)));
+        let (client, server) = ends.map_err(|e| e.to_string())?;
+        self.caller_at(s, client, server)
+    }
+
+    /// The same once the ends are known: the client may have gone since, and somebody else may have its port.
+    fn caller_at(&self, s: &TcpStream, client: SocketAddr, server: SocketAddr) -> Result<u32, String> {
+        let uid = self.sockets.account(client, server)?;
+        if peer::connected(s) {
+            Ok(uid)
+        } else {
+            Err(format!("{client} is gone"))
         }
-        Err(format!("no socket for {}:{} in the kernel's table", client.ip(), client.port()))
     }
 
     /// Whether `uid` may use the API (the answer about an account is kept a minute).
@@ -126,6 +137,9 @@ impl Access {
             }
         }
         let ok = self.member(uid);
+        if c.len() >= CACHE_MAX {
+            c.clear();
+        }
         c.insert(uid, (ok, Instant::now()));
         ok
     }
@@ -173,7 +187,7 @@ pub struct Api {
     pub minutes: Option<crate::anomaly::Shared>,
 }
 
-/// Where GET /v1/audit, /v1/lan/devices, /v1/quarantine and /v1/rules/drafts read.
+/// Where GET /v1/audit, /v1/lan/devices, /v1/quarantine and /v1/rules/drafts read, and POST /v1/quarantine/requests writes.
 #[derive(Default)]
 pub struct Files {
     pub audit: Option<crate::audit::report::Computer>,
@@ -181,9 +195,53 @@ pub struct Files {
     pub lan_dir: Option<String>,
     /// immunity's store (its index, immunity.json).
     pub immunity_dir: Option<String>,
+    /// Where requests wait for the root unit (immunity::REQUEST_DIR).
+    pub immunity_requests: Option<String>,
     pub rule_drafts: Option<String>,
     /// YARA-X's checker for the drafts ("": HEIMDALL_YARA_CHECK, else /usr/bin/heimdall-yara-check).
     pub yara_check: String,
+    /// What GET /v1/audit answers to several callers at once.
+    pub reports: Reports,
+    /// The drafts being checked.
+    pub drafting: Drafting,
+}
+
+/// A report that takes a while and much memory is made once at a time: who asks while one is being made waits for it, and it
+/// is theirs too when it was finished after they asked. So nobody waits for more than one, however many ask.
+#[derive(Default)]
+pub struct Reports {
+    asking: AtomicUsize,
+    last: Mutex<Option<(Instant, Arc<str>)>>,
+}
+
+impl Reports {
+    fn latest(&self, make: impl FnOnce() -> String) -> String {
+        let asked = Instant::now();
+        self.asking.fetch_add(1, Ordering::SeqCst);
+        let mut last = self.last.lock().unwrap_or_else(|p| p.into_inner());
+        let report = match &*last {
+            Some((done, r)) if *done >= asked => r.clone(),
+            _ => {
+                let r: Arc<str> = make().into();
+                *last = Some((Instant::now(), r.clone()));
+                r
+            }
+        };
+        if self.asking.fetch_sub(1, Ordering::SeqCst) == 1 {
+            *last = None; // nobody else waits for it: not kept
+        }
+        drop(last);
+        report.to_string()
+    }
+}
+
+/// The checker may take half a minute for a draft, and much memory: one draft of an account at a time, two in all.
+pub struct Drafting(Arc<serve::Places>);
+
+impl Default for Drafting {
+    fn default() -> Drafting {
+        Drafting(serve::Places::new(2, 1))
+    }
 }
 
 static DEVICE: Ty = Ty::Struct(
@@ -253,8 +311,6 @@ const WAIT_PATH: &str = "/v1/alerts/wait";
 /// How long a caller waits when it does not say, and the longest it may ask for (seconds).
 const WAIT_DEFAULT: u64 = 25;
 const WAIT_MAX: u64 = 60;
-/// How many callers may wait at once (each holds a thread and a connection until an alert or its time).
-const WAITING_MAX: usize = 8;
 
 /// A caller waiting for the next alert: the count it has (None: it only asks for the count), for how long, and what to
 /// wait on.
@@ -262,6 +318,21 @@ pub struct Wait {
     pub after: Option<u64>,
     pub timeout: Duration,
     pub watch: crate::alert::Watch,
+}
+
+impl Wait {
+    /// The count now, when there is nothing to wait for: the caller has another one, gave none, or has no time.
+    fn at_once(&self) -> Option<u64> {
+        let now = *self.watch.0.lock().unwrap_or_else(|p| p.into_inner());
+        (self.after != Some(now) || self.timeout.is_zero()).then_some(now)
+    }
+
+    /// Waits for the bell or the caller's time: the count then.
+    fn next(&self) -> u64 {
+        let (count, bell) = &*self.watch;
+        let at = count.lock().unwrap_or_else(|p| p.into_inner());
+        *bell.wait_timeout_while(at, self.timeout, |n| Some(*n) == self.after).unwrap_or_else(|p| p.into_inner()).0
+    }
 }
 
 fn seq_json(n: u64) -> Response {
@@ -279,7 +350,7 @@ impl Api {
             if r.path != "/healthz" {
                 return match peer {
                     Ok(u) if a.allowed(u) => Ok(Some(u)),
-                    _ => Err(text(403, "forbidden: this account may not use Heimdall's API (api_users, api_groups)")),
+                    _ => Err(not_allowed()),
                 };
             }
         }
@@ -287,7 +358,7 @@ impl Api {
     }
 
     /// `GET /v1/alerts/wait?after=N&timeout=S`: what to wait for, or the refusal; None for any other path. `handle` never
-    /// waits (it answers the count as it is); `serve` waits, on a thread of its own, so the other callers are not held up.
+    /// waits (it answers the count as it is); `serve` does.
     pub fn wait_request(&self, r: &Request, peer: Result<u32, String>) -> Option<Result<Wait, Response>> {
         if r.path != WAIT_PATH {
             return None;
@@ -312,37 +383,50 @@ impl Api {
 
     /// Answers one request from `peer` (the account behind it, or why it could not be found).
     pub fn handle(&self, r: &Request, peer: Result<u32, String>) -> Response {
+        self.handle_within(r, peer, usize::MAX).unwrap_or_else(|| text(500, "no answer"))
+    }
+
+    /// `handle`, or None when the answer is a list longer than `limit` bytes: it is given up on the way. Only what reads is, so
+    /// it can be asked again; what a request changes is answered in a few lines.
+    fn handle_within(&self, r: &Request, peer: Result<u32, String>, limit: usize) -> Option<Response> {
         if r.path == WAIT_PATH {
             // without the waiting (`serve` does that): the count as it is
-            return match self.wait_request(r, peer) {
+            return Some(match self.wait_request(r, peer) {
                 Some(Ok(w)) => seq_json(*w.watch.0.lock().unwrap_or_else(|p| p.into_inner())),
                 Some(Err(refused)) => refused,
                 None => text(404, "404 page not found"),
-            };
+            });
         }
         let uid = match self.admit(r, peer) {
             Ok(uid) => uid,
-            Err(refused) => return refused,
+            Err(refused) => return Some(refused),
         };
-        match r.path.as_str() {
+        let within = |a: Response| Some(a).filter(|a| a.body.len() <= limit);
+        // a list that is kept in a file takes many times its length while it is read
+        let short = |file: &str| std::fs::metadata(file).map_or(true, |m| m.len() <= limit as u64 / 8);
+        Some(match r.path.as_str() {
             "/healthz" => Response { status: 200, content_type: "text/plain; charset=utf-8", body: "ok\n".into() },
-            "/v1/alerts" => self.alerts_list(r),
+            "/v1/alerts" => {
+                let recent = self.ring.lock().unwrap_or_else(|p| p.into_inner()).recent(alerts_asked(r));
+                list(recent.iter(), limit, |a, b| b.push_str(&a.to_json()))?
+            }
             "/v1/review" => self.review(r),
             "/v1/incidents" => {
-                let mut b = String::from("[");
-                for (i, inc) in self.incidents.lock().unwrap_or_else(|p| p.into_inner()).incidents().iter().enumerate() {
-                    if i > 0 {
-                        b.push(',');
-                    }
-                    inc.to_json(&mut b);
-                }
-                b.push(']');
-                json(b)
+                let state = self.incidents.lock().unwrap_or_else(|p| p.into_inner());
+                list(state.incidents(), limit, |i, b| i.to_json(b))?
             }
-            "/v1/requests" if self.grants.is_some() => self.requests(r, uid.unwrap_or(0)),
-            "/v1/audit" if self.files.audit.is_some() => json(crate::audit::report::build(self.files.audit.as_ref().expect("checked"))),
+            "/v1/requests" if self.grants.is_some() => match self.requests(r, uid.unwrap_or(0)) {
+                done if r.method == "POST" => done,
+                kept => within(kept)?,
+            },
+            "/v1/audit" if self.files.audit.is_some() => {
+                within(json(self.files.reports.latest(|| crate::audit::report::build(self.files.audit.as_ref().expect("checked")))))?
+            }
             "/v1/lan/devices" if self.files.lan_dir.is_some() => {
                 let path = format!("{}/devices.json", self.files.lan_dir.as_deref().unwrap_or_default());
+                if !short(&path) {
+                    return None;
+                }
                 // Go's lan.Load: a missing file is an empty store; anything else that goes wrong is {"status":"unreadable"}
                 let read = match std::fs::read(&path) {
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(gostruct::zero(&LAN_STORE)),
@@ -368,21 +452,68 @@ impl Api {
                     }
                     z
                 });
-                encoded(&LAN_STORE, &v)
+                within(encoded(&LAN_STORE, &v))?
             }
             "/v1/quarantine" if self.files.immunity_dir.is_some() => {
-                let v = match immunity::load_entries(self.files.immunity_dir.as_deref().unwrap_or_default()) {
+                let dir = self.files.immunity_dir.as_deref().unwrap_or_default();
+                if !short(&immunity::index(dir)) {
+                    return None;
+                }
+                let v = match immunity::load_entries(dir) {
                     Ok(Some(v)) => v,
                     _ => Val::Slice(Some(Vec::new())),
                 };
-                encoded(&immunity::ENTRIES, &v)
+                within(encoded(&immunity::ENTRIES, &v))?
             }
-            "/v1/rules/drafts" if self.files.rule_drafts.is_some() => self.rule_drafts(r, uid.unwrap_or(0)),
+            "/v1/quarantine/requests" if self.files.immunity_requests.is_some() => self.ask_release(r, uid.unwrap_or(0)),
+            "/v1/rules/drafts" if self.files.rule_drafts.is_some() => {
+                if r.method != "POST" && !short(self.files.rule_drafts.as_deref().unwrap_or_default()) {
+                    return None;
+                }
+                match self.rule_drafts(r, uid.unwrap_or(0)) {
+                    done if r.method == "POST" => done,
+                    kept => within(kept)?,
+                }
+            }
             "/v1/telemetry" if self.minutes.is_some() => {
                 let m = self.minutes.as_ref().expect("checked").lock().unwrap_or_else(|p| p.into_inner());
-                json(m.to_json(crate::gotime::Time::now().unix()))
+                within(json(m.to_json(crate::gotime::Time::now().unix())))?
             }
             _ => text(404, "404 page not found"),
+        })
+    }
+
+    /// `POST /v1/quarantine/requests`: an account asks for the release of a held file (HEI-113). Only the form is checked, and
+    /// how much waits; whether the file is held and was there before, root looks at itself (`heimdalld immunity run-requests`),
+    /// so the answer says nothing about the file.
+    fn ask_release(&self, r: &Request, uid: u32) -> Response {
+        if r.method != "POST" {
+            return text(405, "method not allowed, use POST");
+        }
+        let q = match body(r, ReleaseRequest::default()) {
+            Ok(q) => q,
+            Err(refused) => return refused,
+        };
+        if [&q.analyze, &q.take_limbo, &q.sarina].iter().any(|v| !v.is_empty()) {
+            return text(400, "only release_if_proven can be asked for here: analyze, take_limbo and sarina are Heimdall's own");
+        }
+        // the kernel's word for the account, never the body's
+        match immunity::queue_release(self.files.immunity_requests.as_deref().unwrap_or_default(), &q.sha, &q.why, uid) {
+            Ok(()) => {
+                let mut b = String::new();
+                let mut o = gojson::ObjectWriter::new(&mut b);
+                o.str("status", "pending");
+                o.end();
+                json(b)
+            }
+            Err(immunity::NotAsked::Bad(why)) => text(400, why),
+            Err(immunity::NotAsked::TooMany) => {
+                text(429, &format!("{} requests of this account wait already: ask again when they are done", immunity::MAX_ASKED_BY_ONE))
+            }
+            Err(immunity::NotAsked::Full) => {
+                text(503, &format!("{} requests wait already: ask again when they are done", immunity::MAX_ASKED))
+            }
+            Err(immunity::NotAsked::Failed(e)) => text(500, &e),
         }
     }
 
@@ -402,6 +533,9 @@ impl Api {
                 if !immunity::held_hashes(dir).contains(&q.sample) {
                     return text(400, "sample_sha256 is not a sample Heimdall holds (GET /v1/quarantine)");
                 }
+                let Ok(_place) = self.files.drafting.0.take(Some(uid)) else {
+                    return text(503, "another draft is being checked; send it again in a moment");
+                };
                 let d = match rules.draft(&q.sample, &q.rule, &q.note, uid, Time::now()) {
                     Ok(d) => d,
                     Err(e) => return text(400, &e),
@@ -443,28 +577,6 @@ impl Api {
             }
             _ => text(405, "method not allowed"),
         }
-    }
-
-    fn alerts_list(&self, r: &Request) -> Response {
-        let mut n: i64 = 50;
-        if let Some(raw) = query_get(&r.query, "n") {
-            if let Some(p) = crate::gotext::atoi(&raw) {
-                if p > 0 {
-                    n = p;
-                }
-            }
-        }
-        let n = n.min(500);
-        let recent = self.ring.lock().unwrap_or_else(|p| p.into_inner()).recent(n);
-        let mut b = String::from("[");
-        for (i, a) in recent.iter().enumerate() {
-            if i > 0 {
-                b.push(',');
-            }
-            b.push_str(&a.to_json());
-        }
-        b.push(']');
-        json(b)
     }
 
     fn review(&self, r: &Request) -> Response {
@@ -576,6 +688,39 @@ struct DraftRequest {
 }
 crate::go_struct!(DraftRequest { sample: "sample_sha256", rule: "rule", note: "note" });
 
+/// The body of POST /v1/quarantine/requests. The last three are what else a request to root can ask for, to refuse it by name.
+#[derive(Default)]
+struct ReleaseRequest {
+    sha: String,
+    why: String,
+    analyze: String,
+    take_limbo: String,
+    sarina: String,
+}
+crate::go_struct!(ReleaseRequest { sha: "release_if_proven", why: "why", analyze: "analyze", take_limbo: "take_limbo", sarina: "sarina" });
+
+/// How many alerts `GET /v1/alerts?n=N` asks for.
+fn alerts_asked(r: &Request) -> i64 {
+    let n = query_get(&r.query, "n").and_then(|raw| crate::gotext::atoi(&raw)).filter(|n| *n > 0);
+    n.unwrap_or(50).min(500)
+}
+
+/// The items as a JSON list, or None once that is longer than `limit`.
+fn list<T>(items: impl Iterator<Item = T>, limit: usize, write: impl Fn(T, &mut String)) -> Option<Response> {
+    let mut b = String::from("[");
+    for (i, item) in items.enumerate() {
+        if i > 0 {
+            b.push(',');
+        }
+        write(item, &mut b);
+        if b.len() >= limit {
+            return None;
+        }
+    }
+    b.push(']');
+    Some(json(b))
+}
+
 struct Collect<'a>(&'a mut Vec<Alert>);
 impl crate::alert::Sink for Collect<'_> {
     fn write(&mut self, a: &Alert) -> std::io::Result<()> {
@@ -618,7 +763,7 @@ fn unescape(s: &str) -> Option<String> {
 fn limit(path: &str) -> usize {
     match path {
         "/v1/review" => 64 * 1024,
-        "/v1/requests" => 8 * 1024,
+        "/v1/requests" | "/v1/quarantine/requests" => 8 * 1024,
         "/v1/rules/drafts" => 32 * 1024,
         _ => 64 * 1024,
     }
@@ -628,10 +773,12 @@ fn limit(path: &str) -> usize {
 pub fn read_request(s: &mut impl Read) -> Result<Request, (u16, &'static str)> {
     let mut buf = Vec::with_capacity(1024);
     let mut b = [0u8; 4096];
+    let mut seen = 0; // however its bytes come, the head is looked through once
     let end = loop {
-        if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-            break i;
+        if let Some(i) = buf[seen..].windows(4).position(|w| w == b"\r\n\r\n") {
+            break seen + i;
         }
+        seen = buf.len().saturating_sub(3);
         if buf.len() > 16 * 1024 {
             return Err((431, "Request Header Fields Too Large"));
         }
@@ -689,6 +836,7 @@ fn reason(status: u16) -> &'static str {
         404 => "Not Found",
         405 => "Method Not Allowed",
         411 => "Length Required",
+        429 => "Too Many Requests",
         431 => "Request Header Fields Too Large",
         500 => "Internal Server Error",
         503 => "Service Unavailable",
@@ -697,7 +845,7 @@ fn reason(status: u16) -> &'static str {
     }
 }
 
-fn write_response(s: &mut TcpStream, resp: &Response) {
+fn write_response(s: &mut impl Write, resp: &Response) {
     let mut head = format!(
         "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n",
         resp.status,
@@ -713,84 +861,28 @@ fn write_response(s: &mut TcpStream, resp: &Response) {
     let _ = s.write_all(resp.body.as_bytes());
 }
 
-/// Binds `addr` (loopback only, as Go's ListenAndServeLoopback) and serves on a thread of its own; returns the address bound.
-pub fn serve(addr: &str, api: Api) -> std::io::Result<SocketAddr> {
-    let (host, _) = crate::gonet::split_host_port(addr)
-        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("address {addr}: missing port in address")))?;
-    let loopback = host == "localhost" || crate::gonet::parse_ip(host).is_some_and(|ip| ip.is_loopback());
-    if !loopback {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            format!("address {addr}: heimdalld: api_addr must be a loopback address"),
-        ));
-    }
-    let l = TcpListener::bind(addr)?;
-    let bound = l.local_addr()?;
-    let waiting = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let _ = std::thread::Builder::new().name("api".into()).spawn(move || {
-        for conn in l.incoming() {
-            let Ok(mut s) = conn else { continue };
-            let _ = s.set_read_timeout(Some(Duration::from_secs(10)));
-            let _ = s.set_write_timeout(Some(Duration::from_secs(10)));
-            let resp = match read_request(&mut s) {
-                Ok(r) => {
-                    let peer = match (s.peer_addr(), s.local_addr(), &api.access) {
-                        (Ok(p), Ok(l), Some(a)) => a.peer_uid(p, l),
-                        _ => Err("no address".into()),
-                    };
-                    match api.wait_request(&r, peer.clone()) {
-                        Some(Ok(w)) => match wait_elsewhere(s, w, &waiting) {
-                            // it waits on a thread of its own, which answers it
-                            None => continue,
-                            Some((back, resp)) => {
-                                s = back;
-                                resp
-                            }
-                        },
-                        Some(Err(refused)) => refused,
-                        None => api.handle(&r, peer),
-                    }
-                }
-                Err((code, msg)) => text(code, msg),
-            };
-            write_response(&mut s, &resp);
-        }
-    })?;
-    Ok(bound)
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-/// A caller waiting for the next alert. When there is nothing to wait for (it has another count than the one now, or gave
-/// none), or no room to wait, the connection comes back with the answer. Otherwise a thread of its own waits for the bell
-/// or the caller's time, answers, and frees its place: the API's one loop goes on with the next caller meanwhile.
-fn wait_elsewhere(s: TcpStream, w: Wait, waiting: &Arc<std::sync::atomic::AtomicUsize>) -> Option<(TcpStream, Response)> {
-    use std::sync::atomic::Ordering;
-    let now = *w.watch.0.lock().unwrap_or_else(|p| p.into_inner());
-    if w.after != Some(now) || w.timeout.is_zero() {
-        return Some((s, seq_json(now)));
-    }
-    if waiting.fetch_add(1, Ordering::SeqCst) >= WAITING_MAX {
-        waiting.fetch_sub(1, Ordering::SeqCst);
-        return Some((s, text(503, "too many callers are waiting for an alert; ask /v1/alerts instead")));
-    }
-    // the connection goes to the thread; should the thread not start, it comes back through this
-    let (place, held) = (waiting.clone(), Arc::new(Mutex::new(Some(s))));
-    let theirs = held.clone();
-    let started = std::thread::Builder::new().name("api-wait".into()).spawn(move || {
-        let (count, bell) = &*w.watch;
-        let seen = {
-            let at = count.lock().unwrap_or_else(|p| p.into_inner());
-            let (at, _) = bell.wait_timeout_while(at, w.timeout, |n| Some(*n) == w.after).unwrap_or_else(|p| p.into_inner());
-            *at
+    #[test]
+    fn a_report_asked_for_by_many_is_made_once() {
+        let (r, made) = (Reports::default(), AtomicUsize::new(0));
+        let ask = || {
+            r.latest(|| {
+                std::thread::sleep(Duration::from_millis(300));
+                made.fetch_add(1, Ordering::SeqCst).to_string()
+            })
         };
-        if let Some(mut s) = theirs.lock().unwrap_or_else(|p| p.into_inner()).take() {
-            write_response(&mut s, &seq_json(seen));
-        }
-        place.fetch_sub(1, Ordering::SeqCst);
-    });
-    if started.is_ok() {
-        return None;
+        std::thread::scope(|sc| {
+            let first = sc.spawn(ask);
+            std::thread::sleep(Duration::from_millis(100));
+            let rest: Vec<_> = (0..8).map(|_| sc.spawn(ask)).collect();
+            assert_eq!(first.join().unwrap(), "0");
+            assert!(rest.into_iter().all(|t| t.join().unwrap() == "0"), "it was finished after they asked");
+        });
+        // nobody waits any more: the next one gets a new one, and none is kept
+        assert_eq!(ask(), "1");
+        assert!(r.last.lock().unwrap().is_none());
     }
-    waiting.fetch_sub(1, Ordering::SeqCst);
-    let s = held.lock().unwrap_or_else(|p| p.into_inner()).take()?;
-    Some((s, text(503, "cannot wait now; ask /v1/alerts instead")))
 }

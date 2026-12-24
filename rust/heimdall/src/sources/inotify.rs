@@ -16,6 +16,7 @@ pub struct Ev {
 pub const IN_ISDIR: u32 = 0x4000_0000;
 pub const IN_IGNORED: u32 = 0x0000_8000;
 pub const IN_Q_OVERFLOW: u32 = 0x0000_4000;
+pub const IN_MODIFY: u32 = 0x0000_0002;
 pub const IN_CLOSE_WRITE: u32 = 0x0000_0008;
 pub const IN_MOVED_TO: u32 = 0x0000_0080;
 pub const IN_CREATE: u32 = 0x0000_0100;

@@ -8,7 +8,10 @@ use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::process::CommandExt;
 
+/// What `scan_batch` says of a file ClamAV did not mention.
+const NOT_REPORTED: &str = "not reported by ClamAV";
 const SOCKETS: &[&str] = &["/run/clamav/clamd.ctl", "/run/clamav/clamd.sock", "/var/run/clamav/clamd.ctl"];
 
 /// Go's `exec.LookPath` for a plain name: the first executable regular file of that name in the PATH.
@@ -105,41 +108,35 @@ impl ClamAv {
         a
     }
 
-    /// Go's `ScanFile`: one file; an error when ClamAV failed (exit 1 is "found").
-    pub fn scan_file(&self, path: &[u8]) -> (ScanResult, Option<String>) {
-        let mut res = ScanResult { path: path.to_vec(), ..Default::default() };
-        if !self.available() {
-            return (res, Some("scan: ClamAV is not installed".into()));
-        }
-        let mut args = self.args();
-        args.push(OsStr::from_bytes(path).to_os_string());
-        let (out, code) = combined(&self.bin, &args);
-        parse_output(&mut res, &out);
-        if self.is_daemon() && !res.infected && res.error.is_empty() && is_link(path) {
-            res.error = IS_LINK.into();
-        }
-        if res.infected || res.error.is_empty() && code == Some(0) {
-            return (res, None);
-        }
-        if code == Some(1) {
-            return (res, None);
-        }
-        if res.error.is_empty() {
-            res.error = crate::gotext::trim_space(&crate::gotext::lossy(&out)).to_string();
-        }
-        let e = format!("scan: clamav failed on {}: {}", crate::gotext::lossy(path), res.error);
-        (res, Some(e))
+    /// What the reference says about each of some files: its signature, "" for one it does not know, an error where it gave no
+    /// answer. Only a line about the very file is one (HEI-124): a scanner that was killed or has no signatures says nothing of it,
+    /// and may end as if all were well.
+    pub fn answers(&self, paths: &[Vec<u8>]) -> Vec<Result<String, String>> {
+        let (res, trouble) = self.batch(paths);
+        let answer = |r: &ScanResult| match r.error.as_str() {
+            "" => super::store::reference_answer(r),
+            e => {
+                let why = if e == NOT_REPORTED { trouble.as_str() } else { e };
+                Err(format!("scan: clamav failed on {}: {why}", crate::gotext::lossy(&r.path)))
+            }
+        };
+        res.iter().map(answer).collect()
     }
 
     /// Go's `ScanBatch`: many files in one run; a file ClamAV did not mention is "not reported by ClamAV".
     pub fn scan_batch(&self, paths: &[Vec<u8>]) -> Vec<ScanResult> {
+        self.batch(paths).0
+    }
+
+    /// `scan_batch`, and what ClamAV said that is about none of the files, or how it ended.
+    fn batch(&self, paths: &[Vec<u8>]) -> (Vec<ScanResult>, String) {
         let mut res: Vec<ScanResult> =
-            paths.iter().map(|p| ScanResult { path: p.clone(), error: "not reported by ClamAV".into(), ..Default::default() }).collect();
+            paths.iter().map(|p| ScanResult { path: p.clone(), error: NOT_REPORTED.into(), ..Default::default() }).collect();
         if !self.available() || paths.is_empty() {
             for r in &mut res {
                 r.error = "ClamAV is not installed".into();
             }
-            return res;
+            return (res, String::new());
         }
         let mut index: BTreeMap<&[u8], usize> = BTreeMap::new();
         for (i, p) in paths.iter().enumerate() {
@@ -147,9 +144,13 @@ impl ClamAv {
         }
         let mut args = self.args();
         args.extend(paths.iter().map(|p| OsStr::from_bytes(p).to_os_string()));
-        let (out, _) = combined(&self.bin, &args);
+        let (out, code) = combined(&self.bin, &args);
+        let mut others: Vec<String> = Vec::new();
         for line in scanner_lines(&out, 1 << 20) {
             let line = trim_space_bytes(line);
+            if ![&b" OK"[..], b" FOUND"].iter().any(|end| line.ends_with(end)) && others.len() < 5 {
+                others.push(crate::gotext::lossy(line).chars().take(200).collect());
+            }
             let Some(i) = rfind(line, b": ") else { continue };
             let Some(&idx) = index.get(&line[..i]) else { continue };
             let verdict = &line[i + 2..];
@@ -168,23 +169,39 @@ impl ClamAv {
                 res[idx] = ScanResult { path: paths[idx].clone(), error: crate::gotext::lossy(line), ..Default::default() };
             }
         }
-        res
+        match code {
+            None => others.push("it did not start, or was killed".into()),
+            Some(c) if others.is_empty() => others.push(format!("it said nothing about it (exit status {c})")),
+            _ => {}
+        }
+        (res, others.join("\n"))
     }
 }
 
-/// Go's `CombinedOutput`: both streams into one buffer, and the exit code (None: it did not run or was killed).
-fn combined(bin: &str, args: &[OsString]) -> (Vec<u8>, Option<i32>) {
+/// A pipe: the end to read from, and the one to write to.
+pub fn pipe() -> std::io::Result<(std::fs::File, std::fs::File)> {
     use std::os::fd::FromRawFd;
     let mut fds = [0i32; 2];
     // SAFETY: pipe2 fills the two descriptors; each is owned by exactly one File below
     if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
-        return (Vec::new(), None);
+        return Err(std::io::Error::last_os_error());
     }
-    let (rf, wo) = unsafe { (std::fs::File::from_raw_fd(fds[0]), std::fs::File::from_raw_fd(fds[1])) };
+    Ok(unsafe { (std::fs::File::from_raw_fd(fds[0]), std::fs::File::from_raw_fd(fds[1])) })
+}
+
+/// Go's `CombinedOutput`: both streams into one buffer, and the exit code (None: it did not run or was killed).
+fn combined(bin: &str, args: &[OsString]) -> (Vec<u8>, Option<i32>) {
+    let Ok((mut rf, wo)) = pipe() else { return (Vec::new(), None) };
     let Ok(we) = wo.try_clone() else { return (Vec::new(), None) };
-    let mut rf = rf;
-    let child = std::process::Command::new(bin).args(args).stdin(std::process::Stdio::null()).stdout(wo).stderr(we).spawn();
-    let Ok(mut child) = child else { return (Vec::new(), None) };
+    let mut scanner = std::process::Command::new(bin);
+    scanner.args(args).stdin(std::process::Stdio::null()).stdout(wo).stderr(we);
+    // a scan nobody waits for any longer ends with whoever started it
+    // SAFETY: one system call between fork and exec
+    unsafe {
+        scanner.pre_exec(|| Ok(rustix::process::set_parent_process_death_signal(Some(rustix::process::Signal::KILL))?));
+    }
+    let Ok(mut child) = scanner.spawn() else { return (Vec::new(), None) };
+    drop(scanner); // (it has the pipe's other end)
     let mut out = Vec::new();
     let _ = std::io::Read::read_to_end(&mut rf, &mut out);
     let code = child.wait().ok().and_then(|s| s.code());
@@ -223,28 +240,6 @@ fn trim_space_bytes(b: &[u8]) -> &[u8] {
 
 fn rfind(h: &[u8], n: &[u8]) -> Option<usize> {
     (0..=h.len().checked_sub(n.len())?).rev().find(|&i| &h[i..i + n.len()] == n)
-}
-
-/// Go's `ParseClamOutput`.
-fn parse_output(res: &mut ScanResult, out: &[u8]) {
-    for line in scanner_lines(out, 64 * 1024) {
-        let line = trim_space_bytes(line);
-        if line.ends_with(b" FOUND") {
-            if res.stays(true) {
-                continue;
-            }
-            res.infected = true;
-            res.error.clear();
-            if let Some(i) = rfind(line, b": ") {
-                let v = &line[i + 2..];
-                res.signature = crate::gotext::lossy(v.strip_suffix(b" FOUND").unwrap_or(v));
-            }
-        } else if line.ends_with(b" ERROR") {
-            res.error = crate::gotext::lossy(line);
-        } else if line.ends_with(b": Excluded") {
-            res.error = EXCLUDED.into();
-        }
-    }
 }
 
 /// Go's `scan.Excluder`.
@@ -525,29 +520,52 @@ pub fn run(c: &ClamAv, files: &[Vec<u8>], st: &mut State) -> Vec<ScanResult> {
 mod tests {
     use super::*;
 
+    /// A scanner that says `script`, asked about two files.
+    fn answers(name: &str, script: &str) -> Vec<Result<String, String>> {
+        let _open = crate::cli::apart::FORKS.write().unwrap_or_else(|p| p.into_inner());
+        let bin = std::env::temp_dir().join(format!("heimdall-{name}-{}", std::process::id()));
+        std::fs::write(&bin, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let said = ClamAv { bin: bin.display().to_string() }.answers(&[b"/x/one".to_vec(), b"/x/two".to_vec()]);
+        std::fs::remove_file(&bin).unwrap();
+        said
+    }
+
     #[test]
     fn a_limit_answer_is_not_fully_scanned_and_no_signature() {
-        let mut r = ScanResult::default();
-        parse_output(&mut r, b"/tmp/x/sample: Heuristics.Limits.Exceeded.MaxFileSize FOUND\n");
-        let e = super::super::store::reference_answer(&r).unwrap_err();
-        assert!(e.contains("not fully scanned") && e.contains("MaxFileSize"), "{e}");
-        let mut r = ScanResult::default();
-        parse_output(&mut r, b"/tmp/x/sample: Win.Test.EICAR_HDB-1 FOUND\n");
-        assert_eq!(super::super::store::reference_answer(&r).unwrap(), "Win.Test.EICAR_HDB-1");
-        assert_eq!(super::super::store::reference_answer(&ScanResult::default()).unwrap(), "");
-        // both at once: the find counts, in either order (HEI-117)
-        for out in [
-            "/x: Heuristics.Limits.Exceeded.MaxScanSize FOUND\n/x: Win.Test.EICAR_HDB-1 FOUND\n/x: Virus(es) detected ERROR\n",
-            "/x: Win.Test.EICAR_HDB-1 FOUND\n/x: Heuristics.Limits.Exceeded.MaxScanSize FOUND\n/x: Virus(es) detected ERROR\n",
+        let said = answers(
+            "limit",
+            "echo '/x/one: Heuristics.Limits.Exceeded.MaxFileSize FOUND'; echo '/x/two: Win.Test.EICAR_HDB-1 FOUND'; exit 1",
+        );
+        assert!(said[0].as_ref().is_err_and(|e| e.contains("not fully scanned") && e.contains("MaxFileSize")), "{said:?}");
+        assert_eq!(said[1], Ok("Win.Test.EICAR_HDB-1".into()));
+    }
+
+    /// HEI-124: only a line about the very file is an answer, however ClamAV ended.
+    #[test]
+    fn no_word_about_a_file_is_no_answer() {
+        let failed = |why: &str| Err(format!("scan: clamav failed on /x/two: {why}"));
+        for (name, script, two) in [
+            ("silent", "echo '/x/one: OK'", failed("it said nothing about it (exit status 0)")),
+            ("found-none", "echo '/x/one: OK'; exit 1", failed("it said nothing about it (exit status 1)")),
+            ("no-signatures", "echo '/x/one: OK'; echo 'LibClamAV Error: no database' >&2; exit 2", failed("LibClamAV Error: no database")),
+            ("killed", "echo '/x/one: OK'; kill -KILL $$", failed("it did not start, or was killed")),
+            ("unreadable", "echo '/x/one: OK'; echo '/x/two: Access denied ERROR'; exit 2", failed("/x/two: Access denied ERROR")),
+            ("both", "echo '/x/one: OK'; echo '/x/two: OK'", Ok(String::new())),
         ] {
-            let mut r = ScanResult::default();
-            parse_output(&mut r, out.as_bytes());
-            assert_eq!(super::super::store::reference_answer(&r).as_deref(), Ok("Win.Test.EICAR_HDB-1"), "{out}");
+            assert_eq!(answers(name, script), [Ok(String::new()), two], "{name}");
         }
-        // "evil: Excluded", a line break and more is a name a file can have
-        let mut r = ScanResult::default();
-        parse_output(&mut r, b"/x: Excluded\n/x: Win.Test.EICAR_HDB-1 FOUND\n");
-        assert!(r.infected && r.error.is_empty(), "{r:?}");
+    }
+
+    /// Both at once: the find counts, in either order (HEI-117). "evil: Excluded", a line break and more is a name a file can have.
+    #[test]
+    fn a_find_counts_whatever_else_is_said_of_the_file() {
+        let (limit, find) = ("/x/one: Heuristics.Limits.Exceeded.MaxScanSize FOUND", "/x/one: Win.Test.EICAR_HDB-1 FOUND");
+        let more = "/x/one: Virus(es) detected ERROR";
+        for lines in [[limit, find, more], [find, limit, more], ["/x/one: Excluded", find, more]] {
+            let said = answers("find", &format!("{}; exit 1", lines.map(|l| format!("echo '{l}'")).join("; ")));
+            assert_eq!(said[0].as_deref(), Ok("Win.Test.EICAR_HDB-1"), "{lines:?}");
+        }
     }
 
     /// clamdscan says "OK" for a path clamd.conf excludes and for a link (a file can become one after it was collected), and
@@ -556,6 +574,7 @@ mod tests {
     fn an_answer_that_scanned_nothing_is_never_clean() {
         let d = std::env::temp_dir().join(format!("heimdall-scan-nothing-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
+        let _open = crate::cli::apart::FORKS.write().unwrap_or_else(|p| p.into_inner());
         std::fs::create_dir_all(&d).unwrap();
         let bin = d.join("clamdscan");
         let script = "#!/bin/sh\nv=\nfor a in \"$@\"; do\n  case \"$a\" in --verbose) v=1 ;; --*) ;;\n    *excluded*) [ -z \"$v\" ] || echo \"$a: Excluded\"; echo \"$a: OK\" ;;\n    *) echo \"$a: OK\" ;;\n  esac\ndone\n";
@@ -569,8 +588,8 @@ mod tests {
         let paths = ["clean", "excluded", "link"].map(|f| d.join(f).into_os_string().into_vec());
         let batch: Vec<String> = c.scan_batch(&paths).into_iter().map(|r| r.error).collect();
         assert_eq!(batch, ["", EXCLUDED, IS_LINK]);
-        let one: Vec<bool> = paths.iter().map(|p| c.scan_file(p).1.is_none()).collect();
-        assert_eq!(one, [true, false, false]);
+        let answers = c.answers(&paths);
+        assert!(answers[0].is_ok() && answers[1].is_err() && answers[2].is_err(), "{answers:?}");
         let _ = std::fs::remove_dir_all(&d);
     }
 }

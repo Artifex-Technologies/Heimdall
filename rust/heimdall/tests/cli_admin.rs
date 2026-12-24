@@ -104,7 +104,7 @@ type TtyCase<'a> = (&'a str, Box<dyn Fn(&Root)>, Vec<&'a str>, &'a str, &'a Opts
 /// A fuzz target's name and body.
 type Target = (&'static str, fn(&[u8]));
 
-const DIRS: &[&str] = &["/etc/heimdall", "/var/lib/heimdall", "/var/lib/heimdall-evidence", "/var/lib/heimdall-requests", "/run"];
+const DIRS: &[&str] = &["/etc/heimdall", "/var/lib/heimdall", "/var/lib/heimdall-evidence", "/run"];
 
 /// Runs both binaries on the same system and compares everything; returns the Go run's output for further checks.
 fn same(test: &str, build: impl Fn(&Root), args: &[&str], o: &Opts) -> Option<Out> {
@@ -746,7 +746,8 @@ fn contain_status_and_evidence_as_go() {
             "evidence",
             Box::new(|r| {
                 for d in ["20261101T010203Z", "20261110T193000Z", "20261105T000000Z"] {
-                    r.mkdir(&format!("/var/lib/heimdall-evidence/{d}"), 0o700);
+                    // (one without its notes is marked, not as Go: cli_contain.rs)
+                    r.write(&format!("/var/lib/heimdall-evidence/{d}/notes.json"), "null\n");
                 }
                 r.write("/var/lib/heimdall-evidence/stray file", "x");
             }),

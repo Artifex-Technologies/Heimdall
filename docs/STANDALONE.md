@@ -50,8 +50,8 @@ All of this already worked without Sarina, through the desktop's `security` inte
   (Restore / Delete), connections, the malware scan, containment release. Now each alert has an Explain button showing the four parts.
 - Heimdall's own root notices (held files, Limbo analysis done, containment) reach every signed-in desktop through
   `contain.Real.Notify` (notify-send as that user, on their session bus); no Sarina involved.
-- The requests spool (`/var/lib/heimdall-requests`, release-if-proven) is used by Sarina and by the check-up; the owner releases from
-  Settings instead, which needs no spool.
+- Asking for a release by proof (`POST /v1/quarantine/requests`) is what Sarina's check-up does; the owner releases from Settings
+  instead, which needs no request.
 - Immunity analyses (Limbo takes a held file apart) are stored with the held file and shown in Settings.
 
 ### (d) Containment
@@ -85,7 +85,7 @@ using Ollama. Automatic containment is triggered only by critical findings about
 
 - Conversation: asking "is this safe?", follow-up questions, explanations tailored to the exact case.
 - Advice that reads the evidence (her advisory on a quarantine reads the guest's output; Heimdall's own text is generic per kind).
-- Releasing a held file by proof through the requests spool on her own initiative (the owner can always release in Settings).
+- Asking for the release of a held file by proof on her own initiative (the owner can always release in Settings).
 - Watching an AI agent's sessions: there is no agent to watch.
 
 Security invariants are unchanged: Heimdall can only restrict more (no release route on Limbo's socket), releases need the owner, and

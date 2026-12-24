@@ -1,11 +1,15 @@
 //! `heimdalld contain status|now|emergency|evidence|release|run-request` (Go: cmd/heimdalld/contain.go, internal/contain):
 //! stop a compromised AI agent (docs/CONTAIN.md).
 //!
-//! Every subcommand is ported; what containment does to the computer is in `contain/steps.rs`.
+//! Every subcommand is ported; what containment does to the computer is in `contain/steps.rs`, the evidence in
+//! `contain/evidence.rs`.
 
+mod evidence;
+pub(super) mod hers;
 mod steps;
 
 use crate::contain;
+use std::time::{Duration, Instant};
 
 const USAGE: &str = "heimdalld contain: stop a compromised AI agent (see docs/CONTAIN.md)
   heimdalld contain status                    is Sarina contained, and what may Heimdall do by itself
@@ -15,7 +19,7 @@ const USAGE: &str = "heimdalld contain: stop a compromised AI agent (see docs/CO
   heimdalld contain emergency --yes           the last resort (root): restore the approved files, kill everything on the
                                               graphics card (games and the desktop too), reset the card, restart
   heimdalld contain evidence                  the saved evidence folders (root): what ran, connections, logs, sessions,
-                                              copies of the unapproved files; saved before anything is stopped
+                                              copies of the unapproved files
   heimdalld contain release                   restore the approved files and lift the lock (root)
 ";
 
@@ -61,6 +65,7 @@ pub fn main(args: &[String]) -> Option<i32> {
                 out.extend_from_slice(contain::EVIDENCE_DIR.as_bytes());
                 out.push(b'/');
                 out.extend_from_slice(n);
+                out.extend_from_slice(mark(&std::path::Path::new(contain::EVIDENCE_DIR).join(std::ffi::OsStr::from_bytes(n))));
                 out.push(b'\n');
             }
             let _ = std::io::stdout().write_all(&out);
@@ -71,7 +76,10 @@ pub fn main(args: &[String]) -> Option<i32> {
             let (auto, emergency) = contain::load_config(contain::CONFIG_PATH);
             let mut out = match &m {
                 None => "Sarina: not contained\n".to_string(),
-                Some(m) => format!("Sarina: {} since {}\nreason: {}\n", m.level, m.since.local().format("2006-01-02 15:04"), m.reason),
+                Some(m) => {
+                    let reason = crate::gotext::escaped(&m.reason);
+                    format!("Sarina: {} since {}\nreason: {reason}\n", m.level, m.since.local().format("2006-01-02 15:04"))
+                }
             };
             out += &format!("automatic containment: {}\nautomatic emergency: {}\n", on_off(auto), on_off(emergency));
             print!("{out}");
@@ -85,26 +93,41 @@ pub fn main(args: &[String]) -> Option<i32> {
     }
 }
 
-/// `heimdalld contain: ` lines on standard error (Go's `log.New(os.Stderr, "heimdalld contain: ", 0)`).
-fn log(s: &str) {
-    crate::cli::golog::Logger::new("heimdalld contain: ", false).print(s);
+/// What an evidence folder's own notes.json says against it, for the list (HEI-119, not as Go): the containment was stopped before
+/// all of it was saved or held, or some of it could not be written.
+fn mark(dir: &std::path::Path) -> &'static [u8] {
+    use crate::gojson::Value;
+    let Ok(b) = std::fs::read(dir.join("notes.json")) else {
+        return if dir.is_dir() { b"  (not finished)" } else { b"" };
+    };
+    let notes = crate::gojson::parse(&b).unwrap_or(Value::Null);
+    let Value::Array(notes) = &notes else { return b"" };
+    let says = |what: &str| notes.iter().any(|n| matches!(n, Value::String(n) if n.starts_with(what)));
+    if says("not finished: ") {
+        b"  (not finished)"
+    } else if says("not written: ") {
+        b"  (not whole)"
+    } else {
+        b""
+    }
 }
 
-/// The sessions kept as evidence: the folder Heimdall watches, and each user's own.
-fn sessions() -> Vec<String> {
-    let mut out = Vec::new();
-    if let Ok(cfg) = crate::config::Config::load_go("/etc/heimdall/config.json") {
-        if !cfg.agent_session_dir.is_empty() {
-            out.push(cfg.agent_session_dir);
-        }
-    }
-    out.extend(crate::cli::immunity::store::glob("/home/*/.sarina/sessions").iter().map(|p| crate::gotext::lossy(p)));
-    out
+/// `heimdalld contain: ` lines on standard error (Go's `log.New(os.Stderr, "heimdalld contain: ", 0)`). What they name may hold
+/// anything (a path, a process's name).
+fn log(s: &str) {
+    crate::cli::golog::Logger::new("heimdalld contain: ", false).print(&crate::gotext::escaped(s));
+}
+
+/// The folder of sessions Heimdall watches, if any.
+fn sessions() -> Option<String> {
+    let cfg = crate::config::Config::load_go("/etc/heimdall/config.json").ok()?;
+    Some(cfg.agent_session_dir).filter(|d| !d.is_empty())
 }
 
 /// `now`, `emergency`, `run-request`, `release` (root).
 fn act(sub: &str, args: &[String]) -> i32 {
     use crate::cli::goflag::FlagSet;
+    let begun = Instant::now();
     let test = std::env::var("HEIMDALL_CONTAIN_MARKER").is_ok_and(|v| !v.is_empty());
     let need_root = || {
         if !rustix::process::geteuid().is_root() && !test {
@@ -113,7 +136,13 @@ fn act(sub: &str, args: &[String]) -> i32 {
         }
         true
     };
-    let runner = || steps::Runner::new(marker(), sessions(), log);
+    let runner = || {
+        // what looks after many things at once needs descriptors: the limit is low only for programs that never asked for more
+        let mut limit = rustix::process::getrlimit(rustix::process::Resource::Nofile);
+        limit.current = limit.maximum;
+        let _ = rustix::process::setrlimit(rustix::process::Resource::Nofile, limit);
+        steps::Runner::new(marker(), sessions(), begun, log)
+    };
     match sub {
         "now" => {
             let mut fs = FlagSet::new("contain now");
@@ -155,8 +184,18 @@ fn act(sub: &str, args: &[String]) -> i32 {
             if !need_root() {
                 return 2;
             }
-            let Ok(b) = std::fs::read(contain::REQUEST_PATH) else { return 0 };
-            let _ = std::fs::remove_file(contain::REQUEST_PATH);
+            // (the folder is heimdalld's, which has less than root's rights: no link is followed, no FIFO waited for)
+            let asked = crate::safefs::open_plain(contain::REQUEST_PATH);
+            if asked.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+                return 0;
+            }
+            // (apart: the disk may be busy with what another account writes, and she still runs)
+            let _ = crate::cli::apart::soon(Duration::from_secs(1), || {
+                let _ = std::fs::remove_file(contain::REQUEST_PATH);
+                Ok(String::new())
+            });
+            let mut b = Vec::new();
+            let _ = asked.map(|f| std::io::Read::read_to_end(&mut std::io::Read::take(f, 64 << 10), &mut b));
             static REQ: crate::gostruct::Ty = crate::gostruct::Ty::Struct(
                 "contain.Request",
                 &[
@@ -189,20 +228,24 @@ fn act(sub: &str, args: &[String]) -> i32 {
     }
 }
 
+/// How long a release waits for the files it puts back, ClamAV's answers about them included.
+const RELEASE: Duration = Duration::from_secs(5 * 60);
+
 /// `release`: the approved behaviour files put back, the lock lifted, proven holds of the containment put back.
 fn release(test: bool, root: bool) -> i32 {
-    use crate::cli::immunity::store;
+    use crate::cli::immunity::{self, store};
     if !root {
         return 2;
     }
+    let say = |line: &str| println!("{}", crate::gotext::escaped(line));
     let ts = crate::trust::Store::new(crate::trust::DEFAULT_DIR);
     if ts.load().is_ok() {
         let (back, err) = ts.restore(&[]);
         for r in &back {
-            println!("restored {} (it was {})", r.path, r.why);
+            say(&format!("restored {} (it was {})", r.path, r.why));
         }
         if let Some(e) = err {
-            eprintln!("heimdalld contain: restoring failed, the lock stays: {e}");
+            eprintln!("heimdalld contain: restoring failed, the lock stays: {}", crate::gotext::escaped(&e));
             return 1;
         }
     } else {
@@ -219,15 +262,33 @@ fn release(test: bool, root: bool) -> i32 {
     }
     let imm = store::Store::default_store();
     let proof = store::Proof::load();
-    if let Ok(es) = imm.load() {
-        for e in es.unwrap_or_default() {
-            if store::s(&e, "status") != store::HELD || store::s(&e, "source") != "containment" {
-                continue;
+    let mut es = imm.load().ok().flatten().unwrap_or_default();
+    es.retain(|e| store::s(e, "status") == store::HELD && store::s(e, "source") == "containment");
+    // for a limited time in all: a file goes back into its account's folder, and ClamAV can take long
+    let until = Instant::now() + RELEASE;
+    // most of ClamAV's time goes into its signatures, so it is asked about all of them at once
+    let ask: Vec<String> = es.iter().filter(|e| store::unscanned(e) && proof.check(e).is_some()).map(|e| store::s(e, "sha256")).collect();
+    if !ask.is_empty() && immunity::scan::ClamAv::new().available() {
+        let limit = RELEASE - immunity::RELEASE_WAIT;
+        let files = if ask.len() == 1 { "a file before it goes".into() } else { format!("{} files before they go", ask.len()) };
+        println!("asking ClamAV about {files} back, for {} minutes at most", limit.as_secs() / 60);
+        let tmp = store::Temp::new();
+        if let Err(e) = crate::cli::apart::within(limit, || imm.judge(&ask, &tmp).map(|()| String::new())) {
+            say(&format!("ClamAV gave no answer about every file: {e}"));
+        }
+    }
+    for e in es {
+        let limit = immunity::RELEASE_WAIT.min(until.saturating_duration_since(Instant::now()));
+        let tmp = store::Temp::new();
+        let done = immunity::released_within(limit, |until| imm.release_if_proven(&store::s(&e, "sha256"), &proof, Some(&tmp), until));
+        let original = store::s(&e, "original");
+        match done {
+            Ok(done) => {
+                done.back.iter().for_each(|path| say(&format!("put back {path} ({})", done.by)));
+                done.left.iter().for_each(|why| say(&format!("still held, for you to judge: {why}")));
             }
-            match imm.release_if_proven(&store::s(&e, "sha256"), &proof) {
-                Ok(r) => println!("put back {} ({})", store::s(&r, "original"), store::s(&r, "released_by")),
-                Err(_) => println!("still held, for you to judge: {}", store::s(&e, "original")),
-            }
+            Err(why) if why == store::NO_PROOF => say(&format!("still held, for you to judge: {original}")),
+            Err(why) => say(&format!("still held, for you to judge: {original}: {why}")),
         }
     }
     if !test {

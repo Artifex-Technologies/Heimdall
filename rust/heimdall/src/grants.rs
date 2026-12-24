@@ -297,7 +297,8 @@ impl Store {
             .custom_flags(libc::O_NOFOLLOW)
             .open(format!("{}.lock", self.requests))
             .map_err(|e| crate::sources::go_path_error("open", &format!("{}.lock", self.requests), &e))?;
-        rustix::fs::flock(&lf, rustix::fs::FlockOperation::LockExclusive).map_err(|e| e.to_string())?;
+        // (for a while only: the API has a place for each of its callers, and none may be kept for ever)
+        crate::safefs::lock_within(&lf, std::time::Duration::from_secs(5)).map_err(|e| e.to_string())?;
         f()
     }
 

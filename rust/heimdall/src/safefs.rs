@@ -7,10 +7,12 @@
 //! group come from the user and group given); the child only has fewer rights while it writes.
 
 use crate::goerr;
-use rustix::fs::{Mode, OFlags, ResolveFlags, CWD};
+use rustix::fs::{AtFlags, Mode, OFlags, ResolveFlags, StatxFlags, CWD};
+use std::ffi::{OsStr, OsString};
 use std::fs::File as StdFile;
 use std::io::{Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::time::{Duration, Instant};
 
 /// The hidden command that does a write already running as the file's owner (`write_as`).
 pub const CHILD_COMMAND: &str = "__write-as-owner";
@@ -32,6 +34,96 @@ pub fn open_no_links(path: &str, flags: OFlags, mode: u32) -> Result<StdFile, St
                 .map_err(|e| goerr::path("open", path, &e.into()))
         }
         Err(e) => Err(goerr::path("open", path, &e.into())),
+    }
+}
+
+/// Opens a plain file somebody with fewer rights left for root: the last part no link, nothing that waits (a FIFO).
+pub fn open_plain(path: &str) -> std::io::Result<StdFile> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let f = StdFile::options().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)?;
+    if f.metadata()?.is_file() {
+        Ok(f)
+    } else {
+        Err(std::io::ErrorKind::InvalidInput.into())
+    }
+}
+
+/// Opens a regular file, wherever a link leads, and its size. What it is gets known before it is opened to be read: opening a
+/// device or a FIFO can do something, or wait.
+pub fn open_file(path: impl AsRef<std::path::Path>) -> std::io::Result<(StdFile, u64)> {
+    let f = StdFile::from(rustix::fs::open(path.as_ref(), OFlags::PATH | OFlags::CLOEXEC, Mode::empty())?);
+    let m = f.metadata()?;
+    if !m.is_file() {
+        return Err(std::io::Error::other("not a regular file"));
+    }
+    Ok((reopen(&f)?, m.len()))
+}
+
+/// The file `f` (opened with O_PATH), to be read.
+pub fn reopen(f: &StdFile) -> std::io::Result<StdFile> {
+    StdFile::open(format!("/proc/self/fd/{}", std::os::fd::AsRawFd::as_raw_fd(f)))
+}
+
+/// Which file something is: its file system and inode as stat gives them (/proc/PID/maps has other numbers on btrfs and
+/// overlays), asked without waiting for the file system's own word (a user's need never answer).
+fn which(at: impl std::os::fd::AsFd, name: &std::ffi::OsStr, flags: AtFlags) -> rustix::io::Result<(u32, u32, u64)> {
+    let s = rustix::fs::statx(at, name, flags | AtFlags::STATX_DONT_SYNC, StatxFlags::INO)?;
+    Ok((s.stx_dev_major, s.stx_dev_minor, s.stx_ino))
+}
+
+/// Which file an open one is, and its size, as far as the kernel knows them already.
+pub fn known(f: &StdFile) -> std::io::Result<((u32, u32, u64), u64)> {
+    let s = rustix::fs::statx(f, "", AtFlags::EMPTY_PATH | AtFlags::STATX_DONT_SYNC, StatxFlags::INO | StatxFlags::SIZE)?;
+    Ok(((s.stx_dev_major, s.stx_dev_minor, s.stx_ino), s.stx_size))
+}
+
+/// The open file `f` where it lies in this computer's view: its folder, opened, and its name there.
+pub struct Place {
+    folder: StdFile,
+    name: OsString,
+    of: (u32, u32, u64),
+}
+
+/// Whether the open file `f` is what lies at `path`; else why not. A path an ordinary account had a hand in (its process may
+/// see other folders there, and it can swap a folder or a link at any time) says nothing by itself: the folder is opened
+/// without following a link on the way, and the name in it must be the very file.
+pub fn place(path: &str, f: &StdFile) -> Result<Place, String> {
+    let of = which(f, OsStr::new(""), AtFlags::EMPTY_PATH).map_err(|e| goerr::path("stat", path, &e.into()))?;
+    let folder = open_no_links(&dir_of(path), OFlags::PATH | OFlags::DIRECTORY, 0)?;
+    let place = Place { folder, name: OsString::from(crate::gopath::base(path)), of };
+    match place.is_there() {
+        Ok(true) => Ok(place),
+        Ok(false) => Err("another file is at that path".into()),
+        Err(e) => Err(goerr::path("lstat", path, &e.into())),
+    }
+}
+
+impl Place {
+    fn is_there(&self) -> rustix::io::Result<bool> {
+        Ok(which(&self.folder, &self.name, AtFlags::SYMLINK_NOFOLLOW)? == self.of)
+    }
+
+    /// Removes the file from its folder, if it is still the one there.
+    pub fn remove(&self) -> std::io::Result<()> {
+        if !self.is_there()? {
+            return Err(std::io::Error::other("another file is there now"));
+        }
+        Ok(rustix::fs::unlinkat(&self.folder, &self.name, AtFlags::empty())?)
+    }
+}
+
+/// Takes the lock of `f` (flock), tried for `limit`: whoever holds it and hangs does not hold this up for ever.
+pub fn lock_within(f: &StdFile, limit: Duration) -> std::io::Result<()> {
+    let until = Instant::now() + limit;
+    loop {
+        match rustix::fs::flock(f, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
+            Err(rustix::io::Errno::WOULDBLOCK) if Instant::now() < until => std::thread::sleep(Duration::from_millis(10)),
+            Err(rustix::io::Errno::WOULDBLOCK) => {
+                return Err(std::io::Error::other(format!("another program has held its lock for {} seconds", limit.as_secs())))
+            }
+            Err(rustix::io::Errno::INTR) => {}
+            other => return Ok(other?),
+        }
     }
 }
 
@@ -277,5 +369,28 @@ mod tests {
         assert_eq!(child(&["a".into()]), Err("usage: __write-as-owner PATH MODE MTIME EXCLUSIVE".into()));
         assert_eq!(child(&["/x".into(), "9".into(), "0".into(), "false".into()]), Err("bad arguments".into()));
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// HEI-124: between the look and the removal the file is replaced: what is there now stays.
+    #[test]
+    fn a_file_swapped_after_the_look_stays() {
+        let d = tmp("place");
+        let (p, aside) = (format!("{d}/f"), format!("{d}/aside"));
+        std::fs::write(&p, "one").unwrap();
+        let f = StdFile::open(&p).unwrap();
+        let found = place(&p, &f).unwrap();
+        std::fs::rename(&p, &aside).unwrap();
+        std::fs::write(&p, "two").unwrap();
+        assert_eq!(found.remove().unwrap_err().to_string(), "another file is there now");
+        std::fs::rename(&aside, &p).unwrap();
+        // the folder moved away: the file goes from where it was found, not from the folder that has its name now
+        std::fs::rename(&d, format!("{d}-moved")).unwrap();
+        std::fs::create_dir(&d).unwrap();
+        std::fs::write(&p, "three").unwrap();
+        found.remove().unwrap();
+        assert!(std::fs::read(&p).unwrap() == b"three" && !std::path::Path::new(&format!("{d}-moved/f")).exists());
+        for d in [d.clone(), format!("{d}-moved")] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
     }
 }

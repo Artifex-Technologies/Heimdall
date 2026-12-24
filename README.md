@@ -69,7 +69,8 @@ change is info). In enforce mode Sarina also refuses unapproved files. Every sig
 
 Each step goes further only when the step before did not hold:
 
-0. **Evidence first.** Before anything is stopped, Heimdall saves what it needs to learn what happened, in a root-only folder:
+0. **Evidence.** Heimdall saves what it needs to learn what happened, in a root-only folder, and lets Sarina run on
+   for it for five seconds at most:
    - every process (Sarina's with the hash of the program that is really running);
    - connections, the graphics card and the loaded models;
    - the last hour of logs and Sarina's newest sessions;
@@ -237,6 +238,7 @@ answers only root, Heimdall's account, the accounts in `api_users` (default `sar
 | `GET /v1/alerts?n=50` | the most recent alerts, newest first (max 500); each with its plain-words `explain` and, where its detector has them, ATT&CK tags (`attack`, names in `explain.attack`: [docs/ATTACK.md](docs/ATTACK.md)) |
 | `GET /v1/audit` | what is open now: package and kernel holes, hardening gaps |
 | `GET /v1/quarantine` | what Heimdall holds, with each file's report |
+| `POST /v1/quarantine/requests` | asks for the release of a held file; root releases it only if it can prove the file was there before ([docs/CONTRACTS.md](docs/CONTRACTS.md)) |
 | `POST /v1/review` | governance: `{"kind","session_id","text"}` → `{"decision":"allow"\|"deny","reasons":[...]}` |
 | `GET /v1/incidents` | related alerts grouped into incidents, newest first |
 | `POST /v1/requests`, `GET /v1/requests` | an AI agent asks for a hand-off or a higher access tier; only the owner decides (`heimdalld grant`) |

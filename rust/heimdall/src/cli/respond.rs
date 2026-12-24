@@ -54,7 +54,12 @@ const HOLDING: &str = "holding";
 const RELEASED: &str = "released";
 
 fn log(s: &str) {
-    crate::cli::golog::Logger::new("heimdalld respond: ", false).print(s);
+    crate::cli::golog::Logger::new("heimdalld respond: ", false).print(&crate::gotext::escaped(s));
+}
+
+/// A line on standard output. What it names may hold anything (a program's path).
+fn say(s: &str) {
+    println!("{}", crate::gotext::escaped(s));
 }
 
 pub fn main(args: &[String]) -> Option<i32> {
@@ -483,6 +488,9 @@ struct Loose {
     start: u64,
 }
 
+/// How long a program may take to get into quarantine, ClamAV's answer about it included.
+const HOLD_WAIT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+
 /// What of a tool there is to hold.
 #[derive(Default, Debug)]
 struct Found {
@@ -836,7 +844,11 @@ fn hold(holds: &Holds, imm: &Store, p: &Provider, ev: &Evidence) -> Result<Outco
         holds.save(&hs)?;
         let why = format!("held by Heimdall: {} is a remote-access tool the owner has not approved (hold {})", p.name, hs[i].id);
         for st in &mut hs[i].steps[first..] {
-            match imm.hold(&st.path, &st.path, &why, "remote-access") {
+            // (apart, for a limited time: the folder is an account's own, HEI-119)
+            let tmp = store::Temp::new();
+            let hold = || imm.hold(&st.path, &why, "remote-access", &tmp).map(|(e, _)| e);
+            let held = crate::cli::immunity::held_within(imm, HOLD_WAIT, hold);
+            match held {
                 Ok(e) => {
                     st.sha256 = store::s(&e, "sha256");
                     st.done = true;
@@ -930,7 +942,14 @@ fn or<'a>(s: &'a str, d: &'a str) -> &'a str {
 
 /// Carries out the daemon's requests: every file read once and removed (an empty folder is what lets the path unit rest),
 /// then, only while holds are switched on, each tool held that root itself finds holdable.
+///
+/// The folder is heimdalld's, which has less than root's rights: a link in its place is not followed, or what root removes
+/// here would lie elsewhere.
 fn run_requests(dir: &str, holds: &Holds, imm: &Store) -> i32 {
+    use rustix::fs::OFlags;
+    let how = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let Ok(opened) = rustix::fs::open(dir, how, rustix::fs::Mode::empty()) else { return 0 };
+    let dir = &format!("/proc/self/fd/{}", std::os::fd::AsRawFd::as_raw_fd(&opened));
     let mut names: Vec<String> = match std::fs::read_dir(dir) {
         Ok(rd) => rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect(),
         Err(_) => return 0,
@@ -1010,10 +1029,7 @@ fn keys(m: &BTreeMap<String, Evidence>) -> String {
 /// A request file, never through a link and never more than `MAX_REQUEST` bytes.
 fn read_request(path: &str) -> Option<Request> {
     use std::io::Read;
-    let f = crate::safefs::open_no_links(path, rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::NONBLOCK, 0).ok()?;
-    if !f.metadata().ok()?.is_file() {
-        return None;
-    }
+    let f = crate::safefs::open_plain(path).ok()?;
     let mut b = Vec::new();
     f.take(holds::MAX_REQUEST).read_to_end(&mut b).ok()?;
     gojson::unmarshal(&b, Request::default()).ok()
@@ -1077,9 +1093,9 @@ fn release_one(h: &mut Hold, imm: &Store) -> bool {
     let by = format!("heimdalld respond release {}", h.id);
     for st in h.steps.iter().rev().filter(|s| s.what == "program") {
         match put_back(imm, st, &by) {
-            Ok(line) => println!("{line}"),
+            Ok(line) => say(&line),
             Err(e) => {
-                eprintln!("heimdalld respond: {}: {e}", st.path);
+                log(&format!("{}: {e}", st.path));
                 ok = false;
             }
         }
@@ -1091,7 +1107,7 @@ fn release_one(h: &mut Hold, imm: &Store) -> bool {
             if k {
                 did.push("enabled");
             } else {
-                eprintln!("heimdalld respond: systemctl enable {}: {e}", st.unit);
+                log(&format!("systemctl enable {}: {e}", st.unit));
                 ok = false;
             }
         }
@@ -1100,31 +1116,31 @@ fn release_one(h: &mut Hold, imm: &Store) -> bool {
             if k {
                 did.push("started");
             } else {
-                eprintln!("heimdalld respond: systemctl start {}: {e}", st.unit);
+                log(&format!("systemctl start {}: {e}", st.unit));
                 ok = false;
             }
         }
         if !did.is_empty() {
-            println!("{}: {} again", st.unit, did.join(" and "));
+            say(&format!("{}: {} again", st.unit, did.join(" and ")));
         }
     }
     for st in h.steps.iter().filter(|s| s.what == "process" && s.done) {
         let (path, pid) = (&st.path, st.pid);
         match signal_same(pid, st.start, &st.boot, Signal::CONT) {
-            Ok(Signalled::Sent) => println!("{path} (pid {pid}): continued (SIGCONT)"),
-            Ok(Signalled::Ended) => println!("{path} (pid {pid}): it has ended since it was frozen; nothing to continue"),
+            Ok(Signalled::Sent) => say(&format!("{path} (pid {pid}): continued (SIGCONT)")),
+            Ok(Signalled::Ended) => say(&format!("{path} (pid {pid}): it has ended since it was frozen; nothing to continue")),
             Ok(Signalled::Restarted) => {
-                println!("{path} (pid {pid}): this computer has restarted since it was frozen; nothing to continue")
+                say(&format!("{path} (pid {pid}): this computer has restarted since it was frozen; nothing to continue"))
             }
-            Ok(Signalled::Other) => println!("{path} (pid {pid}): that id belongs to another process now; nothing was sent"),
+            Ok(Signalled::Other) => say(&format!("{path} (pid {pid}): that id belongs to another process now; nothing was sent")),
             Err(e) => {
-                eprintln!("heimdalld respond: continuing {path} (pid {pid}): {e}");
+                log(&format!("continuing {path} (pid {pid}): {e}"));
                 ok = false;
             }
         }
     }
     for st in h.steps.iter().filter(|s| s.what == "connections") {
-        println!("{} (pid {}): the connections cut stay closed; it makes new ones when it runs again", st.path, st.pid);
+        say(&format!("{} (pid {}): the connections cut stay closed; it makes new ones when it runs again", st.path, st.pid));
     }
     if ok {
         h.status = RELEASED.into();
@@ -1153,8 +1169,14 @@ fn put_back(imm: &Store, st: &Step, by: &str) -> Result<String, String> {
     };
     let Some(n) = Store::find(&es, &sha) else { return Err(format!("its copy ({sha}) is not in immunity's store any more")) };
     match store::s(&es[n], "status").as_str() {
+        store::HELD if !store::is_from(&es[n], &st.path) => Ok(format!("{}: already put back", st.path)),
         store::HELD => {
-            imm.release(&sha, by)?;
+            let mut done = crate::cli::immunity::released_within(crate::cli::immunity::RELEASE_WAIT, |until| imm.release(&sha, by, until))?;
+            // the same file from another place goes back with it: that is said, but this hold is about its own
+            let own = done.left.iter().position(|why| why.starts_with(&format!("{}: ", st.path))).map(|n| done.left.remove(n));
+            done.back.iter().filter(|path| **path != st.path).for_each(|path| say(&format!("{path}: put back, too")));
+            done.left.iter().for_each(|why| log(&format!("not put back: {why}")));
+            own.map_or(Ok(()), Err)?;
             Ok(format!("{}: put back (mode {:04o}, owner {}:{})", st.path, st.mode, st.uid, st.gid))
         }
         store::RELEASED => Ok(format!("{}: already put back", st.path)),
@@ -1240,10 +1262,10 @@ fn list(holds: &Holds) -> i32 {
         };
         out += &format!("hold {}: {} ({}), held {when}, {state}\n", h.id, h.name, h.provider);
         if !h.reason.is_empty() {
-            out += &format!("  why: {}\n", h.reason);
+            out += &format!("  why: {}\n", crate::gotext::escaped(&h.reason));
         }
         for st in &h.steps {
-            out += &format!("  {}\n", step_line(st));
+            out += &format!("  {}\n", crate::gotext::escaped(&step_line(st)));
         }
         if h.status != RELEASED {
             out += &format!("  sudo heimdalld respond release {} puts it back\n", h.id);

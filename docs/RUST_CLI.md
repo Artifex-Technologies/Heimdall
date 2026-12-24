@@ -194,7 +194,43 @@ Not 1:1, on purpose:
   wait for her in the folder until their turn (HEI-97; docs/IMMUNITY.md, "The request queue"). These run the port alone:
   `every_request_of_a_run_is_carried_out_or_refused_with_a_line` (a wrong type, not JSON, a link, a folder, a name that is not
   hex; Sarina contained, failing, switched off), `a_flood_of_requests_is_refused_and_gone` (the limits),
-  `accounts_take_turns_and_what_cannot_be_removed_is_not_run` and `a_stopped_run_leaves_what_waits_for_sarina_to_the_next`.
+  `what_cannot_be_removed_is_not_run`, `a_stopped_run_leaves_what_waits_for_sarina_to_the_next`,
+  `what_is_no_plain_file_is_refused_and_never_followed_or_emptied`, `the_line_of_a_release_names_the_account`,
+  `a_request_that_came_during_the_run_is_not_kept_waiting` and `a_session_that_does_not_answer_is_not_waited_for` (HEI-113).
+- `hold` (and `add`, `suspect`, a containment) makes the requests' folder where there is none, for heimdalld's account, and says
+  when it cannot leave a request (HEI-113: `root_makes_the_folder_for_the_daemon`). Go leaves none then, without a word.
+- `hold`, `add` and `suspect` look at the file apart (HEI-119): after ten seconds without an answer from its file system or ClamAV
+  they say so, after five minutes they give up (`a_hold_says_that_nothing_answers`). Go waits for ever, without a word. `respond
+  hold` has the same five minutes (`the_program_is_held_apart`), and so has a release by hand; one from the queue has a minute.
+- A hold removes only the very file it copied, looked at in its folder without following a link; what was not moved is said, in
+  the entry (`left_in_place`) and by `list` (HEI-124: `only_the_very_file_is_removed`, `files_on_other_file_systems_are_held_or_it_
+  is_said`). Go removes whatever has the name by then. A file with the content of one that is held already is removed too, at the
+  same path as well; Go leaves it there. What is gone when it is to be removed is gone (`a_file_that_is_gone_is_not_said_to_be_there`),
+  and `list` looks again at what a stopped hold left (`a_list_says_nothing_untrue_of_a_file_that_is_gone`).
+- Each further copy of a held content keeps its own owner, mode and time (`copies_as`) and goes back as it was (HEI-124:
+  `each_copy_goes_back_as_it_was`); Go gives every copy the first one's, and does not say when one could not be put back. Here a
+  release prints a line for each place, ends with 1 when the file did not get back to one of them, and tries these when it is run
+  again. Other accounts' places come last and have ten seconds each
+  (`a_strangers_place_that_does_not_answer_keeps_no_other_from_coming_back` in `tests/cli_contain.rs`).
+- What does not print in a path is escaped in every line and list, and in `left_in_place` a path that could pass for the words around
+  it is quoted (HEI-124: `a_name_makes_no_line_of_its_own`, `a_path_does_not_pass_for_what_is_said_around_it`); Go prints it raw.
+- ClamAV's silence is no answer (HEI-124): the entry stays `unscanned`, `hold`, `analyze` and `run-requests` print the error, and the
+  next analysis or run asks again (`no_answer_of_clamav_is_no_answer`); Go takes a hold whose scan failed for one ClamAV does not
+  know. The owner's files are asked about before a stranger's and a Limbo guest's, and never in one run with them
+  (`the_owners_files_are_asked_about_first`). `release-if-proven` refuses a file without an answer and names the command that puts it
+  back all the same; without ClamAV the proof is enough (`a_proof_is_enough_only_where_there_is_no_clamav`). One that ClamAV knows is
+  refused with that reason (`what_clamav_knows_does_not_go_back_with_a_proof`); Go says that there is no proof.
+- A sample that cannot be written whole is not left behind (`a_full_disk_leaves_no_half_sample_and_no_false_answer`), nor is what a
+  hold that took too long had written of one (`a_hold_that_is_left_behind_leaves_no_half_sample`), and a file over 256 MiB is refused
+  by its size, not read (`a_sample_is_whole_or_not_there`).
+- The index is read, changed and written under a lock, `immunity.lock` beside it (HEI-124: `holds_at_once_all_keep_their_entries`,
+  `who_hangs_with_the_lock_is_not_waited_for_for_ever`). In Go the last of two at once wins.
+- `run-requests` carries out the releases first and those that come during a run beside what takes long (HEI-113:
+  `a_release_waits_for_no_analysis`), and asks ClamAV about every file it has given no answer about, when a request is about one
+  (HEI-119: `files_clamav_was_not_asked_about_are_scanned_with_their_analysis`). A release of such a file waits for that, and no longer:
+  after it ClamAV is asked about the one file (`an_unscanned_release_waits_for_the_scan_of_the_run_and_no_longer`). Go goes by the
+  requests' names. It and `respond run-requests` open the requests' folder once and follow no link in its place
+  (`a_link_in_place_of_the_requests_is_not_followed`).
 
 
 
@@ -228,8 +264,8 @@ Not 1:1, on purpose:
   `ReadMarker`). 17 runs: no lock, a lock as Go writes it, an emergency lock, a lock that is not JSON (Go shows the zero
   time in the local zone of year 1), an empty one, a folder in its place, the switches partly damaged or spelled in
   another case, `HEIMDALL_CONTAIN_MARKER`, the evidence folders newest first, none, and one a user cannot read.
-- **contain now, emergency, run-request, release** (`src/cli/contain/steps.rs`: Go's Runner, Real and evidence): the lock,
-  the evidence folder saved first (processes, a running Sarina's maps, environment with secrets hidden and open files,
+- **contain now, emergency, run-request, release** (`src/cli/contain/steps.rs`: Go's Runner and Real; `evidence.rs`): the lock,
+  the evidence folder (processes, a running Sarina's maps, environment with secrets hidden and open files,
   `ss`, `nvidia-smi`, the model server's list, the journal, unapproved behaviour files, her latest sessions, the index and
   notes), Sarina stopped (systemctl, Limbo's agent runs, SIGKILL), the models unloaded, the check a minute later, the
   emergency step (the approved files restored, the desktop and model server stopped, `fuser -k` on the graphics devices,
@@ -240,6 +276,44 @@ Not 1:1, on purpose:
   `sarina` process (stopped, held in immunity, evidence saved, "containment held"); `emergency --yes` with every outside
   tool failing. Compared: output (pids aside), exit codes, the lock and requests, immunity's index, the evidence folder (its
   name, times and the process table's numbers aside) and every tool called.
+  Not as Go does it, since HEI-119: the evidence is collected apart (`src/cli/apart.rs`: a process of its own, a thread for
+  each thing it looks at); Sarina is stopped as soon as the evidence no longer needs it running: first her services, found and
+  killed by their control groups before any other process is looked at
+  (`her_service_is_stopped_before_anybody_elses_process_is_looked_at`), then what a walk through `/proc` finds, and the units after.
+  Each of her processes has its connections saved beside its open files (`sarina-PID/connections`), so `ss` need not be waited for;
+  what does not answer in time is left out and named in notes.json. The lines and the tools are
+  the same, their order is not, so the tests compare them sorted. `nothing_another_account_holds_up_keeps_sarina_running`
+  runs a containment, and the emergency step, beside a file system that never answers, a process whose memory nobody can
+  look at and an `nvidia-smi` that hangs; `a_crowd_keeps_nobody_running` both beside 1,100 processes with her name, more than
+  there are descriptors, and a program that lies where the lock is in folders of its own.
+  What starts between the look and the kill, and what only a stop finds, is held or named too
+  (`what_starts_after_the_look_is_held_or_named`); the seconds Sarina runs on for all this count from the beginning of the command
+  (`the_seconds_she_runs_on_count_from_the_beginning`).
+  It fails closed, where Go takes silence for "none": what could not be looked at, asked or done did not hold, and systemd is
+  asked too (`systemctl list-units`, the one more call the tests leave out of the comparison):
+  `what_cannot_be_told_did_not_hold`. Only systemd's own word, or its silence, does not count by itself, since any account can keep it
+  busy: whether something of hers is started in the ten seconds after decides
+  (`what_systemd_says_counts_when_something_of_hers_is_started`). A lock that cannot be written, or whose disk does not answer within a
+  second, does not keep Sarina running, as it does in Go; one without its text is a lock (`a_lock_without_its_text_is_a_lock`). After
+  her services are killed systemctl gets one more call that Go does not make: to stop them without a wait, so that systemd starts none
+  again. That one and the second stop are for `sarina*`, where Go's is for `sarina-*`
+  (`a_unit_that_waits_for_its_restart_is_stopped_whatever_its_name`).
+  A process is gone when no thread of it is left, not when its first has ended (`a_process_runs_as_long_as_one_of_its_threads`).
+  A stranger's process with her name is killed but does not count at the check (`cli/contain/hers.rs`); wherever its program lies,
+  it makes no containment fail, and only a file of its own account is taken from its place; a program one of hers runs too is hers
+  (`a_strangers_process_makes_no_containment_fail_and_takes_no_file_away`). A model that is loaded again does not count either while
+  nothing of hers runs (`a_model_that_somebody_loads_restarts_no_computer`). A suspicious file is held first and scanned after, my
+  accounts' in one run of ClamAV and the strangers' in another. One at a place nothing is moved from (`/run`, a package's file) stays,
+  and its copy is kept as a suspect; Go keeps none. Small files come before large ones, and what quarantine does not
+  keep is only named (`files_of_any_size_hold_up_no_behaviour_file`; its 1,300 folders in each other do not end the collection either).
+  A behaviour file that cannot be read is named, and a FIFO in its place not opened (`a_behaviour_file_that_cannot_be_read_is_named`).
+  A line names 20 of a crowd, notes.json 200 of a kind.
+  "evidence saved" means all of it was written (`a_collection_that_ended_by_itself_is_not_whole`); two containments in one second have
+  a folder each (`a_full_disk_is_said_and_two_containments_have_two_folders`). notes.json lists what is still to be held before the
+  first hold, and `contain evidence` marks a folder that was not finished
+  (`a_containment_that_was_killed_leaves_the_list_of_what_was_to_be_held`); Go's list has no marks.
+  `run-request` reads only a plain file (`a_request_is_only_a_plain_file`). `release` asks ClamAV about all the files it is to put back
+  at once, and says why one stays (`a_release_from_containment_asks_clamav_once`); Go asks nobody, and gives no reason.
 - Not 1:1 inside, the same outside: the daemon's JSON reader names a config's wrong type differently from Go
   ("number 5 into Go struct field net_ports"); the commands print Go's text (`cli::maintenance::go_config_error`). The
   daemon's own message on a damaged config (`run`) is unchanged.
@@ -592,7 +666,10 @@ Proof:
   stand-in test.
 
 Not 1:1: a key file whose public half does not belong to its seed (only a damaged file) is refused ("the signing key
-cannot be read ... is not a key"); Go would sign with it and write a list that never verifies.
+cannot be read ... is not a key"); Go would sign with it and write a list that never verifies. A FIFO or a device in the place of a
+signed file is not opened, and `verify` says `CHANGED` of it (`a_pipe_in_the_place_of_a_file_is_not_opened`,
+`a_signed_path_that_is_no_file_any_more_is_changed`); Go opens it, and waits at a FIFO for ever. The same for a folder there, which
+Go's `verify` passes over without a word.
 
 **scan** (`src/cli/scan.rs`): one look through the daemon's own detectors and sources, as Go's `cmdScan`: Sarina's
 sessions (no state; the issues as warnings), Limbo's whole log (no offset; unparseable lines counted), the vaults (nothing

@@ -11,7 +11,28 @@ so a good file not being in it is normal. Immunity is what Heimdall adds from wh
    - ClamAV does not: it is **held**, and the owner is told (a notification; Settings > Security lists it).
    What gets held: containment's evidence (Sarina's behaviour files that are not as the owner signed, once trust is on; a program a
    suspicious Sarina process ran that is not an installed package's), and whatever the owner holds by hand. Never anything under
-   `/usr`, `/boot`, `/proc`, `/sys`, `/dev`, `/run`, nor a file an installed package owns.
+   `/usr`, `/boot`, `/proc`, `/sys`, `/dev`, `/run`, nor a file an installed package owns. When a containment finds a suspicious file
+   there, the file stays and a copy is kept as a **suspect** (below); `hold` refuses it.
+   The copy is kept first, then the file is removed, then ClamAV is asked (HEI-119). Only the very file that was copied is removed: the
+   same one, looked at in its folder without following a link (HEI-124). When it is not at that path (somebody put another there, the
+   program ran in folders of its own), or cannot be removed, the copy is kept as a **suspect**, the original stays, and the list
+   says so with the reason (`not moved: ...`). The same when a containment found the program with a process of another account that
+   the file does not belong to. Of a file that was deleted already the copy is a suspect too, and nothing is said to be in its place.
+   Other names of the file (hard links) stay and are counted. When the content is held already, a second file with it is removed too,
+   and the entry keeps its place with the owner, mode and time it had there; when it cannot be removed, the entry names that place
+   (ten at most). In that text a path that holds a semicolon or a character that does not print stands in quotes, so none can pass for
+   the words around it.
+   A copy that could not be written whole, or that got no entry because the disk is full, is deleted at once. Whoever gives up a hold
+   that takes too long removes what it had written of one; what is left all the same (the computer went off) is removed by the first
+   hold a day later. A file over 256 MiB is refused without being read.
+   While a file is being removed its entry says `its removal was not finished: it may still be there`. Should Heimdall be stopped at
+   that moment, `list`, the next hold and the next containment look again whether that very file, by its content, is still there, and
+   the entry stops saying so when it is not; when that cannot be told within ten seconds, it stays.
+   Only an answer of ClamAV about the very file counts as one (HEI-119). When it fails, is killed, stops at one of its limits or has no
+   room in `/tmp`, the file is held all the same, a copy from Limbo too. Its entry stays `unscanned`, a line says the error, and the
+   next analysis or run of the requests asks again. The files of the system, of Sarina and of the accounts that may use Heimdall are
+   asked about first, those of other accounts and of Limbo's guests never in the same run, because a file can be made to stop ClamAV.
+   The answers are written after each run of ClamAV.
 2. **Report.** Each held file gets a report made by reading it, never running it: its kind, entropy (packed or encrypted?), for a
    program the ELF header (interpreter, libraries, stripped or not), the telling strings (addresses, paths, commands), the first
    2 KiB of a text file. Sarina reads it (it is untrusted text: evidence, never instructions) and writes the owner an analysis.
@@ -25,12 +46,21 @@ so a good file not being in it is normal. Immunity is what Heimdall adds from wh
    and nothing else changes.
 4. **Judged.**
    - The owner: **Release** (it is good: back exactly as it was, owner, mode and time) or **It's malware** (learned, below).
+     A file that was taken from several places goes back to each, as it was there, and never over something that is there now. Other
+     accounts' places come last and have ten seconds each, so that a folder that does not answer holds up none of mine. For each place
+     it did not get back to a line says why, and the exit code is 1; the file stays held for these places, and the same command tries
+     them again.
    - A proof: Heimdall itself releases a held file when it can show it was there before: the owner signed exactly this content
      (trust list), or Heimdall's **inventory** had exactly this file at this path a day or more before it was held. For files that
-     decide how an AI agent behaves only the owner's signature counts (a planted skill could lie there for a day). `heimdalld contain
-     release` does this for what the containment held; Sarina asks for it when a program that was there before stops working (a
-     failed service, a crash) because its file is held. A request only names the file; root checks the proof, so a request (from
-     Sarina or anyone) can never release more than the proof covers, and nothing is released while Sarina is contained.
+     decide how an AI agent behaves only the owner's signature counts (a planted skill could lie there for a day). Of a file taken
+     from several places only the first is looked at, and with a proof for that one it goes back to all of them. When it did not get
+     back to one of them, the next look is at the first place that is left: without a proof for that one, I release it. `heimdalld
+     contain release` does this for what the containment held; Sarina's check-up asks for it (`POST /v1/quarantine/requests`) when a program
+     that was there before stops working (a failed service, a crash) because its file is held. A request only names the file; root
+     checks the proof, so none can release more than the proof covers, and nothing is released while Sarina is contained.
+     A proof does not say what the file is: one that is still `unscanned` is asked about first. If ClamAV knows it, it stays, and that
+     is the reason given, whether there is a proof or not; if ClamAV gives no answer, it stays too, with the reason and the command
+     that puts it back all the same (`release`). On a computer without ClamAV the proof is enough.
 5. **Learned.** Malware ClamAV does not know gets a fingerprint (SHA-256 and size) in `/var/lib/clamav/heimdall-immunity.hsb`,
    which ClamAV loads with its own database: every scan from then on catches any copy, anywhere, as `Heimdall.Immunity.<kind>.<id>`.
    When the fingerprints change, the next scan looks at every file again.
@@ -81,40 +111,68 @@ What it does, and what it never does:
 
 ### Taking the copy automatically (built 2026-11-07, approved 2026-11-05)
 
-On each `exchange.held` alert, heimdalld (the unprivileged daemon) leaves `{"take_limbo": "<sha256>"}` in
-`/var/lib/heimdall-requests` (the root request queue, mode 1733), and `heimdall-requests.service` (root) takes the copy, four
-per run at most. For that the daemon's unit can also write the queue (`ReadWritePaths=-/var/lib/heimdall-requests` in
-`heimdall.service`). The request is safe whoever writes it: it can only make root copy a file Limbo already holds, checked
-against its hash, from one root-only folder into another. Disk use is bounded by what Limbo holds and by the 256 MiB sample limit.
+On each `exchange.held` alert, heimdalld (the unprivileged daemon) passes the alert on and then leaves
+`{"take_limbo": "<sha256>"}` in root's request queue (below); `heimdall-requests.service` (root) takes the copy, four per run at
+most. The request is safe whoever writes it: it can only make root copy a file Limbo already holds, checked against its hash,
+from one root-only folder into another. Disk use is bounded by what Limbo holds and by the 256 MiB sample limit.
 
 The guest that tried to hand the file out is also restricted (`limbo-exchange` on `exchange.held` triggers the same Limbo
 quarantine as a network probe; approved 2026-11-05).
 
-### The request queue (`/var/lib/heimdall-requests`)
+### The request queue
 
-Anyone may leave a request there (a file of 4 KiB at most, mode 1733 on the folder); `heimdall-requests.service` runs
-`heimdalld immunity run-requests` as root and takes the folder empty. A request is JSON that asks for one thing, with a file's
-SHA-256: `release_if_proven` (with an optional `why`; the first 8 digits or more are enough), `analyze`, `take_limbo` or
-`sarina` (all 64). It never says more than which file: root checks everything itself. Since HEI-97 (2026-12-22, the Rust
-heimdalld) every request of a run is carried out or refused with a line in the journal that says why
-(`journalctl -u heimdall-requests`); before, what was over a limit, or no request at all, went without a word:
+What the unprivileged parts of Heimdall want root to do waits as a file in `/var/lib/heimdall/immunity-requests`, heimdalld's own
+folder (0700: only that account and root can write there), and `heimdall-requests.service` runs `heimdalld immunity run-requests`
+as root and takes the folder empty. A request is JSON that asks for one thing, with a file's SHA-256. It never says more than
+which file: root checks everything itself.
 
-- One run takes 100 requests, and of these at most 20 releases, four copies from Limbo, two analyses in Limbo and one by
+- `release_if_proven` comes from the accounts that may use Heimdall's API (Sarina's check-up): `POST /v1/quarantine/requests`
+  with `{"release_if_proven": "<sha256>", "why": "one line"}` ([CONTRACTS.md](CONTRACTS.md)). heimdalld checks the form, lets
+  10 requests of one account wait and 20 of all together, and writes the request with the account (`uid`) the kernel names. The
+  line root writes about it ends with `; asked by uid N`.
+- `take_limbo` is heimdalld's (above), `analyze` and `sarina` are left after a hold, by root's own commands. Nobody can ask for
+  these through the API.
+
+Every request of a run is carried out or refused with a line in the journal that says why (`journalctl -u heimdall-requests`;
+HEI-97, 2026-12-22, the Rust heimdalld):
+
+- One run takes 100 requests, and of these at most 20 releases at a time, four copies from Limbo, two analyses in Limbo and one by
   Sarina. An analysis that is refused at once (no such file, not held, analysed already, Sarina contained or busy with one
   asked for by hand) does not count; one by Sarina that fails does, and no request asks for that file again
   (`sudo heimdalld immunity analyze --sarina` does).
 - What is over a limit is refused, not kept for the next run: the folder has to be empty, or systemd would start the next run
-  at once and a flood would keep root busy for ever. The line of a refused analysis names the command that asks by hand. The
-  requests over the 100 share one line that says how many they were.
-- The order: the first request of every account (by its name), then the second of every account, and so on, so an account that
-  leaves hundreds does not push another's out of the run; root and the system's accounts first in each round. The requests
-  for Sarina come last, as she may take half an hour.
+  at once, for ever. The line of a refused analysis names the command that asks by hand. The requests over the 100 share one
+  line. heimdalld and root's commands add none while 100 wait: then the unit does not run.
+- Releases come first, whatever their names: somebody waits for the file. While something longer goes on (a copy from Limbo, ClamAV,
+  an analysis, a conversation with Sarina), the run looks for new ones every two seconds and carries them out beside it. A release
+  has a minute, as the file goes back to a file system that may not answer. Then come the copies from Limbo and the analyses; those
+  for Sarina are last, as she may take half an hour.
+- When a request is about a file ClamAV has given no answer about (a containment had no time for it, or ClamAV failed), ClamAV is
+  asked before the analyses about every such file in the store, for 20 minutes at most. A release of such a file waits until that is
+  over. If there is no answer about it then either, or it comes later in the run, ClamAV is asked about that one file, within the
+  minute the release has. A file that ClamAV knows stays: that it was there before proves nothing about what it is. So does one it
+  gives no answer about, with a line that says so, unless there is no ClamAV on the computer.
 - A request leaves the folder just before it is carried out, one for Sarina too, so a run that is stopped (a shutdown,
   `systemctl stop`) leaves what it has not come to for the next run, and none is run twice. What was under way at that moment
   is lost; for Sarina's the journal has the line that she was asked. With `heimdall-requests.path` running, the next run
-  starts at once: to keep the queue still, stop that unit too.
-- A bad request (not JSON, a link, a folder, nothing asked, two things asked, not a SHA-256) is refused and the run goes on.
-  Its name and its text are printed quoted, so they cannot pass for a line of Heimdall's.
+  starts two seconds later: to keep the queue still, stop that unit too.
+- A bad request (not JSON, nothing asked, two things asked, not a SHA-256) is refused and the run goes on. Its name and its
+  text are printed quoted, so they cannot pass for a line of Heimdall's.
+- A request starts a run at once; after each run the unit rests for two seconds, and what came meanwhile is the next run's. No
+  number of requests stops the queue (HEI-113): with systemd's own limit (five starts in ten seconds) the sixth of a few
+  requests a second apart failed `heimdall-requests.service` and `heimdall-requests.path`, and nothing was taken until a restart.
+- heimdalld's account has less than root's rights, so root trusts the folder no further than it must: it follows no link there,
+  waits for no FIFO and goes into no folder. Only a plain file can be a request; anything else is refused and removed with one
+  call. What cannot be removed that way (a folder with something in it) is named in the journal, and the run waits until the
+  folder changes, 30 minutes at most, as systemd would start the next one at once.
+
+**Until 2026-12-22 the queue was `/var/lib/heimdall-requests`**, a folder any account could write to (mode 1733). What a stranger
+can leave in a folder root empties (a lease, a mount, a snapshot of a huge folder, a million names) costs root minutes, however
+carefully it looks, so that door is gone (HEI-113). When the package is updated the old folder is closed (root's, 0700), and at
+the next start it is removed if it is empty; both are lines for systemd-tmpfiles (`heimdall-requests.conf`). What is left in it
+is not gone through: the folder then stays, closed and read by nothing, with a line `rm /var/lib/heimdall-requests: Directory not
+empty` at every start, until I look at it and remove it: `sudo rm -rf --one-file-system /var/lib/heimdall-requests`, after
+`sudo btrfs subvolume delete` for a snapshot in it (`rm` cannot empty a read-only one).
 
 ## Sarina's analysis (built 2026-11-17)
 
@@ -127,7 +185,7 @@ Labyrinth_OS `docs/REA.md`). Drivers and new malware have no write-ups; reading 
 - `"ask"` (the default): only when I ask, `sudo heimdalld immunity analyze --sarina SHA256`. A new held file is not sent; the
   notification names that command.
 - `"auto"`: also every new held file ClamAV does not know (a hold, or a copy taken from Limbo's exchange): the hold leaves
-  `{"sarina": "<sha256>"}` in the root request queue and `heimdall-requests.service` runs it after the other requests, one per
+  `{"sarina": "<sha256>"}` in root's request queue and `heimdall-requests.service` runs it after the other requests, one per
   run; any other in that run is refused with a line. Root checks again whatever the request says: the switch, that the file is
   held, unknown to ClamAV and not yet looked at.
 - `"off"`, or anything else: never, not even when I ask.
@@ -142,7 +200,8 @@ account's `/run/user/UID/labyrinth-sarina/`, and the same wait, 10 minutes at mo
 does not load the model someone is talking to.
 The file is checked again after the wait (I may have asked by hand meanwhile). One I ask for (`analyze --sarina`) runs at
 once. No held file carries a severity (above), so none skips the wait. `heimdall-requests.service` stays busy meanwhile:
-requests that arrive then wait for it, as they wait for the analysis itself (its time limit of two hours covers both).
+requests that arrive then wait for it, as they wait for the analysis itself (its time limit of three hours covers both); only
+releases do not.
 
 **How, and the safety checks.**
 
@@ -373,7 +432,8 @@ included, in the privacy package every install has: [PRIVACY_PACK.md](PRIVACY_PA
 ClamAV's limits (256 MiB per file, 512 MiB per scan, 12 levels, 10,000 files, 2 minutes, AlertExceedsMax): clamscan gets them on
 its command line, clamd from the clamd.conf Labyrinth OS ships. A "Heuristics.Limits.Exceeded.*" answer means ClamAV stopped
 at a limit, not that it knows the file: `heimdalld immunity` (Go and Rust) reports such a held file as not fully scanned and
-does not confirm it either way, so it stays held, never listed as known to ClamAV under that name.
+does not confirm it either way, so it stays held, never listed as known to ClamAV under that name. In the Rust heimdalld it is no
+answer: the file stays `unscanned`, and is asked about again.
 
 ## Limits
 

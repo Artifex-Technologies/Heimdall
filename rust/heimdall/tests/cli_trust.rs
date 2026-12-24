@@ -377,6 +377,32 @@ fn trust_with_a_test_folder_as_go() {
     );
 }
 
+/// HEI-119: what is no file any more at a signed path is not opened (Go waits at a FIFO for ever), and counts as changed.
+#[test]
+fn a_signed_path_that_is_no_file_any_more_is_changed() {
+    let d = std::env::temp_dir().join(format!("heimdall-cli-trust-none-{}", std::process::id()));
+    let trust = |args: &[&str]| {
+        let mut port = std::process::Command::new("timeout");
+        let port = port.args(["-s", "KILL", "60", env!("CARGO_BIN_EXE_heimdalld-rs"), "trust"]).args(args);
+        let o = port.env("HEIMDALL_TRUST_DIR", d.join("trust")).output().unwrap();
+        (o.status.code(), String::from_utf8(o.stdout).unwrap())
+    };
+    let [stays, folder, pipe] = ["a", "b", "c"].map(|name| d.join("files").join(name));
+    std::fs::create_dir_all(d.join("files")).unwrap();
+    for f in [&stays, &folder, &pipe] {
+        std::fs::write(f, "what I signed").unwrap();
+    }
+    assert_eq!((trust(&["init"]).0, trust(&["sign", d.join("files").to_str().unwrap()]).0), (Some(0), Some(0)));
+    for f in [&folder, &pipe] {
+        std::fs::remove_file(f).unwrap();
+    }
+    std::fs::create_dir(&folder).unwrap();
+    rustix::fs::mknodat(rustix::fs::CWD, &pipe, rustix::fs::FileType::Fifo, rustix::fs::Mode::RWXU, 0).unwrap();
+    let said = format!("ok       {}\nCHANGED  {}\nCHANGED  {}\n", stays.display(), folder.display(), pipe.display());
+    assert_eq!(trust(&["verify"]), (Some(1), said));
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
 mod properties {
     use super::*;
     use proptest::prelude::*;

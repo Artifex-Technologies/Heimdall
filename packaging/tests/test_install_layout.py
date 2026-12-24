@@ -7,6 +7,7 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -206,6 +207,79 @@ class Layout(unittest.TestCase):
         self.assertNotIn("[Install]", db)
         with open(os.path.join(REPO, "rust/heimdall/src/cli/pkgscan.rs")) as fh:
             self.assertIn('pub const SIGNATURES: &str = "/var/lib/clamav";', fh.read())
+
+    def test_no_number_of_requests_stops_the_request_queue(self):
+        """HEI-113: any account may ask, as often as it likes. With systemd's own start limit the sixth in ten seconds failed both
+        units, and the queue stood still; without any limit a request root cannot remove started the service about 30 times a second.
+        So no start limit, and a pause after every run, a failed one too, which also keeps the path unit's own limit (200
+        starts in 2 seconds) out of reach. And no start job stays open while a run waits, or systemd would say "starting"."""
+        d, r = install(True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        units = os.path.join(d, "usr/lib/systemd/system")
+        with open(os.path.join(units, "heimdall-requests.service")) as fh:
+            svc = fh.read()
+        self.assertRegex(svc, r"(?ms)^\[Unit\].*^StartLimitIntervalSec=0$.*^\[Service\]")
+        self.assertRegex(svc, r"(?ms)^\[Service\].*^ExecStopPost=/usr/bin/sleep [1-9]\d*$")
+        for line in ("Type=exec", "ExecStart=/usr/bin/heimdalld immunity run-requests"):
+            self.assertRegex(svc, r"(?m)^" + line + "$")
+        with open(os.path.join(units, "heimdall-requests.path")) as fh:
+            path = fh.read()
+        # the folder is heimdalld's own, inside its state folder: one systemd made would be root's, and heimdalld could not write there
+        with open(os.path.join(REPO, "rust/heimdall/src/immunity.rs")) as fh:
+            folder = re.search(r'pub const REQUEST_DIR: &str = "(.+)";', fh.read()).group(1)
+        self.assertRegex(folder, r"^/var/lib/heimdall/[^/]+$")
+        self.assertRegex(path, r"(?m)^DirectoryNotEmpty=" + folder + "$")
+        self.assertNotRegex(path, r"(?m)^MakeDirectory=")
+        with open(os.path.join(units, "heimdall.service")) as fh:
+            self.assertEqual(re.findall(r"(?m)^(?:StateDirectory|ReadWritePaths)=(.*)$", fh.read()), ["heimdall", "/var/lib/heimdall"])
+        # a second line would win over the first, and the path unit may not have a limit of its own either
+        for text, limits in ((svc, ["StartLimitIntervalSec"]), (path, [])):
+            self.assertEqual(re.findall(r"(?m)^\s*((?:Start|Trigger)Limit\w*)\s*=", text), limits)
+        # the longest run (140 minutes, most of them analyses) and its wait for a request it cannot remove end before systemd stops it
+        with open(os.path.join(REPO, "rust/heimdall/src/cli/immunity.rs")) as fh:
+            wait = re.search(r"const STUCK_WAIT: std::time::Duration = std::time::Duration::from_secs\((\d+) \* 60\);", fh.read())
+        limit = re.search(r"(?m)^RuntimeMaxSec=(\d+)h$", svc)
+        self.assertLess(140 + int(wait.group(1)), int(limit.group(1)) * 60)
+
+    def test_the_folder_any_account_could_write_to_is_closed_and_removed(self):
+        """HEI-113: at the update (the package manager's hook: --create) the old folder is closed, at the next start it goes, if it is
+        empty. What others left in it is neither followed nor gone through, and a link in its place leads nowhere."""
+        d, r = install(True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(os.path.join(d, "usr/lib/tmpfiles.d/heimdall-requests.conf")) as fh:
+            conf = fh.read()
+        lines = [l for l in conf.splitlines() if l and not l.startswith("#")]
+        self.assertEqual(lines, ["z /var/lib/heimdall-requests 0700 root root -", "r! /var/lib/heimdall-requests"])
+        if not shutil.which("systemd-tmpfiles"):
+            self.skipTest("no systemd-tmpfiles")
+        with tempfile.TemporaryDirectory() as t:
+            old, other = os.path.join(t, "var/lib/heimdall-requests"), os.path.join(t, "other")
+            mine = os.path.join(t, "mine.conf")
+            with open(mine, "w") as fh:
+                fh.write(conf.replace(" root root ", " - - "))  # the test is not root
+            os.makedirs(os.path.dirname(old))
+            os.mkdir(other, 0o755)
+            run = lambda *a: subprocess.run(["systemd-tmpfiles", "--root=" + t, *a, mine], capture_output=True, text=True)
+            update, start = (lambda: run("--create")), (lambda: run("--create", "--remove", "--boot"))
+            for left in ([], ["a-request.json"]):
+                os.mkdir(old)
+                os.chmod(old, 0o1733)
+                for name in left:
+                    open(os.path.join(old, name), "w").close()
+                self.assertEqual(update().returncode, 0)
+                self.assertEqual(stat.S_IMODE(os.stat(old).st_mode), 0o700)
+                out = start()
+                self.assertEqual(os.path.exists(old), bool(left), out.stderr)
+            self.assertIn("Directory not empty", out.stderr)
+            self.assertEqual(os.listdir(old), ["a-request.json"])
+            shutil.rmtree(old)
+            os.symlink("../../other", old)
+            update()
+            self.assertEqual(stat.S_IMODE(os.stat(other).st_mode), 0o755)
+            start()
+            self.assertFalse(os.path.lexists(old))
+            self.assertTrue(os.path.isdir(other))
+            self.assertEqual((update().returncode, start().returncode), (0, 0))  # and nothing once it is gone
 
     def test_the_network_gate_is_on_with_the_package(self):
         """An upgrade must get the gate's units too (the first-install hook runs once), and the gate is heimdalld."""

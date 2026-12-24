@@ -382,6 +382,10 @@ round fragmented the same heap and 16.6 MB stayed; the audit thread keeps its ow
   refused with 411); Go's server keeps connections open and reads chunked bodies. Heimdall's clients (Sarina's Go client,
   Python's urllib, Settings) send a length and open a connection per request. Alerts the API raises reach the outputs a
   moment later, through the daemon's loop (Go writes them before answering).
+- The API's callers (HEI-122, HEI-123, 2026-12-23; docs/CONTRACTS.md, "The API and who may call it"): whose a connection is, is
+  looked up right after the accept, not after reading, and a socket that was closed already has no account (Go takes the uid 0 the
+  kernel lists it with for root). Connections have limits, for each account and in all, and a whole request has ten seconds (Go has
+  neither). The audit report is made once for everybody who asks meanwhile.
 
 - The Sarina advisory speaks plain HTTP/1.1 to `sarina_url`, one request per connection; an `https://` URL turns the
   advisory off with a log line (Go would speak TLS to it; sarina-service listens on plain HTTP on loopback). A consultation
@@ -395,8 +399,17 @@ round fragmented the same heap and 16.6 MB stayed; the audit thread keeps its ow
   once; the parity runs have no conversation open.
 - `heimdalld immunity run-requests` carries out every request of a run or refuses it with a line that says why, and a run
   that is stopped leaves the requests for Sarina to the next (HEI-97, 2026-12-22, the Rust heimdalld only; docs/IMMUNITY.md,
-  "The request queue"). The Go reference drops what is over a limit or cannot be read without a word, and all but the first
-  request for Sarina; it takes that one out of the folder first.
+  "The request queue"). Releases go first and wait for no analysis (HEI-113, 2026-12-23); Go goes by the names. The Go reference
+  drops what is over a limit or cannot be read without a word, and all but the first request for Sarina; it takes that one out of
+  the folder first. When something in the folder cannot be removed the port's run
+  says so and waits until the folder changes, 30 minutes at most (HEI-113); Go's ends, and systemd starts the next at once.
+- The containment kills Sarina's services by their control groups, fails closed, is not stopped by a crowd of processes and removes
+  only the file it looked at (HEI-119, HEI-124, 2026-12-23): docs/CONTAIN.md, and docs/RUST_CLI.md for each difference from Go.
+- A held file that was taken from several places goes back to each with the owner, mode and time it had there, from the optional
+  `copies_as` in `immunity.json` (HEI-124, 2026-12-23); Go writes no such field and gives every copy the first one's.
+- `POST /v1/quarantine/requests` (HEI-113, 2026-12-22) is the port's alone, in no fixture: `an_account_asks_for_a_release_
+  through_the_api` (tests/step3.rs). An alert about a file Limbo held is passed on before the request for its copy is left
+  (HEI-119); Go leaves the request first.
 - The mesh listener answers one request per connection and serves at most 16 connections at once (Go: keep-alive, no cap);
   its request head may be 16 KiB (Go: 8 KiB). A peer's handshake is refused when its certificate's key is not ed25519 or not
   enrolled, as in Go; the certificate's other contents are not checked by either (Go's x509 parser refuses some malformed

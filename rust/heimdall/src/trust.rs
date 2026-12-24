@@ -397,11 +397,12 @@ fn os(p: &[u8]) -> &std::path::Path {
     std::path::Path::new(std::ffi::OsStr::from_bytes(p))
 }
 
-/// Go's `HashFile`: the hex SHA-256 of a file's content ("open P: ..." or "read P: ..." when it cannot be read).
+/// Go's `HashFile`: the hex SHA-256 of a file's content ("open P: ..." or "read P: ..." when it cannot be read). A device or a
+/// FIFO is not opened.
 pub fn hash_file(path: &[u8]) -> Result<String, std::io::Error> {
     use sha2::Digest;
     use std::io::Read;
-    let mut f = std::fs::File::open(os(path))?;
+    let (mut f, _) = crate::safefs::open_file(os(path))?;
     let mut h = sha2::Sha256::new();
     let mut buf = vec![0u8; 64 * 1024];
     loop {
@@ -433,6 +434,11 @@ pub fn hash_err(path: &[u8], e: &std::io::Error) -> String {
     }
 }
 
+/// Whether something that is no file is at `path` (a folder, a FIFO, a device), which `hash_file` does not open.
+pub fn no_file(path: &[u8]) -> bool {
+    std::fs::metadata(os(path)).is_ok_and(|m| !m.is_file())
+}
+
 /// Whether a hash_file error is Go's os.IsNotExist.
 pub fn not_exist(e: &std::io::Error) -> bool {
     e.get_ref().is_none_or(|x| x.downcast_ref::<ReadErr>().is_none()) && e.kind() == std::io::ErrorKind::NotFound
@@ -456,36 +462,49 @@ pub fn expand(p: &str) -> (Vec<Vec<u8>>, Option<String>) {
         return (Vec::new(), Some(format!("{abs} is not a regular file or a folder")));
     }
     let mut out = Vec::new();
-    let err = walk(abs.as_bytes(), &abs, &mut out);
+    let err = walk(&abs, &mut out);
     out.sort();
     (out, err)
 }
 
-/// filepath.WalkDir's order (names sorted in each folder), regular files only, unreadable folders skipped.
-fn walk(dir: &[u8], top: &str, out: &mut Vec<Vec<u8>>) -> Option<String> {
-    use std::os::unix::ffi::OsStrExt;
-    let Ok(rd) = std::fs::read_dir(os(dir)) else { return None };
-    let mut names: Vec<(Vec<u8>, std::fs::FileType)> =
-        rd.flatten().filter_map(|e| e.file_type().ok().map(|t| (e.file_name().as_bytes().to_vec(), t))).collect();
-    names.sort_by(|a, b| a.0.cmp(&b.0));
-    for (name, t) in names {
-        let mut p = dir.to_vec();
-        if !p.ends_with(b"/") {
-            p.push(b'/');
+/// filepath.WalkDir's order (names sorted in each folder), regular files only, unreadable folders skipped. The folders it is
+/// in are a list, not calls: an account can nest more of them than a stack holds.
+fn walk(top: &str, out: &mut Vec<Vec<u8>>) -> Option<String> {
+    // the folders it is in: how long the path of each is, and what is still to be seen in it
+    let (mut at, mut within) = (top.as_bytes().to_vec(), vec![(top.len(), names_in(top.as_bytes()))]);
+    while let Some((len, names)) = within.last_mut() {
+        at.truncate(*len);
+        let Some((name, t)) = names.next() else {
+            within.pop();
+            continue;
+        };
+        if !at.ends_with(b"/") {
+            at.push(b'/');
         }
-        p.extend_from_slice(&name);
-        if t.is_file() {
+        at.extend_from_slice(&name);
+        if t.is_dir() {
+            let names = names_in(&at);
+            within.push((at.len(), names));
+        } else if t.is_file() {
             if out.len() >= MAX_DIR_FILES {
                 return Some(format!("{top} has more than {MAX_DIR_FILES} files"));
             }
-            out.push(p);
-        } else if t.is_dir() {
-            if let Some(e) = walk(&p, top, out) {
-                return Some(e);
-            }
+            out.push(at.clone());
         }
     }
     None
+}
+
+/// What is in a folder, sorted by name; nothing when it cannot be read.
+fn names_in(dir: &[u8]) -> std::vec::IntoIter<(Vec<u8>, std::fs::FileType)> {
+    use std::os::unix::ffi::OsStringExt;
+    let mut names: Vec<_> = std::fs::read_dir(os(dir))
+        .into_iter()
+        .flat_map(|rd| rd.flatten())
+        .filter_map(|e| Some((e.file_name().into_vec(), e.file_type().ok()?)))
+        .collect();
+    names.sort_by(|a, b| a.0.cmp(&b.0));
+    names.into_iter()
 }
 
 impl Store {
@@ -594,7 +613,9 @@ impl Store {
             return Ok(());
         }
         let p = crate::gotext::lossy(path);
-        let b = std::fs::read(os(path)).map_err(|e| crate::gopath::read_err(&p, &e))?;
+        let mut b = Vec::new();
+        let read = crate::safefs::open_file(os(path)).and_then(|(mut f, _)| std::io::Read::read_to_end(&mut f, &mut b));
+        read.map_err(|e| crate::gopath::read_err(&p, &e))?;
         if crate::state::hex(&sha2::Sha256::digest(&b)) != sum {
             return Err(format!("{p} changed while it was being signed; sign it again"));
         }
@@ -634,12 +655,15 @@ impl Store {
             if !within(f) {
                 continue;
             }
-            let why = match hash_file(f.as_bytes()) {
-                Err(e) if not_exist(&e) => "deleted",
-                Ok(have) if &have == want => continue,
+            let copy = format!("{}/{want}", self.path("approved"));
+            // (one of another size is another file, and is not read for it: an account can make one of any size)
+            let size = |p: &str| std::fs::metadata(p).ok().map(|m| m.len());
+            let same_size = size(&copy).is_none_or(|n| size(f).is_none_or(|m| m == n));
+            let why = match same_size.then(|| hash_file(f.as_bytes())) {
+                Some(Err(e)) if not_exist(&e) => "deleted",
+                Some(Ok(have)) if &have == want => continue,
                 _ => "changed",
             };
-            let copy = format!("{}/{want}", self.path("approved"));
             let b = match std::fs::read(&copy) {
                 Ok(b) => b,
                 Err(e) => return (out, Some(format!("no approved copy of {f}: {}", crate::gopath::read_err(&copy, &e)))),
@@ -776,6 +800,51 @@ mod tests {
             }
         }
         assert!(n > 60_000);
+    }
+
+    /// HEI-119: folders nested as deep as a path goes are walked on a small stack, and in the order of filepath.WalkDir (what
+    /// is found before the limit are the files that come first in it).
+    #[test]
+    fn folders_as_deep_as_a_path_goes_are_walked() {
+        let top = std::env::temp_dir().join(format!("heimdall-deep-{}", std::process::id())).to_str().unwrap().to_string();
+        for (name, inside) in [("b", "2"), ("a/z", "1"), ("c", "4"), ("b.d/y/x", "3")] {
+            std::fs::create_dir_all(format!("{top}/{name}")).unwrap();
+            std::fs::write(format!("{top}/{name}/f"), inside).unwrap();
+        }
+        let mut found = Vec::new();
+        assert_eq!(walk(&top, &mut found), None);
+        let text = |f: &Vec<u8>| std::fs::read_to_string(os(f)).unwrap();
+        assert_eq!(found.iter().map(text).collect::<String>(), "1234", "{found:?}");
+        // (one by one, and no remove_dir_all: that keeps a file descriptor for each level)
+        let mut deep = format!("{top}/c");
+        while deep.len() < 4000 {
+            deep.push_str("/d");
+            std::fs::create_dir(&deep).unwrap();
+        }
+        std::fs::write(format!("{deep}/f"), "5").unwrap();
+        let at = top.clone();
+        let small = std::thread::Builder::new().stack_size(256 << 10).spawn(move || expand(&at)).unwrap();
+        let (found, trouble) = small.join().unwrap();
+        assert!(trouble.is_none() && found.len() == 5 && found.contains(&format!("{deep}/f").into_bytes()), "{trouble:?}");
+        std::fs::remove_file(format!("{deep}/f")).unwrap();
+        while deep.ends_with("/d") {
+            std::fs::remove_dir(&deep).unwrap();
+            deep.truncate(deep.len() - 2);
+        }
+        std::fs::remove_dir_all(&top).unwrap();
+    }
+
+    /// HEI-119: a FIFO in the place of a signed file holds up neither a check nor a release.
+    #[test]
+    fn a_pipe_in_the_place_of_a_file_is_not_opened() {
+        let pipe = std::env::temp_dir().join(format!("heimdall-pipe-{}", std::process::id()));
+        rustix::fs::mknodat(rustix::fs::CWD, &pipe, rustix::fs::FileType::Fifo, rustix::fs::Mode::RWXU, 0).unwrap();
+        let (say, said) = std::sync::mpsc::channel();
+        let at = pipe.clone().into_os_string().into_encoded_bytes();
+        std::thread::spawn(move || say.send(hash_file(&at).map_err(|e| e.to_string())));
+        let answer = said.recv_timeout(std::time::Duration::from_secs(60));
+        std::fs::remove_file(&pipe).unwrap();
+        assert_eq!(answer, Ok(Err("not a regular file".into())));
     }
 
     #[test]
