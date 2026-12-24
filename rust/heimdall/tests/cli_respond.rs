@@ -814,3 +814,52 @@ fn a_release_never_continues_a_process_that_is_not_the_one_frozen() {
     let list = &o.stdout;
     assert!(list.contains("hold 4: ngrok (ngrok), held ") && list.matches(", released ").count() == 4, "{list}");
 }
+
+/// HEI-124: the folder of the requests is heimdalld's, which has less than root's rights: a link in its place leads root nowhere.
+#[test]
+fn a_link_in_place_of_the_requests_is_not_followed() {
+    let r = root("respond-link");
+    switch_on(&r);
+    r.write("/etc/precious/file", "not a request");
+    r.symlink("/etc/precious", REQUESTS);
+    let o = r.run(&rust_bin(), &["respond", "run-requests"], &Opts::default());
+    assert!(o.code == 0 && r.read_str("/etc/precious/file") == "not a request", "{o:?}");
+}
+
+/// HEI-124: the hold of a program is done apart, for a limited time (`held_within`): its folder is an account's, and ClamAV may
+/// never answer. Stopped meanwhile, nothing of it stays behind.
+#[test]
+fn the_program_is_held_apart() {
+    let r = root("respond-apart");
+    switch_on(&r);
+    r.write_mode(TOOL, "#!/bin/sh\n# a tool, long enough to be kept as a sample: sixty-four bytes and more\n", 0o755);
+    r.tool("clamscan", "echo $PPID $$ > /scan\nexec sleep 600\n");
+    r.write("/fake-units/cloudflared.service", "disabled inactive\n");
+    request(&r, "cloudflared.json", "cloudflared", "iface", "", TOOL);
+    let o = Opts { setup: "echo $$ > \"$R/run/pid\"\n".into(), ..Opts::default() };
+    let pids = |file: &str| -> Vec<i32> {
+        r.read(file).map_or(vec![], |b| String::from_utf8(b).unwrap().split_whitespace().map(|p| p.parse().unwrap()).collect())
+    };
+    std::thread::scope(|sc| {
+        let run = sc.spawn(|| r.run(&rust_bin(), &["respond", "run-requests"], &o));
+        while pids("/scan").len() < 2 {
+            assert!(!run.is_finished(), "{:?}", run.join());
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let (main, scan) = (pids("/run/pid")[0], pids("/scan"));
+        assert!(scan[0] != main, "the scan is not the program's own work");
+        assert!(r.read(TOOL).is_none(), "in quarantine before ClamAV was asked");
+        // SAFETY: signals to processes this test started
+        assert_eq!(unsafe { libc::kill(main, libc::SIGTERM) }, 0);
+        run.join().unwrap();
+        for pid in scan {
+            for _ in 0..200 {
+                if unsafe { libc::kill(pid, 0) } != 0 {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            assert!(unsafe { libc::kill(pid, 0) } != 0, "{pid} is left");
+        }
+    });
+}

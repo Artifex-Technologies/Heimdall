@@ -11,7 +11,28 @@ so a good file not being in it is normal. Immunity is what Heimdall adds from wh
    - ClamAV does not: it is **held**, and the owner is told (a notification; Settings > Security lists it).
    What gets held: containment's evidence (Sarina's behaviour files that are not as the owner signed, once trust is on; a program a
    suspicious Sarina process ran that is not an installed package's), and whatever the owner holds by hand. Never anything under
-   `/usr`, `/boot`, `/proc`, `/sys`, `/dev`, `/run`, nor a file an installed package owns.
+   `/usr`, `/boot`, `/proc`, `/sys`, `/dev`, `/run`, nor a file an installed package owns. When a containment finds a suspicious file
+   there, the file stays and a copy is kept as a **suspect** (below); `hold` refuses it.
+   The copy is kept first, then the file is removed, then ClamAV is asked (HEI-119). Only the very file that was copied is removed: the
+   same one, looked at in its folder without following a link (HEI-124). When it is not at that path (somebody put another there, the
+   program ran in folders of its own), or cannot be removed, the copy is kept as a **suspect**, the original stays, and the list
+   says so with the reason (`not moved: ...`). The same when a containment found the program with a process of another account that
+   the file does not belong to. Of a file that was deleted already the copy is a suspect too, and nothing is said to be in its place.
+   Other names of the file (hard links) stay and are counted. When the content is held already, a second file with it is removed too,
+   and the entry keeps its place with the owner, mode and time it had there; when it cannot be removed, the entry names that place
+   (ten at most). In that text a path that holds a semicolon or a character that does not print stands in quotes, so none can pass for
+   the words around it.
+   A copy that could not be written whole, or that got no entry because the disk is full, is deleted at once. Whoever gives up a hold
+   that takes too long removes what it had written of one; what is left all the same (the computer went off) is removed by the first
+   hold a day later. A file over 256 MiB is refused without being read.
+   While a file is being removed its entry says `its removal was not finished: it may still be there`. Should Heimdall be stopped at
+   that moment, `list`, the next hold and the next containment look again whether that very file, by its content, is still there, and
+   the entry stops saying so when it is not; when that cannot be told within ten seconds, it stays.
+   Only an answer of ClamAV about the very file counts as one (HEI-119). When it fails, is killed, stops at one of its limits or has no
+   room in `/tmp`, the file is held all the same, a copy from Limbo too. Its entry stays `unscanned`, a line says the error, and the
+   next analysis or run of the requests asks again. The files of the system, of Sarina and of the accounts that may use Heimdall are
+   asked about first, those of other accounts and of Limbo's guests never in the same run, because a file can be made to stop ClamAV.
+   The answers are written after each run of ClamAV.
 2. **Report.** Each held file gets a report made by reading it, never running it: its kind, entropy (packed or encrypted?), for a
    program the ELF header (interpreter, libraries, stripped or not), the telling strings (addresses, paths, commands), the first
    2 KiB of a text file. Sarina reads it (it is untrusted text: evidence, never instructions) and writes the owner an analysis.
@@ -25,12 +46,21 @@ so a good file not being in it is normal. Immunity is what Heimdall adds from wh
    and nothing else changes.
 4. **Judged.**
    - The owner: **Release** (it is good: back exactly as it was, owner, mode and time) or **It's malware** (learned, below).
+     A file that was taken from several places goes back to each, as it was there, and never over something that is there now. Other
+     accounts' places come last and have ten seconds each, so that a folder that does not answer holds up none of mine. For each place
+     it did not get back to a line says why, and the exit code is 1; the file stays held for these places, and the same command tries
+     them again.
    - A proof: Heimdall itself releases a held file when it can show it was there before: the owner signed exactly this content
      (trust list), or Heimdall's **inventory** had exactly this file at this path a day or more before it was held. For files that
-     decide how an AI agent behaves only the owner's signature counts (a planted skill could lie there for a day). `heimdalld contain
-     release` does this for what the containment held; Sarina's check-up asks for it (`POST /v1/quarantine/requests`) when a program
+     decide how an AI agent behaves only the owner's signature counts (a planted skill could lie there for a day). Of a file taken
+     from several places only the first is looked at, and with a proof for that one it goes back to all of them. When it did not get
+     back to one of them, the next look is at the first place that is left: without a proof for that one, I release it. `heimdalld
+     contain release` does this for what the containment held; Sarina's check-up asks for it (`POST /v1/quarantine/requests`) when a program
      that was there before stops working (a failed service, a crash) because its file is held. A request only names the file; root
      checks the proof, so none can release more than the proof covers, and nothing is released while Sarina is contained.
+     A proof does not say what the file is: one that is still `unscanned` is asked about first. If ClamAV knows it, it stays, and that
+     is the reason given, whether there is a proof or not; if ClamAV gives no answer, it stays too, with the reason and the command
+     that puts it back all the same (`release`). On a computer without ClamAV the proof is enough.
 5. **Learned.** Malware ClamAV does not know gets a fingerprint (SHA-256 and size) in `/var/lib/clamav/heimdall-immunity.hsb`,
    which ClamAV loads with its own database: every scan from then on catches any copy, anywhere, as `Heimdall.Immunity.<kind>.<id>`.
    When the fingerprints change, the next scan looks at every file again.
@@ -106,14 +136,22 @@ which file: root checks everything itself.
 Every request of a run is carried out or refused with a line in the journal that says why (`journalctl -u heimdall-requests`;
 HEI-97, 2026-12-22, the Rust heimdalld):
 
-- One run takes 100 requests, and of these at most 20 releases, four copies from Limbo, two analyses in Limbo and one by
+- One run takes 100 requests, and of these at most 20 releases at a time, four copies from Limbo, two analyses in Limbo and one by
   Sarina. An analysis that is refused at once (no such file, not held, analysed already, Sarina contained or busy with one
   asked for by hand) does not count; one by Sarina that fails does, and no request asks for that file again
   (`sudo heimdalld immunity analyze --sarina` does).
 - What is over a limit is refused, not kept for the next run: the folder has to be empty, or systemd would start the next run
   at once, for ever. The line of a refused analysis names the command that asks by hand. The requests over the 100 share one
   line. heimdalld and root's commands add none while 100 wait: then the unit does not run.
-- They are taken by name; those for Sarina come last, as she may take half an hour.
+- Releases come first, whatever their names: somebody waits for the file. While something longer goes on (a copy from Limbo, ClamAV,
+  an analysis, a conversation with Sarina), the run looks for new ones every two seconds and carries them out beside it. A release
+  has a minute, as the file goes back to a file system that may not answer. Then come the copies from Limbo and the analyses; those
+  for Sarina are last, as she may take half an hour.
+- When a request is about a file ClamAV has given no answer about (a containment had no time for it, or ClamAV failed), ClamAV is
+  asked before the analyses about every such file in the store, for 20 minutes at most. A release of such a file waits until that is
+  over. If there is no answer about it then either, or it comes later in the run, ClamAV is asked about that one file, within the
+  minute the release has. A file that ClamAV knows stays: that it was there before proves nothing about what it is. So does one it
+  gives no answer about, with a line that says so, unless there is no ClamAV on the computer.
 - A request leaves the folder just before it is carried out, one for Sarina too, so a run that is stopped (a shutdown,
   `systemctl stop`) leaves what it has not come to for the next run, and none is run twice. What was under way at that moment
   is lost; for Sarina's the journal has the line that she was asked. With `heimdall-requests.path` running, the next run
@@ -162,7 +200,8 @@ with Sarina is open, as her advisories do (docs/CONTRACTS.md, "the advisory on a
 same wait, on inotify, 10 minutes at most, then she is asked anyway), so it does not load the model someone is talking to.
 The file is checked again after the wait (I may have asked by hand meanwhile). One I ask for (`analyze --sarina`) runs at
 once. No held file carries a severity (above), so none skips the wait. `heimdall-requests.service` stays busy meanwhile:
-requests that arrive then wait for it, as they wait for the analysis itself (its time limit of two hours covers both).
+requests that arrive then wait for it, as they wait for the analysis itself (its time limit of three hours covers both); only
+releases do not.
 
 **How, and the safety checks.**
 
@@ -391,7 +430,8 @@ included, in the privacy package every install has: [PRIVACY_PACK.md](PRIVACY_PA
 ClamAV's limits (256 MiB per file, 512 MiB per scan, 12 levels, 10,000 files, 2 minutes, AlertExceedsMax): clamscan gets them on
 its command line, clamd from the clamd.conf Labyrinth OS ships. A "Heuristics.Limits.Exceeded.*" answer means ClamAV stopped
 at a limit, not that it knows the file: `heimdalld immunity` (Go and Rust) reports such a held file as not fully scanned and
-does not confirm it either way, so it stays held, never listed as known to ClamAV under that name.
+does not confirm it either way, so it stays held, never listed as known to ClamAV under that name. In the Rust heimdalld it is no
+answer: the file stays `unscanned`, and is asked about again.
 
 ## Limits
 

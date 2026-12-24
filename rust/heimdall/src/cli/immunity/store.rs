@@ -10,15 +10,18 @@
 
 use super::elf;
 use super::scan::ClamAv;
+use crate::cli::apart;
+use crate::cli::contain::hers::{Accounts, Whose};
 use crate::goerr;
 use crate::gostruct::{self, Ty, Val};
 use crate::gotime::Time;
-use crate::immunity::ENTRY;
+use crate::immunity::{COPY, ENTRY};
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::time::{Duration, Instant};
 
 pub const DEFAULT_SIGNATURES: &str = "/var/lib/clamav/heimdall-immunity.hsb";
 pub const MIN_SIZE: usize = 64;
@@ -37,6 +40,8 @@ pub const INVENTORY_ROOTS: &[&str] = &[
 ];
 /// Where immunity never moves a file from (and a remote-access hold never quarantines a program from, `cli/respond.rs`).
 pub const NEVER: &[&str] = &["/usr/", "/boot/", "/proc/", "/sys/", "/dev/", "/run/", "/var/lib/pacman/"];
+/// Why `release_if_proven` leaves a file held about which there is nothing else to say.
+pub const NO_PROOF: &str = "no proof that it was there before: the owner decides (Settings > Security, or sudo heimdalld immunity release)";
 const MIN_AGE: i64 = 24 * 3600 * 1_000_000_000;
 
 pub const SUSPECT: &str = "suspect";
@@ -93,6 +98,11 @@ pub fn t(v: &Val, name: &str) -> Time {
         Val::Time(t) => *t,
         _ => Time::default(),
     }
+}
+
+/// ClamAV has not given an answer about it yet.
+pub fn unscanned(e: &Val) -> bool {
+    *get(&ENTRY, e, "unscanned") == Val::Bool(true)
 }
 
 fn now() -> Time {
@@ -154,18 +164,6 @@ fn share(path: &str, mode: u32) {
     }
 }
 
-/// The reference scanner (Go: immunity.ClamAV): ClamAV's signature for a file, "" when it does not know it.
-pub fn clamav(path: &str) -> Result<String, String> {
-    let c = ClamAv::new();
-    if !c.available() {
-        return Err("ClamAV is not installed".into());
-    }
-    match c.scan_file(path.as_bytes()) {
-        (_, Some(e)) => Err(e),
-        (r, None) => reference_answer(&r),
-    }
-}
-
 /// ClamAV's answer read (Go: referenceAnswer): its signature, "" for a file it does not know, and an error for one it stopped
 /// at a limit with (`Heuristics.Limits.Exceeded.*`): that file was not fully scanned, and ClamAV does not know it either way.
 pub(crate) fn reference_answer(r: &super::scan::ScanResult) -> Result<String, String> {
@@ -176,6 +174,30 @@ pub(crate) fn reference_answer(r: &super::scan::ScanResult) -> Result<String, St
         return Err(format!("not fully scanned: ClamAV stopped at a limit ({})", r.signature));
     }
     Ok(r.signature.clone())
+}
+
+/// A temporary folder for ClamAV to read samples in. Whoever hands the scan to a process of its own keeps it: the folder goes
+/// also when that process had to be killed.
+pub struct Temp(String);
+
+impl Temp {
+    pub fn new() -> Result<Temp, String> {
+        let made = mkdir_temp()?;
+        // (ClamAV names a file by its real path in its answer)
+        Ok(Temp(std::fs::canonicalize(&made).map_or(made, |p| p.to_string_lossy().into_owned())))
+    }
+}
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        // (a process that was just killed may still have made a file there)
+        for _ in 0..10 {
+            match std::fs::remove_dir_all(&self.0) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => std::thread::sleep(std::time::Duration::from_millis(20)),
+                _ => return,
+            }
+        }
+    }
 }
 
 /// Go's `os.MkdirTemp("", "heimdall-immunity-")`.
@@ -367,6 +389,252 @@ fn gunzip(gz: &[u8]) -> Result<Vec<u8>, String> {
 
 // ---- the store
 
+/// What ClamAV said about a sample (its SHA-256): its signature, "" when it does not know it; or why it gave no answer.
+type Answer = (String, Result<String, String>);
+
+/// How long the index's lock is waited for. It is held only while the store's own small files are read and written.
+const LOCK_WAIT: Duration = Duration::from_secs(10);
+
+/// What became of a file whose copy `quarantine` kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fate {
+    /// It is not at its path any more.
+    Moved,
+    /// It was deleted before anybody could move it: only its process still had it.
+    Gone,
+    /// It is where it was.
+    Stays,
+}
+
+/// What `quarantine` did with a file.
+pub struct Kept {
+    pub entry: Val,
+    pub fate: Fate,
+    /// Why it stays, or which other names of it do.
+    pub left: Option<String>,
+}
+
+/// What an entry says while a file is being removed: read later, somebody was stopped halfway (`Store::settle` looks again).
+const UNFINISHED: &str = "its removal was not finished: it may still be there";
+
+/// An entry's `left_in_place`: what is to be said of the file itself, and of other files with the same content that could not be
+/// removed, each "another copy at PATH was not moved: WHY".
+struct Left {
+    own: String,
+    copies: Vec<String>,
+}
+
+impl Left {
+    const COPY: &str = "; another copy at ";
+    /// So many copies are named: an account can make any number of them.
+    const MOST: usize = 10;
+    const MORE: &str = "more places";
+
+    fn of(e: &Val) -> Left {
+        let text = format!("; {}", s(e, "left_in_place"));
+        let mut parts = text.split(Left::COPY);
+        let own = parts.next().unwrap_or_default().trim_start_matches("; ").into();
+        Left { own, copies: parts.map(String::from).collect() }
+    }
+
+    /// A path, or a reason with one in it, as the text has it: quoted when it could pass for the words around it.
+    fn word(text: &str) -> String {
+        if text.contains(';') || text.contains(" was not moved: ") || crate::gotext::escaped(text) != text {
+            return crate::gotext::quote(text).replace(';', "\\x3b");
+        }
+        text.into()
+    }
+
+    /// The copy at `path`: not moved, and why; or it is gone (None).
+    fn copy(mut self, path: &str, why: Option<&str>) -> Left {
+        let path = Left::word(path);
+        self.copies.retain(|c| !c.starts_with(&format!("{path} was not moved: ")));
+        if let Some(why) = why {
+            if self.copies.len() < Left::MOST {
+                self.copies.push(format!("{path} was not moved: {}", Left::word(why)));
+            } else if self.copies.len() == Left::MOST {
+                self.copies.push(format!("{} was not moved either", Left::MORE));
+            }
+        }
+        self
+    }
+
+    fn put(self, e: &mut Val) {
+        let copies: String = self.copies.iter().map(|c| format!("{}{c}", Left::COPY)).collect();
+        set(&ENTRY, e, "left_in_place", Val::Str(format!("{}{copies}", self.own).trim_start_matches("; ").into()));
+    }
+
+    /// Writes what is to be said of the file itself; what the entry says of copies stays.
+    fn own(e: &mut Val, own: &str) {
+        Left { own: own.into(), ..Left::of(e) }.put(e);
+    }
+
+    /// Whether somebody was stopped at removing the file at `path`; and that it is gone.
+    fn halfway(e: &Val, path: &str) -> bool {
+        let left = Left::of(e);
+        let copy = format!("{} was not moved: {UNFINISHED}", Left::word(path));
+        if s(e, "original") == path {
+            left.own == UNFINISHED
+        } else {
+            left.copies.contains(&copy)
+        }
+    }
+
+    fn finished(e: &mut Val, path: &str) {
+        if Left::halfway(e, path) {
+            let own = s(e, "original") == path;
+            if own {
+                Left::own(e, "")
+            } else {
+                Left::of(e).copy(path, None).put(e)
+            }
+        }
+    }
+}
+
+/// A place a held file was taken from, and as what it goes back there.
+#[derive(Clone)]
+struct Taken {
+    path: String,
+    uid: i64,
+    gid: i64,
+    mode: i64,
+    mtime: i64,
+}
+
+impl Taken {
+    /// Every place of an entry, its first one first. A copy an older heimdalld held has the first one's values.
+    fn all(e: &Val) -> Vec<Taken> {
+        let list = |name: &str| match get(&ENTRY, e, name) {
+            Val::Slice(Some(v)) => v.clone(),
+            _ => Vec::new(),
+        };
+        let first = Taken { path: s(e, "original"), uid: i(e, "uid"), gid: i(e, "gid"), mode: i(e, "mode"), mtime: i(e, "mtime") };
+        let known: Vec<Taken> = list("copies_as").iter().map(Taken::read).collect();
+        let mut all = vec![first];
+        for c in list("copies") {
+            let Val::Str(path) = c else { continue };
+            if !all.iter().any(|t| t.path == path) {
+                all.push(known.iter().find(|t| t.path == path).cloned().unwrap_or_else(|| Taken { path, ..all[0].clone() }));
+            }
+        }
+        all
+    }
+
+    fn read(copy: &Val) -> Taken {
+        let n = |name: &str| match get(&COPY, copy, name) {
+            Val::Int(n) => *n,
+            Val::Uint(n) => *n as i64,
+            _ => 0,
+        };
+        let path = gostruct::str_field(&COPY, copy, "path").to_string();
+        Taken { path, uid: n("uid"), gid: n("gid"), mode: n("mode"), mtime: n("mtime") }
+    }
+
+    /// Writes the places of an entry: the first one is its own, the others are its copies.
+    fn put(all: &[Taken], e: &mut Val) {
+        let Some((first, copies)) = all.split_first() else { return };
+        set(&ENTRY, e, "original", Val::Str(first.path.clone()));
+        set(&ENTRY, e, "uid", Val::Int(first.uid));
+        set(&ENTRY, e, "gid", Val::Int(first.gid));
+        set(&ENTRY, e, "mode", Val::Uint(first.mode as u64));
+        set(&ENTRY, e, "mtime", Val::Int(first.mtime));
+        let list = |of: &dyn Fn(&Taken) -> Val| Val::Slice((!copies.is_empty()).then(|| copies.iter().map(of).collect()));
+        set(&ENTRY, e, "copies", list(&|t| Val::Str(t.path.clone())));
+        let own = |t: &Taken| {
+            let path = Val::Str(t.path.clone());
+            Val::Struct(vec![path, Val::Int(t.uid), Val::Int(t.gid), Val::Uint(t.mode as u64), Val::Int(t.mtime)])
+        };
+        set(&ENTRY, e, "copies_as", list(&own));
+    }
+
+    /// Writes down one more place of an entry, or how the file was there this time.
+    fn add(self, e: &mut Val) {
+        let mut all = Taken::all(e);
+        match all.iter_mut().find(|t| t.path == self.path) {
+            Some(again) => *again = self,
+            None => all.push(self),
+        }
+        Taken::put(&all, e);
+    }
+}
+
+/// Whether a held file still has to go back to `path`.
+pub fn is_from(e: &Val, path: &str) -> bool {
+    Taken::all(e).iter().any(|t| t.path == path)
+}
+
+static PATHS: Ty = Ty::Slice(&Ty::Str);
+static BACK: Ty = Ty::Struct(
+    "immunity.Back",
+    &[gostruct::Field("by", &Ty::Str, false), gostruct::Field("back", &PATHS, false), gostruct::Field("left", &PATHS, false)],
+);
+
+/// What a release did.
+pub struct Released {
+    pub by: String,
+    /// The places the file is back in; of each other one that it is not, and why.
+    pub back: Vec<String>,
+    pub left: Vec<String>,
+}
+
+impl Released {
+    /// As one line, for whoever waits for work done apart.
+    pub fn to_line(&self) -> String {
+        let strs = |v: &[String]| Val::Slice(Some(v.iter().cloned().map(Val::Str).collect()));
+        gostruct::to_json(&BACK, &Val::Struct(vec![Val::Str(self.by.clone()), strs(&self.back), strs(&self.left)])).unwrap_or_default()
+    }
+
+    pub fn from_line(line: &str) -> Released {
+        let v = gostruct::unmarshal(&BACK, line.as_bytes()).0;
+        let strs = |name: &str| match get(&BACK, &v, name) {
+            Val::Slice(Some(v)) => v.iter().filter_map(|x| if let Val::Str(x) = x { Some(x.clone()) } else { None }).collect(),
+            _ => Vec::new(),
+        };
+        Released { by: gostruct::str_field(&BACK, &v, "by").to_string(), back: strs("back"), left: strs("left") }
+    }
+}
+
+/// How long one place that is a stranger's may take to get its file back: its folder can be on a file system that never answers.
+const STRANGERS_PLACE: Duration = Duration::from_secs(10);
+
+/// A hold done apart. Whoever does not wait for its end any longer ends it, and takes away the half of a sample it leaves behind.
+pub struct Holding {
+    /// None: it has answered.
+    work: Option<apart::Asked>,
+    samples: String,
+}
+
+impl Holding {
+    pub fn start(st: &Store, work: impl FnOnce() -> Result<String, String>) -> Result<Holding, String> {
+        Ok(Holding { work: Some(apart::Asked::start(work)?), samples: st.samples() })
+    }
+
+    /// The answer; None when there is none until `until`.
+    pub fn answer(&mut self, until: Instant) -> Option<Result<String, String>> {
+        let answer = self.work.as_mut()?.answer(until)?;
+        self.work = None;
+        Some(answer)
+    }
+}
+
+impl Drop for Holding {
+    fn drop(&mut self) {
+        let Some(work) = self.work.take() else { return };
+        let its = format!(".{}", work.pid());
+        drop(work); // (which kills it)
+        let _ = apart::soon(Duration::from_secs(1), || {
+            for e in std::fs::read_dir(&self.samples).into_iter().flatten().flatten() {
+                let name = e.file_name();
+                if name.as_bytes().starts_with(b".") && name.as_bytes().ends_with(its.as_bytes()) {
+                    let _ = std::fs::remove_file(e.path());
+                }
+            }
+            Ok(String::new())
+        });
+    }
+}
+
 /// The immunity store.
 pub struct Store {
     pub dir: String,
@@ -387,8 +655,12 @@ impl Store {
         crate::gopath::join(&[&self.dir, "immunity.json"])
     }
 
+    fn samples(&self) -> String {
+        crate::gopath::join(&[&self.dir, "samples"])
+    }
+
     fn sample(&self, sha: &str) -> String {
-        crate::gopath::join(&[&self.dir, "samples", &format!("{sha}.gz")])
+        crate::gopath::join(&[&self.samples(), &format!("{sha}.gz")])
     }
 
     /// Go's `Load`: the entries (None: no file).
@@ -403,14 +675,46 @@ impl Store {
         Ok(self.load()?.unwrap_or_default())
     }
 
+    /// The index's lock, held while the file lives. Only root can open it, so nobody else can hold it.
+    fn lock(&self) -> Result<std::fs::File, String> {
+        use std::os::unix::fs::OpenOptionsExt;
+        crate::gopath::mkdir_all(&self.dir, 0o750)?;
+        share(&self.dir, 0o750);
+        let p = crate::gopath::join(&[&self.dir, "immunity.lock"]);
+        let mut how = std::fs::File::options();
+        let f = how.write(true).create(true).truncate(false).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(&p);
+        let f = f.map_err(|e| goerr::path("open", &p, &e))?;
+        crate::safefs::lock_within(&f, LOCK_WAIT).map_err(|e| format!("{p}: {e}"))?;
+        Ok(f)
+    }
+
+    /// Reads the index, changes it and writes it, all under its lock (HEI-124): two at once, such as what a containment left
+    /// behind beside the next one, both keep what they wrote. `f` touches nothing but the store's own files.
+    pub(super) fn change<T>(&self, f: impl FnOnce(&mut Vec<Val>) -> Result<T, String>) -> Result<T, String> {
+        let _lock = self.lock()?;
+        let mut es = self.entries()?;
+        let done = f(&mut es)?;
+        self.save(&mut es)?;
+        Ok(done)
+    }
+
+    /// `change` for one entry; `gone` when it is not there any more.
+    pub(super) fn change_one(&self, sha: &str, gone: &str, f: impl FnOnce(&mut Val)) -> Result<Val, String> {
+        self.change(|es| {
+            let n = Self::find(es, sha).ok_or(gone)?;
+            f(&mut es[n]);
+            Ok(es[n].clone())
+        })
+    }
+
     /// Go's `save`: newest first, two-space JSON and a newline, readable by the heimdall group.
-    pub(super) fn save(&self, es: &mut [Val]) -> Result<(), String> {
+    fn save(&self, es: &mut [Val]) -> Result<(), String> {
         es.sort_by_key(|e| std::cmp::Reverse(t(e, "added")));
         let body = gostruct::to_json_indented(&crate::immunity::ENTRIES, &Val::Slice(Some(es.to_vec())), "  ").unwrap_or_default();
         crate::gopath::mkdir_all(&self.dir, 0o750)?;
         share(&self.dir, 0o750);
         let tmp = format!("{}.tmp", self.index());
-        crate::gopath::write_file(&tmp, format!("{body}\n").as_bytes(), 0o640)?;
+        crate::gopath::write_file(&tmp, format!("{body}\n").as_bytes(), 0o640).inspect_err(|_| drop(std::fs::remove_file(&tmp)))?;
         share(&tmp, 0o640);
         crate::gopath::rename(&tmp, &self.index())
     }
@@ -436,43 +740,65 @@ impl Store {
 
     /// Go's `KeepAs`: kept as a suspect (or the entry already there).
     pub fn keep_as(&self, path: &str, original: &str, reason: &str, source: &str) -> Result<Val, String> {
-        // (a program a containment found running: open already)
-        let mut f = if path.starts_with("/proc/self/fd/") {
-            std::fs::File::open(path).map_err(|e| goerr::path("open", path, &e))?
-        } else {
-            crate::safefs::open_no_links(path, rustix::fs::OFlags::RDONLY, 0)?
-        };
-        let m = f.metadata().map_err(|e| goerr::path("stat", path, &e))?;
-        if !m.is_file() {
-            return Err(format!("{path}: not a regular file"));
+        let f = crate::safefs::open_no_links(path, rustix::fs::OFlags::RDONLY, 0)?;
+        let b = content(&f, path)?;
+        self.keep(&b, original, reason, source, |e| Ok(e.clone()))
+    }
+
+    /// Keeps the sample and its entry, a suspect's (or takes the entry already there), then does `mark` with it under the same
+    /// lock. The sample is written before the lock is taken: it can be large.
+    fn keep<T>(
+        &self,
+        b: &[u8],
+        original: &str,
+        reason: &str,
+        source: &str,
+        mark: impl FnOnce(&mut Val) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let sha = hex_sha(b);
+        let there = |es: &[Val]| es.iter().position(|e| s(e, "sha256") == sha);
+        let samples = self.samples();
+        // (its own name is for whoever takes away what is left of a hold that was stopped: `Holding`, `sweep`)
+        let written = format!("{samples}/.{sha}.{}", std::process::id());
+        if there(&self.entries()?).is_none() {
+            crate::gopath::mkdir_all(&samples, 0o700)?;
+            sweep(&samples);
+            // (on a full disk half of it would stay, and take what little room there is)
+            crate::gopath::write_file(&written, &gzip(b, &crate::gopath::base(original)), 0o400)
+                .inspect_err(|_| drop(std::fs::remove_file(&written)))?;
         }
-        let mut b = Vec::new();
-        (&mut f).take(MAX_SIZE as u64 + 1).read_to_end(&mut b).map_err(|e| goerr::path("read", path, &e))?;
-        if b.len() > MAX_SIZE {
-            return Err(format!("{path}: larger than {} MiB", MAX_SIZE >> 20));
+        let mut new = false;
+        let done = self.change(|es| {
+            let n = match there(es) {
+                Some(n) => n,
+                None => {
+                    crate::gopath::rename(&written, &self.sample(&sha))?;
+                    new = true;
+                    let mut e = gostruct::zero(&ENTRY);
+                    set(&ENTRY, &mut e, "sha256", Val::Str(sha.clone()));
+                    set(&ENTRY, &mut e, "size", Val::Int(b.len() as i64));
+                    set(&ENTRY, &mut e, "kind", Val::Str(kind(&b[..b.len().min(512)]).into()));
+                    set(&ENTRY, &mut e, "original", Val::Str(original.into()));
+                    set(&ENTRY, &mut e, "reason", Val::Str(one_line(reason)));
+                    set(&ENTRY, &mut e, "source", Val::Str(source.into()));
+                    set(&ENTRY, &mut e, "added", Val::Time(now()));
+                    set(&ENTRY, &mut e, "status", Val::Str(SUSPECT.into()));
+                    es.push(e);
+                    es.len() - 1
+                }
+            };
+            mark(&mut es[n])
+        });
+        let _ = std::fs::remove_file(&written); // (another kept the same file meanwhile)
+        if new && done.is_err() {
+            // the index could not be written: a sample without an entry is nobody's
+            if let (Ok(_lock), Ok(es)) = (self.lock(), self.entries()) {
+                if there(&es).is_none() {
+                    let _ = std::fs::remove_file(self.sample(&sha));
+                }
+            }
         }
-        if b.len() < MIN_SIZE {
-            return Err(format!("{path}: only {} bytes; a fingerprint that small would match harmless files", b.len()));
-        }
-        let sha = hex_sha(&b);
-        let mut es = self.entries()?;
-        if let Some(old) = es.iter().find(|e| s(e, "sha256") == sha) {
-            return Ok(old.clone());
-        }
-        let mut e = gostruct::zero(&ENTRY);
-        set(&ENTRY, &mut e, "sha256", Val::Str(sha.clone()));
-        set(&ENTRY, &mut e, "size", Val::Int(b.len() as i64));
-        set(&ENTRY, &mut e, "kind", Val::Str(kind(&b[..b.len().min(512)]).into()));
-        set(&ENTRY, &mut e, "original", Val::Str(original.into()));
-        set(&ENTRY, &mut e, "reason", Val::Str(one_line(reason)));
-        set(&ENTRY, &mut e, "source", Val::Str(source.into()));
-        set(&ENTRY, &mut e, "added", Val::Time(now()));
-        set(&ENTRY, &mut e, "status", Val::Str(SUSPECT.into()));
-        crate::gopath::mkdir_all(&crate::gopath::join(&[&self.dir, "samples"]), 0o700)?;
-        crate::gopath::write_file(&self.sample(&sha), &gzip(&b, &crate::gopath::base(original)), 0o400)?;
-        es.push(e.clone());
-        self.save(&mut es)?;
-        Ok(e)
+        done
     }
 
     /// Go's `sampleBytes`: the sample back, checked against its fingerprint.
@@ -492,51 +818,139 @@ impl Store {
         crate::gopath::write_file(to, &b, 0o600)
     }
 
-    /// The reference's signature for a stored sample (written out to a temporary folder for ClamAV to read).
-    fn reference(&self, sha: &str) -> Result<Result<String, String>, String> {
-        let tmp = mkdir_temp()?;
-        let p = format!("{tmp}/sample");
-        let r = self.extract(sha, &p).map(|_| clamav(&p));
-        let _ = std::fs::remove_dir_all(&tmp);
-        r
+    /// The reference's word on each of some stored samples, written out to `tmp` for ClamAV to read, as many in one run as fit
+    /// there (its signatures take the longest to load). Each run's answers are given to `told` as soon as they are there.
+    fn references(&self, shas: &[&String], tmp: &Temp, told: &mut dyn FnMut(Vec<Answer>)) {
+        let at = |n: usize| if n == 0 { format!("{}/sample", tmp.0) } else { format!("{}/sample-{}", tmp.0, n + 1) };
+        let (mut asked, mut in_vain): (Vec<usize>, Vec<_>) = (Vec::new(), Vec::new());
+        let mut size = 0;
+        let mut scan = |asked: &mut Vec<usize>| {
+            let paths: Vec<Vec<u8>> = asked.iter().map(|&n| at(n).into_bytes()).collect();
+            let answers = ClamAv::new().answers(&paths);
+            told(asked.iter().zip(answers).map(|(&n, answer)| (shas[n].clone(), answer)).collect());
+            asked.drain(..).for_each(|n| drop(std::fs::remove_file(at(n))));
+        };
+        for (n, sha) in shas.iter().enumerate() {
+            let b = match self.sample_bytes(sha) {
+                Ok(b) => b,
+                Err(e) => {
+                    in_vain.push(((*sha).clone(), Err(e)));
+                    continue;
+                }
+            };
+            // (/tmp can be memory: no more of them there at a time than the largest one takes)
+            if size + b.len() > MAX_SIZE && !asked.is_empty() {
+                scan(&mut asked);
+                size = 0;
+            }
+            let write = || crate::gopath::write_file(&at(n), &b, 0o600).inspect_err(|_| drop(std::fs::remove_file(at(n))));
+            let mut written = write();
+            if written.is_err() && !asked.is_empty() {
+                // there may be room once the others are gone
+                scan(&mut asked);
+                size = 0;
+                written = write();
+            }
+            match written {
+                Err(e) => in_vain.push(((*sha).clone(), Err(e))),
+                Ok(()) => {
+                    size += b.len();
+                    asked.push(n);
+                }
+            }
+        }
+        if !asked.is_empty() {
+            scan(&mut asked);
+        }
+        if !in_vain.is_empty() {
+            told(in_vain);
+        }
+    }
+
+    /// Asks ClamAV about samples that are kept already, and writes what it says into their entries, run by run: should this be
+    /// stopped, what is known is known. What is not a stranger's comes first, and never in one run with what is: a file can be made
+    /// to stop ClamAV. An entry ClamAV gave no answer about stays `unscanned`; the error is why (the first, and of how many more).
+    /// `tmp` may be the reason why there is no folder for it: any account can fill /tmp, and that holds up nothing but the answer.
+    pub fn judge(&self, shas: &[String], tmp: &Result<Temp, String>) -> Result<(), String> {
+        let tmp = tmp.as_ref().map_err(String::clone)?;
+        let (es, accounts) = (self.entries()?, Accounts::load());
+        let of = |sha: &str| match Self::find(&es, sha) {
+            // (what a guest wanted to hand out has no account of this computer)
+            Some(n) if s(&es[n], "source") != "limbo" => accounts.whose(i(&es[n], "uid") as u32),
+            _ => Whose::Stranger,
+        };
+        let (theirs, ours): (Vec<&String>, Vec<&String>) = shas.iter().partition(|sha| of(sha) == Whose::Stranger);
+        let mut failed: Vec<String> = Vec::new();
+        for shas in [ours, theirs] {
+            self.references(&shas, tmp, &mut |answers| {
+                let written = self.change(|es| {
+                    for (sha, answer) in &answers {
+                        let Some(n) = Self::find(es, sha) else { continue };
+                        let undecided = [HELD, SUSPECT].contains(&s(&es[n], "status").as_str());
+                        set(&ENTRY, &mut es[n], "unscanned", Val::Bool(undecided && answer.is_err()));
+                        let known = answer.as_ref().ok().filter(|sig| !sig.is_empty() && !sig.starts_with("Heimdall.Immunity."));
+                        if let Some(sig) = known.filter(|_| undecided) {
+                            set(&ENTRY, &mut es[n], "status", Val::Str(REFERENCE.into()));
+                            set(&ENTRY, &mut es[n], "clamav", Val::Str(sig.clone()));
+                            set(&ENTRY, &mut es[n], "confirmed", Val::Time(now()));
+                        }
+                    }
+                    Ok(())
+                });
+                match written {
+                    Ok(()) => failed.extend(answers.into_iter().filter_map(|(_, answer)| answer.err())),
+                    Err(e) => failed.push(e),
+                }
+            });
+        }
+        match failed.len() {
+            0 => Ok(()),
+            1 => Err(failed.remove(0)),
+            n => Err(format!("{} (and {} more files)", failed[0], n - 1)),
+        }
     }
 
     /// Go's `Confirm`.
     pub fn confirm(&self, sha: &str) -> Result<Val, String> {
-        let mut es = self.entries()?;
+        let es = self.entries()?;
         let Some(n) = Self::find(&es, sha) else {
             return Err(format!("no sample {sha} (heimdalld immunity list)"));
         };
-        let sig = self.reference(&s(&es[n], "sha256"))?.map_err(|e| format!("the reference (ClamAV) could not check it: {e}"))?;
-        if !sig.is_empty() && !sig.starts_with("Heimdall.Immunity.") {
-            set(&ENTRY, &mut es[n], "status", Val::Str(REFERENCE.into()));
-            set(&ENTRY, &mut es[n], "clamav", Val::Str(sig));
-            set(&ENTRY, &mut es[n], "confirmed", Val::Time(now()));
-            let e = es[n].clone();
-            self.save(&mut es)?;
-            return Ok(e);
+        let full = s(&es[n], "sha256");
+        let mut sig = Err("not asked".to_string());
+        self.references(&[&full], &Temp::new()?, &mut |answers| answers.into_iter().for_each(|(_, answer)| sig = answer));
+        let sig = sig.map_err(|e| format!("the reference (ClamAV) could not check it: {e}"))?;
+        let known = !sig.is_empty() && !sig.starts_with("Heimdall.Immunity.");
+        let e = self.change_one(&full, "the sample was forgotten meanwhile", |e| {
+            set(&ENTRY, e, "status", Val::Str(if known { REFERENCE } else { IMMUNE }.into()));
+            if known {
+                set(&ENTRY, e, "clamav", Val::Str(sig));
+            }
+            set(&ENTRY, e, "confirmed", Val::Time(now()));
+            set(&ENTRY, e, "unscanned", Val::Bool(false));
+        })?;
+        if !known {
+            self.export()?;
         }
-        set(&ENTRY, &mut es[n], "status", Val::Str(IMMUNE.into()));
-        set(&ENTRY, &mut es[n], "confirmed", Val::Time(now()));
-        let e = es[n].clone();
-        self.save(&mut es)?;
-        self.export()?;
         Ok(e)
     }
 
     /// Go's `Forget`.
     pub fn forget(&self, sha: &str) -> Result<(), String> {
-        let mut es = self.entries()?;
-        let Some(n) = Self::find(&es, sha) else { return Err(format!("no sample {sha}")) };
-        let full = s(&es[n], "sha256");
-        es.remove(n);
-        self.save(&mut es)?;
-        let _ = std::fs::remove_file(self.sample(&full));
+        let gone = || format!("no sample {sha}");
+        Self::find(&self.entries()?, sha).ok_or_else(gone)?;
+        self.change(|es| {
+            let e = es.remove(Self::find(es, sha).ok_or_else(gone)?);
+            let _ = std::fs::remove_file(self.sample(&s(&e, "sha256")));
+            Ok(())
+        })?;
         self.export()
     }
 
     /// Go's `Export`: ClamAV's .hsb file from the immune entries, or none.
     pub fn export(&self) -> Result<(), String> {
+        // (an index that never was needs no lock, and leaves no folder)
+        let _lock = if std::fs::metadata(&self.dir).is_ok() { Some(self.lock()?) } else { None };
         let es = self.entries()?;
         let mut lines: Vec<String> = es
             .iter()
@@ -556,121 +970,313 @@ impl Store {
         crate::gopath::rename(&tmp, &self.signatures)
     }
 
-    /// Go's `Hold`: kept, asked of ClamAV, and the original moved away.
-    pub fn hold(&self, from: &str, original: &str, reason: &str, source: &str) -> Result<Val, String> {
-        let abs = crate::gopath::abs(original)?;
-        for p in NEVER {
-            if abs.starts_with(p) {
-                return Err(format!("{abs}: files under {p} are never moved"));
-            }
-        }
-        if let Some(pkg) = owned_by_package(&abs) {
-            return Err(format!("{abs} belongs to the package {pkg}: never moved (sudo pacman -Qkk {pkg} checks it)"));
-        }
-        let info = std::fs::symlink_metadata(&abs).map_err(|e| goerr::path("lstat", &abs, &e))?;
-        if !info.is_file() {
-            return Err(format!("{abs}: not a regular file"));
-        }
-        let e = self.keep_as(from, &abs, reason, source)?;
-        let sha = s(&e, "sha256");
-        let mut es = self.entries()?;
-        let n = Self::find(&es, &sha).ok_or("the sample is missing from the index")?;
-        let status = s(&es[n], "status");
-        if status == HELD || status == IMMUNE || status == REFERENCE {
-            if abs != s(&es[n], "original") {
-                std::fs::remove_file(&abs).map_err(|er| goerr::path("remove", &abs, &er))?;
-                let mut copies = match get(&ENTRY, &es[n], "copies") {
-                    Val::Slice(Some(c)) => c.clone(),
-                    _ => Vec::new(),
-                };
-                copies.push(Val::Str(abs.clone()));
-                set(&ENTRY, &mut es[n], "copies", Val::Slice(Some(copies)));
-            }
-            let e = es[n].clone();
-            self.save(&mut es)?;
-            return Ok(e);
-        }
-        if status == RELEASED && s(&es[n], "original") == abs {
-            return Err(format!("{abs} was judged good and released before: left alone"));
-        }
-        let e = &mut es[n];
-        set(&ENTRY, e, "status", Val::Str(HELD.into()));
-        set(&ENTRY, e, "held_at", Val::Time(now()));
-        set(&ENTRY, e, "mode", Val::Uint((info.permissions().mode() & 0o777) as u64));
-        set(&ENTRY, e, "mtime", Val::Int(crate::safefs::mtime_nanos(&info)));
-        set(&ENTRY, e, "original", Val::Str(abs.clone()));
-        set(&ENTRY, e, "reason", Val::Str(one_line(reason)));
-        set(&ENTRY, e, "source", Val::Str(source.into()));
-        set(&ENTRY, e, "uid", Val::Int(info.uid() as i64));
-        set(&ENTRY, e, "gid", Val::Int(info.gid() as i64));
-        if let Some(seen) = self.inventory().get(abs.as_bytes()) {
-            if seen.sha256 == sha {
-                set(&ENTRY, e, "seen_since", Val::Time(seen.first_seen));
-            }
-        }
-        let kind = s(e, "kind");
-        if let Ok(b) = self.sample_bytes(&sha) {
-            set(&ENTRY, &mut es[n], "report", make_report(&b, &kind));
-        }
-        if let Ok(Ok(sig)) = self.reference(&sha) {
-            if !sig.is_empty() && !sig.starts_with("Heimdall.Immunity.") {
-                set(&ENTRY, &mut es[n], "status", Val::Str(REFERENCE.into()));
-                set(&ENTRY, &mut es[n], "clamav", Val::Str(sig));
-                set(&ENTRY, &mut es[n], "confirmed", Val::Time(now()));
-            }
-        }
-        if let Err(er) = std::fs::remove_file(&abs) {
-            if er.kind() != std::io::ErrorKind::NotFound {
-                return Err(format!("kept, but the original could not be moved: {}", goerr::path("remove", &abs, &er)));
-            }
-        }
-        let e = es[n].clone();
-        self.save(&mut es)?;
-        Ok(e)
+    /// The first half of Go's `Hold`: a file into quarantine. The copy is kept and the original removed, which is quick and what
+    /// protects; ClamAV is asked after (`judge`), and until then the entry says `unscanned`.
+    ///
+    /// The path may be an ordinary account's doing: what its process shows, or a file in its folder. So only the very file
+    /// whose copy was kept is removed, in the folder it was found in (`safefs::place`), whatever is at the path meanwhile. A
+    /// file that is not at its path (a program from a process with folders of its own, one on a file system root does not see)
+    /// or cannot be removed stays; then the copy is kept as a suspect and the entry says why. The same for one at a place from which
+    /// nothing is ever moved: such a place can be empty after the next start.
+    ///
+    /// `opened`: the file, when it was opened before (O_PATH is enough), and `path` is only what it was called. `stranger`: the
+    /// account that ran it, when that is not hers: only a file of its own is taken from its place, for anybody can start
+    /// anybody's program under any name.
+    pub fn quarantine(
+        &self,
+        opened: Option<&std::fs::File>,
+        path: &str,
+        reason: &str,
+        source: &str,
+        stranger: Option<u32>,
+    ) -> Result<Kept, String> {
+        self.take_away(opened, path, reason, source, stranger, never_moved)
     }
 
-    /// Go's `Release`: put back exactly, as its owner, never over a file there now.
-    pub fn release(&self, sha: &str, by: &str) -> Result<Val, String> {
-        let mut es = self.entries()?;
-        let Some(n) = Self::find(&es, sha) else { return Err(format!("no sample {sha}")) };
-        let e = es[n].clone();
-        let status = s(&e, "status");
-        let original = s(&e, "original");
-        if status != HELD && status != SUSPECT {
-            return Err(format!("{original} is {status}: only a held file can be released (forget it first if this was a mistake)"));
-        }
-        if status == HELD {
-            let b = self.sample_bytes(&s(&e, "sha256"))?;
-            let f = crate::safefs::File { data: b, mode: i(&e, "mode") as u32, mtime: Some(i(&e, "mtime")), exclusive: true };
-            let (uid, gid) = (i(&e, "uid") as u32, i(&e, "gid") as u32);
-            crate::safefs::put_as(&original, &f, uid, gid)
-                .map_err(|er| format!("{original}: {er} (if something is there now, move it away first)"))?;
-            if let Val::Slice(Some(copies)) = get(&ENTRY, &e, "copies") {
-                for c in copies {
-                    if let Val::Str(c) = c {
-                        let _ = crate::safefs::put_as(c, &f, uid, gid);
+    /// `never`: why nothing is moved from a path.
+    fn take_away(
+        &self,
+        opened: Option<&std::fs::File>,
+        path: &str,
+        reason: &str,
+        source: &str,
+        stranger: Option<u32>,
+        never: impl FnOnce(&str) -> Option<String>,
+    ) -> Result<Kept, String> {
+        let abs = crate::gopath::abs(path)?;
+        let (f, mut place) = match opened {
+            // (a process's own link to its program: the path itself is too long to be read)
+            Some(o) if abs.starts_with("/proc/") => (reopen(o, &abs)?, Err("its path is longer than can be read".into())),
+            Some(o) => {
+                let f = reopen(o, &abs)?;
+                let place = crate::safefs::place(&abs, &f);
+                (f, place)
+            }
+            None => {
+                let plain = |m: std::fs::Metadata| if m.is_file() { Ok(()) } else { Err(format!("{abs}: not a regular file")) };
+                let open = || {
+                    plain(std::fs::symlink_metadata(&abs).map_err(|e| goerr::path("lstat", &abs, &e))?)?;
+                    // (what it is by now is known before it is opened to be read)
+                    let f = crate::safefs::open_no_links(path, rustix::fs::OFlags::PATH, 0)?;
+                    plain(f.metadata().map_err(|e| goerr::path("stat", &abs, &e))?)?;
+                    reopen(&f, &abs)
+                };
+                let f = match open() {
+                    Ok(f) => f,
+                    Err(e) => {
+                        // gone, as another containment was faster, or this one's first try? then it is held
+                        let held = |e: &Val| s(e, "status") == HELD && is_from(e, &abs);
+                        let gone = std::fs::symlink_metadata(&abs).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+                        let Some(entry) = (if gone { self.entries()?.into_iter().find(held) } else { None }) else { return Err(e) };
+                        let entry = self.change_one(&s(&entry, "sha256"), "forgotten", |e| Left::finished(e, &abs))?;
+                        return Ok(Kept { entry, fate: Fate::Moved, left: None });
                     }
+                };
+                let place = crate::safefs::place(&abs, &f);
+                (f, place)
+            }
+        };
+        if let Some(why) = place.is_ok().then(|| never(&abs)).flatten() {
+            place = Err(why);
+        }
+        let b = content(&f, path)?;
+        let info = f.metadata().map_err(|e| goerr::path("stat", &abs, &e))?;
+        if let Some(uid) = stranger.filter(|uid| place.is_ok() && *uid != info.uid()) {
+            place = Err(format!("it belongs to uid {}, and it was uid {uid} that ran it", info.uid()));
+        }
+        // (nlink 0: deleted, and only a process still has it)
+        let deleted = place.is_err() && info.nlink() == 0;
+        let taken = Taken {
+            path: abs.clone(),
+            uid: info.uid().into(),
+            gid: info.gid().into(),
+            mode: (info.permissions().mode() & 0o777).into(),
+            mtime: crate::safefs::mtime_nanos(&info),
+        };
+        let before = self.keep(&b, &abs, reason, source, |e| {
+            let status = s(e, "status");
+            if [HELD, IMMUNE, REFERENCE].contains(&status.as_str()) {
+                // written before the file goes too, as below
+                let known = Taken::all(e).into_iter().find(|t| t.path == abs);
+                if place.is_ok() && s(e, "original") != abs {
+                    taken.clone().add(e);
+                    // (one place more than are named would be said to stay for good)
+                    let left = Left::of(e);
+                    if left.copies.len() < Left::MOST {
+                        left.copy(&abs, Some(UNFINISHED)).put(e);
+                    }
+                }
+                return Ok(Some((e.clone(), known)));
+            }
+            if status == RELEASED && (s(e, "original") == abs || place.is_err()) {
+                return Err(format!("{abs} was judged good and released before: left alone"));
+            }
+            // written before the file goes: should this end between the two, the owner finds it
+            let (status, left) = match &place {
+                Ok(_) => (HELD, UNFINISHED.into()),
+                Err(_) if deleted => (SUSPECT, String::new()),
+                Err(why) => (SUSPECT, not_moved(why)),
+            };
+            set(&ENTRY, e, "status", Val::Str(status.into()));
+            Left::own(e, &left);
+            set(&ENTRY, e, "unscanned", Val::Bool(true));
+            set(&ENTRY, e, "held_at", Val::Time(now()));
+            set(&ENTRY, e, "reason", Val::Str(one_line(reason)));
+            set(&ENTRY, e, "source", Val::Str(source.into()));
+            Taken::put(std::slice::from_ref(&taken), e);
+            Ok(None)
+        })?;
+        let removed = place.map(|p| p.remove());
+        let names = f.metadata().map_or(0, |m| m.nlink());
+        let (fate, left) = match removed {
+            Ok(Ok(())) => {
+                // (counted before too: an overlay goes on counting the lower file's name, which its mark hides)
+                let more = names.min(info.nlink().saturating_sub(1));
+                (Fate::Moved, (more > 0).then(|| format!("the file had {more} more names (hard links), which were not removed")))
+            }
+            // somebody was faster: another containment, or who owns it
+            Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+                let left = "it was gone from there when it was to be removed, and may have another name now";
+                (Fate::Moved, (names > 0 && names >= info.nlink()).then(|| left.into()))
+            }
+            Ok(Err(e)) => (Fate::Stays, Some(goerr::path("remove", &abs, &e))),
+            Err(_) if deleted => (Fate::Gone, None),
+            Err(why) => (Fate::Stays, Some(why)),
+        };
+        // what the entry says of the file itself
+        let own = match (&left, fate) {
+            (Some(why), Fate::Stays) => not_moved(why),
+            (left, _) => left.clone().unwrap_or_default(),
+        };
+        let sha = hex_sha(&b);
+        let gone = "the sample was forgotten meanwhile";
+        let entry = match before {
+            // held from another place: what is to be said of this one is said too
+            Some((e, known)) if s(&e, "original") != abs => self.change_one(&sha, gone, |e| {
+                Left::of(e).copy(&abs, left.as_deref().filter(|_| fate == Fate::Stays)).put(e);
+                if fate == Fate::Stays {
+                    let others: Vec<Taken> = Taken::all(e).into_iter().filter(|t| t.path != abs).collect();
+                    Taken::put(&others, e);
+                    known.into_iter().for_each(|before| before.add(e));
+                }
+            })?,
+            // the same file: it was put back there
+            Some((e, _)) if *get(&ENTRY, &e, "report") != Val::Ptr(None) => self.change_one(&sha, gone, |e| Left::own(e, &own))?,
+            // new, or the second try after a hold that was stopped halfway
+            _ => {
+                let seen = if fate == Fate::Moved { self.inventory().remove(abs.as_bytes()) } else { None };
+                let report = make_report(&b, kind(&b[..b.len().min(512)]));
+                self.change_one(&sha, gone, |e| {
+                    if fate == Fate::Stays && s(e, "status") == HELD {
+                        set(&ENTRY, e, "status", Val::Str(SUSPECT.into()));
+                    }
+                    Left::own(e, &own);
+                    if let Some(seen) = seen.filter(|seen| seen.sha256 == sha) {
+                        set(&ENTRY, e, "seen_since", Val::Time(seen.first_seen));
+                    }
+                    set(&ENTRY, e, "report", report);
+                })?
+            }
+        };
+        // (deleted by another containment, which holds it)
+        let fate = if fate == Fate::Gone && s(&entry, "status") == HELD { Fate::Moved } else { fate };
+        Ok(Kept { entry, fate, left })
+    }
+
+    /// Looks again at the entries whose file was being removed when somebody was stopped, before they are shown: is that very file,
+    /// by its content, still where it was? What is gone is said no more; what cannot be told stays as it is written. For
+    /// ten seconds altogether, and each apart: the folder can be an account's own.
+    pub fn settle(&self) {
+        let limit = Duration::from_secs(10);
+        let until = Instant::now() + limit;
+        for e in self.entries().unwrap_or_default().iter() {
+            for Taken { path, .. } in Taken::all(e).into_iter().filter(|t| Left::halfway(e, &t.path)) {
+                let left = until.saturating_duration_since(Instant::now()).min(limit / 2);
+                let look = || Ok(if gone_from(&path, i(e, "size"), &s(e, "sha256")) { "gone" } else { "there" }.into());
+                if apart::within(left, look).is_ok_and(|said| said == "gone") {
+                    let _ = self.change_one(&s(e, "sha256"), "forgotten", |e| Left::finished(e, &path));
                 }
             }
         }
-        set(&ENTRY, &mut es[n], "status", Val::Str(RELEASED.into()));
-        set(&ENTRY, &mut es[n], "released", Val::Time(now()));
-        set(&ENTRY, &mut es[n], "released_by", Val::Str(by.into()));
-        let e = es[n].clone();
-        self.save(&mut es)?;
-        Ok(e)
     }
 
-    /// Go's `ReleaseIfProven`.
-    pub fn release_if_proven(&self, sha: &str, proof: &Proof) -> Result<Val, String> {
-        let es = self.entries()?;
-        let Some(n) = Self::find(&es, sha) else { return Err(format!("no sample {sha}")) };
-        match proof.check(&es[n]) {
-            Some(why) => self.release(&s(&es[n], "sha256"), &format!("proof: {why}")),
-            None => {
-                Err("no proof that it was there before: the owner decides (Settings > Security, or sudo heimdalld immunity release)".into())
+    /// Go's `Hold`: into quarantine, then asked of ClamAV; and why that gave no answer, if so ("": it did, or it was not asked). A
+    /// file that could not be moved is an error, its copy kept.
+    pub fn hold(&self, path: &str, reason: &str, source: &str, tmp: &Result<Temp, String>) -> Result<(Val, String), String> {
+        self.settle();
+        let abs = crate::gopath::abs(path)?;
+        if let Some(why) = never_moved(&abs) {
+            // (in Go's words)
+            return Err(why.strip_prefix("it belongs").map_or_else(|| format!("{abs}: {why}"), |rest| format!("{abs} belongs{rest}")));
+        }
+        let kept = self.take_away(None, path, reason, source, None, |_| None)?;
+        let sha = s(&kept.entry, "sha256");
+        let new = unscanned(&kept.entry);
+        let trouble = if new { self.judge(std::slice::from_ref(&sha), tmp).err().unwrap_or_default() } else { String::new() };
+        match kept.left {
+            Some(why) if kept.fate == Fate::Stays => Err(format!("kept, but the original could not be moved: {why}")),
+            _ if !new => Ok((kept.entry, trouble)),
+            _ => {
+                let mut es = self.entries()?;
+                let n = Self::find(&es, &sha).ok_or("the sample is missing from the index")?;
+                Ok((es.swap_remove(n), trouble))
             }
         }
+    }
+
+    /// Go's `Release`: put back exactly, as its owner, never over a file there now; and to every place it was taken from, each file
+    /// as it was there. What does not get back somewhere stays held for that place. It ends at `until` at the latest: first come
+    /// the places that are no stranger's, and what a stranger's folder does holds up none of them.
+    pub fn release(&self, sha: &str, by: &str, until: Instant) -> Result<Released, String> {
+        let mut es = self.entries()?;
+        let Some(n) = Self::find(&es, sha) else { return Err(format!("no sample {sha}")) };
+        let e = es.swap_remove(n);
+        let (status, original, full) = (s(&e, "status"), s(&e, "original"), s(&e, "sha256"));
+        if status != HELD && status != SUSPECT {
+            return Err(format!("{original} is {status}: only a held file can be released (forget it first if this was a mistake)"));
+        }
+        let mut done = Released { by: by.into(), back: Vec::new(), left: Vec::new() };
+        if status == HELD {
+            let mut f = crate::safefs::File { data: self.sample_bytes(&full)?, exclusive: true, ..Default::default() };
+            let accounts = Accounts::load();
+            let theirs = |t: &Taken| accounts.whose(t.uid as u32) == Whose::Stranger;
+            let mut places = Taken::all(&e);
+            places.sort_by_key(theirs);
+            for t in places {
+                (f.mode, f.mtime) = (t.mode as u32, Some(t.mtime));
+                let left = until.saturating_duration_since(Instant::now());
+                let limit = if theirs(&t) { left.min(STRANGERS_PLACE) } else { left };
+                let put = || match crate::safefs::put_as(&t.path, &f, t.uid as u32, t.gid as u32) {
+                    // (put back by a release that was stopped before it was written down)
+                    Err(_) if is_back(&t, i(&e, "size"), &full) => Ok(String::new()),
+                    other => other.map(|()| String::new()),
+                };
+                match apart::within(limit, put) {
+                    Ok(_) => done.back.push(t.path),
+                    Err(e) => done.left.push(format!("{}: {e} (if something is there now, move it away first)", t.path)),
+                }
+            }
+            if done.back.is_empty() {
+                return Ok(done);
+            }
+        } else {
+            done.back.push(original);
+        }
+        self.change_one(&full, "it was put back, but forgotten meanwhile", |e| {
+            // (or it was taken from another place meanwhile)
+            let left: Vec<Taken> = Taken::all(e).into_iter().filter(|t| status == HELD && !done.back.contains(&t.path)).collect();
+            if !left.is_empty() {
+                if done.back.contains(&s(e, "original")) {
+                    Left::own(e, "");
+                }
+                return Taken::put(&left, e);
+            }
+            set(&ENTRY, e, "status", Val::Str(RELEASED.into()));
+            set(&ENTRY, e, "released", Val::Time(now()));
+            set(&ENTRY, e, "released_by", Val::Str(by.into()));
+            set(&ENTRY, e, "left_in_place", Val::Str(String::new()));
+            set(&ENTRY, e, "unscanned", Val::Bool(false));
+        })?;
+        Ok(done)
+    }
+
+    /// Go's `ReleaseIfProven`. That a file was there before says nothing about what it is: one that ClamAV has given no answer about
+    /// is asked about first (in `tmp`; None: that was just tried), and stays when it is known, or when there is still no answer.
+    /// Where there is no ClamAV the proof has to do.
+    pub fn release_if_proven(
+        &self,
+        sha: &str,
+        proof: &Proof,
+        tmp: Option<&Result<Temp, String>>,
+        until: Instant,
+    ) -> Result<Released, String> {
+        let entry = || {
+            let mut es = self.entries()?;
+            let n = Self::find(&es, sha).ok_or_else(|| format!("no sample {sha}"))?;
+            Ok::<Val, String>(es.swap_remove(n))
+        };
+        let known = |e: &Val| (s(e, "status") == REFERENCE).then(|| format!("ClamAV knows it as {}: it stays", s(e, "clamav")));
+        let e = entry()?;
+        if let Some(why) = known(&e) {
+            return Err(why);
+        }
+        let full = s(&e, "sha256");
+        let why = proof.check(&e).ok_or(NO_PROOF)?;
+        if unscanned(&e) && ClamAv::new().available() {
+            let trouble = tmp.and_then(|tmp| self.judge(std::slice::from_ref(&full), tmp).err());
+            let e = entry()?;
+            if let Some(why) = known(&e) {
+                return Err(format!("it was there before, but {why}"));
+            }
+            if unscanned(&e) {
+                let trouble = trouble.map(|t| format!(" ({t})")).unwrap_or_default();
+                return Err(format!(
+                    "it was there before, but ClamAV gave no answer about it{trouble}: it stays; sudo heimdalld immunity release {} puts it back all the same",
+                    &full[..full.len().min(12)]
+                ));
+            }
+        }
+        self.release(&full, &format!("proof: {why}"), until)
     }
 
     /// Go's `TakeFromLimbo`.
@@ -689,24 +1295,19 @@ impl Store {
         if s(&e, "status") != SUSPECT || s(&e, "source") != "limbo" {
             return Ok(e);
         }
-        let mut es = self.entries()?;
-        let Some(n) = Self::find(&es, &sha) else {
-            return Err(format!("sample {sha} missing from the index right after it was kept"));
-        };
-        let kind = s(&es[n], "kind");
+        let missing = format!("sample {sha} missing from the index right after it was kept");
         if let Ok(b) = self.sample_bytes(&sha) {
-            set(&ENTRY, &mut es[n], "report", make_report(&b, &kind));
+            let report = make_report(&b, &s(&e, "kind"));
+            self.change_one(&sha, &missing, |e| {
+                set(&ENTRY, e, "report", report);
+                set(&ENTRY, e, "unscanned", Val::Bool(true));
+            })?;
         }
-        if let Ok(Ok(sig)) = self.reference(&sha) {
-            if !sig.is_empty() && !sig.starts_with("Heimdall.Immunity.") {
-                set(&ENTRY, &mut es[n], "status", Val::Str(REFERENCE.into()));
-                set(&ENTRY, &mut es[n], "clamav", Val::Str(sig));
-                set(&ENTRY, &mut es[n], "confirmed", Val::Time(now()));
-            }
-        }
-        let e = es[n].clone();
-        self.save(&mut es)?;
-        Ok(e)
+        // (without an answer the entry goes on saying so, and the next run asks again)
+        let _ = self.judge(std::slice::from_ref(&sha), &Temp::new());
+        let mut es = self.entries()?;
+        let n = Self::find(&es, &sha).ok_or(missing)?;
+        Ok(es.swap_remove(n))
     }
 
     fn inventory_path(&self) -> String {
@@ -762,11 +1363,83 @@ impl Store {
         let Some(n) = Self::find(&es, sha) else { return Err(format!("no sample {sha}")) };
         let full = s(&es[n], "sha256");
         let a = l.run(self, &full);
-        let mut es = self.entries()?;
-        let Some(n) = Self::find(&es, &full) else { return Err("the sample was forgotten during its analysis".into()) };
-        set(&ENTRY, &mut es[n], "analysis", Val::Ptr(Some(Box::new(a.clone()))));
-        self.save(&mut es)?;
+        self.change_one(&full, "the sample was forgotten during its analysis", |e| {
+            set(&ENTRY, e, "analysis", Val::Ptr(Some(Box::new(a.clone()))));
+        })?;
         Ok(a)
+    }
+}
+
+/// The file `o` (O_PATH), to be read.
+fn reopen(o: &std::fs::File, path: &str) -> Result<std::fs::File, String> {
+    crate::safefs::reopen(o).map_err(|e| goerr::path("open", path, &e))
+}
+
+/// What an entry says of a file that is still where it was.
+fn not_moved(why: &str) -> String {
+    format!("not moved: {}", Left::word(why))
+}
+
+/// Why a file at `path` is never moved from there, if it is so.
+fn never_moved(path: &str) -> Option<String> {
+    if let Some(p) = NEVER.iter().find(|p| path.starts_with(**p)) {
+        return Some(format!("files under {p} are never moved"));
+    }
+    owned_by_package(path).map(|pkg| format!("it belongs to the package {pkg}: never moved (sudo pacman -Qkk {pkg} checks it)"))
+}
+
+/// Whether the file of `size` with that content is at its place again, its account's and with its mode. Not when it cannot be told.
+fn is_back(t: &Taken, size: i64, sha: &str) -> bool {
+    let as_it_was = |m: &std::fs::Metadata| {
+        let (uid, gid, mode) = (m.uid().into(), m.gid().into(), i64::from(m.permissions().mode() & 0o777));
+        m.is_file() && m.len() as i64 == size && (uid, gid, mode) == (t.uid, t.gid, t.mode)
+    };
+    std::fs::symlink_metadata(&t.path).is_ok_and(|m| as_it_was(&m))
+        && crate::safefs::open_no_links(&t.path, rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::NONBLOCK, 0)
+            .and_then(|f| content(&f, &t.path))
+            .is_ok_and(|b| hex_sha(&b) == sha)
+}
+
+/// Whether the file of `size` with that content is no longer at `path`. Not when it cannot be told.
+fn gone_from(path: &str, size: i64, sha: &str) -> bool {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    match std::fs::symlink_metadata(path) {
+        Err(e) => matches!(e.kind(), NotFound | NotADirectory),
+        Ok(m) if !m.is_file() || m.len() as i64 != size => true,
+        Ok(_) => crate::safefs::open_no_links(path, rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::NONBLOCK, 0)
+            .and_then(|f| content(&f, path))
+            .is_ok_and(|b| hex_sha(&b) != sha),
+    }
+}
+
+/// What an open file holds, if immunity can keep it; `path` for the errors.
+fn content(f: &std::fs::File, path: &str) -> Result<Vec<u8>, String> {
+    let m = f.metadata().map_err(|e| goerr::path("stat", path, &e))?;
+    if !m.is_file() {
+        return Err(format!("{path}: not a regular file"));
+    }
+    let too_large = || format!("{path}: larger than {} MiB", MAX_SIZE >> 20);
+    if m.len() > MAX_SIZE as u64 {
+        return Err(too_large()); // (not read: an account can make a file of any size)
+    }
+    let mut b = Vec::new();
+    f.take(MAX_SIZE as u64 + 1).read_to_end(&mut b).map_err(|e| goerr::path("read", path, &e))?;
+    if b.len() > MAX_SIZE {
+        return Err(too_large());
+    }
+    if b.len() < MIN_SIZE {
+        return Err(format!("{path}: only {} bytes; a fingerprint that small would match harmless files", b.len()));
+    }
+    Ok(b)
+}
+
+/// Removes samples somebody was stopped at writing (hidden names, a day old).
+fn sweep(samples: &str) {
+    let old = |m: std::fs::Metadata| m.modified().is_ok_and(|t| t.elapsed().is_ok_and(|a| a.as_secs() > 24 * 3600));
+    for e in std::fs::read_dir(samples).into_iter().flatten().flatten() {
+        if e.file_name().as_bytes().starts_with(b".") && e.metadata().is_ok_and(old) {
+            let _ = std::fs::remove_file(e.path());
+        }
     }
 }
 
@@ -1228,6 +1901,436 @@ pub fn analysis_fields(a: &Val) -> (String, String, String, String) {
         _ => String::new(),
     };
     (g("status"), g("run_id"), g("error"), g("output"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A store of its own, and a folder for files, in one temporary folder.
+    struct Made(String, Store);
+
+    impl Made {
+        fn new(tag: &str) -> Made {
+            let d = std::env::temp_dir().join(format!("heimdall-store-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(d.join("files/other")).unwrap();
+            let d = d.to_string_lossy().into_owned();
+            let st = Store { dir: format!("{d}/store"), signatures: format!("{d}/signatures.hsb") };
+            Made(d, st)
+        }
+
+        /// A file with content of its own, long enough to be kept.
+        fn file(&self, name: &str, what: &str) -> String {
+            let p = format!("{}/files/{name}", self.0);
+            std::fs::write(&p, format!("{what}: {}", "something to keep ".repeat(8))).unwrap();
+            p
+        }
+
+        fn quarantine(&self, opened: Option<&std::fs::File>, path: &str) -> Kept {
+            self.1.quarantine(opened, path, "a test", "containment", None).unwrap()
+        }
+
+        /// The entry of a file with that content, as it was before `quarantine` finished with it.
+        fn halfway(&self, path: &str) -> String {
+            let sha = s(&self.quarantine(None, path).entry, "sha256");
+            let unfinished = |e: &mut Val| {
+                Left::own(e, UNFINISHED);
+                set(&ENTRY, e, "report", Val::Ptr(None));
+            };
+            self.1.change_one(&sha, "gone", unfinished).unwrap();
+            sha
+        }
+
+        fn left(&self, sha: &str) -> String {
+            let es = self.1.entries().unwrap();
+            s(&es[Store::find(&es, sha).unwrap()], "left_in_place")
+        }
+
+        /// Where the file is back.
+        fn release(&self, sha: &str) -> Vec<String> {
+            let _alone = apart::FORKS.write().unwrap_or_else(|p| p.into_inner());
+            let done = self.1.release(sha, "owner", Instant::now() + Duration::from_secs(60)).unwrap();
+            assert!(done.left.is_empty(), "{:?}", done.left);
+            done.back
+        }
+    }
+
+    impl Drop for Made {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn there(p: &str) -> bool {
+        std::fs::symlink_metadata(p).is_ok()
+    }
+
+    /// HEI-124: many holds at once, and each finds its entry in the index after.
+    #[test]
+    fn holds_at_once_all_keep_their_entries() {
+        let m = Made::new("at-once");
+        let files: Vec<String> = (0..8).map(|n| m.file(&format!("f{n}"), &format!("file {n}"))).collect();
+        std::thread::scope(|sc| files.iter().for_each(|f| drop(sc.spawn(|| m.quarantine(None, f)))));
+        let es = m.1.entries().unwrap();
+        assert_eq!(es.iter().filter(|e| s(e, "status") == HELD).count(), files.len());
+        assert!(files.iter().all(|f| !there(f)));
+        let samples: Vec<_> = std::fs::read_dir(format!("{}/samples", m.1.dir)).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert!(samples.len() == files.len() && samples.iter().all(|n| !n.as_bytes().starts_with(b".")), "{samples:?}");
+    }
+
+    /// Somebody hangs with the lock in his hand: the next gives up, says so, and has moved nothing.
+    #[test]
+    fn who_hangs_with_the_lock_is_not_waited_for_for_ever() {
+        let m = Made::new("hung");
+        let hung = m.1.lock().unwrap();
+        let (f, since) = (m.file("f", "a file"), std::time::Instant::now());
+        let e = m.1.quarantine(None, &f, "a test", "containment", None).err().unwrap();
+        assert!(e.ends_with("immunity.lock: another program has held its lock for 10 seconds"), "{e}");
+        assert!(since.elapsed() < std::time::Duration::from_secs(20) && there(&f));
+        drop(hung);
+        assert!(m.quarantine(None, &f).fate == Fate::Moved);
+    }
+
+    /// HEI-124: what a process says its program is called need not be where that file is for root. Whatever lies there stays; the
+    /// copy is kept, and the entry says why the original was not removed.
+    #[test]
+    fn only_the_very_file_is_removed() {
+        let m = Made::new("very-file");
+        let (program, lock) = (m.file("program", "a program"), m.file("lock", "the containment's lock"));
+        let f = std::fs::File::open(&program).unwrap();
+        let k = m.quarantine(Some(&f), &lock);
+        assert!(k.fate == Fate::Stays && there(&lock) && there(&program));
+        assert_eq!((s(&k.entry, "status").as_str(), k.left.as_deref()), (SUSPECT, Some("another file is at that path")));
+        assert_eq!(s(&k.entry, "left_in_place"), "not moved: another file is at that path");
+        assert_eq!(m.1.sample_bytes(&s(&k.entry, "sha256")).unwrap(), std::fs::read(&program).unwrap());
+
+        // its folder replaced by a link after it was opened
+        let moved = m.file("other/moved", "another program");
+        let f = std::fs::File::open(&moved).unwrap();
+        let (folder, away) = (format!("{}/files/other", m.0), format!("{}/files/away", m.0));
+        std::fs::rename(&folder, &away).unwrap();
+        std::os::unix::fs::symlink(&away, &folder).unwrap();
+        let k = m.quarantine(Some(&f), &moved);
+        assert!(k.fate == Fate::Stays && there(&format!("{away}/moved")), "{:?}", k.left);
+        assert!(m.1.quarantine(None, &moved, "a test", "owner", None).is_err(), "nor by its path");
+
+        // deleted: there is nothing to remove, and nothing in its place; the copy is what is left
+        let gone = m.file("gone", "a deleted program");
+        let f = std::fs::File::open(&gone).unwrap();
+        std::fs::remove_file(&gone).unwrap();
+        let k = m.quarantine(Some(&f), &format!("{gone} (deleted)"));
+        assert!(k.fate == Fate::Gone && k.left.is_none() && s(&k.entry, "left_in_place").is_empty(), "{:?}", k.left);
+        assert_eq!(s(&k.entry, "status"), SUSPECT);
+        assert!(m.1.sample_bytes(&s(&k.entry, "sha256")).is_ok());
+
+        // where it is, by the descriptor and by the path
+        assert!(m.quarantine(Some(&std::fs::File::open(&program).unwrap()), &program).fate == Fate::Moved && !there(&program));
+        let k = m.quarantine(None, &lock);
+        assert!(k.fate == Fate::Moved && k.left.is_none() && s(&k.entry, "status") == HELD && s(&k.entry, "left_in_place").is_empty());
+    }
+
+    #[test]
+    fn other_names_of_a_file_are_said_and_what_comes_back_goes_again() {
+        let m = Made::new("names");
+        let f = m.file("f", "a file with two names");
+        let second = format!("{f}-too");
+        std::fs::hard_link(&f, &second).unwrap();
+        let k = m.quarantine(None, &f);
+        assert!(k.fate == Fate::Moved && !there(&f) && there(&second) && s(&k.entry, "status") == HELD);
+        assert_eq!(s(&k.entry, "left_in_place"), "the file had 1 more names (hard links), which were not removed");
+        // the same content again: at another path (kept with the entry), and where it was
+        let k = m.quarantine(None, &second);
+        assert!(k.fate == Fate::Moved && k.left.is_none() && !there(&second));
+        let copies = Val::Slice(Some(vec![Val::Str(second.clone())]));
+        assert_eq!(get(&ENTRY, &k.entry, "copies"), &copies);
+        assert!(is_from(&k.entry, &f) && is_from(&k.entry, &second) && !is_from(&k.entry, &m.0));
+        m.file("f", "a file with two names");
+        let k = m.quarantine(None, &f);
+        assert!(k.fate == Fate::Moved && !there(&f) && get(&ENTRY, &k.entry, "copies") == &copies);
+        if rustix::process::geteuid().is_root() {
+            return; // (root puts nothing back below a folder anybody can write to, as this one is)
+        }
+        // judged good: left alone, there and wherever it cannot be said to be
+        let sha = s(&k.entry, "sha256");
+        assert_eq!(m.release(&sha), [f.clone(), second]);
+        m.file("f", "a file with two names"); // (this program is not heimdalld, which `release` starts to write it)
+        let opened = std::fs::File::open(&f).unwrap();
+        for path in [f.clone(), format!("{} (deleted)", f)] {
+            let e = m.1.quarantine(Some(&opened), &path, "a test", "containment", None).err().unwrap();
+            assert!(e.ends_with("was judged good and released before: left alone"), "{e}");
+        }
+        assert!(there(&f));
+    }
+
+    /// A folder root itself may not change (a mount without root's rights, a read-only one): the file stays, and that is said.
+    #[test]
+    fn a_file_that_cannot_be_removed_is_a_suspect_that_says_so() {
+        if rustix::process::geteuid().is_root() {
+            return;
+        }
+        let m = Made::new("stays");
+        let f = m.file("other/f", "a file that stays");
+        let folder = format!("{}/files/other", m.0);
+        let mode = |mode| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
+        mode(0o500);
+        let k = m.quarantine(None, &f);
+        assert!(k.fate == Fate::Stays && there(&f) && s(&k.entry, "status") == SUSPECT);
+        assert_eq!(s(&k.entry, "left_in_place"), format!("not moved: remove {f}: permission denied"));
+        // nothing is put back over it
+        let sha = s(&k.entry, "sha256");
+        assert_eq!((m.release(&sha), m.left(&sha)), (vec![f], String::new()));
+
+        // the content is held already, and this is a second place of it: its entry says so too, until that is cleared
+        let (first, second) = (m.file("one", "twice"), format!("{folder}/two"));
+        mode(0o700);
+        std::fs::copy(&first, &second).unwrap();
+        let sha = s(&m.quarantine(None, &first).entry, "sha256");
+        mode(0o500);
+        for _ in 0..2 {
+            let k = m.quarantine(None, &second);
+            assert!(k.fate == Fate::Stays && s(&k.entry, "status") == HELD);
+            assert_eq!(m.left(&sha), format!("another copy at {second} was not moved: remove {second}: permission denied"));
+        }
+        mode(0o700);
+        assert!(m.quarantine(None, &second).fate == Fate::Moved && m.left(&sha).is_empty());
+    }
+
+    /// An account can put the same content in any number of places: a few are named.
+    #[test]
+    fn what_an_entry_says_of_copies_does_not_grow() {
+        let mut e = gostruct::zero(&ENTRY);
+        Left::own(&mut e, "not moved: x");
+        for n in 0..50 {
+            Left::of(&e).copy(&format!("/{n}"), Some("why")).put(&mut e);
+        }
+        let text = s(&e, "left_in_place");
+        assert!(text.starts_with("not moved: x; another copy at /0 was not moved: why; another copy at /1 was not"), "{text}");
+        assert!(text.ends_with("/9 was not moved: why; another copy at more places was not moved either"), "{text}");
+        Left::of(&e).copy("/3", None).put(&mut e);
+        Left::own(&mut e, "");
+        let text = s(&e, "left_in_place");
+        assert!(text.starts_with("another copy at /0 ") && !text.contains("/3 ") && text.contains("/4 "), "{text}");
+    }
+
+    /// HEI-124: a path is an account's own words, and says nothing about another file.
+    #[test]
+    fn a_path_does_not_pass_for_what_is_said_around_it() {
+        let own = "/home/x/a; another copy at /home/owner/tool was not moved: gone";
+        let mut e = gostruct::zero(&ENTRY);
+        Left::own(&mut e, &not_moved(&format!("remove {own}: permission denied")));
+        assert!(Left::of(&e).copies.is_empty(), "{}", s(&e, "left_in_place"));
+        let strange = [own, "/home/x/b\n\u{1b}[2J", "/home/x/c was not moved: d"];
+        for (n, path) in strange.into_iter().enumerate() {
+            Left::of(&e).copy(path, Some("why")).put(&mut e);
+            Left::of(&e).copy(path, Some("why")).put(&mut e); // (it is known again)
+            assert_eq!(Left::of(&e).copies.len(), n + 1);
+        }
+        Left::own(&mut e, "");
+        assert_eq!(
+            s(&e, "left_in_place"),
+            r#"another copy at "/home/x/a\x3b another copy at /home/owner/tool was not moved: gone" was not moved: why; "#.to_string()
+                + r#"another copy at "/home/x/b\n\x1b[2J" was not moved: why; another copy at "/home/x/c was not moved: d" was not moved: why"#
+        );
+        for path in strange {
+            Left::of(&e).copy(path, None).put(&mut e);
+        }
+        assert_eq!(s(&e, "left_in_place"), "");
+    }
+
+    /// Finding 6 of the last check: each place has its own owner, mode and time; what an older heimdalld held has the first one's.
+    #[test]
+    fn each_place_of_a_file_is_kept_as_it_was() {
+        let m = Made::new("places");
+        let taken = |e: &Val| Taken::all(e).into_iter().map(|t| (t.path, t.uid, t.gid, t.mode, t.mtime)).collect::<Vec<_>>();
+        let place = |name: &str, mode, secs| {
+            let f = m.file(name, "a file in three places");
+            std::fs::set_permissions(&f, std::fs::Permissions::from_mode(mode)).unwrap();
+            let t = std::time::UNIX_EPOCH + Duration::from_secs(secs);
+            std::fs::File::options().write(true).open(&f).unwrap().set_modified(t).unwrap();
+            let i = std::fs::metadata(&f).unwrap();
+            (f, i64::from(i.uid()), i64::from(i.gid()), i64::from(mode), secs as i64 * 1_000_000_000)
+        };
+        let places = [place("one", 0o755, 1_000), place("two", 0o700, 2_000), place("other/three", 0o600, 3_000)];
+        let mut e = Val::Bool(false);
+        for (f, ..) in &places {
+            e = m.quarantine(None, f).entry;
+        }
+        assert_eq!(taken(&e), places);
+        // one of them is there again, with another mode, and held again
+        let again = place("two", 0o644, 4_000);
+        e = m.quarantine(None, &again.0).entry;
+        assert_eq!(taken(&e), [places[0].clone(), again, places[2].clone()]);
+        // (as an older one wrote it, that could write a place down twice)
+        let Val::Slice(Some(mut copies)) = get(&ENTRY, &e, "copies").clone() else { panic!() };
+        copies.extend(copies.clone());
+        set(&ENTRY, &mut e, "copies", Val::Slice(Some(copies)));
+        set(&ENTRY, &mut e, "copies_as", Val::Slice(None));
+        let first = |(f, ..): &(String, i64, i64, i64, i64)| (f.clone(), places[0].1, places[0].2, places[0].3, places[0].4);
+        assert_eq!(taken(&e), places.iter().map(first).collect::<Vec<_>>());
+    }
+
+    /// Whoever is stopped between a removal and what is written after it leaves no file behind of which nobody knows where it was.
+    #[test]
+    fn a_place_is_written_down_before_the_file_goes() {
+        let m = Made::new("order");
+        let files = ["one", "two"].map(|name| m.file(name, "a file in two places"));
+        m.quarantine(None, &files[0]);
+        let seen = std::thread::scope(|s| {
+            let seen = s.spawn(|| {
+                while there(&files[1]) {
+                    std::hint::spin_loop();
+                }
+                m.1.load().unwrap().unwrap().remove(0)
+            });
+            m.quarantine(None, &files[1]);
+            seen.join().unwrap()
+        });
+        assert!(is_from(&seen, &files[1]), "{seen:?}");
+        // stopped there: the second try finds it held, and so does a look at the list
+        for again in [true, false] {
+            let mut es = m.1.load().unwrap().unwrap();
+            Left::of(&es[0]).copy(&files[1], Some(UNFINISHED)).put(&mut es[0]);
+            m.1.save(&mut es).unwrap();
+            if again {
+                assert!(m.quarantine(None, &files[1]).fate == Fate::Moved);
+            } else {
+                let _alone = apart::FORKS.write().unwrap_or_else(|p| p.into_inner());
+                m.1.settle();
+            }
+            let e = m.1.load().unwrap().unwrap().remove(0);
+            assert!(is_from(&e, &files[1]) && s(&e, "left_in_place").is_empty(), "{e:?}");
+        }
+        // as many places are named as may be, and one more goes: nothing says that it stays
+        let mut es = m.1.load().unwrap().unwrap();
+        (0..Left::MOST).for_each(|n| Left::of(&es[0]).copy(&format!("/{n}"), Some("why")).put(&mut es[0]));
+        let before = s(&es[0], "left_in_place");
+        m.1.save(&mut es).unwrap();
+        let third = m.file("three", "a file in two places");
+        let k = m.quarantine(None, &third);
+        assert!(k.fate == Fate::Moved && is_from(&k.entry, &third) && s(&k.entry, "left_in_place") == before, "{:?}", k.entry);
+    }
+
+    /// Finding 7: what lies there may be gone after the next start, so its copy is kept.
+    #[test]
+    fn a_file_where_nothing_is_moved_from_stays_and_its_copy_is_kept() {
+        let m = Made::new("never");
+        let f = format!("/dev/shm/heimdall-never-{}", std::process::id());
+        std::fs::copy(m.file("f", "a file in memory"), &f).unwrap();
+        let opened = std::fs::File::open(&f).unwrap();
+        for opened in [Some(&opened), None] {
+            let k = m.quarantine(opened, &f);
+            assert!(k.fate == Fate::Stays && there(&f) && s(&k.entry, "status") == SUSPECT);
+            assert_eq!(s(&k.entry, "left_in_place"), "not moved: files under /dev/ are never moved");
+            assert_eq!(m.1.sample_bytes(&s(&k.entry, "sha256")).unwrap(), std::fs::read(&f).unwrap());
+        }
+        // who names it himself is told, as by Go
+        let e = m.1.hold(&f, "a test", "owner", &Err("not asked".into())).unwrap_err();
+        assert_eq!(e, format!("{f}: files under /dev/ are never moved"));
+        std::fs::remove_file(&f).unwrap();
+    }
+
+    /// Finding 14: who ends a hold takes away the half sample it was writing, and nobody else's.
+    #[test]
+    fn a_hold_that_is_left_behind_leaves_no_half_sample() {
+        let _alone = apart::FORKS.write().unwrap_or_else(|p| p.into_inner());
+        let m = Made::new("half");
+        let f = m.file("f", "a file that takes too long");
+        std::fs::create_dir_all(m.1.samples()).unwrap();
+        std::fs::write(format!("{}/.x.1", m.1.samples()), "another's").unwrap();
+        let names = || {
+            let mut names: Vec<_> = std::fs::read_dir(m.1.samples()).unwrap().flatten().map(|e| e.file_name()).collect();
+            names.sort();
+            names
+        };
+        let lock = m.1.lock().unwrap(); // (it waits for this with the sample written)
+        let hold = || m.1.quarantine(None, &f, "a test", "containment", None).map(|_| String::new());
+        let mut work = Holding::start(&m.1, hold).unwrap();
+        while names().len() < 2 {
+            assert!(work.answer(Instant::now() + Duration::from_millis(5)).is_none());
+        }
+        drop(work);
+        assert_eq!(names(), [".x.1"]);
+        drop(lock);
+        assert!(there(&f));
+        // one that comes to its end
+        let mut work = Holding::start(&m.1, hold).unwrap();
+        assert_eq!(work.answer(Instant::now() + Duration::from_secs(60)), Some(Ok(String::new())));
+        drop(work);
+        assert!(!there(&f) && names().len() == 2);
+    }
+
+    /// Finding 4 of the check of HEI-124: anybody can start anybody's program under Sarina's name.
+    #[test]
+    fn a_strangers_process_takes_nobody_elses_file_away() {
+        let m = Made::new("stranger");
+        let f = m.file("f", "the owner's own program");
+        let opened = std::fs::File::open(&f).unwrap();
+        let me = std::fs::metadata(&f).unwrap().uid();
+        let by = |uid| m.1.quarantine(Some(&opened), &f, "a test", "containment", Some(uid)).unwrap();
+        let k = by(me + 1);
+        assert!(k.fate == Fate::Stays && there(&f) && s(&k.entry, "status") == SUSPECT);
+        let why = format!("it belongs to uid {me}, and it was uid {} that ran it", me + 1);
+        assert_eq!((k.left, s(&k.entry, "left_in_place")), (Some(why.clone()), format!("not moved: {why}")));
+        assert!(m.1.sample_bytes(&s(&k.entry, "sha256")).is_ok());
+        // its own goes
+        assert!(by(me).fate == Fate::Moved && !there(&f));
+    }
+
+    /// Finding 5: two containments at once, and one that was stopped halfway.
+    #[test]
+    fn a_file_that_is_gone_is_not_said_to_be_there() {
+        let _alone = apart::FORKS.write().unwrap_or_else(|p| p.into_inner());
+        let m = Made::new("gone");
+        for n in 0..20 {
+            let f = m.file("f", &format!("one file, held by two at once: {n}"));
+            let opened = std::fs::File::open(&f).unwrap();
+            let hold = |opened| {
+                let hold = || {
+                    self::Store { dir: m.1.dir.clone(), signatures: String::new() }.quarantine(opened, &f, "a test", "containment", None)
+                };
+                apart::Asked::start(|| hold().map(|k| format!("{:?} {:?}", k.fate, k.left))).unwrap()
+            };
+            let two = [hold(Some(&opened)), hold(None)];
+            for mut one in two {
+                let answer = one.answer(Instant::now() + Duration::from_secs(60)).unwrap();
+                assert_eq!(answer, Ok("Moved None".into()), "{n}");
+            }
+        }
+        assert!(m.1.entries().unwrap().iter().all(|e| s(e, "status") == HELD && s(e, "left_in_place").is_empty()));
+
+        // stopped before the removal, and after it; and another file is there by now
+        let there = m.halfway(&m.file("there", "it is still there"));
+        m.file("there", "it is still there");
+        let gone = m.halfway(&m.file("gone", "it is gone"));
+        let other = m.halfway(&m.file("changed", "it was another"));
+        m.file("changed", "it is another");
+        m.1.settle();
+        assert_eq!((m.left(&there).as_str(), m.left(&gone), m.left(&other)), (UNFINISHED, String::new(), String::new()));
+        // the next hold finishes it
+        assert!(m.quarantine(None, &format!("{}/files/there", m.0)).fate == Fate::Moved && m.left(&there).is_empty());
+    }
+
+    /// Finding 9, and finding 3 for the store: what does not fit leaves nothing behind, and what is too large is not read.
+    #[test]
+    fn a_sample_is_whole_or_not_there() {
+        let m = Made::new("whole");
+        let f = m.file("f", "a file that fits nowhere");
+        std::fs::create_dir_all(format!("{}/samples", m.1.dir)).unwrap();
+        // the index cannot be written: a folder is where its temporary file goes
+        std::fs::create_dir_all(format!("{}/immunity.json.tmp/x", m.1.dir)).unwrap();
+        assert!(m.1.quarantine(None, &f, "a test", "containment", None).is_err() && there(&f));
+        let left: Vec<_> = std::fs::read_dir(format!("{}/samples", m.1.dir)).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert!(left.is_empty(), "{left:?}");
+
+        let large = m.file("large", "a sparse one");
+        std::fs::File::options().write(true).open(&large).unwrap().set_len(1 << 40).unwrap();
+        let e = m.1.quarantine(None, &large, "a test", "containment", None).err().unwrap();
+        assert!(e.ends_with("large: larger than 256 MiB"), "{e}");
+        // (opened for writing: whoever reads it is told so)
+        let unread = std::fs::File::options().write(true).open(&large).unwrap();
+        assert_eq!(content(&unread, "large"), Err("large: larger than 256 MiB".into()));
+    }
 }
 
 #[cfg(test)]

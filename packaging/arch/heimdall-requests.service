@@ -16,11 +16,14 @@ ExecStart=/usr/bin/heimdalld immunity run-requests
 # run at all, it starts once in two seconds at most. The first request never waits, what comes meanwhile goes into the next run,
 # and the path unit's own limit (200 starts in 2 seconds, then it fails) stays out of reach
 ExecStopPost=/usr/bin/sleep 2
-# at most two analyses in Limbo per run (a fresh guest per file, 25 minutes each at the very most) and one by Sarina (with
-# sarina_analysis "auto": 20 minutes, after a wait of 10 while someone talks to her), 80 minutes in all: a run that was stopped
-# here would lose what it was doing (the requests for Sarina that still wait stay for the next run). Then, only when something in
-# the folder cannot be removed, 30 minutes at most until the folder changes
-RuntimeMaxSec=2h
+# the longest run: 20 releases that a file system keeps waiting (a minute each), ClamAV about what a containment had no time to
+# ask it (20 minutes), 20 more releases that waited for that, two analyses in Limbo (a fresh guest per file, 25 minutes each) and
+# one by Sarina (with sarina_analysis "auto": 20 minutes, after a wait of 10 while someone talks to her): 140 minutes. Then, only
+# when something in the folder cannot be removed, up to 30 more until the folder changes.
+# Not in that sum: files taken from Limbo (4 at most, ClamAV looks at each), and the releases that come in while something longer
+# goes on (a look every 2 seconds, 20 at a time, a minute each at most). Both are short as long as the file systems answer.
+# A run that is stopped here loses what it was doing; the requests that still wait stay for the next one
+RuntimeMaxSec=3h
 # its own work (checking the proof, copying files) takes a small share when the computer is busy; the guest runs under Limbo
 Nice=10
 CPUWeight=20

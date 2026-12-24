@@ -233,11 +233,11 @@ class Layout(unittest.TestCase):
         # a second line would win over the first, and the path unit may not have a limit of its own either
         for text, limits in ((svc, ["StartLimitIntervalSec"]), (path, [])):
             self.assertEqual(re.findall(r"(?m)^\s*((?:Start|Trigger)Limit\w*)\s*=", text), limits)
-        # the longest run (80 minutes of analyses) and its wait for a request it cannot remove end before systemd stops it
+        # the longest run (140 minutes, most of them analyses) and its wait for a request it cannot remove end before systemd stops it
         with open(os.path.join(REPO, "rust/heimdall/src/cli/immunity.rs")) as fh:
             wait = re.search(r"const STUCK_WAIT: std::time::Duration = std::time::Duration::from_secs\((\d+) \* 60\);", fh.read())
         limit = re.search(r"(?m)^RuntimeMaxSec=(\d+)h$", svc)
-        self.assertLess(80 + int(wait.group(1)), int(limit.group(1)) * 60)
+        self.assertLess(140 + int(wait.group(1)), int(limit.group(1)) * 60)
 
     def test_the_folder_any_account_could_write_to_is_closed_and_removed(self):
         """HEI-113: at the update (the package manager's hook: --create) the old folder is closed, at the next start it goes, if it is

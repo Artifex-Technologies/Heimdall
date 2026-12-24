@@ -399,9 +399,14 @@ round fragmented the same heap and 16.6 MB stayed; the audit thread keeps its ow
   once; the parity runs have no conversation open.
 - `heimdalld immunity run-requests` carries out every request of a run or refuses it with a line that says why, and a run
   that is stopped leaves the requests for Sarina to the next (HEI-97, 2026-12-22, the Rust heimdalld only; docs/IMMUNITY.md,
-  "The request queue"). The Go reference drops what is over a limit or cannot be read without a word, and all but the first
-  request for Sarina; it takes that one out of the folder first. When something in the folder cannot be removed the port's run
+  "The request queue"). Releases go first and wait for no analysis (HEI-113, 2026-12-23); Go goes by the names. The Go reference
+  drops what is over a limit or cannot be read without a word, and all but the first request for Sarina; it takes that one out of
+  the folder first. When something in the folder cannot be removed the port's run
   says so and waits until the folder changes, 30 minutes at most (HEI-113); Go's ends, and systemd starts the next at once.
+- The containment kills Sarina's services by their control groups, fails closed, is not stopped by a crowd of processes and removes
+  only the file it looked at (HEI-119, HEI-124, 2026-12-23): docs/CONTAIN.md, and docs/RUST_CLI.md for each difference from Go.
+- A held file that was taken from several places goes back to each with the owner, mode and time it had there, from the optional
+  `copies_as` in `immunity.json` (HEI-124, 2026-12-23); Go writes no such field and gives every copy the first one's.
 - `POST /v1/quarantine/requests` (HEI-113, 2026-12-22) is the port's alone, in no fixture: `an_account_asks_for_a_release_
   through_the_api` (tests/step3.rs). An alert about a file Limbo held is passed on before the request for its copy is left
   (HEI-119); Go leaves the request first.

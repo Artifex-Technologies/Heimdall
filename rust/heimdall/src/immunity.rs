@@ -61,6 +61,18 @@ pub static SARINA_ANALYSIS: Ty = Ty::Struct(
         Field("similar", &Ty::Bool, true),
     ],
 );
+/// Another place a held file was taken from, one of `copies`, and as what it goes back there (HEI-124, the Rust heimdalld only).
+pub static COPY: Ty = Ty::Struct(
+    "immunity.Copy",
+    &[
+        Field("path", &Ty::Str, false),
+        Field("uid", &Ty::Int, false),
+        Field("gid", &Ty::Int, false),
+        Field("mode", &Ty::Uint32, false),
+        Field("mtime", &Ty::Int, false),
+    ],
+);
+static COPIES: Ty = Ty::Slice(&COPY);
 /// One held sample (Go: immunity.Entry).
 pub static ENTRY: Ty = Ty::Struct(
     "immunity.Entry",
@@ -87,6 +99,12 @@ pub static ENTRY: Ty = Ty::Struct(
         Field("report", &Ty::Ptr(&REPORT), true),
         Field("analysis", &Ty::Ptr(&ANALYSIS), true),
         Field("sarina_analysis", &Ty::Ptr(&SARINA_ANALYSIS), true),
+        // (the Rust heimdalld only, HEI-124) why the original, or another name of it, is still where it was
+        Field("left_in_place", &Ty::Str, true),
+        // ClamAV has not been asked about it yet
+        Field("unscanned", &Ty::Bool, true),
+        // each of `copies` with its own owner, mode and time (none: they are the first one's)
+        Field("copies_as", &COPIES, true),
     ],
 );
 pub static ENTRIES: Ty = Ty::Slice(&ENTRY);

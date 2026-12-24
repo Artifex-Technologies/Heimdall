@@ -104,10 +104,9 @@ pub fn analyse_with_sarina(st: &Store, sha: &str, j: &Job) -> Result<Val, String
         }
     }
     // read again: the analysis took minutes and the store may have changed meanwhile
-    let mut es = st.load()?.unwrap_or_default();
-    let Some(n) = Store::find(&es, &full) else { return Err("the sample was forgotten during its analysis".into()) };
-    store::set(&ENTRY, &mut es[n], "sarina_analysis", Val::Ptr(Some(Box::new(a.clone()))));
-    st.save(&mut es)?;
+    st.change_one(&full, "the sample was forgotten during its analysis", |e| {
+        store::set(&ENTRY, e, "sarina_analysis", Val::Ptr(Some(Box::new(a.clone()))));
+    })?;
     Ok(a)
 }
 

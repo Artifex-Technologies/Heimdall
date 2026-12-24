@@ -253,6 +253,10 @@ fn run(args: &[String]) -> i32 {
                         bad += 1;
                         "MISSING  "
                     }
+                    Err(_) if trust::no_file(&f) && m.has(&f) => {
+                        bad += 1;
+                        "CHANGED  "
+                    }
                     Err(_) => continue,
                     Ok(s) if m.matches(&f, s) => "ok       ",
                     Ok(_) if m.has(&f) => {

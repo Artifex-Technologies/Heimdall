@@ -746,7 +746,8 @@ fn contain_status_and_evidence_as_go() {
             "evidence",
             Box::new(|r| {
                 for d in ["20261101T010203Z", "20261110T193000Z", "20261105T000000Z"] {
-                    r.mkdir(&format!("/var/lib/heimdall-evidence/{d}"), 0o700);
+                    // (one without its notes is marked, not as Go: cli_contain.rs)
+                    r.write(&format!("/var/lib/heimdall-evidence/{d}/notes.json"), "null\n");
                 }
                 r.write("/var/lib/heimdall-evidence/stray file", "x");
             }),

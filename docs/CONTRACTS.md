@@ -139,12 +139,19 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
 - **What:** since 2026-12-22 (HEI-113, the Rust heimdalld only) `{"release_if_proven": SHA, "why": TEXT}` asks root to put a
   held file back if it can prove that the file was there before. `SHA` is all 64 hex digits, as `GET /v1/quarantine` gives
   them; `why` is one line, 1000 bytes at most, for the notification. The answer is `{"status":"pending"}` (200): the request
-  waits for root, who takes it within seconds and checks the proof. The answer never says whether the file is held or was
-  released: the next `GET /v1/quarantine` and the journal (`heimdall-requests.service`, which names the account's uid) do. The
-  account is the kernel's word, as for every endpoint, never the body's. The same file asked for again while the first request
-  waits is that one. Refused with a plain text: `400` for a body that is no such request, one with `analyze`, `take_limbo` or
-  `sarina` in it too (Heimdall's own requests to root); `429` while 10 requests of the account wait, `503` while 20 wait in
-  all; `500` when it cannot be written. A heimdalld from before answers `404`.
+  waits for root, who checks the proof. Its turn comes within seconds, also while root's program has an analysis running for
+  half an hour: releases go before everything else and are looked for every two seconds meanwhile (since 2026-12-23; before
+  that, one waited for the end of the analysis). Only the releases before it can hold it up, 19 at most, each for a minute at
+  the very most, when the file system its file goes back to, or ClamAV, does not answer. A file that ClamAV has given no
+  answer about yet is asked about first (20 minutes at most, together with the others there are). One that ClamAV knows stays,
+  proof or not, and so does one it still gives no answer about, unless there is no ClamAV on the computer. The answer never
+  says whether the file is held or was released: the next `GET /v1/quarantine` and the journal (`heimdall-requests.service`)
+  do, with a line for each place the file was taken from: `released (WHY): PATH`, or `not released: SHA` and the reason, which
+  begins with the place when it is about one. Each ends with `; asked by uid N`, the account's. The account is the kernel's
+  word, as for every endpoint, never the body's. The same file asked for again while the first request waits is that one.
+  Refused with a plain text: `400` for a body that is no such request, one with `analyze`, `take_limbo` or `sarina` in it too
+  (Heimdall's own requests to root); `429` while 10 requests of the account wait, `503` while 20 wait in all; `500` when it
+  cannot be written. A heimdalld from before answers `404`.
 - **Before:** a file with that JSON in `/var/lib/heimdall-requests`, a folder any account could write to. The package closes
   that folder when it is updated and takes it away at the next start. Nothing reads it any more, and a request that waited
   there during the update is lost.
@@ -180,8 +187,21 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
 ## Containment: `/etc/heimdall/contained` and `heimdalld contain`
 
 - **What:** the lock `/etc/heimdall/contained` is written first when Sarina is contained; Sarina refuses to start while it
-  exists and Limbo stops and refuses her agents' runs. `heimdalld contain status`, `sudo heimdalld contain release`
-  (restore the approved files, then lift the lock; same exit codes and messages in Rust and Go). [CONTAIN.md](CONTAIN.md).
+  exists, whatever is in it (on a full disk it is empty), and Limbo stops and refuses her agents' runs. `heimdalld contain
+  status`, `sudo heimdalld contain release` (restore the approved files, then lift the lock; same exit codes and messages in
+  Rust and Go). `contain now` and `run-request` exit with 1 when the containment did not hold or it could not be told (since
+  2026-12-23, the Rust heimdalld only: systemctl refused or did not start, `/proc` could not be read). When only systemd says that
+  one of Sarina's units runs, or gives no answer in 20 seconds, both take ten seconds longer, and exit with 1 only if
+  something of Sarina's is started or runs in that time. A model that is loaded again makes neither exit with 1 while nothing
+  of Sarina's runs; it is said and unloaded once more. Evidence that could not be written whole changes no exit code: it is
+  said on standard error. `sudo heimdalld contain evidence` prints a folder a line, newest first; since 2026-12-23 two spaces
+  and `(not finished)` or `(not whole)` follow the path of one that is not complete, so a program that reads the lines takes
+  the path up to them. `contain release` prints a line for each place of a file the containment held, `put back PATH (WHY)` or
+  `still held, for you to judge: PATH` (since 2026-12-23 with `: WHY` after it, unless there is just no proof), and before
+  them `asking ClamAV about N files before they go back, for 4 minutes at most` when there are any; these change no exit code.
+  In the lines, lists and notes of `contain`, `immunity` and `respond` a character that does not print is written as `\n` or
+  `\x1b` (since 2026-12-23).
+  [CONTAIN.md](CONTAIN.md).
 - **Who:** Sarina (checks the lock), Yggdrasil Settings > Security ("Restore and release"), LykanOS and Labyrinth's
   security integration files (`contained`, `release`).
 - **Where:** `rust/heimdall/src/contain.rs`, `cli/contain.rs`.
@@ -196,9 +216,23 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
 
 ## Held files: `heimdalld immunity release|confirm`
 
-- **What:** `heimdalld immunity release ID` and `heimdalld immunity confirm ID`, with their exit codes and messages.
+- **What:** `heimdalld immunity release ID` and `heimdalld immunity confirm ID`, with their exit codes and messages. Since 2026-12-23
+  (the Rust heimdalld) `release` and `release-if-proven` print a line for each place the file was taken from: `released: PATH` (or
+  `released (WHY): PATH`) on standard output, and on standard error `heimdalld immunity: PATH: WHY (if something is there now, move it
+  away first)` for each it did not get back to. If there is one of these the exit code is 1, the entry stays `held` with the places
+  that are left (the first of them is its `original`), and the same command tries them again.
+  The held files as `GET /v1/quarantine` lists them (the store's `immunity.json`). Three optional fields since 2026-12-23
+  (HEI-119, HEI-124, the Rust heimdalld): `left_in_place`, a text for people, `unscanned`, `true` as long as ClamAV has given
+  no answer about it (not asked yet, failed, killed, stopped at a limit), and `copies_as`, a list with `path`, `uid`, `gid`,
+  `mode` and `mtime` for each of `copies`: as what that copy goes back (without it, as the first one). `left_in_place` says
+  `not moved: WHY` of a file that is still where it was, how many other names (hard links) of a moved one there are,
+  `; another copy at PATH was not moved: WHY` of files with the same content, and
+  `its removal was not finished: it may still be there` while a hold is at it or after it was stopped there; it is absent when
+  there is nothing to say. A `PATH` or `WHY` with a semicolon, ` was not moved: ` or a character that does not print in it is
+  quoted there, the semicolon as `\x3b`. A file that was not moved has `status` `"suspect"`: its copy is kept, and there is
+  nothing to release. So has one that was deleted before it could be held, without that text.
 - **Who:** Yggdrasil Settings and the security integration files (`held_release`, `held_confirm`).
-- **Where:** `rust/heimdall/src/cli/immunity.rs`.
+- **Where:** `rust/heimdall/src/cli/immunity.rs`, `cli/immunity/store.rs`, `immunity.rs` (`ENTRY`).
 
 ## Remote-access holds: `heimdalld respond` and `/etc/heimdall/remote-access-holds.json`
 
@@ -224,8 +258,10 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   `mode`, `uid`, `gid`, `sha256`; each with `done` and `error`). A reader shows a `what` it does not know as it is.
   `release` says for each frozen process `PATH (pid N): continued (SIGCONT)`, or why nothing was sent (`it has ended
   since it was frozen`, `this computer has restarted since it was frozen`, `that id belongs to another process now`). A held program is in immunity's store with `source`
-  `remote-access`. The daemon's requests in `/var/lib/heimdall/hold-requests/` and `heimdalld respond run-requests` are
-  internal. Rust only (2026-12-01). [REMOTE_ACCESS.md](REMOTE_ACCESS.md), "Phase 4: holds".
+  `remote-access`; when the store took the same file from another place too, it goes back there with it (`PATH: put back, too`,
+  or on standard error `not put back: PATH: WHY`, which changes nothing about this hold). The daemon's requests in
+  `/var/lib/heimdall/hold-requests/` and `heimdalld respond run-requests` are internal. Rust only (2026-12-01).
+  [REMOTE_ACCESS.md](REMOTE_ACCESS.md), "Phase 4: holds".
 - **Who:** me, in a terminal; the root unit `heimdall-respond.path` / `.service`; Yggdrasil's Settings > Security reads
   the switch and the records file and, through pkexec, runs `heimdalld respond on|off` and `heimdalld respond release`
   (2026-12-02). It knows a Heimdall that has `respond on|off` by the policy file; for one from before (the first holds
