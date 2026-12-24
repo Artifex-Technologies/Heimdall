@@ -1,7 +1,10 @@
-//! `heimdalld-rs run [--shadow]`: the daemon on one thread (and one more for the 6-hourly audits, `audit`, and one for the
-//! API). Every source, the engine, the correlator and the alert writers share one loop that sleeps in poll(2) until a
-//! source's descriptor is readable, a source's time comes, or SIGTERM/SIGINT arrives (a signalfd). The API's alerts reach
-//! the loop as `Msg::Alert` through an `Inbox` (a channel and a pipe).
+//! `heimdalld-rs run [--shadow]`: the daemon on one thread (and one more for the 6-hourly audits, `audit`, one for the looks at
+//! the watched files, `sources::fim`, and one for the API). Every source, the engine, the correlator and the alert writers
+//! share one loop that sleeps in poll(2) until a source's descriptor is readable, a source's time comes, or SIGTERM/SIGINT
+//! arrives (a signalfd). The API's alerts reach the loop as `Msg::Alert` through an `Inbox` (a channel and a pipe).
+//!
+//! So nothing on the loop may wait for somebody else: no open that can (clippy.toml), and what a drive or another program can
+//! hold up is asked on a thread. systemd ends a loop that stands still all the same (`watchdog`).
 //!
 //! Shadow mode: the real sources, its own alert log and state files, no responses of any kind (no Limbo hold, no
 //! containment request, no copy of a held file, nothing sent to a mesh peer, no API). It refuses to start with any state or
@@ -21,6 +24,7 @@ use crate::maintenance;
 use crate::pkgverify::Verifier;
 use crate::sources::{self, Msg, Source};
 use crate::toolrules;
+use crate::watchdog;
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::sync::{Arc, Mutex};
@@ -29,8 +33,9 @@ use std::time::{Duration, Instant};
 /// The Go daemon's own folder: a shadow daemon writes nothing there.
 pub const GO_STATE_DIR: &str = "/var/lib/heimdall/";
 
+/// (names that others chose can be in it: none of them begins a line in the journal)
 fn log(m: &str) {
-    eprintln!("heimdalld-rs: {m}");
+    eprintln!("heimdalld-rs: {}", crate::gotext::escaped(m));
 }
 
 /// The paths a shadow daemon writes, by config name, for the guard.
@@ -170,6 +175,8 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
     // names beside addresses (HEI-47, `heimdalld dns-names on`): the DNS cache's query log, handed over by systemd; taken
     // first, before this process opens a descriptor of its own or starts a thread (the hand-over's variables are removed)
     let dns_log = if shadow { None } else { sources::dnsnames::listened() };
+    // the word systemd waits for (WatchdogSec=), given by this thread
+    let word_due = watchdog::begin();
     if shadow {
         if let Err(bad) = check_shadow(&cfg) {
             log("refusing to run in shadow mode beside the Go daemon:");
@@ -198,6 +205,10 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
     if !sarina_installed(&cfg) {
         log("Sarina is not installed: running on my own (alerts are explained with built-in text)");
     }
+    // what is only heimdalld's: beside the alert log, else in its state folder (which a shadow daemon leaves alone)
+    let own_dir = std::path::Path::new(&cfg.alert_log_path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    let state_dir = if own_dir.is_empty() { "/var/lib/heimdall" } else { own_dir.as_str() };
+    let mark = (!shadow || !own_dir.is_empty()).then(|| watchdog::Mark::set(state_dir));
 
     // the alert outputs: stdout, the recent ring (for the API, step 3) and the alert log
     let mut sinks: Vec<Box<dyn Sink>> = vec![Box::new(WriterSink::new(Stdout))];
@@ -206,7 +217,9 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
     // the telemetry's last hour, minute by minute: the baseline detector marks it, GET /v1/telemetry answers it (HEI-80)
     let minutes: crate::anomaly::Shared = Default::default();
     if !cfg.alert_log_path.is_empty() {
-        match std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(&cfg.alert_log_path) {
+        #[expect(clippy::disallowed_methods, reason = "in our own folder, or where root's config says, before the loop begins")]
+        let alert_log = std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(&cfg.alert_log_path);
+        match alert_log {
             Ok(f) => sinks.push(Box::new(WriterSink::new(f))),
             Err(e) => {
                 log(&format!("could not open alert_log_path {}: {} (continuing without it)", cfg.alert_log_path, sources::go_errno(&e)))
@@ -404,7 +417,13 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
             crate::gotext::duration(cfg.fim_poll_interval())
         ));
         let w = sources::fim::Watcher::new(&cfg.fim_paths, &cfg.fim_state_path).with_trust(&tw_files, &tw_dirs, 2 * 60 * 1_000_000_000);
-        srcs.push(Box::new(sources::fim::FimSource::new(w, secs(cfg.fim_poll_interval()))));
+        match sources::fim::FimSource::start(w, secs(cfg.fim_poll_interval())) {
+            Ok(s) => srcs.push(Box::new(s)),
+            Err(e) => {
+                log(&format!("the file watch could not start: {e}"));
+                return 1; // (systemd starts heimdalld again: without it nothing would tell of a changed file)
+            }
+        }
     }
     if !cfg.limbo_event_log.is_empty() {
         log(&format!(
@@ -478,10 +497,7 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
     }
     // the Wi-Fi results and the device list keep their offsets next to the results, in the Go daemon's folder; the shadow
     // daemon keeps its own beside its alert log (starting from the Go daemon's, read-only)
-    let own_dir = std::path::Path::new(&cfg.alert_log_path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     let offsets = |s: sources::files::LinesSource| if own_dir.is_empty() { s } else { s.offset_in(&own_dir) };
-    // what is only heimdalld's: beside the alert log, else in its state folder
-    let state_dir = if own_dir.is_empty() { "/var/lib/heimdall" } else { own_dir.as_str() };
     let standing = |name: &str| sources::standing::Standing::load(&format!("{state_dir}/standing-{name}.json"), "/proc");
     if !cfg.wifi_results.is_empty() {
         srcs.push(Box::new(offsets(sources::files::LinesSource::wifi(&cfg.wifi_results))));
@@ -601,6 +617,7 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
     let mut repeats = LogOnce::default();
     let mut dispatch = |eng: &mut Engine, msgs: Vec<Msg>| {
         for m in msgs {
+            watchdog::alive();
             match m {
                 Msg::Event(e) => eng.handle(&e),
                 Msg::LimboEvent(e) => {
@@ -637,11 +654,20 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
         }
     };
 
+    if mark.as_ref().is_some_and(|m| m.tell) {
+        let detail = "heimdalld's last run ended without being told to (it crashed, was killed, or stood still until systemd ended \
+                      it), and until this start nothing was watched";
+        let remedy = "journalctl -u heimdall -b says which; if it happens again, report it with those lines";
+        log(&format!("{}: {detail}", watchdog::CODE_ENDED));
+        write_out(&mut outputs.clone(), &Alert::integration(watchdog::CODE_ENDED, detail, remedy, &Fields::new()));
+    }
+
     // the first trim right after the first looks (the state files read, thousands of sessions looked at)
     let mut trimmed = Instant::now().checked_sub(Duration::from_secs(61)).unwrap_or_else(Instant::now);
     loop {
         let now = Instant::now();
         for s in srcs.iter_mut() {
+            watchdog::alive();
             if s.due().is_some_and(|d| d <= now) {
                 let mut out = Vec::new();
                 s.run(now, &mut out);
@@ -657,6 +683,7 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
         }
         let now = Instant::now();
         let wait = srcs.iter().filter_map(|s| s.due()).min().map_or(Duration::from_secs(3600), |d| d.saturating_duration_since(now));
+        let wait = wait.min(word_due.unwrap_or(wait));
         let ready: Vec<usize>;
         let stop: bool;
         {
@@ -687,6 +714,7 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
         }
         let now = Instant::now();
         for i in ready {
+            watchdog::alive();
             let mut out = Vec::new();
             srcs[i].ready(now, &mut out);
             dispatch(&mut eng, out);

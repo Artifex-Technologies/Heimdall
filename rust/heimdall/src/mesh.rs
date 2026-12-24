@@ -147,7 +147,7 @@ fn pem_first(text: &[u8]) -> Option<(String, Vec<u8>)> {
 /// written to `dir/fingerprint` (0644).
 pub fn load_or_create(dir: &str) -> Result<Identity, String> {
     let path = format!("{}/key.pem", dir.trim_end_matches('/'));
-    match std::fs::read(&path) {
+    match crate::state::read(&path) {
         Ok(b) => {
             let Some((label, der)) = pem_first(&b) else { return Err(format!("{path} is not a key")) };
             if label != "PRIVATE KEY" {
@@ -219,7 +219,7 @@ pub fn load_peers_go(path: &str) -> Result<Vec<Peer>, String> {
     if !e.starts_with(&format!("{path}: json: cannot unmarshal ")) {
         return Err(e);
     }
-    let Some(v) = std::fs::read(path).ok().and_then(|b| gojson::parse_first(&b).ok()) else { return Err(e) };
+    let Some(v) = crate::state::read(path).ok().and_then(|b| gojson::parse_first(&b).ok()) else { return Err(e) };
     let what = |x: &gojson::Value| gojson::kind(x);
     let items = match &v {
         gojson::Value::Array(items) => items,
@@ -265,7 +265,6 @@ pub fn peers_json(ps: &[Peer]) -> String {
 /// Go's `SetPeer`: adds or replaces (by name, and any entry with the same fingerprint) one peer, or removes it, and writes
 /// the file (0644) through a temporary file in the same folder and a rename. The peers now enrolled come back.
 pub fn set_peer(path: &str, p: &Peer, remove: bool) -> Result<Vec<Peer>, String> {
-    use std::os::unix::fs::OpenOptionsExt;
     if !remove {
         validate_peer(p)?;
     }
@@ -283,7 +282,7 @@ pub fn set_peer(path: &str, p: &Peer, remove: bool) -> Result<Vec<Peer>, String>
         let mut r = [0u8; 4];
         ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut r).map_err(|_| "no random numbers".to_string())?;
         let name = crate::gopath::join(&[&dir, &format!(".mesh-peers-{}", u32::from_le_bytes(r))]);
-        match std::fs::OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(&name) {
+        match crate::safefs::new_file(&name, 0o600) {
             Ok(file) => {
                 f = Some((file, name));
                 break;
@@ -321,7 +320,7 @@ fn der_has_ed25519(pem: &[u8]) -> bool {
 }
 
 fn create(dir: &str, path: &str) -> Result<Identity, String> {
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    use std::os::unix::fs::DirBuilderExt;
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir).map_err(|e| crate::sources::go_path_error("mkdir", dir, &e))?;
     let mut seed = [0u8; 32];
     ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut seed).map_err(|_| "no random numbers".to_string())?;
@@ -333,16 +332,11 @@ fn create(dir: &str, path: &str) -> Result<Identity, String> {
         pem.push('\n');
     }
     pem.push_str("-----END PRIVATE KEY-----\n");
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
-        .map_err(|e| crate::sources::go_path_error("open", path, &e))?;
+    let mut f = crate::safefs::new_file(path, 0o600).map_err(|e| crate::sources::go_path_error("open", path, &e))?;
     f.write_all(pem.as_bytes()).map_err(|e| crate::sources::go_path_error("write", path, &e))?;
     let id = identity(der).map_err(|e| format!("{path}: {e}"))?;
     let _ =
-        crate::state::write_mode(&format!("{}/fingerprint", dir.trim_end_matches('/')), format!("{}\n", id.fingerprint).as_bytes(), 0o644);
+        crate::state::write_mode(format!("{}/fingerprint", dir.trim_end_matches('/')), format!("{}\n", id.fingerprint).as_bytes(), 0o644);
     Ok(id)
 }
 

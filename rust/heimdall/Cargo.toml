@@ -42,5 +42,9 @@ proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 regex = { version = "=1.12.3", features = ["unicode"] }
 serde_json = "=1.0.157"
 
+# clippy.toml's list of opens that can wait: src/lib.rs and src/main.rs switch it on (tests read files as they like)
+[lints.clippy]
+disallowed_methods = "allow"
+
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }

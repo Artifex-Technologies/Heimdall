@@ -180,6 +180,7 @@ pub fn main(args: &[String], st: &Store) -> Option<i32> {
     let now = Time::now();
     match args[0].as_str() {
         "draft" if nargs == 2 => {
+            #[expect(clippy::disallowed_methods, reason = "named on the command line, by hand: a pipe is meant")]
             let b = match std::fs::read(arg(1)) {
                 Ok(b) => b,
                 Err(e) => return fail(&crate::gopath::read_err(&arg(1), &e)),
@@ -454,12 +455,7 @@ fn approve(d: &Drafts, id: &str, by: &str, now: Time) -> Result<Val, String> {
         let tmp = crate::gopath::join(&[&dir, &format!(".heimdall-rule-{}", u32::from_le_bytes(r))]);
         {
             use std::io::Write;
-            use std::os::unix::fs::OpenOptionsExt;
-            let mut f = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&tmp)
+            let mut f = crate::safefs::new_file(&tmp, 0o600)
                 .map_err(|e| crate::goerr::path("open", &format!("{dir}/.heimdall-rule-*"), &e))?;
             if let Err(e) = f.write_all(text.as_bytes()) {
                 let _ = std::fs::remove_file(&tmp);

@@ -10,7 +10,6 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
 use std::os::fd::BorrowedFd;
-use std::os::unix::fs::OpenOptionsExt;
 use std::time::Instant;
 
 const MAX_NOTE: u64 = 1 << 20;
@@ -41,7 +40,7 @@ impl Watcher {
         if self.seen.is_none() {
             let mut m = BTreeMap::new();
             if !self.state_path.is_empty() {
-                if let Ok(b) = std::fs::read(&self.state_path) {
+                if let Ok(b) = crate::state::read(&self.state_path) {
                     if let Ok(v) = gojson::parse(&b) {
                         let _ = m.read_into(&v, "");
                     }
@@ -77,6 +76,7 @@ impl Watcher {
     }
 
     fn check(&mut self, root: &str, path: &str) -> Option<Event> {
+        crate::watchdog::alive(); // (as in `agent`: thousands of notes)
         let b = read_note(path)?;
         let h = crate::state::hex(&Sha256::digest(&b));
         if self.seen().get(path) == Some(&h) {
@@ -159,13 +159,9 @@ impl Watcher {
 }
 
 fn read_note(path: &str) -> Option<Vec<u8>> {
-    let mut f = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32)
-        .open(path)
-        .ok()?;
+    let mut f = crate::safefs::open_plain(path).ok()?;
     let md = f.metadata().ok()?;
-    if !md.file_type().is_file() || md.len() > MAX_NOTE {
+    if md.len() > MAX_NOTE {
         return None;
     }
     let mut b = Vec::with_capacity(md.len() as usize);

@@ -1,8 +1,11 @@
 //! `heimdalld scan --config PATH` (Go: cmd/heimdalld/main.go's cmdScan): one look at everything the daemon watches that can
 //! be looked at once (Sarina's sessions, Limbo's whole log, the vaults, the watched files, the host's load, the ecosystem's
 //! ports) through the daemon's detectors, the findings printed oldest first as alert lines. Exit 0 when nothing above info
-//! was found, 1 when something was, 2 when the scan could not run or was incomplete (an unreadable session or vault), so an
-//! audit that missed something never reads as clean.
+//! was found, 1 when something was, 2 when the scan could not run or was incomplete (an unreadable session, vault or watched
+//! file), so an audit that missed something never reads as clean.
+
+// looks as root at what others may have left: no open that can wait (clippy.toml)
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use super::goflag::FlagSet;
 use super::golog::Logger;
@@ -101,11 +104,19 @@ fn run(args: &[String]) -> i32 {
             }
         }
         let mut lw = sources::limbo::Watcher::new(&cfg.limbo_event_log, "", true);
-        match lw.poll() {
-            Ok(events) => events.iter().for_each(|e| eng.handle(e)),
-            Err(e) => {
-                eprintln!("heimdalld: limbo event log: {}", limbo_error(&cfg.limbo_event_log, &e));
-                return 2;
+        let all = std::fs::metadata(&cfg.limbo_event_log).map_or(0, |m| m.len());
+        loop {
+            let before = lw.offset();
+            match lw.poll() {
+                Ok(events) => events.iter().for_each(|e| eng.handle(e)),
+                Err(e) => {
+                    eprintln!("heimdalld: limbo event log: {}", limbo_error(&cfg.limbo_event_log, &e));
+                    return 2;
+                }
+            }
+            // (one look reads a part of it; what is written meanwhile is for the next scan)
+            if lw.offset() == before || lw.offset() >= all {
+                break;
             }
         }
         if lw.skipped > 0 {
@@ -126,11 +137,19 @@ fn run(args: &[String]) -> i32 {
 
     if !cfg.fim_paths.is_empty() {
         let mut fw = sources::fim::Watcher::new(&cfg.fim_paths, &cfg.fim_state_path);
-        let (events, err) = fw.poll();
+        let (found, err) = fw.poll();
         if let Some(e) = err {
             eprintln!("heimdalld: fim state save error: {}", save_error(&cfg.fim_state_path, &e));
         }
-        events.iter().for_each(|e| eng.handle(e));
+        // (names that others chose are in it)
+        for n in &found.notes {
+            logger.print(&crate::gotext::escaped(n));
+        }
+        for (path, why) in fw.unread() {
+            eprintln!("heimdalld: warning: watched files: {} is {why}: not looked into", crate::gotext::escaped(path));
+            incomplete = true;
+        }
+        found.events.iter().for_each(|e| eng.handle(e));
     }
 
     // telemetry and the ports are best-effort in a one-shot scan: a missing /proc is silent, anything else printed

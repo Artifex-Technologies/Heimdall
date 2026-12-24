@@ -360,10 +360,9 @@ fn start_trust_ask(uuid: &str, time: &Val) -> bool {
 
 /// Tells the unit's manager (`Type=notify`) that the notification is on the screen, or that none is needed.
 fn ready() {
-    let Some(path) = std::env::var_os("NOTIFY_SOCKET") else { return };
-    let Ok(socket) = std::os::unix::net::UnixDatagram::unbound() else { return };
-    // a user manager's socket has a path; an abstract one (its name begins with "@") would leave the notice without a button
-    let _ = socket.send_to(b"READY=1", path);
+    if let Some(socket) = std::env::var_os("NOTIFY_SOCKET") {
+        crate::watchdog::tell(&socket, "READY=1", std::time::Duration::from_secs(10));
+    }
 }
 
 /// notify-send with a button: its answer ("" when the notification was closed), or None when it could not be shown, or was not

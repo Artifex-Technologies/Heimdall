@@ -19,6 +19,9 @@
 //! Never held: an approved tool (an implant can never be approved), the kernel's own servers, a foothold or kernel signal
 //! without a tool of the catalog, and the services Heimdall or the package manager need (`PROTECTED`).
 
+// run by root's units on what others may have left: no open that can wait (clippy.toml)
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 use crate::cli::immunity::store::{self, Store};
 use crate::gojson::{self, Value};
 use crate::gotime::Time;
@@ -266,7 +269,7 @@ impl Holds {
     /// The holds (none when there is no file yet).
     pub fn load(&self) -> Result<Vec<Hold>, String> {
         let p = self.path();
-        let b = match std::fs::read(&p) {
+        let b = match crate::state::read(&p) {
             Ok(b) => b,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(e) => return Err(crate::sources::go_path_error("open", &p, &e)),
@@ -328,7 +331,7 @@ fn processes() -> Vec<Proc> {
             continue;
         }
         let Ok(exe) = std::fs::read_link(format!("/proc/{pid}/exe")) else { continue };
-        let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default().trim_end_matches('\n').to_string();
+        let comm = crate::state::kernel_text(format!("/proc/{pid}/comm")).unwrap_or_default().trim_end_matches('\n').to_string();
         out.push(Proc { pid, exe: exe.to_string_lossy().into_owned(), comm });
     }
     out.sort_by_key(|p| p.pid);
@@ -418,13 +421,13 @@ pub fn parse_stat(text: &str) -> Option<(char, u64)> {
 }
 
 fn stat_of(pid: i32) -> Option<(char, u64)> {
-    parse_stat(&String::from_utf8_lossy(&std::fs::read(format!("/proc/{pid}/stat")).ok()?))
+    parse_stat(&String::from_utf8_lossy(&crate::state::kernel(format!("/proc/{pid}/stat")).ok()?))
 }
 
 /// This boot's id: a frozen process's record holds it, so a release after a restart never takes a new process with the
 /// same id and start time for it.
 fn boot_id() -> String {
-    std::fs::read_to_string("/proc/sys/kernel/random/boot_id").map(|s| s.trim().to_string()).unwrap_or_default()
+    crate::state::kernel_text("/proc/sys/kernel/random/boot_id").map(|s| s.trim().to_string()).unwrap_or_default()
 }
 
 /// What a signal to a recorded process came to.
@@ -521,7 +524,7 @@ fn find(p: &Provider, ev: &Evidence, ident: &mut Identifier) -> Found {
     }
     let mut units: Vec<String> = p.units.iter().filter(|u| unit_ok(u)).cloned().collect();
     for (pid, _) in &f.procs {
-        let Some(u) = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).ok().and_then(|t| cgroup_unit(&t)) else { continue };
+        let Some(u) = crate::state::kernel_text(format!("/proc/{pid}/cgroup")).ok().and_then(|t| cgroup_unit(&t)) else { continue };
         // a service whose main process is the tool, not one the tool merely runs inside
         if units.contains(&u) || systemctl(&["show", "-p", "MainPID", "--value", &u]).1.trim() != pid.to_string() {
             continue;
@@ -538,7 +541,7 @@ fn find(p: &Provider, ev: &Evidence, ident: &mut Identifier) -> Found {
     // a process outside any service or in a user service is frozen (`frozen_by_hold`); one in a system service is left to
     // it: the tool's own is stopped, and another program's keeps running, which the journal says
     for (pid, exe) in &f.procs {
-        let Ok(cg) = std::fs::read_to_string(format!("/proc/{pid}/cgroup")) else { continue };
+        let Ok(cg) = crate::state::kernel_text(format!("/proc/{pid}/cgroup")) else { continue };
         if !frozen_by_hold(&cg) {
             let u = innermost_unit(&cg).unwrap_or_default();
             if !units.contains(&u) {
@@ -603,7 +606,7 @@ fn running(active: &str) -> bool {
 fn socket_tables() -> Vec<(&'static str, Socket)> {
     let mut out = Vec::new();
     for (proto, file) in [("tcp", "tcp"), ("tcp", "tcp6"), ("udp", "udp"), ("udp", "udp6")] {
-        if let Ok(t) = std::fs::read_to_string(format!("/proc/net/{file}")) {
+        if let Ok(t) = crate::state::kernel_text(format!("/proc/net/{file}")) {
             out.extend(parse_proc_net(&t).into_iter().map(|s| (proto, s)));
         }
     }
@@ -946,9 +949,7 @@ fn or<'a>(s: &'a str, d: &'a str) -> &'a str {
 /// The folder is heimdalld's, which has less than root's rights: a link in its place is not followed, or what root removes
 /// here would lie elsewhere.
 fn run_requests(dir: &str, holds: &Holds, imm: &Store) -> i32 {
-    use rustix::fs::OFlags;
-    let how = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let Ok(opened) = rustix::fs::open(dir, how, rustix::fs::Mode::empty()) else { return 0 };
+    let Ok(opened) = crate::safefs::open_folder(dir) else { return 0 };
     let dir = &format!("/proc/self/fd/{}", std::os::fd::AsRawFd::as_raw_fd(&opened));
     let mut names: Vec<String> = match std::fs::read_dir(dir) {
         Ok(rd) => rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect(),

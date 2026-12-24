@@ -262,7 +262,13 @@ pub fn for_alert(detector: &str, kind: &str, severity: &str, fields: &Fields) ->
         "file-integrity" => {
             t.what = format!("A watched program or setting file changed: {}. Heimdall watches the security tools, the AI agents and their settings, because changing them is how an attack takes over.", or_unknown(path.clone(), "a watched file"));
             if get(fields, "prior_hash").is_empty() && !get(fields, "new_hash").is_empty() {
-                t.what = format!("A new file appeared in a watched folder: {}.", or_unknown(path, "a new file"));
+                t.what = format!("A new file appeared in a watched folder: {}.", or_unknown(path.clone(), "a new file"));
+            }
+            let (now, link) = (c("now", 300), c("link", 200));
+            if !now.is_empty() {
+                t.what = format!("{} is now {now}. Heimdall watches that place, and cannot check what it holds: whoever reads it may get something else than before.", or_unknown(path, "A watched file"));
+            } else if !link.is_empty() {
+                t.what.push_str(&format!(" It is a link to {link}: that file is what is read there."));
             }
             t.r#do = "If you just installed updates or changed this file yourself, nothing to do. Otherwise reinstall the package it belongs to (pacman -Qo shows which) and check Settings > Security.".into();
         }
@@ -521,8 +527,10 @@ pub fn for_alert(detector: &str, kind: &str, severity: &str, fields: &Fields) ->
             t.r#do = format!("If you asked the agent to do something that needs it, allow it: sudo heimdalld grant approve {id}. If not, deny it: sudo heimdalld grant deny {id}.");
         }
         "integration" => {
-            t.what =
-                format!("Heimdall could not use one of the things it works with ({}).", or_unknown(c("error_code", 40), "a component"));
+            t.what = match get(fields, "error_code") {
+                crate::watchdog::CODE_ENDED => "Heimdall itself had stopped although nobody told it to, and was started again. In between nothing was watched. A fault does that, and so does somebody who wants it out of the way.".into(),
+                _ => format!("Heimdall could not use one of the things it works with ({}).", or_unknown(c("error_code", 40), "a component")),
+            };
             t.r#do = or_unknown(c("remedy", 200), "See Heimdall's log (journalctl -u heimdall).");
         }
         _ => {

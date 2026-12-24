@@ -16,6 +16,7 @@ use crate::detect::TrustJudge;
 use crate::gojson::{self, Value};
 use crate::gostruct::{self, Field, Ty, Val};
 use crate::gotime::Time;
+use crate::safefs::{self, Found, Lies};
 use std::collections::BTreeMap;
 
 pub const DEFAULT_DIR: &str = "/etc/heimdall/trust";
@@ -100,7 +101,7 @@ pub fn std_base64(s: &str) -> Option<Vec<u8>> {
 }
 
 fn read(path: &str) -> Result<Vec<u8>, String> {
-    std::fs::read(path).map_err(|e| crate::sources::go_path_error("open", path, &e))
+    crate::state::read(path).map_err(|e| crate::sources::go_path_error("open", path, &e))
 }
 
 impl Store {
@@ -114,7 +115,7 @@ impl Store {
 
     /// The mode; a missing, unreadable or unknown one is "off" (Go: Mode).
     pub fn mode(&self) -> &'static str {
-        let Ok(b) = std::fs::read(self.path("mode")) else { return "off" };
+        let Ok(b) = crate::state::read(self.path("mode")) else { return "off" };
         match std::str::from_utf8(&b).map(crate::gotext::trim_space) {
             Ok("watch") => "watch",
             Ok("enforce") => "enforce",
@@ -124,7 +125,7 @@ impl Store {
 
     /// The watch list; missing or unreadable is nothing extra, a document that reads in part keeps that part (Go: Watch).
     pub fn watch(&self) -> WatchList {
-        let Ok(b) = std::fs::read(self.path("watch.json")) else { return WatchList::default() };
+        let Ok(b) = crate::state::read(self.path("watch.json")) else { return WatchList::default() };
         let (v, _) = gostruct::unmarshal(&WATCH, &b);
         let list = |k: &str| match gostruct::field(&WATCH, &v, k) {
             Some(Val::Slice(Some(items))) => {
@@ -398,21 +399,14 @@ fn os(p: &[u8]) -> &std::path::Path {
 }
 
 /// Go's `HashFile`: the hex SHA-256 of a file's content ("open P: ..." or "read P: ..." when it cannot be read). A device or a
-/// FIFO is not opened.
+/// FIFO is not opened, and a file larger than 1 GiB not read.
 pub fn hash_file(path: &[u8]) -> Result<String, std::io::Error> {
-    use sha2::Digest;
-    use std::io::Read;
-    let (mut f, _) = crate::safefs::open_file(os(path))?;
-    let mut h = sha2::Sha256::new();
-    let mut buf = vec![0u8; 64 * 1024];
-    loop {
-        let n = f.read(&mut buf).map_err(|e| std::io::Error::new(e.kind(), ReadErr(e)))?;
-        if n == 0 {
-            break;
-        }
-        h.update(&buf[..n]);
-    }
-    Ok(crate::state::hex(&h.finalize()))
+    hash_open(safefs::open_file(os(path))?)
+}
+
+fn hash_open((f, size): (std::fs::File, u64)) -> Result<String, std::io::Error> {
+    let sum = if size > safefs::MAX_HASHED { Ok(None) } else { safefs::hash(f, safefs::MAX_HASHED) };
+    sum.and_then(|s| s.ok_or_else(|| safefs::larger_than(safefs::MAX_HASHED))).map_err(|e| std::io::Error::new(e.kind(), ReadErr(e)))
 }
 
 /// A read error (not an open one), so the text says "read" as Go's does.
@@ -434,77 +428,74 @@ pub fn hash_err(path: &[u8], e: &std::io::Error) -> String {
     }
 }
 
-/// Whether something that is no file is at `path` (a folder, a FIFO, a device), which `hash_file` does not open.
+/// Whether what is at `path` is nothing that can be approved: no plain file, or one too large to be read.
 pub fn no_file(path: &[u8]) -> bool {
-    std::fs::metadata(os(path)).is_ok_and(|m| !m.is_file())
+    match safefs::lies_at(os(path)) {
+        Lies::File(m) => m.len() > safefs::MAX_HASHED,
+        Lies::Thing(_) => true,
+        Lies::Nothing | Lies::Hidden(_) => false,
+    }
 }
 
-/// Whether a hash_file error is Go's os.IsNotExist.
+/// Whether a hash_file error is Go's os.IsNotExist, or that what should be its folder is none any more.
 pub fn not_exist(e: &std::io::Error) -> bool {
-    e.get_ref().is_none_or(|x| x.downcast_ref::<ReadErr>().is_none()) && e.kind() == std::io::ErrorKind::NotFound
+    e.get_ref().is_none_or(|x| x.downcast_ref::<ReadErr>().is_none())
+        && (e.kind() == std::io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ENOTDIR))
 }
 
-/// Go's `Expand`: a path as the regular files it names (itself, or every regular file under a folder, links not followed,
-/// at most MAX_DIR_FILES), sorted. The files found before an error come back with it.
-pub fn expand(p: &str) -> (Vec<Vec<u8>>, Option<String>) {
+/// What a path names (`expand`).
+#[derive(Debug, Default)]
+pub struct Named {
+    /// The path itself, or every plain file under the folder, sorted.
+    pub files: Vec<Vec<u8>>,
+    /// What lies in the folder and is no plain file, and what it is: links too, wherever they lead.
+    pub others: Vec<(Vec<u8>, String)>,
+    /// The folders in it that cannot be listed, and why.
+    pub unlisted: Vec<(Vec<u8>, String)>,
+    /// What stopped the search; what was found before it is there.
+    pub trouble: Option<String>,
+}
+
+/// Go's `Expand`: a path as the plain files it names (itself, or every one under a folder, links not followed, at most
+/// MAX_DIR_FILES). Go passes over the rest without a word; here it comes back too, as an agent may read it all the same.
+pub fn expand(p: &str) -> Named {
+    let failed = |e| Named { trouble: Some(e), ..Named::default() };
     let abs = match crate::gopath::abs(p) {
         Ok(a) => a,
-        Err(e) => return (Vec::new(), Some(e)),
+        Err(e) => return failed(e),
     };
     let info = match std::fs::symlink_metadata(&abs) {
         Ok(i) => i,
-        Err(e) => return (Vec::new(), Some(crate::goerr::path("lstat", &abs, &e))),
+        Err(e) => return failed(crate::goerr::path("lstat", &abs, &e)),
     };
     if info.file_type().is_file() {
-        return (vec![abs.into_bytes()], None);
+        return Named { files: vec![abs.into_bytes()], ..Named::default() };
     }
     if !info.is_dir() {
-        return (Vec::new(), Some(format!("{abs} is not a regular file or a folder")));
+        return failed(format!("{abs} is not a regular file or a folder"));
     }
-    let mut out = Vec::new();
-    let err = walk(&abs, &mut out);
-    out.sort();
-    (out, err)
-}
-
-/// filepath.WalkDir's order (names sorted in each folder), regular files only, unreadable folders skipped. The folders it is
-/// in are a list, not calls: an account can nest more of them than a stack holds.
-fn walk(top: &str, out: &mut Vec<Vec<u8>>) -> Option<String> {
-    // the folders it is in: how long the path of each is, and what is still to be seen in it
-    let (mut at, mut within) = (top.as_bytes().to_vec(), vec![(top.len(), names_in(top.as_bytes()))]);
-    while let Some((len, names)) = within.last_mut() {
-        at.truncate(*len);
-        let Some((name, t)) = names.next() else {
-            within.pop();
-            continue;
-        };
-        if !at.ends_with(b"/") {
-            at.push(b'/');
+    let mut n = Named::default();
+    safefs::walk(abs.as_bytes(), &mut |path, found| {
+        if n.files.len() + n.others.len() + n.unlisted.len() >= MAX_DIR_FILES && !matches!(found, Found::Folder) {
+            n.trouble = Some(format!("{abs} has more than {MAX_DIR_FILES} files"));
+            return false;
         }
-        at.extend_from_slice(&name);
-        if t.is_dir() {
-            let names = names_in(&at);
-            within.push((at.len(), names));
-        } else if t.is_file() {
-            if out.len() >= MAX_DIR_FILES {
-                return Some(format!("{top} has more than {MAX_DIR_FILES} files"));
-            }
-            out.push(at.clone());
+        match found {
+            Found::Folder => {}
+            Found::File => n.files.push(path.to_vec()),
+            Found::Unread(e) => n.unlisted.push((path.to_vec(), crate::goerr::text(e))),
+            Found::Link | Found::Other => match safefs::lies_at(os(path)) {
+                Lies::Nothing => {}
+                Lies::Thing(what) => n.others.push((path.to_vec(), what)),
+                Lies::File(_) | Lies::Hidden(_) => {
+                    n.others.push((path.to_vec(), format!("a link to {}", safefs::link_at(os(path)).unwrap_or_default())))
+                }
+            },
         }
-    }
-    None
-}
-
-/// What is in a folder, sorted by name; nothing when it cannot be read.
-fn names_in(dir: &[u8]) -> std::vec::IntoIter<(Vec<u8>, std::fs::FileType)> {
-    use std::os::unix::ffi::OsStringExt;
-    let mut names: Vec<_> = std::fs::read_dir(os(dir))
-        .into_iter()
-        .flat_map(|rd| rd.flatten())
-        .filter_map(|e| Some((e.file_name().into_vec(), e.file_type().ok()?)))
-        .collect();
-    names.sort_by(|a, b| a.0.cmp(&b.0));
-    names.into_iter()
+        true
+    });
+    n.files.sort();
+    n
 }
 
 impl Store {
@@ -567,44 +558,44 @@ impl Store {
         crate::gopath::rename(&self.path("manifest.sig.new"), &self.path("manifest.sig"))
     }
 
-    /// Go's `Sign`: approves the current content of each path (a folder: every file under it). The paths signed come back,
-    /// with the error that stopped it, if any.
-    pub fn sign(&self, paths: &[String]) -> (Vec<Vec<u8>>, Option<String>) {
-        let key = match self.owner_key() {
-            Ok(k) => k,
-            Err(e) => return (Vec::new(), Some(e)),
-        };
-        let mut m = match self.load() {
-            Ok(m) => SignedList::from_manifest(&m),
-            Err(e) => return (Vec::new(), Some(e)),
-        };
-        let mut done = Vec::new();
+    /// Go's `Sign`: approves the current content of each path (a folder: every plain file under it; what else lies there is
+    /// left out, and comes back with what it is). `trouble` stopped it, if anything did.
+    pub fn sign(&self, paths: &[String]) -> Named {
+        let mut done = Named::default();
+        done.trouble = self.sign_each(paths, &mut done).err();
+        done
+    }
+
+    fn sign_each(&self, paths: &[String], done: &mut Named) -> Result<(), String> {
+        let key = self.owner_key()?;
+        let mut m = SignedList::from_manifest(&self.load()?);
         for p in paths {
-            let (files, err) = expand(p);
-            if let Some(e) = err {
-                return (done, Some(e));
+            let found = expand(p);
+            done.others.extend(found.others);
+            done.unlisted.extend(found.unlisted);
+            if let Some(e) = found.trouble {
+                return Err(e);
             }
-            for f in files {
-                let sum = match hash_file(&f) {
-                    Ok(s) => s,
-                    Err(e) => return (done, Some(hash_err(&f, &e))),
-                };
-                if let Err(e) = self.keep_copy(&f, &sum) {
-                    return (done, Some(e));
-                }
+            // (root reads here, and whoever may write there can have laid a link since: none is followed below that folder)
+            let abs = crate::gopath::abs(p)?;
+            let top = crate::gopath::dir(&abs);
+            let folder = std::fs::canonicalize(&top).and_then(safefs::open_folder).map_err(|e| crate::goerr::path("open", &top, &e))?;
+            for f in found.files {
+                let name = f[top.len()..].strip_prefix(b"/").unwrap_or(&f[top.len()..]);
+                let open = || safefs::open_in(&folder, os(name));
+                let sum = open().and_then(hash_open).map_err(|e| hash_err(&f, &e))?;
+                self.keep_copy(&f, &sum, open)?;
                 m.files.insert(f.clone(), sum);
-                done.push(f);
+                done.files.push(f);
             }
         }
-        if let Err(e) = self.write(&mut m, &key) {
-            return (done, Some(e));
-        }
+        self.write(&mut m, &key)?;
         self.prune_copies(&m);
-        (done, None)
+        Ok(())
     }
 
     /// Go's `keepCopy`: the approved content under approved/<sha256> (root only), unless it is there already.
-    fn keep_copy(&self, path: &[u8], sum: &str) -> Result<(), String> {
+    fn keep_copy(&self, path: &[u8], sum: &str, open: impl Fn() -> std::io::Result<(std::fs::File, u64)>) -> Result<(), String> {
         use sha2::Digest;
         let dir = self.path("approved");
         crate::gopath::mkdir_all(&dir, 0o700)?;
@@ -613,9 +604,7 @@ impl Store {
             return Ok(());
         }
         let p = crate::gotext::lossy(path);
-        let mut b = Vec::new();
-        let read = crate::safefs::open_file(os(path)).and_then(|(mut f, _)| std::io::Read::read_to_end(&mut f, &mut b));
-        read.map_err(|e| crate::gopath::read_err(&p, &e))?;
+        let b = open().and_then(|f| safefs::read_open(f, safefs::MAX_HASHED)).map_err(|e| crate::gopath::read_err(&p, &e))?;
         if crate::state::hex(&sha2::Sha256::digest(&b)) != sum {
             return Err(format!("{p} changed while it was being signed; sign it again"));
         }
@@ -664,11 +653,11 @@ impl Store {
                 Some(Ok(have)) if &have == want => continue,
                 _ => "changed",
             };
-            let b = match std::fs::read(&copy) {
+            let b = match safefs::read_file(&copy, safefs::MAX_HASHED) {
                 Ok(b) => b,
                 Err(e) => return (out, Some(format!("no approved copy of {f}: {}", crate::gopath::read_err(&copy, &e)))),
             };
-            if let Err(e) = crate::safefs::put(f, &crate::safefs::File { data: b, mode: 0o644, mtime: None, exclusive: false }) {
+            if let Err(e) = safefs::put(f, &safefs::File { data: b, mode: 0o644, mtime: None, exclusive: false }) {
                 return (out, Some(e));
             }
             out.push(Restored { path: f.clone(), why });
@@ -812,7 +801,12 @@ mod tests {
             std::fs::write(format!("{top}/{name}/f"), inside).unwrap();
         }
         let mut found = Vec::new();
-        assert_eq!(walk(&top, &mut found), None);
+        safefs::walk(top.as_bytes(), &mut |path, what| {
+            if matches!(what, Found::File) {
+                found.push(path.to_vec());
+            }
+            true
+        });
         let text = |f: &Vec<u8>| std::fs::read_to_string(os(f)).unwrap();
         assert_eq!(found.iter().map(text).collect::<String>(), "1234", "{found:?}");
         // (one by one, and no remove_dir_all: that keeps a file descriptor for each level)
@@ -824,7 +818,7 @@ mod tests {
         std::fs::write(format!("{deep}/f"), "5").unwrap();
         let at = top.clone();
         let small = std::thread::Builder::new().stack_size(256 << 10).spawn(move || expand(&at)).unwrap();
-        let (found, trouble) = small.join().unwrap();
+        let Named { files: found, trouble, .. } = small.join().unwrap();
         assert!(trouble.is_none() && found.len() == 5 && found.contains(&format!("{deep}/f").into_bytes()), "{trouble:?}");
         std::fs::remove_file(format!("{deep}/f")).unwrap();
         while deep.ends_with("/d") {

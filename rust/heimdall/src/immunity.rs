@@ -6,7 +6,7 @@ use crate::gojson;
 use crate::gostruct::{self, Field, Ty, Val};
 use crate::gotime::Time;
 use std::io::Read;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::MetadataExt;
 use std::sync::Mutex;
 
 /// The root-only store's folder (HEIMDALL_IMMUNITY_DIR in tests); its index is readable by heimdalld's group.
@@ -151,7 +151,7 @@ pub fn index(dir: &str) -> String {
 /// The index of what is held, newest first (Go: Store.Load): None for no file; Err for anything else that went wrong.
 pub fn load_entries(dir: &str) -> Result<Option<Val>, String> {
     let path = index(dir);
-    let b = match std::fs::read(&path) {
+    let b = match crate::state::read(&path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(crate::sources::go_path_error("open", &path, &e)),
         Ok(b) => b,
@@ -252,7 +252,7 @@ pub struct Drafted {
 impl Rules {
     /// The drafts, newest last (Go: Rules.Load: never through a link, at most 8 MiB read). None: no file, or `null`.
     pub fn load(&self) -> Result<Option<Val>, String> {
-        let f = match std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(&self.path) {
+        let f = match crate::safefs::open_plain(&self.path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(crate::sources::go_path_error("open", &self.path, &e)),
             Ok(f) => f,
@@ -327,7 +327,7 @@ impl Rules {
         let tmp = format!("{dir}/.rule-drafts-{}", u64::from_le_bytes([r[0], r[1], r[2], r[3], r[4], 0, 0, 0]));
         let res = (|| -> std::io::Result<()> {
             use std::io::Write;
-            let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o640).open(&tmp)?;
+            let mut f = crate::safefs::new_file(&tmp, 0o640)?;
             f.write_all(b.as_bytes())?;
             let _ = std::fs::set_permissions(&tmp, std::os::unix::fs::PermissionsExt::from_mode(0o640));
             // SAFETY: geteuid has no preconditions.
@@ -372,11 +372,7 @@ pub(crate) fn leave_request(dir: &str, name: &str, body: &str) -> Result<(), Str
         Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(failed("mkdir", dir, e)),
         _ => {}
     }
-    let folder: std::fs::File = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
-        .open(dir)
-        .map_err(|e| failed("open", dir, e))?;
+    let folder = crate::safefs::open_folder(dir).map_err(|e| failed("open", dir, e))?;
     if rustix::process::geteuid().is_root() {
         // made by root just now: the daemon could never write there
         let owner = |m: std::fs::Metadata| (m.uid(), m.gid());
@@ -394,6 +390,7 @@ pub(crate) fn leave_request(dir: &str, name: &str, body: &str) -> Result<(), Str
     // a leftover of a program that was killed with this same process id
     let _ = unlinkat(&folder, &tmp, AtFlags::empty());
     let new = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC;
+    #[expect(clippy::disallowed_methods, reason = "O_EXCL opens nothing that was there")]
     let done = openat(&folder, &tmp, new, Mode::from_raw_mode(0o644))
         .map_err(std::io::Error::from)
         .and_then(|f| std::fs::File::from(f).write_all(body.as_bytes()))

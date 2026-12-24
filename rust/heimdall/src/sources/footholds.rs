@@ -176,7 +176,7 @@ impl FootholdWatch {
                 continue;
             }
             self.stamp.insert(path.clone(), stamp);
-            let Ok(b) = std::fs::read(&path) else { continue };
+            let Ok(b) = crate::safefs::read_file(&path, MAX_FOOTHOLD) else { continue };
             let text = gotext::lossy(&b);
             let shown = path.strip_prefix(prefix.as_str()).unwrap_or(&path).to_string();
             self.seen.retain(|k| !k.starts_with(&format!("{path}|")));

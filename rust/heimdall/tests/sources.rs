@@ -106,6 +106,31 @@ fn limbo_offsets_and_lines() {
     assert_eq!(w.skipped, 1);
 }
 
+/// Limbo's log lies in the owner's home: whatever is laid there instead holds nobody up (HEI-130), and nothing is read at one go
+/// without a limit.
+#[test]
+fn limbos_log_is_not_waited_for_and_read_in_pieces() {
+    let d = tmp("limbo-held");
+    let log = format!("{d}/events.jsonl");
+    rustix::fs::mknodat(rustix::fs::CWD, &log, rustix::fs::FileType::Fifo, rustix::fs::Mode::RWXU, 0).unwrap();
+    let mut w = limbo::Watcher::new(&log, "", true);
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let trouble = w.poll().unwrap_err().to_string();
+        let _ = tell.send((w, trouble));
+    });
+    let (mut w, trouble) = told.recv_timeout(std::time::Duration::from_secs(20)).expect("it waited at the pipe");
+    assert_eq!(trouble, "not a regular file");
+    // a line of 9 MiB, which nobody but Limbo's own account can have written: passed over, and what comes after it is read
+    std::fs::remove_file(&log).unwrap();
+    let start = |guest: &str| format!("{{\"time\":\"2026-11-09T09:00:00Z\",\"kind\":\"guest.start\",\"guest\":\"{guest}\"}}\n");
+    std::fs::write(&log, format!("{}{}\n{}", start("before"), "x".repeat(9 << 20), start("after"))).unwrap();
+    let looks: Vec<Vec<String>> = (0..5).map(|_| w.poll().unwrap().iter().map(|e| e.f("guest").to_string()).collect()).collect();
+    assert_eq!(looks, [vec!["before"], vec![], vec![], vec!["after"], vec![]]);
+    assert_eq!(w.offset(), std::fs::metadata(&log).unwrap().len());
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
 #[test]
 fn vault_and_fim_state() {
     let d = tmp("vault");
@@ -125,10 +150,10 @@ fn vault_and_fim_state() {
     std::fs::write(&file, "x").unwrap();
     let fstate = format!("{d}/fim.json");
     let mut f = fim::Watcher::new(std::slice::from_ref(&file), &fstate);
-    assert!(f.poll().0.is_empty(), "the first look sets the baseline");
+    assert!(f.poll().0.events.is_empty(), "the first look sets the baseline");
     std::fs::write(&file, "tampered").unwrap();
     let mut f2 = fim::Watcher::new(std::slice::from_ref(&file), &fstate);
-    let evs = f2.poll().0;
+    let evs = f2.poll().0.events;
     assert_eq!(evs.len(), 1);
     assert_eq!(evs[0].kind, "file_modified");
     // the state file reads as Go's json.Unmarshal reads it

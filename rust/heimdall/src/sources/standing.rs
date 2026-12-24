@@ -40,8 +40,8 @@ pub struct Standing {
 impl Standing {
     /// What stood when heimdalld last ran, from `path`; one that is missing or damaged is empty (what stands is then new).
     pub fn load(path: &str, proc_dir: &str) -> Standing {
-        let boot = std::fs::read_to_string(format!("{proc_dir}/sys/kernel/random/boot_id")).unwrap_or_default().trim().to_string();
-        let kept = std::fs::read(path).ok().and_then(|b| gojson::unmarshal(&b, Kept::default()).ok()).unwrap_or_default();
+        let boot = crate::state::kernel_text(format!("{proc_dir}/sys/kernel/random/boot_id")).unwrap_or_default().trim().to_string();
+        let kept = crate::state::read(path).ok().and_then(|b| gojson::unmarshal(&b, Kept::default()).ok()).unwrap_or_default();
         let same_boot = !boot.is_empty() && kept.boot == boot;
         let mut since = kept.since;
         since.retain(|k, _| same_boot || OUTLIVE.contains(&k.split('|').next().unwrap_or("")));

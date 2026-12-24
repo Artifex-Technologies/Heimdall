@@ -1,0 +1,20 @@
+# HEI-130: an ordinary open waits at a named pipe until somebody writes into it, and any account can lay one in the place of a
+# file it may replace. So nothing in the daemon opens a file but the few functions of src/safefs.rs and src/state.rs, which
+# never wait. src/lib.rs and src/main.rs switch this on; an exception stands at the very line, with its reason.
+disallowed-methods = [
+    { path = "std::fs::File::open", reason = "it can wait for ever: safefs::open_file, safefs::open_plain" },
+    { path = "std::fs::File::create", reason = "it can wait for ever: safefs::new_file, state::write_atomic" },
+    { path = "std::fs::File::create_new", reason = "safefs::new_file" },
+    { path = "std::fs::OpenOptions::open", reason = "it can wait for ever: safefs::open_file, safefs::open_plain, safefs::new_file" },
+    { path = "std::fs::read", reason = "it can wait for ever, and has no limit: safefs::read_file, state::read, state::kernel" },
+    { path = "std::fs::read_to_string", reason = "it can wait for ever, and has no limit: state::read_text, state::kernel_text" },
+    { path = "std::fs::write", reason = "it can wait for ever: state::write_atomic" },
+    { path = "std::fs::copy", reason = "it can wait for ever, and has no limit" },
+    { path = "rustix::fs::open", reason = "it can wait for ever: safefs::open_file, safefs::open_folder" },
+    { path = "rustix::fs::openat", reason = "it can wait for ever: safefs::open_no_links" },
+    { path = "rustix::fs::openat2", reason = "it can wait for ever: safefs::open_no_links" },
+    { path = "libc::open", reason = "it can wait for ever: safefs::open_file" },
+    { path = "libc::openat", reason = "it can wait for ever: safefs::open_no_links" },
+    { path = "memmap2::Mmap::map", reason = "what is mapped can shrink, which ends the daemon: only files of our own" },
+    { path = "memmap2::MmapOptions::map", reason = "what is mapped can shrink, which ends the daemon: only files of our own" },
+]

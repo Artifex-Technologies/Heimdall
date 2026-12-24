@@ -13,18 +13,18 @@ use std::time::{Duration, Instant};
 
 /// Reads a kept offset (a decimal number; anything else is 0, as in Go).
 fn read_offset(path: &str) -> Option<u64> {
-    std::fs::read_to_string(path).ok().map(|s| crate::gotext::trim_space(&s).parse().unwrap_or(0))
+    crate::state::read_text(path).ok().map(|s| crate::gotext::trim_space(&s).parse().unwrap_or(0))
 }
 
 /// Complete lines of a JSON-lines file after `off` (both Go watchers' way: the file read again from the top when it shrank,
 /// at most 4 MiB a look) and the offset after them; None when the file is not there.
 fn new_lines(path: &str, mut off: u64) -> std::io::Result<(Vec<Vec<u8>>, Option<u64>)> {
-    let mut f = match std::fs::File::open(path) {
+    let (mut f, size) = match crate::safefs::open_file(path) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((Vec::new(), None)),
         Err(e) => return Err(e),
     };
-    if f.metadata().is_ok_and(|m| m.len() < off) {
+    if size < off {
         off = 0;
     }
     f.seek(SeekFrom::Start(off))?;
@@ -485,7 +485,7 @@ impl RouterSource {
     }
 
     fn gateway(&self, iface: &str) -> String {
-        let Ok(t) = std::fs::read_to_string(format!("{}/net/route", self.proc_root)) else { return String::new() };
+        let Ok(t) = crate::state::kernel_text(format!("{}/net/route", self.proc_root)) else { return String::new() };
         for line in t.lines() {
             let x: Vec<&str> = crate::gotext::fields(line).collect();
             if x.len() >= 3 && x[0] == iface && x[1] == "00000000" {
@@ -509,13 +509,13 @@ impl RouterSource {
 
     /// One look; `now` gets what is wrong at this moment, reported before or not.
     fn look(&mut self, now: &mut BTreeSet<String>) -> Vec<Event> {
-        let Ok(b) = std::fs::read(&self.current) else { return Vec::new() };
+        let Ok(b) = crate::state::read(&self.current) else { return Vec::new() };
         let Ok(c) = gojson::unmarshal(&b, Current::default()) else { return Vec::new() };
         if c.trusted || c.iface.is_empty() || c.gateway.is_empty() || c.gateway_mac.is_empty() || self.gateway(&c.iface) != c.gateway {
             return Vec::new();
         }
         let mut out = Vec::new();
-        let Ok(arp) = std::fs::read_to_string(format!("{}/net/arp", self.proc_root)) else { return out };
+        let Ok(arp) = crate::state::kernel_text(format!("{}/net/arp", self.proc_root)) else { return out };
         for line in arp.lines().skip(1) {
             let x: Vec<&str> = crate::gotext::fields(line).collect();
             if x.len() < 6 || x[2] == "0x0" || x[3] == "00:00:00:00:00:00" || x[5] != c.iface {
@@ -670,7 +670,7 @@ impl RaSource {
 
     /// Go's modules: a catalog kernel module loaded (one read of /proc/modules), those loaded before the start included.
     fn modules(&mut self) -> Vec<Event> {
-        let Ok(text) = std::fs::read_to_string(format!("{}/modules", self.proc_dir)) else { return Vec::new() };
+        let Ok(text) = crate::state::kernel_text(format!("{}/modules", self.proc_dir)) else { return Vec::new() };
         let mut now = BTreeSet::new();
         let mut out = Vec::new();
         for line in text.lines() {
@@ -700,7 +700,7 @@ impl RaSource {
     }
 
     fn proc_name(&self, pid: &str) -> String {
-        std::fs::read_to_string(format!("{}/{pid}/comm", self.proc_dir)).map(|s| s.trim().to_string()).unwrap_or_default()
+        crate::state::kernel_text(format!("{}/{pid}/comm", self.proc_dir)).map(|s| s.trim().to_string()).unwrap_or_default()
     }
 
     fn pids(&self) -> Vec<String> {
@@ -736,7 +736,7 @@ impl RaSource {
 
     /// Go's rawListeners: a program outside RAW_ALLOWED holding a raw packet socket (owner looked up for new sockets only).
     fn raw_listeners(&mut self) -> Vec<Event> {
-        let Ok(text) = std::fs::read_to_string(format!("{}/net/packet", self.proc_dir)) else { return Vec::new() };
+        let Ok(text) = crate::state::kernel_text(format!("{}/net/packet", self.proc_dir)) else { return Vec::new() };
         let mut now = BTreeSet::new();
         let mut want = BTreeSet::new();
         let mut proto = BTreeMap::new();
@@ -823,7 +823,7 @@ impl RaSource {
         };
         let mut out = BTreeMap::new();
         for name in ["tcp", "tcp6", "udp", "udp6"] {
-            let Ok(text) = std::fs::read_to_string(format!("{}/net/{name}", self.proc_dir)) else { continue };
+            let Ok(text) = crate::state::kernel_text(format!("{}/net/{name}", self.proc_dir)) else { continue };
             for s in super::net::parse_proc_net(&text) {
                 if outside && (crate::gonet::is_unspecified(&s.remote) || crate::gonet::is_loopback(&s.remote)) {
                     continue;
@@ -967,7 +967,7 @@ impl RaSource {
 
     /// Go's ttyIndex: the terminal number in a pty master's fdinfo ("tty-index:\t3"), "" when there is none.
     fn tty_index(path: &str) -> String {
-        let Ok(text) = std::fs::read_to_string(path) else { return String::new() };
+        let Ok(text) = crate::state::kernel_text(path) else { return String::new() };
         text.split('\n').find_map(|l| l.strip_prefix("tty-index:")).map(|v| v.trim().to_string()).unwrap_or_default()
     }
 
@@ -1026,7 +1026,7 @@ impl RaSource {
     }
 
     fn tunnel_kind(dir: &str) -> &'static str {
-        if std::fs::read_to_string(format!("{dir}/uevent")).is_ok_and(|s| s.contains("DEVTYPE=wireguard")) {
+        if crate::state::kernel_text(format!("{dir}/uevent")).is_ok_and(|s| s.contains("DEVTYPE=wireguard")) {
             return "wireguard";
         }
         if std::fs::metadata(format!("{dir}/tun_flags")).is_ok() {

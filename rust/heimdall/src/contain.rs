@@ -39,14 +39,14 @@ static CONFIG: Ty = Ty::Struct("contain.Config", &[Field("auto_contain", &Ty::Bo
 /// Whether automatic containment is on (Go: LoadConfig(path).AutoContain): a missing or unreadable file is off; the file is
 /// read as Go's json.Unmarshal reads it (a type error elsewhere keeps what was read).
 pub fn auto_contain(path: &str) -> bool {
-    let Ok(b) = std::fs::read(path) else { return false };
+    let Ok(b) = crate::state::read(path) else { return false };
     let (v, _) = gostruct::unmarshal(&CONFIG, &b);
     matches!(gostruct::field(&CONFIG, &v, "auto_contain"), Some(Val::Bool(true)))
 }
 
 /// Whether the lock is there (Go: ReadMarker): any file that reads is a lock, even one that is not JSON.
 pub fn locked(path: &str) -> bool {
-    std::fs::read(path).is_ok()
+    crate::state::read(path).is_ok()
 }
 
 /// Whether a request may be written, given the time since the last one (None: there was none). Go compares the clamped
@@ -108,7 +108,7 @@ pub const EVIDENCE_DIR: &str = "/var/lib/heimdall-evidence";
 
 /// Go's LoadConfig: (auto_contain, auto_emergency); a missing file is both off, a damaged one keeps what was read.
 pub fn load_config(path: &str) -> (bool, bool) {
-    let Ok(b) = std::fs::read(path) else { return (false, false) };
+    let Ok(b) = crate::state::read(path) else { return (false, false) };
     let (v, _) = gostruct::unmarshal(&CONFIG, &b);
     let on = |k: &str| matches!(gostruct::field(&CONFIG, &v, k), Some(Val::Bool(true)));
     (on("auto_contain"), on("auto_emergency"))
@@ -128,7 +128,7 @@ static MARKER: Ty =
 
 /// Go's ReadMarker: the lock when there is one; a lock that is not the JSON Go wrote is still a lock ("unreadable lock").
 pub fn read_marker(path: &str) -> Option<Marker> {
-    let b = std::fs::read(path).ok()?;
+    let b = crate::state::read(path).ok()?;
     let (v, err) = gostruct::unmarshal(&MARKER, &b);
     if err.is_some() {
         return Some(Marker { reason: "unreadable lock (still a lock)".into(), ..Marker::default() });

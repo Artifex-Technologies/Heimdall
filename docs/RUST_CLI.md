@@ -669,7 +669,9 @@ Not 1:1: a key file whose public half does not belong to its seed (only a damage
 cannot be read ... is not a key"); Go would sign with it and write a list that never verifies. A FIFO or a device in the place of a
 signed file is not opened, and `verify` says `CHANGED` of it (`a_pipe_in_the_place_of_a_file_is_not_opened`,
 `a_signed_path_that_is_no_file_any_more_is_changed`); Go opens it, and waits at a FIFO for ever. The same for a folder there, which
-Go's `verify` passes over without a word.
+Go's `verify` passes over without a word. Links and whatever else is no plain file in a watched folder, which Go passes over without a
+word too: `sign` names them on standard error as left out, `verify` lists them (`UNSIGNED`, exit 1), and both say which folders in it
+they could not look into (`links_and_pipes_in_a_folder_are_said_and_never_signed`). A file larger than 1 GiB is not read.
 
 **scan** (`src/cli/scan.rs`): one look through the daemon's own detectors and sources, as Go's `cmdScan`: Sarina's
 sessions (no state; the issues as warnings), Limbo's whole log (no offset; unparseable lines counted), the vaults (nothing
@@ -682,12 +684,15 @@ Proof (`tests/cli_scan.rs`, fake roots with a network namespace of their own, 21
 keys, permission denials, a zero-width space, a system message, a tool call), Limbo lines (a guest without policy, a LAN
 probe, a held file, a broken line, a cut line), vault notes (and the ones skipped), a listener on 0.0.0.0:8765, watched
 files changed and deleted between two looks, only info left, nothing left, the FIM state unwritable, a ring of 2, every
-flag and config error, a damaged session, a missing vault and Limbo log, Limbo's log a folder, the session folder gone:
+flag and config error, a damaged session, a missing vault and Limbo log, the session folder gone:
 stdout (alert lines, times aside), stderr, exit codes and the FIM state file equal.
 
 Not 1:1: for a config with a wrong type inside a list or a list where none belongs, Go 1.27 names the element and the
 list's type ("cannot unmarshal string into Config.net_ports.1 of type int"); the port says "Go struct field
-Config.net_ports of type int" ("of type slice" for the list). Only the message of a broken config differs.
+Config.net_ports of type int" ("of type slice" for the list). Only the message of a broken config differs. And (HEI-130) no file
+is waited for: a pipe or a folder in the place of Limbo's log ends the scan with exit 2 and `not a regular file`, where Go waits or
+names the read error; a watched file or folder that cannot be read is a warning and exit 2 (Go: no word); what is no plain file any
+more, and links in a watched folder, are findings as in the daemon (`scan_waits_for_nobody`).
 
 **mesh** (`src/cli/mesh.rs`, the owner's side added to `src/mesh.rs`): `id`, `init`, `list`, `enroll`, `forget`, with Go's
 `flagsFirst` (flags after the words), texts and exit codes. `init` makes the key Go makes (PKCS#8 in PEM, 0600; the
@@ -716,5 +721,9 @@ Not 1:1: a `key.pem` holding a PRIVATE KEY block whose DER is damaged or not ed2
   `gostruct::write_bytes` still writes the escape.
 
 - `help` prints Go's usage, then the commands only the Rust heimdalld has (`run --shadow`, `replay`, `rules check`).
+- The file watch (HEI-130, HEI-132) tells what Go passes over: a watched path that is no plain file any more, links and other things
+  laid into a watched folder, a folder it cannot look into. `fim.json` has a field more for those (`now`), and a watched folder's
+  entry says `dir2` instead of `dir`; Go reads the file all the same. A path of `fim_paths` stays the file or the folder it is known
+  as, where Go looks anew at each start.
 - `__write-as-owner` (safefs): the child started as a file's owner has no supplementary groups; Go's kept root's
   (`NoSetGroups`). The file written is the same.

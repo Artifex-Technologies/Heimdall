@@ -11,6 +11,14 @@ ExecStart=/usr/bin/heimdalld run --config /etc/heimdall/config.json
 Restart=on-failure
 RestartSec=5
 
+# Everything but a few threads runs in one loop. When that stands still, systemd ends heimdalld and starts it again: the loop
+# gives the word it waits for by going round (HEI-130). The longest honest silence I measured, over one message of 30 MiB, was
+# 1.8 s, and 35 s with a twentieth of a processor core; the rest is room for a Raspberry Pi. The time stands still while the
+# computer sleeps. SIGKILL and no core dump, because the memory holds what heimdalld has read of sessions and notes.
+WatchdogSec=15min
+WatchdogSignal=SIGKILL
+LimitCORE=0
+
 # Games and the local AI model come first. These only matter when the processor or disk is busy: then heimdalld gets a
 # smaller share (CPUWeight and IOWeight against the other system services, the model's among them; Nice for its own
 # processes and their disk priority), and its detections arrive a little later. Nothing is paused. Its long audits also

@@ -96,6 +96,16 @@ class Layout(unittest.TestCase):
             with open(os.path.join(d, f)) as fh:
                 self.assertIn(want, fh.read(), f)
 
+    def test_a_daemon_that_stands_still_is_ended_and_started_again(self):
+        """HEI-130: systemd waits for the word of heimdalld's loop, long enough for a small computer that is busy (the longest
+        silence measured: 35 s with a twentieth of a core), and writes none of its memory to a disk."""
+        for unit in ("heimdall.service", "heimdall-shadow.service"):
+            with open(os.path.join(REPO, "packaging/arch", unit)) as fh:
+                text = fh.read()
+            self.assertGreaterEqual(int(re.search(r"(?m)^WatchdogSec=(\d+)min$", text).group(1)), 10, unit)
+            for line in ("WatchdogSignal=SIGKILL", "LimitCORE=0", "Restart=on-failure"):
+                self.assertRegex(text, r"(?m)^" + line + "$", unit)
+
     def test_the_polkit_actions_name_installed_programs(self):
         """pkexec picks an action by its program (and, where the action says, the first argument): each must name what is
         installed, or the password box falls back to polkit's generic action for pkexec, which names only the program."""

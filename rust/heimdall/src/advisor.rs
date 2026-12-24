@@ -560,7 +560,7 @@ impl Writer {
             Err(Errno::SRCH | Errno::INVAL) => return Writer::Gone,
             Err(_) => return Writer::Unknown,
         };
-        let read = |path: String| std::fs::read(path).map(|b| gotext::lossy(&b)).unwrap_or_default();
+        let read = |path: String| crate::state::kernel(path).map(|b| gotext::lossy(&b)).unwrap_or_default();
         let pid = pid.as_raw_nonzero();
         let start = crate::cli::respond::parse_stat(&read(format!("/proc/{pid}/stat"))).map(|(_, ticks)| ticks);
         let status = read(format!("/proc/{pid}/status"));

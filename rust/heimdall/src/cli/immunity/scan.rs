@@ -305,7 +305,7 @@ impl State {
         if path.is_empty() {
             return st;
         }
-        let Ok(b) = std::fs::read(path) else { return st };
+        let Ok(b) = crate::state::read(path) else { return st };
         let Ok(v) = crate::gojson::parse(&b) else { return st };
         if let Ok(Some(m)) = crate::gojson::struct_members(&v, &["files", "signatures"], "scan.State") {
             for (i, val) in m {

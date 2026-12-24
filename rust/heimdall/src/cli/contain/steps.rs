@@ -133,7 +133,10 @@ fn listener(tables: [&str; 2]) -> Option<u32> {
     let port: std::net::SocketAddr = OLLAMA.parse().unwrap();
     let mut at: Vec<(String, u32)> = Vec::new();
     for table in tables {
-        let Ok(f) = std::fs::File::open(table) else { continue };
+        #[expect(clippy::disallowed_methods, reason = "the kernel's own table, a line at a time: it can be long")]
+        let Ok(f) = std::fs::File::open(table) else {
+            continue;
+        };
         for row in std::io::BufReader::new(f).lines().skip(1).map_while(Result::ok) {
             let f: Vec<&str> = row.split_whitespace().collect();
             let [_, local, _, "0A", _, _, _, uid, ..] = f[..] else { break };
@@ -217,7 +220,9 @@ impl Runner {
                 let _ = std::fs::remove_file(&tmp);
             }
             // any account can fill a disk: a lock without its text takes no room, and is one too
-            written.map(|()| String::new()).or_else(|e| match std::fs::File::options().append(true).create(true).open(&self.marker) {
+            #[expect(clippy::disallowed_methods, reason = "in root's folder")]
+            let bare = || std::fs::File::options().append(true).create(true).open(&self.marker);
+            written.map(|()| String::new()).or_else(|e| match bare() {
                 Ok(f) if f.metadata().is_ok_and(|m| m.len() > 0) => Ok(format!("the lock was there and still says what it did: {e}")),
                 Ok(_) => Ok(format!("the lock is there without its reason: {e}")),
                 Err(_) => Err(e),

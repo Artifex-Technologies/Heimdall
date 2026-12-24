@@ -147,7 +147,7 @@ pub fn kind(head: &[u8]) -> &'static str {
 
 /// The group id of `name` from /etc/group (Go's `user.LookupGroup`).
 pub(super) fn group_id(name: &str) -> Option<u32> {
-    let g = std::fs::read_to_string("/etc/group").ok()?;
+    let g = crate::state::read_text("/etc/group").ok()?;
     g.lines().find_map(|l| {
         let f: Vec<&str> = l.split(':').collect();
         (f.len() >= 3 && f[0] == name).then(|| f[2].parse().ok()).flatten()
@@ -682,6 +682,7 @@ impl Store {
         share(&self.dir, 0o750);
         let p = crate::gopath::join(&[&self.dir, "immunity.lock"]);
         let mut how = std::fs::File::options();
+        #[expect(clippy::disallowed_methods, reason = "in the store's own folder")]
         let f = how.write(true).create(true).truncate(false).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(&p);
         let f = f.map_err(|e| goerr::path("open", &p, &e))?;
         crate::safefs::lock_within(&f, LOCK_WAIT).map_err(|e| format!("{p}: {e}"))?;
@@ -804,7 +805,8 @@ impl Store {
     /// Go's `sampleBytes`: the sample back, checked against its fingerprint.
     pub fn sample_bytes(&self, sha: &str) -> Result<Vec<u8>, String> {
         let p = self.sample(sha);
-        let gz = std::fs::read(&p).map_err(|e| crate::gopath::read_err(&p, &e))?;
+        // (packed, what does not get smaller gets a little larger)
+        let gz = crate::safefs::read_file(&p, MAX_SIZE as u64 + (1 << 20)).map_err(|e| crate::gopath::read_err(&p, &e))?;
         let b = gunzip(&gz)?;
         if hex_sha(&b) != sha {
             return Err("the stored sample does not match its fingerprint".into());
@@ -1317,7 +1319,7 @@ impl Store {
     /// Go's `Inventory`: the file as far as it reads; keys are the paths.
     pub fn inventory(&self) -> BTreeMap<Vec<u8>, Seen> {
         let mut inv = BTreeMap::new();
-        let Ok(b) = std::fs::read(self.inventory_path()) else { return inv };
+        let Ok(b) = crate::state::read(self.inventory_path()) else { return inv };
         let Ok(doc) = crate::gojson::parse(&b) else { return inv };
         let crate::gojson::Value::Object(m) = &doc else { return inv };
         for (k, v) in m {
@@ -1625,7 +1627,6 @@ const MAX_INVENTORY_FILES: usize = 50000;
 const MAX_INVENTORY_BYTES: u64 = 128 << 20;
 
 fn walk_inventory(p: &[u8], ft: Option<std::fs::FileType>, old: &BTreeMap<Vec<u8>, Seen>, now: Time, inv: &mut BTreeMap<Vec<u8>, Seen>) {
-    use sha2::Digest;
     if inv.len() >= MAX_INVENTORY_FILES {
         return;
     }
@@ -1673,17 +1674,9 @@ fn walk_inventory(p: &[u8], ft: Option<std::fs::FileType>, old: &BTreeMap<Vec<u8
             return;
         }
     }
-    let Ok(mut f) = std::fs::File::open(os) else { return };
-    let mut h = sha2::Sha256::new();
-    let mut buf = vec![0u8; 64 * 1024];
-    loop {
-        match f.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => h.update(&buf[..n]),
-            Err(_) => return,
-        }
-    }
-    let sum: String = h.finalize().iter().map(|x| format!("{x:02x}")).collect();
+    // (an account may have laid something else there since the look)
+    let hashed = crate::safefs::open_plain(os).and_then(|f| crate::safefs::hash(f, MAX_INVENTORY_BYTES));
+    let Ok(Some(sum)) = hashed else { return };
     let first = match old.get(p) {
         Some(o) if o.sha256 == sum => o.first_seen,
         _ => now,
@@ -1917,6 +1910,7 @@ mod tests {
             std::fs::create_dir_all(d.join("files/other")).unwrap();
             let d = d.to_string_lossy().into_owned();
             let st = Store { dir: format!("{d}/store"), signatures: format!("{d}/signatures.hsb") };
+            telling(); // (a child that is forked off while another test's thread builds it waits for it for ever)
             Made(d, st)
         }
 

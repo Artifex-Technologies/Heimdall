@@ -843,7 +843,8 @@ fn files_of_any_size_hold_up_no_behaviour_file() {
 }
 
 /// Finding 16 of the last check: a behaviour file that cannot be read is named with the reason, one that is not there is not; and what
-/// is no file is not even opened, so nobody who waits at the other end of a pipe is told that somebody looks.
+/// is no file is not even opened, so nobody who waits at the other end of a pipe is told that somebody looks. The same for what
+/// lies in a folder of them, where a link is looked through and nothing taken from the place it leads to (HEI-130).
 #[test]
 fn a_behaviour_file_that_cannot_be_read_is_named() {
     let r = Root::new("contain-unread");
@@ -851,15 +852,21 @@ fn a_behaviour_file_that_cannot_be_read_is_named() {
     systemd(&r);
     let (mine, approved) = ("/home/owner/.sarina/skills/mine.md", "what was approved\n");
     let files = ["pipe", "loop", "null", "none"].map(|n| format!("\"/home/owner/{n}\"")).join(",");
-    approve(&r, &format!(r#"{{"files":["/proc/self/mem","{mine}",{files}]}}"#), mine, approved);
+    let agents = "/home/owner/.sarina/agents";
+    approve(&r, &format!(r#"{{"files":["/proc/self/mem","{mine}",{files}],"dirs":["{agents}"]}}"#), mine, approved);
     r.symlink("/tmp/pipe", "/home/owner/pipe").symlink("loop", "/home/owner/loop").symlink("/dev/null", "/home/owner/null");
+    r.write("/home/owner/elsewhere.md", "planted through a link").mkdir(agents, 0o755);
+    r.symlink("/home/owner/elsewhere.md", &format!("{agents}/link.md"));
     // (whoever writes into a pipe waits until somebody opens it to read)
     let pipes = format!(
-        "rm -f \"$R{mine}\"\nfor p in tmp/pipe {}; do [ -p \"$R/$p\" ] || mkfifo \"$R/$p\"\n\
+        "rm -f \"$R{mine}\"\nfor p in tmp/pipe {} {}/pipe.md; do [ -p \"$R/$p\" ] || mkfifo \"$R/$p\"\n\
          (echo x > \"$R/$p\"; echo $p >> \"$R/tmp/opened\") </dev/null >/dev/null 2>&1 &\ndone\n",
-        &mine[1..]
+        &mine[1..],
+        &agents[1..]
     );
-    let out = r.run(&rust_bin(), &["contain", "now"], &opts(&pipes));
+    // (folders in each other, further than a path reaches)
+    let deep = format!("(cd \"$R{agents}\"; for i in $(seq 20); do mkdir {0}; cd {0}; done)\n", "n".repeat(250));
+    let out = r.run(&rust_bin(), &["contain", "now"], &opts(&format!("{pipes}{deep}")));
     assert!(out.code == 0 && out.stderr.contains("evidence saved in "), "{out:?}");
     let notes = notes_of(&r);
     for (file, why) in [
@@ -868,10 +875,16 @@ fn a_behaviour_file_that_cannot_be_read_is_named() {
         ("/home/owner/null", "not a regular file"),
         ("/home/owner/loop", "too many levels of symbolic links"),
         ("/proc/self/mem", "input/output error"),
+        (&*format!("{agents}/pipe.md"), "not a regular file"),
     ] {
         assert!(notes.contains(&format!("\"behaviour file {file}: neither compared nor held: {why}\"")), "{file}: {notes}");
     }
     assert!(!notes.contains("/home/owner/none"), "{notes}");
+    let rest = format!("\"behaviour files in {agents}: the rest was not looked at: open {agents}/nnn");
+    assert!(notes.contains(&rest) && notes.contains("nnn: file name too long\""), "{notes}");
+    let copy = r.tree(&["/var/lib/heimdall-evidence"]).into_iter().find(|(k, _)| k.ends_with("link.md"));
+    assert!(copy.is_some() && notes.contains(&format!("\"not held: {agents}/link.md: not a regular file\"")), "{copy:?} {notes}");
+    assert_eq!(r.read_str("/home/owner/elsewhere.md"), "planted through a link", "nothing is moved from where a link leads");
     // nor is it opened to see whether it has to be put back
     let back = r.run(&rust_bin(), &["contain", "release"], &opts(&pipes));
     assert!(back.code == 0 && back.stdout.contains(&format!("restored {mine} (")) && r.read_str(mine) == approved, "{back:?}");

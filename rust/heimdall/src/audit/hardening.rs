@@ -50,7 +50,7 @@ impl System {
     }
 
     fn read_raw(&self, p: &str) -> std::io::Result<Vec<u8>> {
-        std::fs::read(self.path(p))
+        crate::state::read(self.path(p))
     }
 
     fn read(&self, p: &str) -> Option<String> {

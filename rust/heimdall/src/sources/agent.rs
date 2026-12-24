@@ -283,7 +283,7 @@ impl Watcher {
     pub fn with_state(dir: &str, state_path: &str) -> Watcher {
         let mut w = Watcher::new(dir);
         w.state_path = state_path.to_owned();
-        match std::fs::read(state_path) {
+        match crate::state::read(state_path) {
             Ok(b) => {
                 let mut st: BTreeMap<String, Position> = BTreeMap::new();
                 if let Ok(v) = gojson::parse(&b) {
@@ -370,6 +370,7 @@ impl Watcher {
     }
 
     fn check_file(&mut self, path: &str) -> Vec<Event> {
+        crate::watchdog::alive(); // (a look at thousands of sessions takes minutes on a small or busy computer)
         self.unsettled.remove(path);
         let Ok(md) = std::fs::metadata(path) else { return Vec::new() };
         let mod_time = mtime(&md);
@@ -495,6 +496,7 @@ enum ReadError {
 /// One session file, without following a link, without blocking on a pipe, and refusing one over the size limit (the
 /// folder is writable by more than Sarina, so what is in it is not trusted).
 fn read_session(path: &str) -> Result<Vec<u8>, ReadError> {
+    #[expect(clippy::disallowed_methods, reason = "with O_NONBLOCK, as `safefs::open_plain`, but it tells what it found")]
     let f = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32)

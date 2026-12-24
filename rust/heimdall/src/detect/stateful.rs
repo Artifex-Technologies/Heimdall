@@ -439,7 +439,7 @@ impl AgentBaselineDetector {
         self.flagged.clear();
         self.recent.clear();
         if !self.state_path.is_empty() {
-            if let Ok(b) = std::fs::read(&self.state_path) {
+            if let Ok(b) = crate::state::read(&self.state_path) {
                 // Go ignores a damaged file (keeping what it read before the damage); a file that does not read is a fresh start
                 if let Ok(v) = gojson::parse(&b) {
                     let mut st = AgentBaselineState::default();
@@ -599,7 +599,7 @@ impl InboundDetector {
     /// With the kernel's temporary port range from /proc (or the default 32768-60999).
     pub fn new() -> Self {
         let mut d = Self::with_range(32768, 60999);
-        if let Ok(s) = std::fs::read_to_string("/proc/sys/net/ipv4/ip_local_port_range") {
+        if let Ok(s) = crate::state::kernel_text("/proc/sys/net/ipv4/ip_local_port_range") {
             let mut it = s.split_whitespace();
             if let Some(lo) = it.next().and_then(gonet::sscan_int) {
                 d.ephemeral_low = lo;

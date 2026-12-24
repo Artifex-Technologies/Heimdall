@@ -70,7 +70,8 @@ pub fn caching_hasher() -> Hasher {
                 return Some(sum.clone());
             }
         }
-        let sum = crate::state::sha256_file(path).ok()?;
+        let (f, _) = crate::safefs::open_file(path).ok()?;
+        let sum = crate::safefs::hash(f, crate::safefs::MAX_HASHED).ok()??;
         cache.insert(path.to_owned(), (md.len(), mtime, sum.clone()));
         Some(sum)
     })
@@ -174,5 +175,21 @@ impl Policy {
         f.severity = Severity::Info;
         f.summary = format!("[{}, a verified security tool] {}", t.name, f.summary);
         vec![f]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// HEI-130: a program that is replaced by a named pipe held up whoever asked for its hash.
+    #[test]
+    fn the_hash_of_what_is_no_file_is_none() {
+        let p = std::env::temp_dir().join(format!("heimdall-toolrules-{}", std::process::id())).to_str().unwrap().to_string();
+        let _ = std::fs::remove_file(&p);
+        rustix::fs::mknodat(rustix::fs::CWD, &p, rustix::fs::FileType::Fifo, rustix::fs::Mode::RWXU, 0).unwrap();
+        let (tell, told) = std::sync::mpsc::channel();
+        let at = p.clone();
+        std::thread::spawn(move || tell.send(super::caching_hasher()(&at)));
+        assert_eq!(told.recv_timeout(std::time::Duration::from_secs(20)), Ok(None));
+        std::fs::remove_file(&p).unwrap();
     }
 }

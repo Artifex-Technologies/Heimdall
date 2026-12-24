@@ -56,7 +56,7 @@ impl Default for Telemetry {
 impl Telemetry {
     pub fn poll(&self) -> Result<Event, (bool, String)> {
         let rd = |p: &str| {
-            std::fs::read_to_string(p).map_err(|e| (e.kind() == std::io::ErrorKind::NotFound, super::go_path_error("open", p, &e)))
+            crate::state::kernel_text(p).map_err(|e| (e.kind() == std::io::ErrorKind::NotFound, super::go_path_error("open", p, &e)))
         };
         let (total, avail) = parse_meminfo(&rd(&self.meminfo)?).map_err(|e| (false, e))?;
         let mem = 100.0 * (1.0 - avail as f64 / total as f64);

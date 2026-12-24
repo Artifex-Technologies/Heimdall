@@ -181,7 +181,7 @@ impl TailscaleSource {
 
     fn load_known(&mut self) {
         if self.known.is_none() {
-            self.known = std::fs::read(&self.peers_file).ok().and_then(|b| gojson::parse(&b).ok()).map(|v| match &v {
+            self.known = crate::state::read(&self.peers_file).ok().and_then(|b| gojson::parse(&b).ok()).map(|v| match &v {
                 Value::Array(a) => a.iter().map(|x| text(Some(x))).filter(|s| !s.is_empty()).collect(),
                 _ => BTreeSet::new(),
             });
@@ -193,7 +193,7 @@ impl TailscaleSource {
             let mut out = String::new();
             gojson::write_value(&mut out, &Value::Array(k.iter().map(|id| Value::String(id.clone())).collect()));
             out.push('\n');
-            let _ = std::fs::write(&self.peers_file, out);
+            let _ = crate::state::write_private(&self.peers_file, out.as_bytes());
         }
     }
 

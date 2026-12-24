@@ -234,6 +234,7 @@ impl Config {
     /// `load` with the Go command's error texts word for word, for the one-shot commands that print them (`heimdalld scan`):
     /// a read error as Go's ("config: read P: open P: permission denied") and a type error naming the struct as the Go that
     /// builds heimdalld does ("... into Go struct field Config.ring_size of type int"). The daemon keeps `load`.
+    #[expect(clippy::disallowed_methods, reason = "as `load`")]
     pub fn load_go(path: &str) -> Result<Config, String> {
         if path.is_empty() {
             return Ok(Config::default());
@@ -249,6 +250,7 @@ impl Config {
     }
 
     /// Go's config.Load: an empty path or a missing file is the defaults; a file that does not read is an error.
+    #[expect(clippy::disallowed_methods, reason = "root's, or named by whoever starts it (`--config <(...)` is a pipe, and meant)")]
     pub fn load(path: &str) -> Result<Config, String> {
         if path.is_empty() {
             return Ok(Config::default());

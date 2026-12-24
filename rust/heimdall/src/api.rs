@@ -146,7 +146,7 @@ impl Access {
 
     /// The account database's answer (Go: os/user, pure Go: /etc/passwd and /etc/group).
     fn member(&self, uid: u32) -> bool {
-        let Ok(pw) = std::fs::read_to_string(&self.passwd) else { return false };
+        let Ok(pw) = crate::state::read_text(&self.passwd) else { return false };
         let Some((name, gid)) = pw.lines().find_map(|l| {
             let f: Vec<&str> = l.split(':').collect();
             (f.len() >= 4 && f[2].parse::<u32>().ok() == Some(uid)).then(|| (f[0].to_string(), f[3].to_string()))
@@ -159,7 +159,7 @@ impl Access {
         if self.groups.is_empty() {
             return false;
         }
-        let Ok(gr) = std::fs::read_to_string(&self.group) else { return false };
+        let Ok(gr) = crate::state::read_text(&self.group) else { return false };
         for want in &self.groups {
             for l in gr.lines() {
                 let f: Vec<&str> = l.split(':').collect();
@@ -428,7 +428,7 @@ impl Api {
                     return None;
                 }
                 // Go's lan.Load: a missing file is an empty store; anything else that goes wrong is {"status":"unreadable"}
-                let read = match std::fs::read(&path) {
+                let read = match crate::state::read(&path) {
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(gostruct::zero(&LAN_STORE)),
                     Err(_) => None,
                     Ok(b) => match gostruct::unmarshal(&LAN_STORE, &b) {

@@ -40,7 +40,7 @@ pub struct Accounts {
 impl Accounts {
     pub fn load() -> Accounts {
         let cfg = crate::config::Config::load_go("/etc/heimdall/config.json").unwrap_or_default();
-        let passwd = std::fs::read("/etc/passwd").unwrap_or_default();
+        let passwd = crate::state::read("/etc/passwd").unwrap_or_default();
         Accounts { access: Access::new(cfg.api_users, cfg.api_groups), homes: homes(&crate::gotext::lossy(&passwd)) }
     }
 
@@ -173,7 +173,7 @@ impl Service {
     fn numbers(&self) -> Vec<i32> {
         let (mut out, mut groups) = (Vec::new(), vec![self.dir.clone()]);
         while let Some(group) = groups.pop() {
-            let procs = std::fs::read_to_string(format!("{group}/cgroup.procs")).unwrap_or_default();
+            let procs = crate::state::kernel_text(format!("{group}/cgroup.procs")).unwrap_or_default();
             // (0: in a container this one does not see into)
             out.extend(procs.lines().filter_map(|l| l.parse::<i32>().ok()).filter(|&pid| pid > 0));
             let below = std::fs::read_dir(&group).into_iter().flatten().flatten();
@@ -190,11 +190,9 @@ impl Service {
         }
         // (asked also when it looks empty: what it had may be starting another right now)
         let kill = format!("{}/cgroup.kill", self.dir);
-        std::fs::File::options()
-            .write(true)
-            .open(&kill)
-            .and_then(|mut f| f.write_all(b"1"))
-            .map_err(|e| crate::goerr::path("open", &kill, &e))?;
+        #[expect(clippy::disallowed_methods, reason = "the kernel's own file")]
+        let opened = std::fs::File::options().write(true).open(&kill);
+        opened.and_then(|mut f| f.write_all(b"1")).map_err(|e| crate::goerr::path("open", &kill, &e))?;
         Ok(numbers.len())
     }
 }
@@ -375,7 +373,7 @@ pub fn gone(at: &str) -> bool {
 
 /// The name of a process's command.
 fn name_of(base: &str) -> Result<String> {
-    let comm = crate::gotext::lossy(&std::fs::read(format!("{base}/comm"))?);
+    let comm = crate::gotext::lossy(&crate::state::kernel(format!("{base}/comm"))?);
     // (the journal's lines are ours: a name may hold anything)
     Ok(comm.trim().chars().map(|c| if c.is_control() { '?' } else { c }).collect())
 }
@@ -403,7 +401,7 @@ fn named(pid: i32, accounts: &Accounts) -> Result<Option<Named>> {
         return Ok(None);
     }
     let stranger = || {
-        let read = |file: &str| crate::gotext::lossy(&std::fs::read(format!("{base}/{file}")).unwrap_or_default());
+        let read = |file: &str| crate::gotext::lossy(&crate::state::kernel(format!("{base}/{file}")).unwrap_or_default());
         // (the first of the four: a program that takes another's rights keeps it)
         let uid = read("status").lines().find_map(|l| l.strip_prefix("Uid:")?.split_whitespace().next()?.parse().ok())?;
         stranger(uid, &read("cgroup"), read("loginuid").trim().parse().ok(), |uid| accounts.ours(uid))
@@ -431,12 +429,12 @@ fn named(pid: i32, accounts: &Accounts) -> Result<Option<Named>> {
 /// go on). A thread that was killed and cannot end yet, as a file system does not answer it, runs no more.
 fn running(base: &str) -> Result<Option<String>> {
     let gone = |at: &str| -> Result<bool> {
-        let stat = std::fs::read(format!("{at}/stat"))?;
+        let stat = crate::state::kernel(format!("{at}/stat"))?;
         let state = stat.iter().rposition(|&b| b == b')').and_then(|i| stat.get(i + 2));
         if matches!(state, Some(b'Z' | b'X')) {
             return Ok(true);
         }
-        let status = crate::gotext::lossy(&std::fs::read(format!("{at}/status"))?);
+        let status = crate::gotext::lossy(&crate::state::kernel(format!("{at}/status"))?);
         let pending = status.lines().find_map(|l| u64::from_str_radix(l.strip_prefix("SigPnd:")?.trim(), 16).ok());
         Ok(pending.is_some_and(|set| set & 1 << (libc::SIGKILL - 1) != 0))
     };

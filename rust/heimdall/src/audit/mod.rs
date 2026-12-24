@@ -46,7 +46,7 @@ impl std::fmt::Display for AuditError {
 /// not JSON is a fresh start, a value of the wrong type is skipped and the rest kept).
 pub fn read_seen(path: &str) -> BTreeSet<String> {
     let mut m: BTreeMap<String, bool> = BTreeMap::new();
-    if let Ok(b) = std::fs::read(path) {
+    if let Ok(b) = crate::state::read(path) {
         if let Ok(v) = crate::gojson::parse(&b) {
             let _ = crate::gojson::FromGo::read_into(&mut m, &v, "");
         }

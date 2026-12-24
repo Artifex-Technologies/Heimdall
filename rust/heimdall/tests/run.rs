@@ -57,6 +57,10 @@ impl Drop for Daemon {
 }
 
 fn start(dir: &str, shadow: bool) -> Daemon {
+    start_with(dir, shadow, &[], Stdio::null())
+}
+
+fn start_with(dir: &str, shadow: bool, env: &[(&str, &str)], stdout: Stdio) -> Daemon {
     let mut args = vec!["run", "--config"];
     let cfg = format!("{dir}/config.json");
     args.push(&cfg);
@@ -66,7 +70,8 @@ fn start(dir: &str, shadow: bool) -> Daemon {
     Command::new(env!("CARGO_BIN_EXE_heimdalld-rs"))
         .args(&args)
         .env("HEIMDALL_IMMUNITY_DIR", format!("{dir}/immunity"))
-        .stdout(Stdio::null())
+        .envs(env.iter().copied())
+        .stdout(stdout)
         .stderr(Stdio::piped())
         .spawn()
         .map(|c| Daemon(Some(c)))
@@ -406,4 +411,185 @@ fn a_wine_run_of_a_held_sample_is_critical() {
     assert_eq!(got.len(), 1, "only the held sample: {got:?}");
     assert!(got[0].contains(r#""severity":"critical""#) && got[0].contains(&held), "{}", got[0]);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A made-up folder for a daemon that watches one file and a Limbo log, both looked at every second, and what its alert log says.
+struct Watched {
+    d: String,
+    port: u16,
+}
+
+impl Watched {
+    fn new(name: &str) -> Watched {
+        let dir = std::env::temp_dir().join(format!("heimdall-{name}-run-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sessions")).unwrap();
+        let (d, port) = (dir.to_string_lossy().into_owned(), free_port());
+        let mut cfg: serde_json::Value = serde_json::from_str(&config(&d, port)).unwrap();
+        cfg["fim_paths"] = [format!("{d}/watched")].as_slice().into();
+        cfg["fim_state_path"] = format!("{d}/fim.json").into();
+        cfg["fim_poll_interval_seconds"] = 1.into();
+        cfg["limbo_event_log"] = format!("{d}/events.jsonl").into();
+        cfg["limbo_state_path"] = format!("{d}/limbo-offset").into();
+        cfg["limbo_poll_interval_seconds"] = 1.into();
+        std::fs::write(format!("{d}/config.json"), cfg.to_string()).unwrap();
+        std::fs::write(format!("{d}/watched"), "as it was").unwrap();
+        std::fs::write(format!("{d}/events.jsonl"), "").unwrap();
+        Watched { d, port }
+    }
+    /// `path` is watched too, and looked at before the file.
+    fn watch(&self, path: &str) {
+        let at = format!("{}/config.json", self.d);
+        let text = std::fs::read_to_string(&at).unwrap();
+        std::fs::write(&at, text.replace("\"fim_paths\":[", &format!("\"fim_paths\":[\"{path}\","))).unwrap();
+    }
+    fn starts_guest(&self, name: &str) {
+        let mut f = std::fs::OpenOptions::new().append(true).open(format!("{}/events.jsonl", self.d)).unwrap();
+        writeln!(f, r#"{{"time":"2026-11-05T12:00:00Z","kind":"guest.start","guest":"{name}","detail":{{}}}}"#).unwrap();
+    }
+    fn alerts(&self, with: &str) -> usize {
+        std::fs::read_to_string(format!("{}/alerts.jsonl", self.d)).unwrap_or_default().lines().filter(|l| l.contains(with)).count()
+    }
+    fn has(&self, name: &str) -> bool {
+        std::path::Path::new(&format!("{}/{name}", self.d)).exists()
+    }
+    fn ready(&self) {
+        wait_for("the first look at the watched file", || self.has("fim.json") && self.has("limbo-offset"));
+    }
+}
+
+impl Drop for Watched {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.d);
+    }
+}
+
+/// HEI-130: a named pipe laid over a watched file, which needs no root for a file of the owner's, stopped the whole daemon for
+/// ever, and nobody was told. Now it is told, and everything else goes on.
+#[test]
+fn a_pipe_over_a_watched_file_is_told_and_stops_nothing() {
+    let w = Watched::new("pipe");
+    // a folder in which somebody chose a name that would pass for a line of ours in the journal
+    w.watch(&format!("{}/folder", w.d));
+    std::fs::create_dir(format!("{}/folder", w.d)).unwrap();
+    std::os::unix::fs::symlink("nowhere", format!("{}/folder/a\nheimdalld-rs: b", w.d)).unwrap();
+    let c = start(&w.d, false);
+    w.ready();
+    std::fs::remove_file(format!("{}/watched", w.d)).unwrap();
+    rustix::fs::mknodat(rustix::fs::CWD, format!("{}/watched", w.d), rustix::fs::FileType::Fifo, rustix::fs::Mode::RWXU, 0).unwrap();
+    wait_for("the alert of the pipe", || w.alerts("/watched is now a named pipe, so its content cannot be checked any more") == 1);
+    w.starts_guest("after-the-pipe");
+    wait_for("another source's alert", || w.alerts(r#""guest":"after-the-pipe""#) > 0);
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(w.alerts(r#""detector_id":"file-integrity""#), 1, "told once");
+    let threads = std::fs::read_dir(format!("/proc/{}/task", c.0.as_ref().unwrap().id())).unwrap();
+    let names = threads.filter_map(|t| std::fs::read_to_string(t.unwrap().path().join("comm")).ok());
+    assert_eq!(names.filter(|n| n == "file-watch\n").count(), 1);
+    let (code, err) = stop(c);
+    let took = format!(r"the file watch takes as found: {}/folder/a\nheimdalld-rs: b is a link to nowhere, where nothing is", w.d);
+    assert!(code == 0 && err.contains(&took), "{code} {err}");
+}
+
+/// A drive that never answers, mounted at MUTE_AT, as a network drive whose server is gone: whoever looks there waits. The test below
+/// starts this one of the test program itself, in namespaces of its own. It then becomes heimdalld, which keeps the drive's other end
+/// open, and the drive ends with it.
+#[test]
+#[ignore = "a helper of the test below, which starts it"]
+fn a_drive_that_never_answers() {
+    use std::os::unix::process::CommandExt;
+    let (Ok(at), Ok(config)) = (std::env::var("MUTE_AT"), std::env::var("MUTE_CONFIG")) else { return };
+    let at = std::ffi::CString::new(at).unwrap();
+    // SAFETY: every string ends with a NUL and outlives its call
+    let mounted = unsafe {
+        let fuse = libc::open(c"/dev/fuse".as_ptr(), libc::O_RDWR);
+        let options = std::ffi::CString::new(format!("fd={fuse},rootmode=40000,user_id=0,group_id=0")).unwrap();
+        libc::mount(c"mute".as_ptr(), at.as_ptr(), c"fuse".as_ptr(), 0, options.as_ptr().cast())
+    };
+    assert_eq!(mounted, 0, "mount: {}", std::io::Error::last_os_error());
+    panic!("{}", Command::new(env!("CARGO_BIN_EXE_heimdalld-rs")).args(["run", "--config", &config]).exec());
+}
+
+/// HEI-130: a look at a watched file that does not come back holds up the file watch and nothing else, the end included.
+#[test]
+fn a_look_that_hangs_holds_up_nothing_else() {
+    let w = Watched::new("hang");
+    let (cfg, drive) = (format!("{}/config.json", w.d), format!("{}/drive", w.d));
+    std::fs::create_dir(&drive).unwrap();
+    w.watch(&format!("{drive}/file"));
+    let c = Command::new("unshare")
+        .args(["--user", "--map-root-user", "--mount", "--propagation", "private"])
+        .arg(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", "a_drive_that_never_answers"])
+        .envs([("MUTE_AT", &drive), ("MUTE_CONFIG", &cfg), ("HEIMDALL_IMMUNITY_DIR", &format!("{}/immunity", w.d))])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let c = Daemon(Some(c));
+    wait_for("the daemon", || w.has("limbo-offset"));
+    std::thread::sleep(Duration::from_millis(2500)); // (the first look at the files is a second after the start)
+    w.starts_guest("meanwhile");
+    wait_for("another source's alert", || w.alerts(r#""guest":"meanwhile""#) > 0);
+    assert!(!w.has("fim.json"), "the look came back: nothing was tested");
+    let began = Instant::now();
+    let (code, err) = stop(c);
+    assert!(code == 0 && err.contains("watching 2 file(s) for integrity"), "{code} {err}");
+    assert!(began.elapsed() < Duration::from_secs(10), "it took {:?} to end", began.elapsed());
+}
+
+/// The word systemd waits for (WatchdogSec=) comes from the loop: while that stands still it does not come, although the
+/// process lives and its API answers.
+#[test]
+fn systemd_hears_from_the_loop_and_not_while_it_stands_still() {
+    let w = Watched::new("word");
+    let at = format!("{}/notify", w.d);
+    let socket = std::os::unix::net::UnixDatagram::bind(&at).unwrap();
+    let heard = |within: Duration| {
+        socket.set_read_timeout(Some(within)).unwrap();
+        let mut b = [0; 64];
+        socket.recv(&mut b).is_ok_and(|n| &b[..n] == b"WATCHDOG=1")
+    };
+    // its alerts go to a pipe that nobody reads: when that is full, the loop waits for ever
+    let mut c = start_with(&w.d, false, &[("NOTIFY_SOCKET", &at), ("WATCHDOG_USEC", "200000")], Stdio::piped());
+    assert!(heard(Duration::from_secs(20)));
+    // one every 50 ms, though its sources wake the loop three times a second and no more
+    let began = Instant::now();
+    assert!((0..100).all(|_| heard(Duration::from_secs(20))) && began.elapsed() < Duration::from_secs(20), "{:?}", began.elapsed());
+    w.ready();
+    (0..400).for_each(|n| w.starts_guest(&format!("guest-{n}")));
+    let until = Instant::now() + Duration::from_secs(60);
+    while heard(Duration::from_secs(3)) {
+        assert!(Instant::now() < until, "the loop goes on, or somebody else gives its word");
+    }
+    let answers = || request(w.port, "GET", "/healthz", "").is_ok_and(|r| r.ends_with("\r\n\r\nok\n"));
+    assert!(answers() && !heard(Duration::from_secs(1)), "the process lives, and says nothing");
+    // somebody reads: the loop goes on, and so does the word
+    let mut out = c.0.as_mut().unwrap().stdout.take().unwrap();
+    std::thread::spawn(move || std::io::copy(&mut out, &mut std::io::sink()));
+    assert!((0..8).all(|_| heard(Duration::from_secs(20))));
+    let (code, err) = stop(c);
+    assert_eq!(code, 0, "{err}");
+}
+
+/// The next start tells when nobody had told the last run to end; after an ordinary end it tells nothing.
+#[test]
+fn an_end_nobody_asked_for_is_told_at_the_next_start() {
+    let w = Watched::new("ended");
+    let (told, run) = (
+        || w.alerts(r#""error_code":"daemon_ended_unasked""#),
+        || {
+            let c = start(&w.d, false);
+            wait_for("the mark", || w.has("running"));
+            std::thread::sleep(Duration::from_millis(500));
+            c
+        },
+    );
+    let (code, err) = stop(run());
+    assert!(code == 0 && !w.has("running"), "{err}");
+    drop(run()); // (killed)
+    assert!(w.has("running") && told() == 0);
+    let (_, err) = stop(run());
+    assert!(told() == 1 && err.contains("daemon_ended_unasked: heimdalld's last run ended without being told to"), "{err}");
+    stop(run());
+    assert_eq!(told(), 1, "after an ordinary end");
 }

@@ -12,6 +12,9 @@ file against the list.
 - **Heimdall** watches the listed files and folders. A change that matches the signed list is an *info* finding (an approved change);
   a change, a new file in a watched folder (a planted skill) or a deletion that does not match is *critical*. Changes are judged after
   a two-minute grace, so a change made and then signed is quiet.
+  What takes the place of a watched file and is no plain file (a named pipe, a folder, a socket, a link that leads nowhere, a file
+  larger than 1 GiB) is critical too, whatever the list says: nobody can check what an agent reads there. So is a link laid into a
+  watched folder; the alert names where it leads, and a change of the file it leads to is told as well (HEI-130, 2026-12-24).
 - **Sarina** (in enforce mode) checks every behaviour file before using it: an unapproved skill, section, agent or tool connection
   file is not used, and an unapproved rules file (policy.json) stops Sarina, since ignoring it could drop the owner's own restrictions.
   Files under `/usr` belong to installed packages and are not checked.
@@ -38,7 +41,7 @@ sudo heimdalld trust init                 # the signing key, and the default wat
 sudo heimdalld trust sign --watched       # approve everything watched as it is now (the starting point)
 sudo heimdalld trust mode watch           # restarts heimdalld so it watches the agents' files
 heimdalld trust status                    # mode, signed files, what is watched
-heimdalld trust verify                    # each watched file: ok, CHANGED, MISSING or UNSIGNED (exit 1 if any is not ok)
+heimdalld trust verify                    # each watched file and link: ok, CHANGED, MISSING or UNSIGNED (exit 1 if any is not ok)
 sudo heimdalld trust sign ~/.sarina/skills/my-skill    # approve a change you made
 sudo heimdalld trust forget PATH          # take a file off the list (after deleting it on purpose)
 sudo heimdalld trust restore [PATH]       # put back the approved content of changed or deleted files
@@ -46,6 +49,10 @@ sudo heimdalld trust watch add|remove PATH
 ```
 
 `restore` never deletes a file the list does not know (a planted file): the alert names it, and removing it is the owner's decision.
+
+`sign` leaves out what is no plain file and every link in a folder, and names each on standard error: a link can lead to a file that
+only root can read, and whoever laid it there must not get that approved. To approve what a link leads to, put the file itself in
+the folder.
 
 ## Files (`/etc/heimdall/trust`)
 
@@ -60,3 +67,8 @@ sudo heimdalld trust watch add|remove PATH
   everything again after `trust init` on a new key (nothing is lost but the old signatures).
 - Heimdall reads watched files in a home folder with the read-only capability `CAP_DAC_READ_SEARCH`, which the connection-watch drop-in
   (`heimdall-connwatch.conf.example`) gives it; without that drop-in it only sees files its own account may read. It cannot write them.
+  A folder it cannot look into is said once (`fim_unreadable`, [INTEGRATION-FAILURES.md](INTEGRATION-FAILURES.md)).
+- A link in a watched folder is followed to the file it leads to with heimdalld's own rights. With the capability above that can be a
+  file only root may read: the alert then tells whoever may read the alerts that it exists, and the SHA-256 of what is in it.
+- A link to a folder is told and not followed: what is in that folder is not watched. A watched folder is looked through up to 5,000
+  files; one with more is said once.

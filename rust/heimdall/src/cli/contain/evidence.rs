@@ -20,7 +20,7 @@ use crate::cli::apart::{self, Apart, Asked, Next, Say};
 use crate::cli::immunity::store::{self, unscanned, Fate, Holding, Store, Temp, MAX_SIZE};
 use crate::gojson;
 use crate::gotime::Time;
-use crate::safefs::open_file;
+use crate::safefs::{hash, open_file};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -171,6 +171,7 @@ impl Programs {
         };
         // (O_PATH: opened without asking the file system it is on)
         let open = || -> std::io::Result<_> {
+            #[expect(clippy::disallowed_methods, reason = "O_PATH opens nothing")]
             let f = std::fs::File::options().read(true).custom_flags(libc::O_PATH).open(&at)?;
             Ok((crate::safefs::known(&f)?, f))
         };
@@ -620,6 +621,7 @@ fn part_of(dir: &str) -> String {
 fn put(dir: &str, name: &str, b: &[u8]) -> std::io::Result<()> {
     let (to, part) = (crate::gopath::join(&[dir, name]), part_of(dir));
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(crate::gopath::dir(&to))?;
+    #[expect(clippy::disallowed_methods, reason = "in the evidence's folder, which is root's")]
     let new = std::fs::File::options().write(true).create(true).truncate(true).mode(0o600).open(&part);
     let written = new.and_then(|mut f| f.write_all(b)).and_then(|()| std::fs::rename(&part, &to));
     if written.is_err() {
@@ -914,29 +916,13 @@ fn output(args: &[&str]) -> Result<(Vec<u8>, Option<std::process::ExitStatus>), 
 }
 
 /// A file of /proc or such, `most` bytes of it at most.
+#[expect(clippy::disallowed_methods, reason = "only the kernel's files; what comes from a process's memory is asked apart")]
 fn some_of(path: &str, most: u64) -> Vec<u8> {
     let mut b = Vec::new();
     if let Ok(f) = std::fs::File::open(path) {
         let _ = f.take(most).read_to_end(&mut b);
     }
     b
-}
-
-/// The SHA-256 of a file; None when it is larger than `most` (by now: an account can make it grow).
-fn hash(f: std::fs::File, most: u64) -> std::io::Result<Option<String>> {
-    use sha2::Digest;
-    let (mut sum, mut f, mut b, mut size) = (sha2::Sha256::new(), f.take(most + 1), vec![0; 64 << 10], 0);
-    loop {
-        match f.read(&mut b) {
-            Ok(0) => return Ok((size <= most).then(|| crate::state::hex(&sum.finalize()))),
-            Ok(n) => {
-                sum.update(&b[..n]);
-                size += n as u64;
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(e) => return Err(e),
-        }
-    }
 }
 
 /// The job that copies one file: the first 4 MiB, and a byte more to know that there is one.
@@ -1174,7 +1160,10 @@ fn connections(at: &str) -> Vec<u8> {
     }
     // (the column with the socket's number)
     for (table, at_column) in [("tcp", 9), ("tcp6", 9), ("udp", 9), ("udp6", 9), ("unix", 6)] {
-        let Ok(f) = std::fs::File::open(format!("{at}/net/{table}")) else { continue };
+        #[expect(clippy::disallowed_methods, reason = "the kernel's own table, a line at a time: it can be long")]
+        let Ok(f) = std::fs::File::open(format!("{at}/net/{table}")) else {
+            continue;
+        };
         let lines = std::io::BufReader::new(f).split(b'\n').map_while(Result::ok).map(|l| crate::gotext::lossy(&l));
         let hers = |l: &String| l.split_whitespace().nth(at_column).is_some_and(|n| sockets.contains(n));
         for (_, l) in lines.enumerate().filter(|(n, l)| *n == 0 || hers(l)) {
@@ -1228,14 +1217,13 @@ fn behaviour_files(c: &mut Collection, accounts: &Accounts) {
     for d in w.dirs.unwrap_or_default() {
         let (compare, whose) = (compare.clone(), accounts.whose_path(&format!("{d}/")));
         c.job(whose, format!("behaviour files in {d}"), move || {
-            let (found, trouble) = crate::trust::expand(&d);
-            // (that one passes over a folder it cannot list)
-            let unlisted = || std::fs::read_dir(&d).err().filter(|e| e.raw_os_error() != Some(libc::ENOTDIR));
-            let trouble = trouble.or_else(|| unlisted().map(|e| crate::goerr::path("open", &d, &e)));
+            let found = crate::trust::expand(&d);
             // (a folder that is not there has none)
-            let trouble = trouble.filter(|e| !e.ends_with(&crate::goerr::errno(libc::ENOENT)));
-            let trouble = trouble.map(|e| Part::Note(format!("behaviour files in {d}: the rest was not looked at: {e}")));
-            found.iter().map(|b| compare(whose, crate::gotext::lossy(b))).chain(trouble).collect()
+            let trouble = found.trouble.filter(|e| !e.ends_with(&crate::goerr::errno(libc::ENOENT)));
+            let unlisted = found.unlisted.iter().map(|(at, why)| format!("open {}: {why}", crate::gotext::lossy(at)));
+            let notes = unlisted.chain(trouble).map(|e| Part::Note(format!("behaviour files in {d}: the rest was not looked at: {e}")));
+            let files = found.files.iter().chain(found.others.iter().map(|(at, _)| at));
+            files.map(|b| compare(whose, crate::gotext::lossy(b))).chain(notes).collect()
         });
     }
     c.job(Whose::Hers, "the behaviour files".into(), move || files);
@@ -1257,7 +1245,7 @@ struct Proc {
 /// What /proc says of a process at once; its command line and environment are read from its memory, which can take for ever.
 /// `base`: where /proc shows it.
 fn read_proc(pid: i32, base: &str) -> Option<Proc> {
-    let stat = crate::gotext::lossy(&std::fs::read(format!("{base}/stat")).ok()?);
+    let stat = crate::gotext::lossy(&crate::state::kernel(format!("{base}/stat")).ok()?);
     let mut p = Proc { pid, ..Default::default() };
     if let Some(i) = stat.rfind(')').filter(|&i| i > 0) {
         let f: Vec<&str> = crate::gotext::fields(&stat[i + 1..]).collect();
@@ -1266,13 +1254,14 @@ fn read_proc(pid: i32, base: &str) -> Option<Proc> {
             p.started = f[19].to_string();
         }
     }
-    p.comm = crate::gotext::trim_space(&crate::gotext::lossy(&std::fs::read(format!("{base}/comm")).unwrap_or_default())).to_string();
+    p.comm =
+        crate::gotext::trim_space(&crate::gotext::lossy(&crate::state::kernel(format!("{base}/comm")).unwrap_or_default())).to_string();
     let link = |n: &str| {
         std::fs::read_link(format!("{base}/{n}")).map(|x| crate::gotext::lossy(x.as_os_str().as_encoded_bytes())).unwrap_or_default()
     };
     p.exe = link("exe");
     p.cwd = link("cwd");
-    if let Ok(st) = std::fs::read(format!("{base}/status")) {
+    if let Ok(st) = crate::state::kernel(format!("{base}/status")) {
         for l in crate::gotext::lossy(&st).split('\n') {
             if l.starts_with("Uid:") {
                 if let Some(u) = crate::gotext::fields(l).nth(1) {

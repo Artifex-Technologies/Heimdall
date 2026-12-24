@@ -9,6 +9,8 @@ use std::io::{Read, Seek, SeekFrom};
 use std::time::{Duration, Instant};
 
 const MAX_LINE: usize = 1 << 20;
+/// The most read in one look; the rest is for the next.
+const MAX_LOOK: u64 = 4 << 20;
 
 #[derive(Default)]
 struct Record {
@@ -61,7 +63,7 @@ impl Watcher {
             save_error: None,
         };
         if !state_path.is_empty() {
-            if let Ok(s) = std::fs::read_to_string(state_path) {
+            if let Ok(s) = crate::state::read_text(state_path) {
                 if let Some(n) = crate::gotext::atoi(crate::gotext::trim_space(&s)).filter(|n| *n >= 0) {
                     w.offset = n as u64;
                     w.started = true;
@@ -86,12 +88,11 @@ impl Watcher {
     }
 
     pub fn poll(&mut self) -> std::io::Result<Vec<Event>> {
-        let mut f = match std::fs::File::open(&self.path) {
+        let (mut f, size) = match crate::safefs::open_file(&self.path) {
             Ok(f) => f,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(e) => return Err(e),
         };
-        let size = f.metadata()?.len();
         if !self.started {
             self.started = true;
             if !self.from_start {
@@ -108,9 +109,19 @@ impl Watcher {
         }
         f.seek(SeekFrom::Start(self.offset))?;
         let mut buf = Vec::new();
-        f.take(size - self.offset).read_to_end(&mut buf)?;
-        let Some(end) = buf.iter().rposition(|&c| c == b'\n') else { return Ok(Vec::new()) };
+        f.take((size - self.offset).min(MAX_LOOK)).read_to_end(&mut buf)?;
         let mut events = Vec::new();
+        let end = match buf.iter().rposition(|&c| c == b'\n') {
+            Some(end) => end,
+            // a line without an end, longer than any of Limbo's: passed over piece by piece, or nothing after it would be read
+            None if buf.len() as u64 == MAX_LOOK => {
+                self.skipped += 1;
+                self.offset += MAX_LOOK;
+                self.save_error = self.save().err();
+                return Ok(events);
+            }
+            None => return Ok(events),
+        };
         for line in buf[..end].split(|&c| c == b'\n') {
             if crate::gotext::trim_space(&crate::gotext::lossy(line)).is_empty() {
                 continue;
