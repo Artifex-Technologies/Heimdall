@@ -414,7 +414,7 @@ Proof:
     a list, a BOM, not UTF-8, nested 300 deep, a folder), `XDG_STATE_HOME` set and empty, `HOME` with slashes, the state
     folder not writable, no notify-send, a notify-send that fails, and one that hangs (killed after 30 seconds; Python's
     program gave it 10). Changed since those programs (HEI-110): a notice that could not be shown is not noted as shown, and
-    the exit code is 1.
+    the exit code is 1; and (HEI-134) what was shown is noted in the runtime folder while the home disk takes nothing.
   - **guard** (509 steps): the eight cases of its first Python tests as whole runs (33 steps), every command and usage
     error as root and as a user (82), wired networks (31), the fixes of the trust levels' review (72), and 291 runs with
     odd input: the router's address from 16 kinds of `ip -j` answers, 26 damaged or oddly typed files each through eight

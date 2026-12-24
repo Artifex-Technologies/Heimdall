@@ -20,7 +20,7 @@ use common::wifi::*;
 use common::*;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 thread_local! {
     /// Runs of both programs compared by this test, for the numbers in docs/RUST_CLI.md
@@ -626,6 +626,72 @@ fn a_verdict_on_a_network_the_computer_has_left_is_not_shown() {
         r.write(state, left);
         assert_eq!(run().matches("notify-send [").count(), 1, "{ev}");
     }
+}
+
+const HELD: &str = "/run/heimdall-net-gate/held.json";
+
+/// HEI-134: the disk took nothing while networking was to be held off before the sign-in. Who signs in is told, once for each
+/// time, whether it was held off all the same.
+#[test]
+fn how_networking_was_held_off_before_the_sign_in_is_shown_once() {
+    let r = new_root("notify-gate");
+    notify_root(&r, None, None, None);
+    let run = || {
+        std::fs::write(r.host("/.fake-argv"), "").unwrap();
+        let out = r.run_as("/usr/bin/heimdall-wifi-notify", &rust_bin(), &[], &notify_opts());
+        assert_eq!(out.code, 0, "{out:?}");
+        r.read_str("/.fake-argv")
+    };
+    // (two starts of a computer without a clock lie within the same second)
+    for (time, held, shown) in [
+        ("1766567890.25", "memory", "[-u] [normal] [-i] [dialog-warning] [--] [The disk could not be written before the sign-in]"),
+        ("1766567890.5", "nowhere", "[-u] [critical] [-i] [dialog-warning] [--] [Networks could connect before the sign-in]"),
+    ] {
+        r.write(HELD, format!(r#"{{"time": {time}, "in": "{held}", "why": "w", "message": "{}"}}"#, "m".repeat(400)));
+        assert_eq!(run(), format!("notify-send [-a] [Heimdall] {shown} [{}]\n", "m".repeat(300)));
+        assert_eq!(run(), "", "shown twice");
+    }
+    std::fs::remove_file(r.host(HELD)).unwrap();
+    assert_eq!(run(), "");
+}
+
+/// The home folder is on that disk as a rule. What was shown is then remembered in the runtime folder: each notice still comes
+/// once, the ones after the first come too, and the list on the disk stays whole until the disk takes the new one.
+#[test]
+fn on_a_full_home_disk_each_notice_is_shown_once() {
+    let r = new_root("notify-full");
+    let old = r#"{"hidden x": true}"#;
+    notify_root(&r, None, Some(r#"{"time": "g1", "event": "dropped", "ssid": "Cafe", "message": "m"}"#), Some(old));
+    r.write_mode("/run/heimdall-wifi/last.json", r#"{"time": "t1", "ssid": "Cafe", "verdict": "unsafe", "reasons": ["x"]}"#, 0o666);
+    r.write(HELD, r#"{"time": 1.5, "in": "memory", "why": "w", "message": "m"}"#);
+    r.tool("heimdall-wifi-notify", "");
+    let setup = format!(
+        "H=\"$R/home/owner\"\nmkdir \"$R/tmp/home\"\nmount -t tmpfs -o size=16k none \"$R/tmp/home\"\ncp -a \"$H/.\" \"$R/tmp/home/\"\n\
+         mount --move \"$R/tmp/home\" \"$H\"\ncat /dev/zero > \"$H/full\" 2>/dev/null || true\nmkdir -p \"$R/run/user/1000\"\n\
+         chown -R 1000:1000 \"$H\" \"$R/run/user/1000\"\nmount --bind '{}' \"$R/usr/bin/heimdall-wifi-notify\"\n",
+        rust_bin().display()
+    );
+    let steps = "run() { heimdall-wifi-notify; echo \"exit $?\"; }\nlist=~/.local/state/heimdall/wifi-notified.json\n\
+                 run; run; cat $list; echo; rm ~/full\n\
+                 echo '{\"time\": \"t2\", \"ssid\": \"Hotel\", \"verdict\": \"caution\"}' > /run/heimdall-wifi/last.json\n\
+                 run; run; cat $list; echo; ls -A $XDG_RUNTIME_DIR ~/.local/state/heimdall";
+    let o = Opts { setup, ..Opts::user().env("XDG_RUNTIME_DIR", "/run/user/1000") };
+    let out = r.run_as("/usr/bin/session", Path::new("/usr/bin/bash"), &["-c", steps], &o);
+    let key = |ssid| heimdall::cli::wifitools::sha16(ssid);
+    let list = format!(
+        r#"{{"hidden x": true, "gate": 1.5, "guard": "g1", "{}": "unsafe", "last": "t2", "{}": "caution"}}"#,
+        key("Cafe"),
+        key("Hotel")
+    );
+    let want = format!(
+        "exit 0\nexit 0\n{old}\nexit 0\nexit 0\n{list}\n/home/owner/.local/state/heimdall:\nwifi-notified.json\n\n/run/user/1000:\n"
+    );
+    assert_eq!((out.code, out.stdout.as_str()), (0, want.as_str()), "{out:?}");
+    let shown: Vec<String> =
+        r.read_str("/.fake-argv").lines().filter_map(|l| l.split(" [--] [").nth(1)).map(|l| l.split(']').next().unwrap().into()).collect();
+    let once =
+        ["The disk could not be written before the sign-in", "Disconnected from Cafe", "Wi-Fi is not safe: Cafe", "Be careful on Hotel"];
+    assert_eq!(shown, once);
 }
 
 /// HEI-16 (newer than the port): "Trust this network" on the notices of a network that needs care or is not safe. The

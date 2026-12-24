@@ -93,6 +93,7 @@ pub const ALWAYS_FAKE: &[&str] = &[
     "chattr",
     "mount",
     "umount",
+    "nsenter",
     "sudo",
     "pkexec",
     "runuser",
