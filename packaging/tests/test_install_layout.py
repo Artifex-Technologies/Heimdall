@@ -302,9 +302,14 @@ class Layout(unittest.TestCase):
         for unit in ("heimdall-net-gate-boot.service", "heimdall-net-gate.path"):
             self.assertEqual(os.readlink(os.path.join(wants, unit)), "../" + unit)
             self.assertTrue(os.path.isfile(os.path.join(wants, unit)), unit)
-        # the boot unit runs before NetworkManager reads its state file
+        # the boot unit runs before NetworkManager reads its state file, and once more at power-off, when it has stopped, to mark
+        # the next start (HEI-134); in between nobody starts or stops it by hand, which would mark a computer that is running
         with open(os.path.join(d, "usr/lib/systemd/system/heimdall-net-gate-boot.service")) as fh:
-            self.assertRegex(fh.read(), r"(?m)^Before=NetworkManager\.service\b")
+            boot = fh.read()
+        self.assertRegex(boot, r"(?m)^Before=NetworkManager\.service\b")
+        for line in ("RemainAfterExit=yes", "ExecStop=/usr/bin/heimdall-net-gate shutdown", "Conflicts=shutdown.target",
+                     "RefuseManualStart=yes", "RefuseManualStop=yes"):
+            self.assertIn("\n" + line + "\n", boot)
         # a burst of sign-in writes must never stop the watch: no start limit on the job, no trigger limit on the watch
         # (found in a virtual machine: five session writes in a second failed both units until the next restart)
         units = os.path.join(d, "usr/lib/systemd/system")

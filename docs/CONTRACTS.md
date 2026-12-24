@@ -481,11 +481,22 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
 
 - **What:** `heimdall-net-gate get` (any account) prints one JSON line: `connect_before_signin` (bool), `source`
   (`setting`, `os` or `built-in`), `signed_in` (bool, or null when the session records cannot be read), `gated` (bool: the
-  gate holds networking off; null before its first run). The change: `pkexec /usr/bin/heimdall-net-gate set yes|no` (the
-  administrator's password; exit 0 done, 1 failed, 2 not `yes` or `no`). The setting is `/etc/heimdall/net-before-signin`
-  (`yes`/`no`); an operating system's default is `/usr/share/heimdall/net-before-signin`, shipped by its own Heimdall
-  package where the answer is no (LykanOS). [NET_GATE.md](NET_GATE.md).
-- **Who:** Yggdrasil Settings > Wi-Fi & Network ("Connect before sign-in"); the operating systems' package recipes.
+  gate holds networking off; null before its first run) and, since 2026-12-24 (HEI-134), `held`: how networking is held off,
+  `{"in": "disk"|"memory"|"nowhere", "why": text or null}`. `disk` is the usual way (`why` null); `memory`: the disk took
+  nothing, for the reason in `why`, and it is held off all the same; `nowhere`: it could not be held off, and networks may
+  have connected. While `gated` is false, `held` is null, or how it was before the sign-in when that was not the usual way.
+  The change: `pkexec /usr/bin/heimdall-net-gate set yes|no` (the administrator's password; exit 0 done, 1 failed, with the
+  reason on stderr, 2 not `yes` or `no`; `set yes` that cannot be saved still switches networking on, and ends with 1). The
+  setting is `/etc/heimdall/net-before-signin` (`yes`/`no`); an operating system's default is
+  `/usr/share/heimdall/net-before-signin`, shipped by its own Heimdall package where the answer is no (LykanOS).
+  [NET_GATE.md](NET_GATE.md).
+- **Files** (the gate's own: ask `get`): `/var/lib/heimdall-net-gate/state` (its word, `gated` or `open`) and, in
+  `/run/heimdall-net-gate`, what the disk does not take: `state` (the word, which then counts; `gated?` or `open?` while a
+  run has not finished), `NetworkManager` (the copy mounted over `/var/lib/NetworkManager`; root's alone) and `held.json`
+  (`time` in Unix seconds, `in`, `why`, `message`: how networking was held off the last time, there only when that was not
+  the usual way), which `heimdall-wifi-notify` shows.
+- **Who:** Yggdrasil Settings > Wi-Fi & Network ("Connect before sign-in") and its Safe Mode without network (waits for
+  `"gated":true`); the operating systems' package recipes; `heimdall-wifi-notify` (`held.json`).
 - **Where:** `rust/heimdall/src/cli/netgate.rs`; the units in `packaging/net/units/heimdall-net-gate*`.
 
 ## Safe file intake: `heimdall-fileguard scan|extract --json`

@@ -149,7 +149,8 @@ order. `sudo heimdalld kernel-check` lists the holes per kernel.
 - **No network before a sign-in ([docs/NET_GATE.md](docs/NET_GATE.md)).** One switch, changed with the administrator's
   password: with it off, no saved network (Wi-Fi or Ethernet) comes up from power-on until a person signs in, and networking
   goes off again when the last one signs out. `heimdall-net-gate` holds NetworkManager's own switch at boot and on every
-  sign-in and sign-out, acts on a change only (networking switched off by hand stays off) and keeps no program running.
+  sign-in and sign-out, acts on a change only (networking switched off by hand stays off) and keeps no program running. A
+  full or read-only disk does not open it: what the disk does not take is kept in memory, and whoever signs in is told.
 - **A second router ([docs/WIFI_TRUST.md](docs/WIFI_TRUST.md), "A second router").** On every network, wired too: a DHCP
   server other than the one that answered first (or than the one a trusted network remembers), another device announcing
   itself as the IPv6 router, a new IPv6 prefix in the middle of a connection, or IPv6 appearing on a network that never had

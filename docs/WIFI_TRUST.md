@@ -424,6 +424,12 @@ service belong to `graphical-session.target`, as the desktop's own user units do
 - **A network I have left:** "Disconnect, or turn on a VPN" makes no sense hours later. When the guard knows no Wi-Fi
   connection and NetworkManager has none either, a verdict that was not shown yet is dropped (the file keeps its time as
   `left`), and so are the guard's words about the VPN and the router there. "Disconnected from NAME" is still shown.
+- **How networking was held off before the sign-in** (HEI-134, [NET_GATE.md](NET_GATE.md)) is shown first, at the start of a
+  session, when that was not the usual way: "The disk could not be written before the sign-in", or, critical, "Networks could
+  connect before the sign-in". It is one notice for each such time.
+- **On a full home disk** (HEI-134) the list of what was shown goes to `$XDG_RUNTIME_DIR/heimdall-wifi-notified.json` until
+  the disk takes it again, and the list on the disk stays whole. Before, the first notice came again at every run there and
+  the ones after it never.
 - **Another desktop** gets the notices if it starts `graphical-session.target`, as GNOME and Plasma do. A bare window manager
   that does not start it shows none (the file guard of the privacy pack is started the same way).
 
@@ -443,8 +449,9 @@ could answer it. The notifier's service has the same condition, because the path
 Tests: `UserUnits` in `packaging/tests/test_install_layout.py` (every user unit on for every account has the condition;
 systemd's own answer as the greeter, uid 955 in a virtual machine, and as uids 1000 and 60000; the units' targets; the
 upgrade's hook), `what_could_not_be_shown_is_not_noted_as_shown`,
-`a_notice_that_cannot_be_shown_yet_is_tried_again_for_a_while`, `a_verdict_that_comes_while_one_is_shown_is_shown_too` and
-`a_verdict_on_a_network_the_computer_has_left_is_not_shown` in `rust/heimdall/tests/cli_wifitools.rs`. On 2026-12-22 I also
+`a_notice_that_cannot_be_shown_yet_is_tried_again_for_a_while`, `a_verdict_that_comes_while_one_is_shown_is_shown_too`,
+`a_verdict_on_a_network_the_computer_has_left_is_not_shown`, `how_networking_was_held_off_before_the_sign_in_is_shown_once`
+and `on_a_full_home_disk_each_notice_is_shown_once` in `rust/heimdall/tests/cli_wifitools.rs`. On 2026-12-22 I also
 ran the units in real user managers in a container: a text-only login, a graphical one whose panel took three seconds, a
 session that crashed and started again, a login screen's account, and an upgrade with pacman while two people were signed in.
 

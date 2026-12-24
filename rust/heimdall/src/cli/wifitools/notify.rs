@@ -2,10 +2,11 @@
 //! (/run/heimdall-wifi/last.json, written by heimdall-wifi-check) and the Wi-Fi guard's events (/run/heimdall-wifi-guard/
 //! last.json, and hidden.json: a hidden network saved, once per profile) as desktop notifications. Unsafe and needs-care
 //! networks always get one; a safe network only the first time it is checked. Started by the user's heimdall-wifi-notify.path
-//! when one of these files changes, and once when a graphical session starts, for what came before the sign-in; arguments are
-//! ignored, but for the unit's `--retry SECONDS`. A notice is noted as shown only when notify-send says so: one that could not
-//! be shown is tried again for so long, and then at the next run (HEI-110). The notice of an untrusted network that needs care
-//! or is not safe has a "Trust this network" button (HEI-16, below).
+//! when one of these files changes, and once when a graphical session starts, for what came before the sign-in: then also that
+//! the disk took nothing while networking was to be held off (heimdall-net-gate, HEI-134). Arguments are ignored, but for the
+//! unit's `--retry SECONDS`. A notice is noted as shown only when notify-send says so: one that could not be shown is tried
+//! again for so long, and then at the next run (HEI-110). The notice of an untrusted network that needs care or is not safe has
+//! a "Trust this network" button (HEI-16, below).
 
 use super::guard::{is_uuid, lock_holds, pending};
 use super::py::{self, Dict, Load, PyErr, PyResult, Val};
@@ -18,6 +19,8 @@ const PUB: &str = "/run/heimdall-wifi/last.json";
 const GUARD: &str = "/run/heimdall-wifi-guard/last.json";
 /// The guard's notice that a hidden network is saved (HEI-29), shown once per profile.
 const HIDDEN: &str = "/run/heimdall-wifi-guard/hidden.json";
+/// How networking was held off before a sign-in, there only when that was not the usual way (docs/NET_GATE.md).
+const GATE: &str = "/run/heimdall-net-gate/held.json";
 
 /// The times of the last verdict and the last guard's event that were about a network the computer had left before they could
 /// be shown: they are not shown any more, on the next network neither.
@@ -76,6 +79,12 @@ pub fn seen_path() -> PathBuf {
         },
     };
     PathBuf::from(OsString::from_vec(join(&join(&base, "heimdall"), "wifi-notified.json")))
+}
+
+/// Where they are remembered while the home folder's disk takes nothing: in memory, in the user's runtime folder. Otherwise the
+/// first notice would be shown again and again, and never the next one.
+fn seen_in_memory() -> Option<PathBuf> {
+    std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty()).map(|d| Path::new(&d).join("heimdall-wifi-notified.json"))
 }
 
 /// `json.load` of a file the program expects a dict in: None where Python's `except (OSError, ValueError)` (or, since
@@ -181,9 +190,50 @@ fn hidden(seen: &mut Dict) -> PyResult<bool> {
     Ok(true)
 }
 
+/// The gate kept networking off before the sign-in without the disk, or could not (HEI-134): said once for each time.
+fn gate(seen: &mut Dict) -> PyResult<bool> {
+    let Some(h) = read_dict(Path::new(GATE))? else { return Ok(false) };
+    let time = h.get("time").cloned().unwrap_or(Val::None);
+    if py::eq(seen.get("gate").unwrap_or(&Val::None), &time) {
+        return Ok(false);
+    }
+    let (urgency, title) = if h.get("in").is_some_and(|v| py::eq(v, &py::s("memory"))) {
+        ("normal", "The disk could not be written before the sign-in")
+    } else {
+        ("critical", "Networks could connect before the sign-in")
+    };
+    let msg = py::prefix(&py::str_of(h.get("message").unwrap_or(&py::s(""))), 300);
+    notify_send(&py::argv(&["-u", urgency, "-i", "dialog-warning", "--", title, &msg]))?;
+    seen.set("gate", time);
+    Ok(true)
+}
+
+/// What has been shown: in memory while the disk does not take it, else on the disk.
+fn read_seen(path: &Path) -> PyResult<Dict> {
+    let kept = seen_in_memory().map(|p| read_dict(&p)).transpose()?.flatten();
+    Ok(match kept {
+        Some(seen) => seen,
+        None => read_dict(path)?.unwrap_or_default(),
+    })
+}
+
 fn write_seen(path: &Path, seen: &Dict) -> PyResult<()> {
-    py::makedirs(Path::new(std::ffi::OsStr::from_bytes(py::dirname_bytes(path.as_os_str().as_bytes()))))?;
-    py::write_text(path, &py::dumps(&Val::Dict(seen.clone()), None))
+    let text = py::dumps(&Val::Dict(seen.clone()), None);
+    let dir = Path::new(std::ffi::OsStr::from_bytes(py::dirname_bytes(path.as_os_str().as_bytes())));
+    // beside its place, then there: a full disk would leave an empty file of the one that is there
+    let new = path.with_extension("new");
+    let on_disk = py::makedirs(dir).and_then(|()| py::write_text(&new, &text)).and_then(|()| py::replace(&new, path));
+    if on_disk.is_err() {
+        let _ = std::fs::remove_file(&new);
+    }
+    match seen_in_memory() {
+        Some(memory) if on_disk.is_err() => py::write_text(&memory, &text).or(on_disk),
+        Some(memory) => {
+            let _ = std::fs::remove_file(memory);
+            Ok(())
+        }
+        None => on_disk,
+    }
 }
 
 /// A verdict as its notification shows it: its key in the seen file (the network's name as shown, hashed), the verdict, and
@@ -275,12 +325,12 @@ fn notify(retry: Duration) -> PyResult<()> {
     let path = seen_path();
     let until = Instant::now() + retry;
     let mut nap = Duration::from_secs(5);
-    let files = || [GUARD, HIDDEN, PUB].map(|p| std::fs::read(p).ok());
+    let files = || [GATE, GUARD, HIDDEN, PUB].map(|p| std::fs::read(p).ok());
     let mut now = files();
     loop {
         let mut failed = None;
-        for show in [guard, hidden, verdict] {
-            let mut seen = read_dict(&path)?.unwrap_or_default();
+        for show in [gate, guard, hidden, verdict] {
+            let mut seen = read_seen(&path)?;
             match show(&mut seen) {
                 Ok(true) => write_seen(&path, &seen)?,
                 Ok(false) => {}
