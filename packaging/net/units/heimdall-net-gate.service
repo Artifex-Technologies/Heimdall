@@ -11,6 +11,7 @@ StartLimitIntervalSec=0
 # started by heimdall-net-gate.path; with "Connect before sign-in" on (the default) it switches nothing
 Type=oneshot
 ExecStart=/usr/bin/heimdall-net-gate sync
+# (mounts, when the disk takes nothing, are made outside this unit's own view of them: see heimdall-net-gate-boot.service)
 NoNewPrivileges=yes
 ProtectHome=yes
 ProtectSystem=full
