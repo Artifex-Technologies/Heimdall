@@ -864,8 +864,8 @@ fn a_behaviour_file_that_cannot_be_read_is_named() {
         &mine[1..],
         &agents[1..]
     );
-    // (folders in each other, further than a path reaches)
-    let deep = format!("(cd \"$R{agents}\"; for i in $(seq 20); do mkdir {0}; cd {0}; done)\n", "n".repeat(250));
+    // (folders in each other, further than a path reaches; not every sh goes there)
+    let deep = format!("(cd \"$R{agents}\"; bash -ec 'for i in $(seq 20); do mkdir {0}; cd {0}; done')\n", "n".repeat(250));
     let out = r.run(&rust_bin(), &["contain", "now"], &opts(&format!("{pipes}{deep}")));
     assert!(out.code == 0 && out.stderr.contains("evidence saved in "), "{out:?}");
     let notes = notes_of(&r);
