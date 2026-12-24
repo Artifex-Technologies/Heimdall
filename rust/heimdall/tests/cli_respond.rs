@@ -559,8 +559,8 @@ fn step(name: &str, args: &str) -> String {
     )
 }
 
-/// The state letter of the process whose id is in the shell variable `var` (T stopped, S sleeping, R running), kept in
-/// /tmp/NAME.state: the first of `want` seen within two seconds, else the last one read.
+/// The state letter of the process whose id is in the shell variable `var` (T stopped, S sleeping), kept in /tmp/NAME.state: the
+/// first of `want` seen within two seconds, else the last one read. (One that is continued runs, R, for a moment before it sleeps.)
 fn state(name: &str, var: &str, want: &str) -> String {
     format!(
         "for i in $(seq 100); do s=$(sed -n 's/^State:[[:space:]]*\\([A-Za-z]\\).*/\\1/p' \"$R/proc/${var}/status\" 2>/dev/null); \
@@ -614,14 +614,14 @@ fn a_tool_outside_any_service_is_frozen_and_continued_on_release() {
     setup += &state("hold", "T", "T");
     // its owner continues it; the next request finds it running and freezes it again, from the record a new heimdalld reads
     setup += "kill -CONT \"$T\"\n";
-    setup += &state("continued", "T", "SR");
+    setup += &state("continued", "T", "S");
     setup += NGROK_REQUEST;
     setup += &step("again", "respond run-requests");
     setup += &state("again", "T", "T");
     setup += &step("list", "respond list");
     // released: continued
     setup += &step("release", "respond release 1");
-    setup += &state("release", "T", "SR");
+    setup += &state("release", "T", "S");
     let o = r.run(&rust_bin(), &["respond", "list"], &Opts { pid: true, cgroup: true, setup, ..Opts::default() });
     assert_eq!(o.code, 0, "{o:?}\n{}", r.read_str("/tmp/tool.err"));
     let pid = r.read_str("/tmp/tool.pid").trim().to_string();
@@ -717,7 +717,7 @@ fn a_tool_in_a_user_service_is_frozen_and_continued_on_release() {
     // a new heimdalld reads the record, and release continues the copy it froze
     setup += &step("list", "respond list");
     setup += &step("release", "respond release 1");
-    setup += &state("release", "U", "SR");
+    setup += &state("release", "U", "S");
     let o = r.run(&rust_bin(), &["respond", "list"], &Opts { pid: true, cgroup: true, setup, ..Opts::default() });
     assert_eq!(o.code, 0, "{o:?}\n{}", r.read_str("/tmp/tool.err"));
     let (user, other) = (r.read_str("/tmp/user.pid").trim().to_string(), r.read_str("/tmp/other.pid").trim().to_string());
@@ -790,7 +790,7 @@ fn a_release_never_continues_a_process_that_is_not_the_one_frozen() {
         + "sleep 0.2\n"
         + &state("others", "S", "T")
         + &step("right", "respond release 4")
-        + &state("right", "S", "SR");
+        + &state("right", "S", "S");
     let o = r.run(&rust_bin(), &["respond", "list"], &Opts { pid: true, setup, ..Opts::default() });
     assert_eq!(o.code, 0, "{o:?}");
     let (s, g) = (r.read_str("/tmp/stopped.pid").trim().to_string(), r.read_str("/tmp/ended.pid").trim().to_string());
