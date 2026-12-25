@@ -56,7 +56,7 @@ there, and none gets out by starting others.
   `notes.json` says how many they were.
 - Right before a service is killed Heimdall looks into its group once more, for a quarter of a second at most, the newest process
   first: a program that was started after the first look goes into quarantine too. What this look does not get to is killed with the
-  rest.
+  rest, and `notes.json` says how many processes that were (since 2026-12-24, HEI-133).
 - Only then Heimdall goes through all processes, for what was started by hand under Sarina's name (in my terminal, by my own
   systemd). It may run for five seconds more, so that what it shows is saved too. The list of process numbers is read first and
   quickly, then each process is looked at, and in the stop each of Sarina's is killed as soon as it is found and its program is

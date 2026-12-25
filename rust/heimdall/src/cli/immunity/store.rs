@@ -2011,7 +2011,8 @@ pub fn analysis_fields(a: &Val) -> (String, String, String, String) {
 mod tests {
     use super::*;
 
-    /// A store of its own, and a folder for files, in one temporary folder.
+    /// A store of its own, and a folder for files, in one temporary folder. Each test that makes one says first whether anything is
+    /// forked off in it (`FORKS`): the children of another test would hold the index's lock for as long as they live.
     struct Made(String, Store);
 
     impl Made {
@@ -2054,7 +2055,6 @@ mod tests {
 
         /// Where the file is back.
         fn release(&self, sha: &str) -> Vec<String> {
-            let _alone = apart::FORKS.write().unwrap_or_else(|p| p.into_inner());
             let done = self.1.release(sha, "owner", Instant::now() + Duration::from_secs(60)).unwrap();
             assert!(done.left.is_empty(), "{:?}", done.left);
             done.back
@@ -2074,6 +2074,7 @@ mod tests {
     /// HEI-124: many holds at once, and each finds its entry in the index after.
     #[test]
     fn holds_at_once_all_keep_their_entries() {
+        let _closed = apart::FORKS.read().unwrap_or_else(|p| p.into_inner());
         let m = Made::new("at-once");
         let files: Vec<String> = (0..8).map(|n| m.file(&format!("f{n}"), &format!("file {n}"))).collect();
         std::thread::scope(|sc| files.iter().for_each(|f| drop(sc.spawn(|| m.quarantine(None, f)))));
@@ -2087,6 +2088,7 @@ mod tests {
     /// Somebody hangs with the lock in his hand: the next gives up, says so, and has moved nothing.
     #[test]
     fn who_hangs_with_the_lock_is_not_waited_for_for_ever() {
+        let _closed = apart::FORKS.read().unwrap_or_else(|p| p.into_inner());
         let m = Made::new("hung");
         let hung = m.1.lock().unwrap();
         let (f, since) = (m.file("f", "a file"), std::time::Instant::now());
@@ -2101,6 +2103,7 @@ mod tests {
     /// copy is kept, and the entry says why the original was not removed.
     #[test]
     fn only_the_very_file_is_removed() {
+        let _closed = apart::FORKS.read().unwrap_or_else(|p| p.into_inner());
         let m = Made::new("very-file");
         let (program, lock) = (m.file("program", "a program"), m.file("lock", "the containment's lock"));
         let f = std::fs::File::open(&program).unwrap();
@@ -2137,6 +2140,7 @@ mod tests {
 
     #[test]
     fn other_names_of_a_file_are_said_and_what_comes_back_goes_again() {
+        let _alone = apart::FORKS.write().unwrap_or_else(|p| p.into_inner());
         let m = Made::new("names");
         let f = m.file("f", "a file with two names");
         let second = format!("{f}-too");
@@ -2174,6 +2178,7 @@ mod tests {
         if rustix::process::geteuid().is_root() {
             return;
         }
+        let _alone = apart::FORKS.write().unwrap_or_else(|p| p.into_inner());
         let m = Made::new("stays");
         let f = m.file("other/f", "a file that stays");
         let folder = format!("{}/files/other", m.0);
@@ -2246,6 +2251,7 @@ mod tests {
     /// Finding 6 of the last check: each place has its own owner, mode and time; what an older heimdalld held has the first one's.
     #[test]
     fn each_place_of_a_file_is_kept_as_it_was() {
+        let _closed = apart::FORKS.read().unwrap_or_else(|p| p.into_inner());
         let m = Made::new("places");
         let taken = |e: &Val| Taken::all(e).into_iter().map(|t| (t.path, t.uid, t.gid, t.mode, t.mtime)).collect::<Vec<_>>();
         let place = |name: &str, mode, secs| {
@@ -2278,6 +2284,7 @@ mod tests {
     /// Whoever is stopped between a removal and what is written after it leaves no file behind of which nobody knows where it was.
     #[test]
     fn a_place_is_written_down_before_the_file_goes() {
+        let _alone = apart::FORKS.write().unwrap_or_else(|p| p.into_inner());
         let m = Made::new("order");
         let files = ["one", "two"].map(|name| m.file(name, "a file in two places"));
         m.quarantine(None, &files[0]);
@@ -2300,7 +2307,6 @@ mod tests {
             if again {
                 assert!(m.quarantine(None, &files[1]).fate == Fate::Moved);
             } else {
-                let _alone = apart::FORKS.write().unwrap_or_else(|p| p.into_inner());
                 m.1.settle();
             }
             let e = m.1.load().unwrap().unwrap().remove(0);
@@ -2319,6 +2325,7 @@ mod tests {
     /// Finding 7: what lies there may be gone after the next start, so its copy is kept.
     #[test]
     fn a_file_where_nothing_is_moved_from_stays_and_its_copy_is_kept() {
+        let _closed = apart::FORKS.read().unwrap_or_else(|p| p.into_inner());
         let m = Made::new("never");
         let f = format!("/dev/shm/heimdall-never-{}", std::process::id());
         std::fs::copy(m.file("f", "a file in memory"), &f).unwrap();
@@ -2368,6 +2375,7 @@ mod tests {
     /// Finding 4 of the check of HEI-124: anybody can start anybody's program under Sarina's name.
     #[test]
     fn a_strangers_process_takes_nobody_elses_file_away() {
+        let _closed = apart::FORKS.read().unwrap_or_else(|p| p.into_inner());
         let m = Made::new("stranger");
         let f = m.file("f", "the owner's own program");
         let opened = std::fs::File::open(&f).unwrap();
@@ -2419,6 +2427,7 @@ mod tests {
     /// Finding 9, and finding 3 for the store: what does not fit leaves nothing behind, and what is too large is not read.
     #[test]
     fn a_sample_is_whole_or_not_there() {
+        let _closed = apart::FORKS.read().unwrap_or_else(|p| p.into_inner());
         let m = Made::new("whole");
         let f = m.file("f", "a file that fits nowhere");
         std::fs::create_dir_all(format!("{}/samples", m.1.dir)).unwrap();

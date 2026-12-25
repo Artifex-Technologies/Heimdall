@@ -100,7 +100,7 @@ impl Mark {
         let tell = told.is_some_and(|t| t.is_none_or(|t| up.saturating_sub(t) >= AGAIN));
         let told = if tell { Some(up) } else { told.flatten() };
         let told = told.map_or("never".to_string(), |t| t.to_string());
-        let _ = crate::state::write_private(&path, format!("{boot} {told}\n").as_bytes());
+        let _ = crate::state::write_atomic(&path, format!("{boot} {told}\n").as_bytes(), 0o600);
         Mark { path, tell }
     }
 }
@@ -201,8 +201,11 @@ mod tests {
             tell
         };
         assert!(!killed("boot-1", 100));
+        // (another file takes the place of the old one, which is whole as long as it is there: who reads it meanwhile finds no half)
+        let old = format!("{d}/old");
+        std::fs::hard_link(&file, &old).unwrap();
         assert!(killed("boot-1", 200));
-        assert_eq!(content(), "boot-1 200\n");
+        assert_eq!((content().as_str(), std::fs::read_to_string(old).unwrap().as_str()), ("boot-1 200\n", "boot-1 never\n"));
         // again and again: once an hour
         assert!(!killed("boot-1", 210) && !killed("boot-1", 200 + AGAIN - 1));
         assert!(killed("boot-1", 200 + AGAIN) && !killed("boot-1", 300 + AGAIN));

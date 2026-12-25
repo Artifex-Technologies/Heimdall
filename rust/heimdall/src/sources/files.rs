@@ -401,6 +401,7 @@ mod lines_tests {
         let ev: Vec<&Event> = out.iter().filter_map(|m| if let Msg::Event(e) = m { Some(e) } else { None }).collect();
         assert_eq!(ev.len(), 1);
         assert_eq!(ev[0].f("path"), "/opt/evil/bin/?[2Jtwo", "control characters are not passed on");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
@@ -422,6 +423,7 @@ mod lines_tests {
             assert_eq!(events(&all), vec!["192.0.2.10"], "raised once although its offset cannot be written");
             assert_eq!(logs(&all), 1, "logged once, not on every look: {all:?}");
         }
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
@@ -450,6 +452,7 @@ mod lines_tests {
         s.run(Instant::now(), &mut out);
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(out.is_empty(), "{out:?}");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }
 

@@ -14,7 +14,7 @@
 //! them at once, with the time that is left. From the moment she is stopped until all of it is done notes.json begins with "not
 //! finished" and names the files still to be held.
 
-use super::hers::{gone, look, look_at_services, numbers, Accounts, Handle, Named, Whose};
+use super::hers::{gone, look, look_again, look_at_services, numbers, Accounts, Handle, Named, Service, Whose};
 use super::steps::{exit_text, list, models_loaded, short, LAST_LOOK};
 use crate::cli::apart::{self, Apart, Asked, Next, Say};
 use crate::cli::immunity::store::{self, unscanned, Fate, Holding, Store, Temp, MAX_SIZE};
@@ -292,6 +292,13 @@ impl Evidence {
         look(accounts, &mut |n, handle| self.take(n, &handle));
         self.wait_live(2, until);
         let _ = self.keep_notes();
+    }
+
+    /// A last look into one of her services, for what was started after the first one.
+    pub fn look_again(&mut self, service: &Service, until: Instant) {
+        if let Some(why) = look_again(service, until, &mut |n, handle| self.take(n, &handle)) {
+            self.notes.push(format!("what was started after the first look may not be held: {why}"));
+        }
     }
 
     /// Takes the program of a process that carries her name, before that is stopped.
@@ -1427,9 +1434,10 @@ mod tests {
         }
         // one after the other: the rest of the line stays taken
         for _ in 0..6 {
+            // (counted first: what begins may be done at once)
+            let done = order.lock().unwrap().len();
             c.lines.get_mut(&Whose::Stranger).unwrap().running = at_a_time(Whose::Stranger) - 1;
             c.next_of(Whose::Stranger);
-            let done = order.lock().unwrap().len();
             while order.lock().unwrap().len() == done {
                 std::thread::sleep(Duration::from_millis(1));
             }
@@ -1457,6 +1465,25 @@ mod tests {
         c.write(1, "journal.txt", b"x");
         assert_eq!(c.unwritten.keys().collect::<Vec<_>>(), ["files/a"]);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// `ss` goes through everybody's processes: she does not run on until it is done, when all the rest is there.
+    #[test]
+    fn she_is_not_kept_for_ss_alone() {
+        let mut c = Collection::new(String::new());
+        let (ss_is_done, wait) = channel::<()>();
+        c.job(Whose::Hers, SS.into(), move || {
+            let _ = wait.recv();
+            Vec::new()
+        });
+        c.job(Whose::Hers, "the rest".into(), || vec![Part::Note("the rest".into())]);
+        let far = Instant::now() + Duration::from_secs(60);
+        c.take_live(far, Instant::now());
+        assert!(Instant::now() < far && c.notes.len() == 1, "{:?}", c.notes);
+        assert_eq!(c.open.values().map(|(_, name)| name.as_str()).collect::<Vec<_>>(), [SS]);
+        drop(ss_is_done);
+        c.take(far);
+        assert!(c.open.is_empty());
     }
 
     /// `ss` may not be done before she is stopped: what her processes are connected to is known without it.

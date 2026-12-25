@@ -10,7 +10,7 @@
 //! look at /proc that failed is no "nobody is left", and systemd is asked too.
 
 use super::evidence::Evidence;
-use super::hers::{look, look_again, services, started_within, Accounts, Whose};
+use super::hers::{look, services, started_within, Accounts, Whose};
 use crate::cli::apart;
 use crate::cli::immunity::store;
 use crate::gojson;
@@ -260,7 +260,7 @@ impl Runner {
         let until = Instant::now() + LAST_LOOK;
         for s in services {
             if let Some(e) = &mut self.evidence {
-                look_again(&s, until, &mut |n, handle| e.take(n, &handle));
+                e.look_again(&s, until);
             }
             match s.kill() {
                 Ok(0) => {}

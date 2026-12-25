@@ -69,6 +69,43 @@ fn write_as_owner_makes_no_file_of_a_part() {
     assert_eq!(r.read_str("/tmp/old"), "as it was");
 }
 
+/// HEI-133: the time limit of a run ended only `unshare`. What ran in there went on, and whoever read its output waited for ever.
+#[test]
+fn nothing_outlives_a_run_in_the_fake_root() {
+    let r = Root::new("cli-limit");
+    let sh = std::path::PathBuf::from("/usr/bin/sh");
+    // (a number of seconds that is in no other command line)
+    let sleeps = format!("sleep 9{}", std::process::id());
+    let runs = || {
+        let all = std::fs::read_dir("/proc").unwrap().flatten().filter_map(|e| std::fs::read(e.path().join("cmdline")).ok());
+        all.filter(|line| line.ends_with(&[&sleeps.replace(' ', "\0"), "\0"].concat().into_bytes()[..])).count()
+    };
+    for (pid, hangs) in [(true, true), (false, true), (false, false)] {
+        let line = if hangs { format!("{sleeps} & echo begun; {sleeps}") } else { format!("{sleeps} & echo begun") };
+        let mut limit = if hangs { 1 } else { 60 };
+        let out = loop {
+            let o = Opts { pid, timeout: std::time::Duration::from_secs(limit), ..Opts::default() };
+            let out = r.run_as("/usr/bin/probe", &sh, &["-c", &line], &o);
+            // (on a busy computer the limit can come before the command has begun)
+            if out.stdout == "begun\n" || limit > 60 {
+                break out;
+            }
+            limit *= 2;
+        };
+        assert_eq!(
+            (out.stdout.as_str(), out.code, out.stderr.contains(&format!("the test's time limit: ended after {limit} seconds"))),
+            ("begun\n", if hangs { -1 } else { 0 }, hangs),
+            "{out:?}"
+        );
+        let since = std::time::Instant::now();
+        // (killed, and gone a moment later)
+        while runs() > 0 {
+            assert!(since.elapsed().as_secs() < 30, "{pid} {hangs}: it goes on");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+}
+
 #[test]
 fn the_fake_root_keeps_the_command_in() {
     let r = Root::new("cli-fence");

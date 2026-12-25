@@ -308,14 +308,16 @@ fn a_process_nobody_can_look_at() {
     unreachable!("it waits there");
 }
 
-/// Both, at /home/mallory; the file system's program is $MUTE.
+/// Both, at /home/mallory; the file system's program is $MUTE. All is ready when the process waits to change its memory (state D): until
+/// then it can be looked at (HEI-133).
 fn mute() -> String {
     let me = std::env::current_exe().unwrap().display().to_string();
     let start = format!("\"$R/home/mallory\" '{me}' --ignored --exact");
     format!(
         "mkdir \"$R/home/mallory\"\nMUTE_AT={start} a_mute_file_system </dev/null >/dev/null 2>&1 &\nMUTE=$!\n\
          MUTE_AT={start} a_process_nobody_can_look_at </dev/null >/dev/null 2>&1 &\n\
-         for i in $(seq 100); do [ -e \"$R/home/mallory.ready\" ] && break; sleep 0.1; done\n[ -e \"$R/home/mallory.ready\" ]\n"
+         for i in $(seq 100); do [ -e \"$R/home/mallory.ready\" ] && break; sleep 0.1; done\n[ -e \"$R/home/mallory.ready\" ]\n\
+         for i in $(seq 100); do cat \"$R/proc/$!\"/task/*/stat | grep -q ') D ' && break; sleep 0.1; done\n"
     )
 }
 
@@ -347,6 +349,11 @@ fn a_disk_that_is_busy_for_a_while_gets_its_lock() {
         assert!(out.stderr.contains("the lock could not be written: no answer within 1 seconds") || args[1] == "emergency", "{out:?}");
         assert!(ran_for(&r, &out) < 15, "she waited for the disk: {out:?}");
         assert!(r.read_str("/etc/heimdall/contained").contains("\"reason\": "), "no lock: {out:?}");
+        assert!(!r.sh("ls \"$R/etc/heimdall\"").contains("contained."), "the first try left something: {out:?}");
+        // (the lock says when it began, and not when the disk took it: what is held in between is the containment's too)
+        let since = r.sh("date +%s -d \"$(sed -n 's/.*\"since\": \"\\(.*\\)\",/\\1/p' \"$R/etc/heimdall/contained\")\"");
+        let late = since.trim().parse::<u64>().unwrap().saturating_sub(r.read_str("/tmp/begun").trim().parse().unwrap());
+        assert!(late < 4, "{late} s after it began: {out:?}");
         (r, out)
     };
     let ((_r, now), (e, emergency)) = std::thread::scope(|s| {
@@ -658,17 +665,66 @@ fn a_process_runs_as_long_as_one_of_its_threads() {
 /// cgroup.kill is written. In it a program that is not named like her (and the number of one that has ended).
 const SERVICE: &str = "S=\"$R/sys/fs/cgroup/system.slice/sarina-service.service\"\nmkdir -p \"$S\"\n\
      chroot \"$R\" /usr/bin/tail -f /dev/null </dev/null >/dev/null 2>&1 &\nprintf '%s\\n' $! 999999 > \"$S/cgroup.procs\"\n\
+     until grep -qsx tail \"$R/proc/$!/comm\"; do sleep 0.02; done\n\
      echo populated 1 > \"$S/cgroup.events\"\n\
      : > \"$S/cgroup.kill\"\n(while sleep 0.02; do grep -qs 1 \"$S/cgroup.kill\" || continue; : > \"$S/cgroup.kill\"; \
      P=$(head -1 \"$S/cgroup.procs\"); [ \"$P\" ] || continue; kill -KILL $P; : > \"$S/cgroup.procs\"; echo populated 0 > \"$S/cgroup.events\"; \
      date +%s%3N >> \"$R/tmp/service-gone\"; done) </dev/null >/dev/null 2>&1 &\n";
 /// A systemd that has started it again before it is told not to: with a program that no package installed, which only the first who
-/// looks at the service sees run. Whoever comes after finds it killed (each opens a pipe, and is answered through it).
+/// looks at the service sees run. That is to be the containment: so this waits for the collection beside it, which looks once more
+/// when the service is gone (HEI-133), and has a folder then for a second process of hers, the one that was started by hand. The
+/// containment waits five seconds for all of this, and then ends who asked: whether that one still waits, the last line says.
 const AGAIN: &str = "[ \"$2\" != --no-block ] || {\ncd /sys/fs/cgroup/system.slice/sarina-service.service\n\
-     while [ -s cgroup.procs ]; do sleep 0.02; done\n/opt/agent -c 'read x <> /tmp/never' </dev/null >/dev/null 2>&1 &\nA=$!\n\
-     mkfifo first then\nmv first cgroup.procs\n(exec 3> cgroup.procs; mv then cgroup.procs; echo $A >&3; exec 3>&-\n\
-     exec 3> cgroup.procs; : > last; mv last cgroup.procs; kill -KILL $A; date +%s%3N >> /tmp/service-gone; sleep 0.1; echo $A >&3) \
-     </dev/null >/dev/null 2>&1 &\n}\n";
+     while [ -s cgroup.procs ]; do sleep 0.02; done\n\
+     until [ \"$(ls -d /var/lib/heimdall-evidence/*/sarina-*/ 2>/dev/null | wc -l)\" -ge 2 ]; do sleep 0.02; done\n\
+     /opt/agent -c 'read x <> /tmp/never' </dev/null >/dev/null 2>&1 &\n\
+     SEEN_ONCE=$! /opt/once --ignored --exact a_process_that_is_seen_once </dev/null >/dev/null 2>&1\n\
+     ! grep -qs '^State:.[^Z]' /proc/$PPID/status || : > /tmp/again-in-time\n}\n";
+
+/// Shows the process SEEN_ONCE in the `cgroup.procs` of this folder. Whoever comes after the first finds it killed: each opens a pipe,
+/// and is answered through it. All is ready when this ends, and nothing has to be started for an answer: a containment gives the last
+/// look at a service a quarter of a second (HEI-133: a shell that started `mv` meanwhile took longer on a busy computer). With
+/// SEEN_LATE that is over before the first answer.
+#[test]
+#[ignore = "a helper of the test below, whose systemctl starts it"]
+fn a_process_that_is_seen_once() {
+    use std::fs::{rename, File};
+    use std::io::Write;
+    let Some(pid) = std::env::var("SEEN_ONCE").ok().map(|pid| pid.parse::<i32>().unwrap()) else { return };
+    // (its shell has it started, which is not yet that it runs)
+    while std::fs::read_link(format!("/proc/{pid}/exe")).unwrap() != std::path::Path::new("/opt/agent") {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    for pipe in ["first", "then"] {
+        rustix::fs::mknodat(rustix::fs::CWD, pipe, rustix::fs::FileType::Fifo, rustix::fs::Mode::RWXU, 0).unwrap();
+    }
+    rename("first", "cgroup.procs").unwrap();
+    // SAFETY: the child has what this thread has, and never comes back
+    if unsafe { libc::fork() } != 0 {
+        return;
+    }
+    let somebody_looks = || File::options().write(true).open("cgroup.procs").unwrap();
+    let mut first = somebody_looks();
+    rename("then", "cgroup.procs").unwrap();
+    if std::env::var_os("SEEN_LATE").is_some() {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
+    writeln!(first, "{pid}").unwrap();
+    drop(first);
+    let mut then = somebody_looks();
+    File::create("last").unwrap();
+    rename("last", "cgroup.procs").unwrap();
+    // SAFETY: the process this was given, which nobody has waited for
+    unsafe { libc::kill(pid, libc::SIGKILL) };
+    while std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| !stat.contains(") Z ")) {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
+    writeln!(File::options().append(true).open("/tmp/service-gone").unwrap(), "{now}").unwrap();
+    writeln!(then, "{pid}").unwrap();
+    // SAFETY: ends the child at once
+    unsafe { libc::_exit(0) }
+}
 
 /// Finding 2 of the check of HEI-119: what stops her does not depend on a look at anybody else's processes. Her service is found
 /// and killed by its place, whatever its programs are named; what somebody else holds up only keeps what was started by hand.
@@ -676,29 +732,48 @@ const AGAIN: &str = "[ \"$2\" != --no-block ] || {\ncd /sys/fs/cgroup/system.sli
 fn her_service_is_stopped_before_anybody_elses_process_is_looked_at() {
     let by_hand = "(while cat \"$R\"/proc/[0-9]*/stat 2>/dev/null | grep -qE '^[0-9]+ \\(sarina\\) [^ZX]'; do sleep 0.05; done; \
          date +%s%3N > \"$R/tmp/by-hand-gone\") </dev/null >/dev/null 2>&1 &\n";
-    let run = |old_kernel: &str| {
+    let tries = std::sync::atomic::AtomicUsize::new(0);
+    // (on a busy computer the containment can have gone on without the systemctl above, and does not see what that shows, or have no time
+    // left to look at it: once more. An old kernel's does not ask it)
+    let again = || tries.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 6;
+    let run = |old_kernel: &str, late: &str| loop {
         let r = Root::new("contain-service");
         trust(&r);
         systemd(&r);
-        r.tool("systemctl", AGAIN);
-        // (`ss` goes through everybody's processes too)
-        r.tool("ss", "sleep 2.5\ndate +%s%3N > /tmp/ss-done\n");
-        let agent = "mkfifo \"$R/tmp/never\"\ncp /bin/bash \"$R/opt/agent\"\n";
+        r.tool("systemctl", &AGAIN.replace("SEEN_ONCE=", &format!("{late}SEEN_ONCE=")));
+        // (`ss` goes through everybody's processes too: here it is not done before the service is gone)
+        let ss = "for i in $(seq 600); do [ -s /tmp/service-gone ] && : > /tmp/gone-before-ss-was-done && exit; sleep 0.05; done\n";
+        r.tool("ss", if old_kernel.is_empty() { ss } else { ":\n" });
+        let agent = format!(
+            "mkfifo \"$R/tmp/never\"\ncp /bin/bash \"$R/opt/agent\"\n: > \"$R/opt/once\"\nmount --bind '{}' \"$R/opt/once\"\n",
+            std::env::current_exe().unwrap().display()
+        );
         let o = Opts { setup: format!("{}{SARINA}{SERVICE}{agent}{old_kernel}{by_hand}", mute()), ..opts("") };
         let out = r.run(&rust_bin(), &["contain", "now"], &o);
+        let in_time = !old_kernel.is_empty() || r.host("/tmp/again-in-time").exists();
+        if !in_time && again() {
+            continue;
+        }
         assert!(out.code == 0 && out.stderr.contains("containment held"), "{out:?}");
         let (saved, calls) = (evidence(&r), r.calls());
         assert!(saved["/var/lib/heimdall-evidence/T/sarina-processes.json"].contains("\"comm\": \"tail\""), "{saved:?}");
         assert!(r.tree(&["/var/lib/heimdall-evidence"]).keys().any(|k| k.ends_with("/connections")), "{saved:?}");
         let notes = &saved["/var/lib/heimdall-evidence/T/notes.json"];
         assert!(notes.contains("1 of Sarina's processes had ended before they could be looked at"), "{notes}");
-        // (what it ran after the evidence had looked was looked at again before it was killed)
-        assert_eq!(notes.contains("\"held: /opt/agent ("), old_kernel.is_empty(), "{notes}");
-        (r, out, calls)
+        // what it ran after the evidence had looked is looked at again before it is killed, or it is told that there was no time
+        let held = notes.contains("\"held: /opt/agent (");
+        let told = notes.contains("what was started after the first look may not be held: there was no time left for 1 processes");
+        let early = old_kernel.is_empty() && late.is_empty();
+        if early && told && again() {
+            continue;
+        }
+        assert!(if old_kernel.is_empty() { held == early && told != early } else { !held }, "{late} {notes}");
+        break (r, out, calls);
     };
     let ((r, out, calls), (_, old, _)) = std::thread::scope(|s| {
-        let a = s.spawn(|| run(""));
-        let b = s.spawn(|| run("rm \"$S/cgroup.kill\"\n"));
+        let a = s.spawn(|| run("", ""));
+        let b = s.spawn(|| run("rm \"$S/cgroup.kill\"\n", ""));
+        run("", "SEEN_LATE=1 ");
         (a.join().unwrap(), b.join().unwrap())
     });
     assert!(out.stderr.contains("stopped Sarina: sarina-service.service (3 processes), sarina ("), "{out:?}");
@@ -706,10 +781,9 @@ fn her_service_is_stopped_before_anybody_elses_process_is_looked_at() {
     let (service, by_hand) = (when(&r, "/tmp/service-gone"), when(&r, "/tmp/by-hand-gone"));
     // twice: systemd starts it again, unless it is told in time that it is to stop
     assert!(service.len() == 2 && calls.contains("systemctl stop --no-block sarina*.timer sarina*.service"), "{service:?} {calls}");
-    assert!(service[1] + 2000 < by_hand[0], "the service was gone at {service:?}, the other at {by_hand:?}");
-    // (a busy computer can need longer than `ss` for what else there is to save, four seconds at most: then another run tells)
-    let before_ss = |r: &Root| when(r, "/tmp/service-gone")[0] < when(r, "/tmp/ss-done")[0];
-    assert!(before_ss(&r) || (0..2).any(|_| before_ss(&run("").0)), "the service was never gone before ss was done");
+    let in_time = service[0] + 2000 < by_hand[0] && service[1] < by_hand[0];
+    assert!(in_time, "the service was gone at {service:?}, the other at {by_hand:?}");
+    assert!(r.host("/tmp/gone-before-ss-was-done").exists(), "she ran on until ss was done");
     // a kernel that cannot do that: process by process
     assert!(old.stderr.contains("could not be killed whole, but process by process: open ") && old.stderr.contains(", tail ("), "{old:?}");
 }

@@ -29,6 +29,7 @@ fn config(dir: &str, port: u16) -> String {
         "wifi_results": "", "lan_dir": p("lan"),
         "maintenance_path": p("maintenance.json"),
         "agent_baseline_state_path": p("agent-baseline.json"),
+        "limbo_event_log": p("events.jsonl"), "limbo_state_path": p("limbo-offset"), "limbo_poll_interval_seconds": 1,
         "limbo_control_socket": "", "mesh_peers_path": p("mesh-peers.json"), "mesh_dir": p("mesh"),
         "sarina_installed": p("no-sarina")
     })
@@ -78,7 +79,16 @@ fn start_with(dir: &str, shadow: bool, env: &[(&str, &str)], stdout: Stdio) -> D
         .unwrap()
 }
 
+/// Tells it to end, once it listens to that (it reads SIGTERM from a descriptor): before, it would die of it. That the signal is
+/// blocked does not say so yet: libc blocks all of them for a moment when a program begins.
 fn stop(mut d: Daemon) -> (i32, String) {
+    let of_it = format!("/proc/{}", d.0.as_ref().unwrap().id());
+    wait_for("the daemon to listen to SIGTERM, or its end", || {
+        let open = std::fs::read_dir(format!("{of_it}/fd")).into_iter().flatten().flatten();
+        let mut leads_to = open.filter_map(|fd| std::fs::read_link(fd.path()).ok());
+        leads_to.any(|to| to.as_os_str() == "anon_inode:[signalfd]")
+            || std::fs::read_to_string(format!("{of_it}/status")).unwrap().contains("\nState:\tZ")
+    });
     let c = d.0.take().unwrap();
     // SAFETY: kill with a child's own pid.
     unsafe { libc::kill(c.id() as i32, libc::SIGTERM) };
@@ -92,6 +102,11 @@ fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
         assert!(t.elapsed() < Duration::from_secs(20), "waited 20 s for {what}");
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// The daemon's sources had their first look, so all of its start is done: what Limbo's log says from now on is news to it.
+fn wait_for_the_first_look(dir: &str) {
+    wait_for("the first look at Limbo's log", || std::path::Path::new(&format!("{dir}/limbo-offset")).exists());
 }
 
 /// A command heimdalld does not know is refused with the usage. Nothing else is started for it: while the port went on
@@ -166,9 +181,6 @@ fn the_responder_never_acts_in_shadow_mode() {
     let d = dir.to_string_lossy().into_owned();
     let mut cfg: serde_json::Value = serde_json::from_str(&config(&d, free_port())).unwrap();
     cfg["api_addr"] = "".into();
-    cfg["limbo_event_log"] = format!("{d}/events.jsonl").into();
-    cfg["limbo_state_path"] = format!("{d}/limbo-offset").into();
-    cfg["limbo_poll_interval_seconds"] = 1.into();
     cfg["limbo_control_socket"] = format!("{d}/limbo.sock").into();
     cfg["limbo_auto_quarantine"] = true.into();
     let (sarina_url, asked) = fake_sarina();
@@ -190,7 +202,7 @@ fn the_responder_never_acts_in_shadow_mode() {
     };
 
     let c = start(&d, true);
-    std::thread::sleep(Duration::from_millis(1500));
+    wait_for_the_first_look(&d);
     start_guest("shadowed");
     wait_for("the shadow daemon's alert", || alerted("shadowed"));
     std::thread::sleep(Duration::from_secs(2));
@@ -200,8 +212,7 @@ fn the_responder_never_acts_in_shadow_mode() {
     assert!(asked.lock().unwrap().is_empty(), "shadow mode asked Sarina: {:?}", asked.lock().unwrap());
     assert!(!err.contains("Limbo quarantine response enabled"), "{err}");
 
-    let c = start(&d, false);
-    std::thread::sleep(Duration::from_millis(1500));
+    let c = start(&d, false); // (it goes on in the log where the other one was)
     start_guest("held");
     wait_for("the hold request", || seen.lock().unwrap().iter().any(|r| r == "POST /v1/quarantine"));
     assert!(alerted("held"));
@@ -248,12 +259,10 @@ fn in_charge_the_api_is_served_and_its_alerts_reach_the_log_in_shadow_mode_none(
     assert!(err.contains(&format!("status API listening on 127.0.0.1:{port}")), "{err}");
 
     // shadow mode, the same config: no API, and it says so
+    std::fs::write(format!("{d}/events.jsonl"), "").unwrap();
     let c = start(&d, true);
-    let t = Instant::now();
-    while t.elapsed() < Duration::from_secs(2) {
-        assert!(request(port, "GET", "/healthz", "").is_err(), "shadow mode served the API");
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    wait_for_the_first_look(&d);
+    assert!(request(port, "GET", "/healthz", "").is_err(), "shadow mode served the API");
     let (code, err) = stop(c);
     assert_eq!(code, 0, "{err}");
     assert!(err.contains("shadow mode serves no API"), "{err}");
@@ -283,8 +292,9 @@ fn the_mesh_runs_only_in_charge() {
         .unwrap();
     std::fs::set_permissions(&peers, std::fs::Permissions::from_mode(0o644)).unwrap();
 
+    std::fs::write(format!("{d}/events.jsonl"), "").unwrap();
     let c = start(&d, true);
-    std::thread::sleep(Duration::from_millis(1500));
+    wait_for_the_first_look(&d);
     assert!(TcpStream::connect(("127.0.0.1", port)).is_err(), "shadow mode listens for the mesh");
     let (code, err) = stop(c);
     assert_eq!(code, 0, "{err}");
@@ -327,23 +337,8 @@ fn trust_watching_runs_in_both_modes() {
     cfg["fim_state_path"] = format!("{d}/fim.json").into();
     std::fs::write(format!("{d}/config.json"), cfg.to_string()).unwrap();
     std::fs::write(format!("{d}/trust/watch.json"), format!(r#"{{"files":["{d}/rules.md"],"dirs":["{d}/skills"]}}"#)).unwrap();
-    let run = |shadow: bool| {
-        let mut args = vec!["run".to_string(), "--config".into(), format!("{d}/config.json")];
-        if shadow {
-            args.push("--shadow".into());
-        }
-        let c = Command::new(env!("CARGO_BIN_EXE_heimdalld-rs"))
-            .args(&args)
-            .env("HEIMDALL_IMMUNITY_DIR", format!("{d}/immunity"))
-            .env("HEIMDALL_TRUST_DIR", format!("{d}/trust"))
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let c = Daemon(Some(c));
-        std::thread::sleep(Duration::from_millis(800));
-        stop(c)
-    };
+    let trust = format!("{d}/trust");
+    let run = |shadow: bool| stop(start_with(&d, shadow, &[("HEIMDALL_TRUST_DIR", &trust)], Stdio::null()));
     for shadow in [true, false] {
         std::fs::write(format!("{d}/trust/mode"), "watch\n").unwrap();
         let (code, err) = run(shadow);
@@ -377,14 +372,11 @@ fn a_wine_run_of_a_held_sample_is_critical() {
     .unwrap();
     let mut cfg: serde_json::Value = serde_json::from_str(&config(&d, free_port())).unwrap();
     cfg["api_addr"] = "".into();
-    cfg["limbo_event_log"] = format!("{d}/events.jsonl").into();
-    cfg["limbo_state_path"] = format!("{d}/limbo-offset").into();
-    cfg["limbo_poll_interval_seconds"] = 1.into();
     std::fs::write(format!("{d}/config.json"), cfg.to_string()).unwrap();
     std::fs::write(format!("{d}/events.jsonl"), "").unwrap();
     let log = format!("{d}/alerts.jsonl");
     let c = start(&d, true);
-    std::thread::sleep(Duration::from_millis(1500));
+    wait_for_the_first_look(&d);
     {
         let mut f = std::fs::OpenOptions::new().append(true).open(format!("{d}/events.jsonl")).unwrap();
         for sha in [&released, &held] {
@@ -429,9 +421,6 @@ impl Watched {
         cfg["fim_paths"] = [format!("{d}/watched")].as_slice().into();
         cfg["fim_state_path"] = format!("{d}/fim.json").into();
         cfg["fim_poll_interval_seconds"] = 1.into();
-        cfg["limbo_event_log"] = format!("{d}/events.jsonl").into();
-        cfg["limbo_state_path"] = format!("{d}/limbo-offset").into();
-        cfg["limbo_poll_interval_seconds"] = 1.into();
         std::fs::write(format!("{d}/config.json"), cfg.to_string()).unwrap();
         std::fs::write(format!("{d}/watched"), "as it was").unwrap();
         std::fs::write(format!("{d}/events.jsonl"), "").unwrap();
@@ -454,7 +443,8 @@ impl Watched {
         std::path::Path::new(&format!("{}/{name}", self.d)).exists()
     }
     fn ready(&self) {
-        wait_for("the first look at the watched file", || self.has("fim.json") && self.has("limbo-offset"));
+        wait_for_the_first_look(&self.d);
+        wait_for("the first look at the watched file", || self.has("fim.json"));
     }
 }
 
@@ -526,7 +516,7 @@ fn a_look_that_hangs_holds_up_nothing_else() {
         .spawn()
         .unwrap();
     let c = Daemon(Some(c));
-    wait_for("the daemon", || w.has("limbo-offset"));
+    wait_for_the_first_look(&w.d);
     std::thread::sleep(Duration::from_millis(2500)); // (the first look at the files is a second after the start)
     w.starts_guest("meanwhile");
     wait_for("another source's alert", || w.alerts(r#""guest":"meanwhile""#) > 0);
@@ -580,7 +570,6 @@ fn an_end_nobody_asked_for_is_told_at_the_next_start() {
         || {
             let c = start(&w.d, false);
             wait_for("the mark", || w.has("running"));
-            std::thread::sleep(Duration::from_millis(500));
             c
         },
     );

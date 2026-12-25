@@ -95,6 +95,7 @@ fn maintenance_fixture_from_go() {
         n += 1;
     }
     assert!(n > 190, "{n}");
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// A named case: how the system is built, the arguments, how it runs.
@@ -278,8 +279,6 @@ fn grant_fixture_from_go() {
     let mut n = 0;
     for (i, c) in f["grants"].as_array().unwrap().iter().enumerate() {
         let dir = scratch(&format!("grant{i}"));
-        let _ = std::fs::remove_file(format!("{dir}/requests.json"));
-        let _ = std::fs::remove_file(format!("{dir}/grants.json"));
         let st = Store { requests: format!("{dir}/requests.json"), decisions: format!("{dir}/grants.json") };
         if let Some(r) = opt(&c["requests"]) {
             std::fs::write(&st.requests, r).unwrap();
@@ -321,12 +320,12 @@ fn grant_fixture_from_go() {
         assert_eq!(result, c["result"].as_str().unwrap(), "{c}");
         assert_eq!(std::fs::read_to_string(&st.requests).ok(), opt(&c["requests_out"]), "{c}");
         assert_eq!(std::fs::read_to_string(&st.decisions).ok(), opt(&c["decisions_out"]), "{c}");
+        std::fs::remove_dir_all(&dir).unwrap();
         n += 1;
     }
     let me = std::process::id().to_string();
     for (i, c) in f["guards"].as_array().unwrap().iter().enumerate() {
         let root = scratch(&format!("guard{i}"));
-        let _ = std::fs::remove_dir_all(&root);
         for p in c["procs"].as_array().unwrap() {
             let d = format!("{root}/{}", p["pid"].as_str().unwrap().replace("SELF", &me));
             std::fs::create_dir_all(&d).unwrap();
@@ -342,6 +341,7 @@ fn grant_fixture_from_go() {
         }
         let got = grant::guard(&root, c["terminal"].as_bool().unwrap()).err().unwrap_or_default();
         assert_eq!(got.replace(&root, "PROC").replace(&me, "SELF"), c["error"].as_str().unwrap(), "{c}");
+        std::fs::remove_dir_all(&root).unwrap();
         n += 1;
     }
     assert!(n > 240, "{n}");
@@ -842,17 +842,17 @@ mod properties {
         /// A tier is only ever set to 0-3, and the decisions file then says so.
         #[test]
         fn a_tier_is_zero_to_three(n in -10i64..10) {
-            let dir = std::env::temp_dir().join(format!("heimdall-tier-prop-{}-{n}", std::process::id()));
+            let dir = std::env::temp_dir().join(format!("heimdall-tier-prop-{}", std::process::id()));
             std::fs::create_dir_all(&dir).unwrap();
             let st = heimdall::cli::grant::Store {
                 requests: dir.join("r.json").to_string_lossy().into_owned(),
                 decisions: dir.join("g.json").to_string_lossy().into_owned(),
             };
-            let _ = std::fs::remove_file(&st.decisions);
             let r = st.set_tier(n, "o", heimdall::gotime::Time::now());
+            let (d, on, _) = st.load();
+            std::fs::remove_dir_all(&dir).unwrap();
             prop_assert_eq!(r.is_ok(), (0..=3).contains(&n));
             if r.is_ok() {
-                let (d, on, _) = st.load();
                 prop_assert!(on);
                 let want = format!("on=true tier={} ", n);
                 prop_assert!(heimdall::cli::grant::status_view(&d, on, heimdall::gotime::Time::now()).starts_with(&want));
@@ -869,6 +869,7 @@ mod properties {
             let w = maintenance::Window { reason, actor: "a".into(), opened: o, until: o.add(len) };
             std::fs::write(&p, w.to_json()).unwrap();
             let r = maintenance::read(p.to_str().unwrap()).unwrap();
+            std::fs::remove_dir_all(&dir).unwrap();
             prop_assert!(r.until.sub(&r.opened) <= maintenance::MAX_DURATION);
         }
     }

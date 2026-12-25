@@ -284,9 +284,9 @@ pub fn look_at_services(until: Option<Instant>, see: &mut dyn FnMut(&Named, Hand
     look_into(services.iter().flat_map(Service::numbers), until, see)
 }
 
-/// The same for one of them that was looked at before: what started last comes first.
-pub fn look_again(service: &Service, until: Instant, see: &mut dyn FnMut(&Named, Handle)) {
-    look_into(service.numbers().into_iter().rev(), Some(until), see);
+/// The same for one of them that was looked at before: what started last comes first. Comes back with what there was no time for.
+pub fn look_again(service: &Service, until: Instant, see: &mut dyn FnMut(&Named, Handle)) -> Option<String> {
+    look_into(service.numbers().into_iter().rev(), Some(until), see).trouble
 }
 
 fn look_into(numbers: impl Iterator<Item = i32>, until: Option<Instant>, see: &mut dyn FnMut(&Named, Handle)) -> Look {

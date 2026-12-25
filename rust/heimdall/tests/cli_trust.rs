@@ -295,6 +295,10 @@ fn trust_signing_restoring_and_forgetting_as_go() {
             "/etc/heimdall/trust/watch.json",
             "{\"files\":[\"/home/owner/.sarina/policy.json\",\"/home/owner/.sarina/mcp.json\",\"/etc/heimdall/config.json\",\"/home/owner/.sarina/gone.json\"],\"dirs\":[\"/home/owner/.sarina/skills\",\"/etc/sarina\",\"/nowhere\"]}",
         );
+        // (here and not before the step: on a busy computer it takes longer than a run may)
+        for n in 0..=5000 {
+            r.write(&format!("/big/f{n}"), "");
+        }
     };
     let n = steps(
         "trust-sign",
@@ -332,8 +336,8 @@ fn trust_signing_restoring_and_forgetting_as_go() {
             step(&["trust", "watch", "remove", "/srv", "/srv/notes.txt", "/rel/x", "/home/owner/.sarina/policy.json", "/home/owner/.sarina/mcp.json", "/etc/heimdall/config.json", "/home/owner/.sarina/gone.json"]),
             step(&["trust", "watch", "remove", "/home/owner/.sarina/skills", "/etc/sarina", "/nowhere"]),
             step(&["trust", "status"]),
-            after("mkdir -p \"$R/big\"; i=0; while [ $i -le 5000 ]; do : > \"$R/big/f$i\"; i=$((i+1)); done", &["trust", "sign", "/big"]),
-            after("rm -r \"$R/big\"; echo tampered >> \"$R/etc/heimdall/trust/manifest.json\"", &["trust", "status"]),
+            step(&["trust", "sign", "/big"]),
+            after("echo tampered >> \"$R/etc/heimdall/trust/manifest.json\"", &["trust", "status"]),
             user_step(&["trust", "verify"]),
             step(&["trust", "sign", "/srv/notes.txt"]),
             step(&["trust", "restore"]),

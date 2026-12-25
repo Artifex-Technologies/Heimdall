@@ -17,6 +17,7 @@ pub mod wifi;
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -413,7 +414,9 @@ impl Root {
             cmd.arg("--cgroup");
         }
         cmd.args(["sh", "-c", &script]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let mut child = cmd.spawn().expect("unshare");
+        // a group of its own: what the command leaves behind ends with it (with --pid whatever it is, as the first process in there
+        // is of the group)
+        let mut child = cmd.process_group(0).spawn().expect("unshare");
         let mut stdin = child.stdin.take().unwrap();
         let data = o.stdin.clone();
         let w = std::thread::spawn(move || {
@@ -432,19 +435,25 @@ impl Root {
             b
         });
         let start = Instant::now();
-        let status = loop {
-            if let Some(s) = child.try_wait().unwrap() {
-                break s;
-            }
-            if start.elapsed() > o.timeout {
-                let _ = child.kill();
-                break child.wait().unwrap();
-            }
-            std::thread::sleep(Duration::from_millis(5));
+        let ended = || {
+            use rustix::process::{waitid, Pid, WaitId, WaitIdOptions};
+            // (still to be waited for, so that its number is nobody else's until the group is told)
+            let how = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+            waitid(WaitId::Pid(Pid::from_child(&child)), how).unwrap().is_some()
         };
+        let mut late = false;
+        while !late && !ended() {
+            late = start.elapsed() > o.timeout;
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let _ = rustix::process::kill_process_group(rustix::process::Pid::from_child(&child), rustix::process::Signal::KILL);
+        let status = child.wait().unwrap();
         let _ = w.join();
         let stdout = String::from_utf8_lossy(&ro.join().unwrap()).into_owned();
-        let stderr = String::from_utf8_lossy(&re.join().unwrap()).into_owned();
+        let mut stderr = String::from_utf8_lossy(&re.join().unwrap()).into_owned();
+        if late {
+            stderr += &format!("\n(the test's time limit: ended after {} seconds)\n", o.timeout.as_secs());
+        }
         Out { code: status.code().unwrap_or(-1), stdout, stderr }
     }
 }
