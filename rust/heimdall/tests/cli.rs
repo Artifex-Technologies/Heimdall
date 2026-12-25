@@ -37,7 +37,14 @@ fn write_as_owner_child_as_go() {
             }
         };
         let o = Opts::user().stdin(stdin);
-        let Some(((g, rg), (r, rr))) = both("cli-writeas", build, args, &o) else { return };
+        let Some(go) = go_or_skip("cli-writeas") else { return };
+        let (rg, rr) = (Root::new("cli-writeas-go"), Root::new("cli-writeas-rs"));
+        [&rg, &rr].into_iter().for_each(build);
+        let g = rg.run(&go, args, &o);
+        // (ours is told how much is to come, HEI-131)
+        let size = stdin.len().to_string();
+        let mut r = rr.run(&rust_bin(), &[args, &[&size]].concat(), &o);
+        r.stderr = r.stderr.replace(" SIZE", "");
         assert_same(&format!("{args:?}"), &g, &r);
         assert_eq!(rg.tree(&["/tmp"]), rr.tree(&["/tmp"]), "{args:?}");
         if args.len() == 5 && args[3] != "0" && g.code == 0 {
@@ -46,6 +53,20 @@ fn write_as_owner_child_as_go() {
             assert_eq!((m(&rg).mtime(), m(&rg).mtime_nsec()), (m(&rr).mtime(), m(&rr).mtime_nsec()));
         }
     }
+}
+
+/// HEI-131: of half a file, as somebody leaves it who is stopped at handing it over, nothing is made.
+#[test]
+fn write_as_owner_makes_no_file_of_a_part() {
+    let r = Root::new("cli-writeas-part");
+    r.write("/tmp/old", "as it was");
+    for (path, exclusive) in [("/tmp/new", "true"), ("/tmp/old", "false")] {
+        let args = ["__write-as-owner", path, "640", "0", exclusive, "10"];
+        let o = r.run(&rust_bin(), &args, &Opts::user().stdin(b"half"));
+        assert!(o.code == 1 && o.stderr.contains("4 of 10 bytes came: nothing is written"), "{o:?}");
+    }
+    assert_eq!(r.tree(&["/tmp"]).into_keys().collect::<Vec<_>>(), ["/tmp/old"]);
+    assert_eq!(r.read_str("/tmp/old"), "as it was");
 }
 
 #[test]

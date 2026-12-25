@@ -441,13 +441,15 @@ pub struct File {
     pub exclusive: bool,
 }
 
-/// Writes `path` as uid/gid: this program started again with that user and group (the kernel drops root before it runs).
+/// Writes `path` as uid/gid: this program started again with that user and group (the kernel drops root before it runs). It ends
+/// with this one, and is told how much to write: of what somebody was stopped at handing it, it makes no file (HEI-131).
 pub fn write_as(path: &str, f: &File, uid: u32, gid: u32) -> Result<(), String> {
     use std::os::unix::process::CommandExt;
     let exe = std::env::current_exe().map_err(|e| goerr::text(&e))?;
     let mt = f.mtime.unwrap_or(0);
+    let parent = std::process::id();
     let mut cmd = std::process::Command::new(&exe);
-    cmd.args([CHILD_COMMAND, path, &format!("{:o}", f.mode & 0o777), &mt.to_string(), &f.exclusive.to_string()])
+    cmd.args([CHILD_COMMAND, path, &format!("{:o}", f.mode & 0o777), &mt.to_string(), &f.exclusive.to_string(), &f.data.len().to_string()])
         .uid(uid)
         .gid(gid)
         .env_clear()
@@ -456,15 +458,24 @@ pub fn write_as(path: &str, f: &File, uid: u32, gid: u32) -> Result<(), String> 
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
+    let with_its_parent = move || {
+        // (after the change of the user, which would take it back)
+        rustix::process::set_parent_process_death_signal(Some(rustix::process::Signal::KILL))?;
+        if std::os::unix::process::parent_id() != parent {
+            return Err(rustix::io::Errno::SRCH.into());
+        }
+        Ok(())
+    };
+    // SAFETY: two system calls between fork and exec, and nothing that takes memory or a lock.
+    unsafe { cmd.pre_exec(with_its_parent) };
     // Go: "writing PATH as uid N: fork/exec EXE: ERR " (the output, empty here, after the space)
     let mut child = cmd.spawn().map_err(|e| format!("writing {path} as uid {uid}: fork/exec {}: {} ", exe.display(), goerr::text(&e)))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        let data = f.data.clone();
-        std::thread::spawn(move || {
-            let _ = stdin.write_all(&data);
-        });
-    }
-    let out = child.wait_with_output().map_err(|e| goerr::text(&e))?;
+    let stdin = child.stdin.take();
+    let out = std::thread::scope(|s| {
+        s.spawn(move || stdin.map(|mut stdin| stdin.write_all(&f.data)));
+        child.wait_with_output()
+    });
+    let out = out.map_err(|e| goerr::text(&e))?;
     if !out.status.success() {
         // Go's CombinedOutput: both streams, in the order written; the child writes only to standard error
         let mut both = out.stdout.clone();
@@ -495,68 +506,153 @@ fn signal_name(s: i32) -> String {
     }
 }
 
-/// The child's side of `write_as` (args: path, octal mode, mtime in ns or 0, exclusive): it runs as the owner already.
+/// The child's side of `write_as` (args: path, octal mode, mtime in ns or 0, exclusive, how many bytes): it runs as the owner already.
 pub fn child(args: &[String]) -> Result<(), String> {
-    if args.len() != 4 {
-        return Err(format!("usage: {CHILD_COMMAND} PATH MODE MTIME EXCLUSIVE"));
+    if args.len() != 5 {
+        return Err(format!("usage: {CHILD_COMMAND} PATH MODE MTIME EXCLUSIVE SIZE"));
     }
     let mode = u32::from_str_radix(&args[1], 8).ok().filter(|_| !args[1].is_empty() && !args[1].starts_with(['+', '-']));
     let mt = crate::gotext::atoi(&args[2]);
     let excl = crate::cli::goflag::parse_bool(&args[3]);
-    let (Some(mode), Some(mt), Some(excl)) = (mode, mt, excl) else {
+    let (Some(mode), Some(mt), Some(excl), Some(size)) = (mode, mt, excl, crate::gotext::atoi(&args[4])) else {
         return Err("bad arguments".into());
     };
-    let mut data = Vec::new();
-    std::io::stdin().lock().take(256 << 20).read_to_end(&mut data).map_err(|e| goerr::path("read", "/dev/stdin", &e))?;
-    write(&args[0], &File { data, mode, mtime: (mt != 0).then_some(mt), exclusive: excl })
+    let data = all_of(std::io::stdin().lock(), size)?;
+    let me = (rustix::process::geteuid().as_raw(), rustix::process::getegid().as_raw());
+    write(&args[0], &File { data, mode, mtime: (mt != 0).then_some(mt), exclusive: excl }, me)
 }
 
-/// Puts `f` at `path` from the current user's rights: folders made as needed, never through a link, through a temporary
-/// file and a rename (or, exclusive, straight into a new file).
-pub fn write(path: &str, f: &File) -> Result<(), String> {
+/// The `size` bytes that `from` has, however many they are, and not one more or less.
+fn all_of(from: impl Read, size: i64) -> Result<Vec<u8>, String> {
+    let size = size.max(0) as u64;
+    // (room for them at once, and for what tells that no more come: a list that grows takes up to twice as much)
+    let mut data = Vec::with_capacity((size.min(MAX_HASHED) + 1) as usize);
+    from.take(size + 1).read_to_end(&mut data).map_err(|e| goerr::path("read", "/dev/stdin", &e))?;
+    if data.len() as u64 != size {
+        return Err(format!("{} of {size} bytes came: nothing is written", data.len()));
+    }
+    Ok(data)
+}
+
+/// Puts `f` at `path` as a file of `owner`'s (uid and gid; whoever is not root names itself): folders made as needed, never through
+/// a link. The file gets its name when it is whole, with all that belongs to it: who is stopped before that leaves nothing at `path`.
+/// And when this comes back it is on the disk under that name: whoever has another copy may let go of it.
+pub fn write(path: &str, f: &File, owner: (u32, u32)) -> Result<(), String> {
     let dir = dir_of(path);
+    let mut above = dir.clone();
+    while std::fs::symlink_metadata(&above).is_err() && above != "/" && above != "." {
+        above = dir_of(&above);
+    }
     crate::gopath::mkdir_all(&dir, 0o755)?;
     no_links_above(&dir)?;
-    let target = if f.exclusive { path.to_string() } else { format!("{path}.heimdall-tmp") };
-    if !f.exclusive {
-        let _ = std::fs::remove_file(&target);
-    }
-    let mut out = open_no_links(&target, OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL, f.mode)?;
-    let mut werr = out.write_all(&f.data).err().map(|e| goerr::path("write", &target, &e));
-    if werr.is_none() {
-        werr = out.set_permissions(std::fs::Permissions::from_mode(f.mode & 0o777)).err().map(|e| goerr::path("chmod", &target, &e));
-    }
-    if werr.is_none() {
-        if let Some(mt) = f.mtime {
-            let t = std::time::UNIX_EPOCH.checked_add(std::time::Duration::from_nanos(mt.max(0) as u64)).unwrap_or(std::time::UNIX_EPOCH);
-            let times = std::fs::FileTimes::new().set_accessed(t).set_modified(t);
-            werr = out.set_times(times).err().map(|e| goerr::path("chtimes", &target, &e));
-        }
-    }
-    drop(out);
-    if let Some(e) = werr {
-        let _ = std::fs::remove_file(&target);
-        return Err(e);
-    }
-    if !f.exclusive {
-        return std::fs::rename(&target, path).map_err(|e| goerr::link("rename", &target, path, &e));
+    if f.exclusive { write_new(path, f, owner) } else { write_over(path, f, owner) }?;
+    // (each new folder is a name in the one above it)
+    let mut at = dir;
+    keep_names(&at)?;
+    while at != above {
+        at = dir_of(&at);
+        keep_names(&at)?;
     }
     Ok(())
 }
 
-/// Writes `path` as the owner of its folder, or as root only inside root-only folders.
-pub fn put(path: &str, f: &File) -> Result<(), String> {
-    let (uid, gid) = owner_of(path)?;
-    put_as(path, f, uid, gid)
+/// Waits until what is in an open file, or which names are in a folder, is on the disk.
+fn keep(f: &StdFile, path: &str) -> Result<(), String> {
+    match f.sync_all() {
+        // (a file system that knows no such thing)
+        Err(e) if matches!(e.raw_os_error(), Some(libc::EINVAL | libc::EOPNOTSUPP | libc::EROFS)) => Ok(()),
+        other => other.map_err(|e| goerr::path("fsync", path, &e)),
+    }
 }
 
-/// Writes `path` as uid/gid; as root (uid 0) only inside root-only folders.
-pub fn put_as(path: &str, f: &File, uid: u32, gid: u32) -> Result<(), String> {
-    if uid != 0 {
-        return write_as(path, f, uid, gid);
+/// `keep` for the names in a folder. Its own account may be one that must not list it: then they get there when the kernel writes.
+fn keep_names(dir: &str) -> Result<(), String> {
+    open_no_links(dir, OFlags::RDONLY | OFlags::DIRECTORY, 0).map_or(Ok(()), |f| keep(&f, dir))
+}
+
+/// The same for a file that lies there already: whoever wrote it may have been stopped before he saw to that.
+pub fn keep_there(path: &str) -> Result<(), String> {
+    keep(&open_no_links(path, OFlags::RDONLY, 0)?, path)?;
+    keep_names(&dir_of(path))
+}
+
+fn write_over(path: &str, f: &File, owner: (u32, u32)) -> Result<(), String> {
+    let target = format!("{path}.heimdall-tmp");
+    let _ = std::fs::remove_file(&target);
+    let out = open_no_links(&target, OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL, f.mode)?;
+    fill(&out, &target, f, owner)
+        .and_then(|()| keep(&out, &target))
+        .and_then(|()| std::fs::rename(&target, path).map_err(|e| goerr::link("rename", &target, path, &e)))
+        .inspect_err(|_| drop(std::fs::remove_file(&target)))
+}
+
+/// `write` where nothing is replaced: the file is made without a name in its folder, and what has the name by then keeps it.
+#[expect(clippy::disallowed_methods, reason = "one of the doors: O_TMPFILE opens nothing that was there")]
+fn write_new(path: &str, f: &File, owner: (u32, u32)) -> Result<(), String> {
+    use std::os::fd::AsRawFd;
+    let taken = || Err(goerr::path("open", path, &rustix::io::Errno::EXIST.into()));
+    let folder = open_no_links(&dir_of(path), OFlags::PATH | OFlags::DIRECTORY, 0)?;
+    let name = crate::gopath::base(path);
+    if rustix::fs::statat(&folder, &name, AtFlags::SYMLINK_NOFOLLOW).is_ok() {
+        return taken();
     }
-    root_only(&dir_of(path))?;
-    write(path, f)
+    if let Ok(new) = rustix::fs::openat(&folder, ".", OFlags::WRONLY | OFlags::TMPFILE | OFlags::CLOEXEC, Mode::RUSR | Mode::WUSR) {
+        let new = StdFile::from(new);
+        fill(&new, path, f, owner)?;
+        // (before it has the name, so that a power cut leaves no empty file there; and after, as btrfs keeps no file without one)
+        keep(&new, path)?;
+        let at = format!("/proc/self/fd/{}", new.as_raw_fd());
+        match rustix::fs::linkat(CWD, at, &folder, &name, AtFlags::SYMLINK_FOLLOW) {
+            Ok(()) => return keep(&new, path).inspect_err(|_| drop(std::fs::remove_file(path))),
+            Err(rustix::io::Errno::EXIST) => return taken(),
+            Err(_) => {}
+        }
+    }
+    // a file system that knows no file without a name (exFAT, NFS): straight into the new one
+    let out = open_no_links(path, OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL, f.mode)?;
+    fill(&out, path, f, owner).and_then(|()| keep(&out, path)).inspect_err(|_| drop(std::fs::remove_file(path)))
+}
+
+/// What `f` holds into the new file `out`, and its owner, mode and time.
+fn fill(mut out: &StdFile, path: &str, f: &File, owner: (u32, u32)) -> Result<(), String> {
+    out.write_all(&f.data).map_err(|e| goerr::path("write", path, &e))?;
+    let m = out.metadata().map_err(|e| goerr::path("stat", path, &e))?;
+    if (m.uid(), m.gid()) != owner {
+        // (a folder can give what is made in it a group of its own)
+        std::os::unix::fs::fchown(out, Some(owner.0), Some(owner.1)).map_err(|e| goerr::path("chown", path, &e))?;
+    }
+    out.set_permissions(std::fs::Permissions::from_mode(f.mode & 0o777)).map_err(|e| goerr::path("chmod", path, &e))?;
+    let Some(mt) = f.mtime else { return Ok(()) };
+    let t = std::time::UNIX_EPOCH.checked_add(Duration::from_nanos(mt.max(0) as u64)).unwrap_or(std::time::UNIX_EPOCH);
+    let times = std::fs::FileTimes::new().set_accessed(t).set_modified(t);
+    out.set_times(times).map_err(|e| goerr::path("chtimes", path, &e))
+}
+
+/// What is said when a file is not put back as its folder is not there.
+pub const MOUNTED: &str = "is the disk or the home it belongs to mounted?";
+
+/// Why a file of an account's does not go back to `path` now, if so: where the folder is root's alone, root would make a home that is
+/// gone or fill the place of a disk, and whatever is mounted there later hides the file.
+pub fn folder_is_there(path: &str, uid: u32) -> Result<(), String> {
+    let dir = dir_of(path);
+    if uid == 0 || root_only(&dir).is_err() {
+        return Ok(());
+    }
+    match std::fs::read_dir(&dir).map(|mut names| names.next().is_some()) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(format!("{dir} is empty: {MOUNTED}")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(format!("{dir} is not there: {MOUNTED}")),
+        Err(e) => Err(goerr::path("open", &dir, &e)),
+    }
+}
+
+/// Writes `path` as uid/gid: as that account, or as root where nobody else can write; a file of root's nowhere else.
+pub fn put_as(path: &str, f: &File, uid: u32, gid: u32) -> Result<(), String> {
+    match root_only(&dir_of(path)) {
+        Err(why) if uid == 0 => Err(why),
+        Err(_) => write_as(path, f, uid, gid),
+        Ok(()) => write(path, f, (uid, gid)),
+    }
 }
 
 /// The modification time of a file in nanoseconds, as Go's `fi.ModTime().UnixNano()`.
@@ -565,7 +661,7 @@ pub fn mtime_nanos(m: &std::fs::Metadata) -> i64 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn tmp(name: &str) -> String {
@@ -580,17 +676,18 @@ mod tests {
         let d = tmp("links");
         std::fs::create_dir(format!("{d}/real")).unwrap();
         std::os::unix::fs::symlink(format!("{d}/real"), format!("{d}/link")).unwrap();
+        let me = std::fs::metadata(&d).map(|m| (m.uid(), m.gid())).unwrap();
         let f = File { data: b"hi".to_vec(), mode: 0o640, mtime: Some(1_700_000_000_123_456_789), exclusive: false };
-        assert_eq!(write(&format!("{d}/link/x"), &f), Err(format!("{d}/link is a link: not going through it")));
-        write(&format!("{d}/real/sub/x"), &f).unwrap();
+        assert_eq!(write(&format!("{d}/link/x"), &f, me), Err(format!("{d}/link is a link: not going through it")));
+        write(&format!("{d}/real/sub/x"), &f, me).unwrap();
         let m = std::fs::metadata(format!("{d}/real/sub/x")).unwrap();
         assert_eq!(m.permissions().mode() & 0o777, 0o640);
         assert_eq!(mtime_nanos(&m), 1_700_000_000_123_456_789);
         // exclusive: never replaces
         let ex = File { exclusive: true, ..f.clone() };
-        assert!(write(&format!("{d}/real/sub/x"), &ex).unwrap_err().starts_with(&format!("open {d}/real/sub/x: file exists")));
+        assert!(write(&format!("{d}/real/sub/x"), &ex, me).unwrap_err().starts_with(&format!("open {d}/real/sub/x: file exists")));
         std::os::unix::fs::symlink("/etc/passwd", format!("{d}/real/l")).unwrap();
-        assert!(write(&format!("{d}/real/l"), &ex).is_err());
+        assert!(write(&format!("{d}/real/l"), &ex, me).is_err());
         assert_eq!(std::fs::read(format!("{d}/real/sub/x")).unwrap(), b"hi");
         std::fs::remove_dir_all(&d).unwrap();
     }
@@ -603,9 +700,94 @@ mod tests {
         if me.uid() != 0 {
             assert!(root_only(&d).unwrap_err().ends_with("is not a root-only folder: not writing there as root"));
         }
-        assert_eq!(root_only("/usr"), Ok(()));
-        assert_eq!(child(&["a".into()]), Err("usage: __write-as-owner PATH MODE MTIME EXCLUSIVE".into()));
-        assert_eq!(child(&["/x".into(), "9".into(), "0".into(), "false".into()]), Err("bad arguments".into()));
+        assert_eq!(root_only("/etc"), Ok(())); // (/usr is not, in a container that has the computer's)
+        assert_eq!(child(&["a".into()]), Err("usage: __write-as-owner PATH MODE MTIME EXCLUSIVE SIZE".into()));
+        assert_eq!(child(&["/x".into(), "9".into(), "0".into(), "false".into(), "1".into()]), Err("bad arguments".into()));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// What it is given is written whole, however large it is (HEI-131: more than 256 MiB of a signed file never came back), and what is
+    /// not whole not at all.
+    #[test]
+    fn a_file_of_any_size_is_read_and_no_part_of_one() {
+        let large = (256 << 20) + 1;
+        assert_eq!(all_of(std::io::repeat(7).take(large), large as i64).map(|b| b.len() as u64), Ok(large));
+        for (come, size) in [(4, 5), (6, 5), (1, 0), (1, -1)] {
+            let e = all_of(std::io::repeat(7).take(come), size).unwrap_err();
+            assert!(e.ends_with(" bytes came: nothing is written"), "{come} of {size}: {e}");
+        }
+        assert_eq!(all_of(std::io::empty(), 0), Ok(Vec::new()));
+    }
+
+    /// Runs `f` on a thread for which the kernel refuses these system calls (only with these bits in the third argument, if any).
+    pub fn refused<T: Send>(calls: &[(libc::c_long, libc::c_int)], f: impl FnOnce() -> T + Send) -> T {
+        refused_as(libc::EIO, calls, f)
+    }
+
+    fn refused_as<T: Send>(errno: libc::c_int, calls: &[(libc::c_long, libc::c_int)], f: impl FnOnce() -> T + Send) -> T {
+        let op = |code: u32, jt: u8, jf: u8, k: u32| libc::sock_filter { code: code as u16, jt, jf, k };
+        let load = |at: u32| op(libc::BPF_LD | libc::BPF_W | libc::BPF_ABS, 0, 0, at);
+        let mut filter = Vec::new();
+        for (call, bits) in calls {
+            // (struct seccomp_data: the call's number, and at 32 its third argument)
+            filter.extend([
+                load(0),
+                op(libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K, 0, 3, *call as u32),
+                load(32),
+                op(libc::BPF_JMP | libc::BPF_JSET | libc::BPF_K, 0, u8::from(*bits != 0), *bits as u32),
+                op(libc::BPF_RET | libc::BPF_K, 0, 0, libc::SECCOMP_RET_ERRNO | errno as u32),
+            ]);
+        }
+        filter.push(op(libc::BPF_RET | libc::BPF_K, 0, 0, libc::SECCOMP_RET_ALLOW));
+        std::thread::scope(|s| {
+            let thread = s.spawn(|| {
+                let program = libc::sock_fprog { len: filter.len() as u16, filter: filter.as_mut_ptr() };
+                // SAFETY: the filter is there while the kernel copies it, and counts for this thread only
+                unsafe {
+                    assert_eq!(libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0), 0);
+                    assert_eq!(libc::prctl(libc::PR_SET_SECCOMP, libc::SECCOMP_MODE_FILTER, &program), 0);
+                }
+                f()
+            });
+            thread.join().unwrap()
+        })
+    }
+
+    /// Also on a file system that knows no file without a name (exFAT, NFS): what came to the place after the look stays, and what could
+    /// not be written to the end, or not be told to be on the disk, leaves nothing there.
+    #[test]
+    fn whatever_fails_leaves_no_part_and_nothing_overwritten() {
+        let d = tmp("refused");
+        let me = std::fs::metadata(&d).map(|m| (m.uid(), m.gid())).unwrap();
+        let (p, names) = (format!("{d}/f"), || std::fs::read_dir(&d).unwrap().count());
+        let f = |exclusive| File { data: b"new".to_vec(), mode: 0o600, mtime: None, exclusive };
+        let no_nameless = (libc::SYS_openat, libc::O_TMPFILE & !libc::O_DIRECTORY);
+        // (without the look before it)
+        let no_look = (libc::SYS_newfstatat, 0);
+        for calls in [&[no_nameless][..], &[no_look], &[no_nameless, no_look]] {
+            refused(calls, || write(&p, &f(true), me)).unwrap();
+            assert_eq!((std::fs::read(&p).unwrap(), names()), (b"new".to_vec(), 1));
+            std::fs::write(&p, "his").unwrap();
+            let e = refused(calls, || write(&p, &f(true), me)).unwrap_err();
+            assert!(e.ends_with("file exists") && std::fs::read(&p).unwrap() == b"his" && names() == 1, "{e}");
+            std::fs::remove_file(&p).unwrap();
+        }
+        for (fails, what, of) in
+            [(libc::SYS_fchmod, "chmod", me), (libc::SYS_fsync, "fsync", me), (libc::SYS_fchown, "chown", (me.0 + 1, me.1))]
+        {
+            for calls in [&[(fails, 0)][..], &[(fails, 0), no_nameless]] {
+                for exclusive in [true, false] {
+                    let e = refused(calls, || write(&p, &f(exclusive), of)).unwrap_err();
+                    assert!(e.starts_with(what) && names() == 0, "{what}, exclusive: {exclusive}: {e}");
+                }
+            }
+        }
+        std::fs::write(&p, "his").unwrap();
+        assert!(refused(&[(libc::SYS_fsync, 0)], || keep_there(&p)).is_err() && keep_there(&p).is_ok());
+        // (a file system that has no such thing, or is not written to, has nothing to wait for)
+        for errno in [libc::EINVAL, libc::EOPNOTSUPP, libc::EROFS] {
+            assert_eq!(refused_as(errno, &[(libc::SYS_fsync, 0)], || keep_there(&p)), Ok(()));
+        }
         std::fs::remove_dir_all(&d).unwrap();
     }
 

@@ -24,6 +24,8 @@ before did not hold.
    On a full disk the lock is there without its text, which makes it no less a lock, and a line says that its reason is missing. One
    that was there already keeps what it says. A file system without a free inode (ext4 has a fixed number of them) takes no new file
    at all: then there is no lock, the containment did not hold, and the restart of the emergency step finds none either.
+   When Sarina is contained once more, or the emergency step follows, the lock gets the new reason and keeps the time of the first
+   containment (since 2026-12-24, HEI-131).
    The lock survives a restart: nothing comes back until the owner releases Sarina. Limbo stops the runs Sarina's agents started
    and refuses new ones while the lock exists.
 2. **Check.** A minute later: does a Sarina process run, or does systemd call one of Sarina's services, timers or scopes active? If
@@ -32,9 +34,10 @@ before did not hold.
    containment did not hold. A model that is loaded again is unloaded once more, and a line says it; it counts only together with
    something of Sarina's that runs (see below).
 3. **Emergency (the last resort).** The approved behaviour files are put back from the known-good copies (`heimdalld trust
-   restore`, see TRUST.md), so a file the attacker changed cannot corrupt Sarina when Sarina comes back. The login screen (and with it the
-   desktop) and the model server are stopped, every program using the graphics card is killed (games too), an NVIDIA card is reset
-   (its memory is cleared), and the computer restarts. The lock stays, so the restart does not bring Sarina back.
+   restore`, see TRUST.md), so a file the attacker changed cannot corrupt Sarina when Sarina comes back; the place of a held file
+   is left to the release. The login screen (and with it the desktop) and the model server are stopped, every program using the
+   graphics card is killed (games too), an NVIDIA card is reset (its memory is cleared), and the computer restarts. The lock
+   stays, so the restart does not bring Sarina back.
 
 ## What other accounts can do about it
 
@@ -174,13 +177,45 @@ heimdalld contain status                         contained or not, and the switc
 sudo heimdalld contain now [--reason R] [--escalate]   contain by hand (--escalate: the emergency follows if it did not hold)
 sudo heimdalld contain emergency --yes           the last resort, by hand
 sudo heimdalld contain evidence                  the evidence folders, newest first, and which are not finished or not whole
-sudo heimdalld contain release                   restore the approved files, then lift the lock
+sudo heimdalld contain release                   what was held goes back, then the approved files, then the lock is lifted
 ```
 
-When the lock is lifted `release` also puts back what the containment took into quarantine, as far as it is proven to have been there
-before ([IMMUNITY.md](IMMUNITY.md), "Judged"); it has five minutes for all of it. Those of these files that ClamAV has given no answer
-about are first asked about together, for four minutes at most, and a line says so. Then a line for each place says that the file was
-put back there, or that it is still held.
+`release` goes in this order (since 2026-12-24, HEI-131):
+
+1. What the containment took into quarantine goes back as it was, with its owner, group, mode and time, as far as it is proven to have
+   been there before ([IMMUNITY.md](IMMUNITY.md), "Judged"); it has five minutes for all of it. Those of these files that ClamAV has given
+   no answer about are first asked about together, for four minutes at most, and a line says so. One that ClamAV gives no answer about
+   even then stays held. If it is a signed program, step 2 lays its signed copy, and the lock is lifted. Then a line for each place says
+   that the file was put back there, or that it is still held. So it does for what ClamAV or I judged a threat since the first
+   containment, and for a place the containment took a file from that was held already, also when I had held it from that very place. An
+   account's file waits for its home or its disk: when only root can write to its folder, and that folder is not there or is empty, the
+   file stays held, and the line asks whether the disk or the home is mounted. When it is, run the release again, or `heimdalld immunity
+   release`. Heimdall cannot tell a disk that is not there from a folder whose last file the containment itself took: that one goes back
+   once anything lies in the folder. Files of root's go back last, so that they do not make the folder of such a disk look filled.
+2. The approved files that are missing or changed come back from their signed copies ([TRUST.md](TRUST.md)). So does one that is still
+   held because it could not go back (its copy in quarantine is damaged, or it was root's in a folder that an account can write to), but
+   not one that was judged a threat. A signed copy does not wait for a home or a disk: root makes the folder, as before. What was laid at
+   the place of a held file meanwhile is not written over, and a line says how to go on.
+3. The lock is lifted. It stays, and the exit code is 1, when a signed file is not as approved then: something else lies at its place, or
+   it is one that decides how Sarina behaves and is missing. To go on without it, take it off the list (`heimdalld trust forget PATH`). A
+   held program that is just not there keeps nobody locked out.
+
+A release lifts the lock that was there when it began, and no other. It looks for another containment before each file it puts back,
+held or signed. When one has begun meanwhile, the release puts nothing more back, leaves the lock and ends with 1. When another release
+has lifted the lock meanwhile, it says so instead of saying that the lock stays, and lays none.
+
+Laying the lock and lifting it take turns (`/run/heimdall-contain.lock`, which only root can open), so no containment lays its lock
+between a release's last look and the removal. But a containment never waits long for that: an account can freeze a release that runs in
+its session. Whoever still has the turn after 0.3 seconds is killed, and if it is not free 0.3 seconds later either, the lock is laid
+without it. A release that was killed so is run again.
+
+A release that was stopped in the middle, at whatever step, is run again and ends the same. Every file that goes back is on the disk
+before quarantine lets go of it and before the lock is lifted, so a power cut takes none of them. For signed files that were right
+already, but written within the last minutes, this has two minutes for all of them together. When the disk does not take one, the line
+names it and the lock stays; only a file system that knows no such request passes. A file gets its name only when it is
+whole, so none is left in half (on a file system that has no files without a name, exFAT or NFS for example, half a file can be left; it is
+then in the way, and a line names it). Before HEI-131 the signed copies came first, as plain data: a signed program the containment
+held was not executable after a release, and its file could not go back.
 
 Settings > Security shows the lock with a **Restore and release** button: it asks for the owner's password and runs `release`.
 

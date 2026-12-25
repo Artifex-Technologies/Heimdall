@@ -261,9 +261,11 @@ Not 1:1, on purpose:
   list that never was, one-space indent). 21 runs in fake roots: as a user and as root, a missing folder, duplicates,
   partial and broken files, a command-and-control implant refused, a folder in the temporary file's place.
 - **contain status, evidence** (and the usage): `src/cli/contain.rs` on `src/contain.rs` (now also Go's `LoadConfig` and
-  `ReadMarker`). 17 runs: no lock, a lock as Go writes it, an emergency lock, a lock that is not JSON (Go shows the zero
-  time in the local zone of year 1), an empty one, a folder in its place, the switches partly damaged or spelled in
-  another case, `HEIMDALL_CONTAIN_MARKER`, the evidence folders newest first, none, and one a user cannot read.
+  `ReadMarker`). 14 runs: no lock, a lock as Go writes it, an emergency lock, a folder in its place, the switches partly damaged or
+  spelled in another case, `HEIMDALL_CONTAIN_MARKER`, the evidence folders newest first, none, and one a user cannot read. A lock
+  that is not JSON, an empty one and one with a time of another type are not compared any more (HEI-131): Go shows the zero time in
+  the local zone of year 1 and no level, the Rust heimdalld the time of the file and `contained`
+  (`a_lock_without_its_text_is_as_old_as_its_file` in `tests/cli_release.rs`).
 - **contain now, emergency, run-request, release** (`src/cli/contain/steps.rs`: Go's Runner and Real; `evidence.rs`): the lock,
   the evidence folder (processes, a running Sarina's maps, environment with secrets hidden and open files,
   `ss`, `nvidia-smi`, the model server's list, the journal, unapproved behaviour files, her latest sessions, the index and
@@ -314,6 +316,15 @@ Not 1:1, on purpose:
   (`a_containment_that_was_killed_leaves_the_list_of_what_was_to_be_held`); Go's list has no marks.
   `run-request` reads only a plain file (`a_request_is_only_a_plain_file`). `release` asks ClamAV about all the files it is to put back
   at once, and says why one stays (`a_release_from_containment_asks_clamav_once`); Go asks nobody, and gives no reason.
+  Since HEI-131 `release` has another order than Go's: first what the containment held goes back as it was, then the signed files that
+  are still missing or changed, then the lock is lifted. Go lays the signed copies first, as plain data, so a signed program does not
+  run any more and the held one cannot go back. Compared with Go are only the releases that hold nothing; the rest is in
+  `tests/cli_release.rs`: what stays held and what is not restored is told, the lock stays while a signed file is not as approved or
+  when another containment has begun meanwhile (Go lifts that one's lock), and a release that was stopped at any of its changes is run
+  again and ends the same (`a_release_that_was_cut_off_ends_the_same_when_run_again`). A containment kills a release that keeps it from
+  laying its lock (`a_release_that_is_stopped_keeps_no_containment_from_its_lock`), and an account's file does not go back while its
+  home or its disk is not there (`a_file_waits_for_the_home_or_the_disk_it_belongs_to`); Go does not look. A second containment keeps the
+  first one's time in the lock; Go writes its own.
 - Not 1:1 inside, the same outside: the daemon's JSON reader names a config's wrong type differently from Go
   ("number 5 into Go struct field net_ports"); the commands print Go's text (`cli::maintenance::go_config_error`). The
   daemon's own message on a damaged config (`run`) is unchanged.
@@ -726,4 +737,12 @@ Not 1:1: a `key.pem` holding a PRIVATE KEY block whose DER is damaged or not ed2
   entry says `dir2` instead of `dir`; Go reads the file all the same. A path of `fim_paths` stays the file or the folder it is known
   as, where Go looks anew at each start.
 - `__write-as-owner` (safefs): the child started as a file's owner has no supplementary groups; Go's kept root's
-  (`NoSetGroups`). The file written is the same.
+  (`NoSetGroups`). The file written is the same. It has one argument more, the size (HEI-131): when more or less comes it writes nothing,
+  so nothing is left of a file whose writer was killed. It takes a file of any size; Go's stops at 256 MiB.
+- What is put back is on the disk, with its name, before the store's entry says so and before a lock is lifted (HEI-131): the file, then
+  its folder are synced. Go leaves that to the kernel, and a power cut within half a minute could take the file.
+- `trust restore` leaves a file that is held to its release, and names it with the reason (HEI-131); Go lays the signed copy there.
+  It gives a file the mode, owner and group it had when it was signed. For that the signed list has a member that Go does not know and
+  passes over, `files_as` ([CONTRACTS.md](CONTRACTS.md)); when Go signs, it is gone. Go's restore writes every file as 0644.
+- `contain release` puts what was held back first, `contain status` says since when a lock without its text is there, and a second
+  containment keeps the time of the first ("contain and admin" above).

@@ -17,6 +17,7 @@ use crate::gojson;
 use crate::gotime::Time;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, Instant};
 
 /// The model server (Go: Real.Ollama's default).
@@ -205,23 +206,32 @@ impl Runner {
     }
 
     fn write_marker(&self, reason: &str, level: &str, limit: Duration) -> Result<(), String> {
-        let mut b = String::from("{\n  \"since\": \"");
-        b.push_str(&Time::now().utc().truncate(1_000_000_000).rfc3339_nano());
-        b.push_str("\",\n  \"reason\": ");
-        gojson::write_str(&mut b, reason);
-        b.push_str(",\n  \"level\": ");
-        gojson::write_str(&mut b, level);
-        b.push_str("\n}\n");
+        // (when it began, and not when the disk took it: some may be held by then)
+        let begun = Time::now().add(-(self.begun.elapsed().as_nanos() as i64));
+        // (a name of its own: another containment may write its lock at the same time. The next try of this one takes it over, should this
+        // one end before it is done)
+        let tmp = format!("{}.tmp-{}", self.marker, std::process::id());
         let said = apart::soon(limit, || {
-            // (a name of its own: another containment may write its lock at the same time)
-            let tmp = format!("{}.tmp-{}", self.marker, std::process::id());
-            let written = crate::gopath::write_file(&tmp, b.as_bytes(), 0o644).and_then(|()| crate::gopath::rename(&tmp, &self.marker));
-            if written.is_err() {
-                let _ = std::fs::remove_file(&tmp);
-            }
+            // (she is contained since the first of them, and the release tells what was held from then on)
+            let before = crate::contain::read_marker(&self.marker).map(|m| m.since);
+            let since = before.filter(|t| !t.is_zero() && !t.after(&begun)).unwrap_or(begun);
+            let mut b = String::from("{\n  \"since\": \"");
+            b.push_str(&since.utc().truncate(1_000_000_000).rfc3339_nano());
+            b.push_str("\",\n  \"reason\": ");
+            gojson::write_str(&mut b, reason);
+            b.push_str(",\n  \"level\": ");
+            gojson::write_str(&mut b, level);
+            b.push_str("\n}\n");
+            let written = crate::gopath::write_file(&tmp, b.as_bytes(), 0o644);
+            let no_tmp = |_: &String| drop(std::fs::remove_file(&tmp));
+            // (or a release that has just looked at the lock that was there would remove this one)
+            let _turn = super::turn_at_last();
+            let written = written.and_then(|()| crate::gopath::rename(&tmp, &self.marker)).inspect_err(no_tmp);
             // any account can fill a disk: a lock without its text takes no room, and is one too
             #[expect(clippy::disallowed_methods, reason = "in root's folder")]
             let bare = || std::fs::File::options().append(true).create(true).open(&self.marker);
+            // (it is this one's lock too now: a release that has begun sees by its ctime that it is not the one it was)
+            let bare = || bare().inspect(|f| drop(f.set_permissions(std::fs::Permissions::from_mode(0o644))));
             written.map(|()| String::new()).or_else(|e| match bare() {
                 Ok(f) if f.metadata().is_ok_and(|m| m.len() > 0) => Ok(format!("the lock was there and still says what it did: {e}")),
                 Ok(_) => Ok(format!("the lock is there without its reason: {e}")),
@@ -466,7 +476,7 @@ impl Runner {
         }
         // before the files are put back and the restart
         self.save_evidence(reason).finish_within(EVIDENCE_EMERGENCY);
-        match apart::within(Duration::from_secs(60), || restore_approved().map(|back| list(&back))) {
+        match apart::within(Duration::from_secs(60), restore_approved) {
             Err(e) => errs.push(format!("restore: {e}")),
             Ok(back) => (self.log)(&format!("approved files put back: {back}")),
         }
@@ -583,17 +593,14 @@ fn stop_limbo_agent_runs() {
     }
 }
 
-/// Go's `RestoreApproved`: the behaviour files put back from the signed list.
-fn restore_approved() -> Result<Vec<String>, String> {
-    let ts = crate::trust::Store::new(crate::trust::DEFAULT_DIR);
-    if let Err(e) = ts.load() {
-        return Err(format!("no signed list to restore from ({e})"));
-    }
-    let (back, err) = ts.restore(&[]);
-    match err {
-        Some(e) => Err(e),
-        None => Ok(back.into_iter().map(|r| r.path).collect()),
-    }
+/// Go's `RestoreApproved`: the behaviour files put back from the signed list, in a word for the journal. Not where a held file has to
+/// go back to, which the release sees to.
+fn restore_approved() -> Result<String, String> {
+    let done = super::restore_approved(&store::Store::default_store(), false, &|| Ok(()))?
+        .map_err(|e| format!("no signed list to restore from ({e})"))?;
+    let back: Vec<String> = done.back.into_iter().map(|r| r.path).collect();
+    let left = done.left.iter().map(|l| format!("; not {}: {}", l.path, l.why)).collect::<String>();
+    done.trouble.map_or(Ok(format!("{}{left}", list(&back))), Err)
 }
 
 /// Go's `KillGraphicsUsers`: fuser -k on the graphics devices.

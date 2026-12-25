@@ -500,23 +500,39 @@ struct Taken {
     gid: i64,
     mode: i64,
     mtime: i64,
+    /// Who took it from there, as an entry's `source`; and who did so again since, when it had come back there.
+    source: String,
+    also: Vec<String>,
 }
 
 impl Taken {
-    /// Every place of an entry, its first one first. A copy an older heimdalld held has the first one's values.
+    /// Every place of an entry, its first one first. What a copy that an older heimdalld held does not say is as with the first one.
     fn all(e: &Val) -> Vec<Taken> {
         let list = |name: &str| match get(&ENTRY, e, name) {
             Val::Slice(Some(v)) => v.clone(),
             _ => Vec::new(),
         };
-        let first = Taken { path: s(e, "original"), uid: i(e, "uid"), gid: i(e, "gid"), mode: i(e, "mode"), mtime: i(e, "mtime") };
-        let known: Vec<Taken> = list("copies_as").iter().map(Taken::read).collect();
+        let first = Taken {
+            path: s(e, "original"),
+            uid: i(e, "uid"),
+            gid: i(e, "gid"),
+            mode: i(e, "mode"),
+            mtime: i(e, "mtime"),
+            source: s(e, "source"),
+            also: Vec::new(),
+        };
+        let mut known: Vec<Taken> = list("copies_as").iter().map(Taken::read).collect();
+        known.iter_mut().filter(|t| t.source.is_empty()).for_each(|t| t.source = first.source.clone());
         let mut all = vec![first];
         for c in list("copies") {
             let Val::Str(path) = c else { continue };
             if !all.iter().any(|t| t.path == path) {
                 all.push(known.iter().find(|t| t.path == path).cloned().unwrap_or_else(|| Taken { path, ..all[0].clone() }));
             }
+        }
+        for t in &mut all {
+            let again = known.iter().filter(|k| k.path == t.path && k.source != t.source);
+            t.also = again.map(|k| k.source.clone()).collect();
         }
         all
     }
@@ -527,11 +543,13 @@ impl Taken {
             Val::Uint(n) => *n as i64,
             _ => 0,
         };
-        let path = gostruct::str_field(&COPY, copy, "path").to_string();
-        Taken { path, uid: n("uid"), gid: n("gid"), mode: n("mode"), mtime: n("mtime") }
+        let text = |name: &str| gostruct::str_field(&COPY, copy, name).to_string();
+        let (path, source, also) = (text("path"), text("source"), Vec::new());
+        Taken { path, uid: n("uid"), gid: n("gid"), mode: n("mode"), mtime: n("mtime"), source, also }
     }
 
-    /// Writes the places of an entry: the first one is its own, the others are its copies.
+    /// Writes the places of an entry: the first one is its own, the others are its copies. Who took a file again has one more record
+    /// for that place, after the first one (whoever does not know that passes over it).
     fn put(all: &[Taken], e: &mut Val) {
         let Some((first, copies)) = all.split_first() else { return };
         set(&ENTRY, e, "original", Val::Str(first.path.clone()));
@@ -539,20 +557,29 @@ impl Taken {
         set(&ENTRY, e, "gid", Val::Int(first.gid));
         set(&ENTRY, e, "mode", Val::Uint(first.mode as u64));
         set(&ENTRY, e, "mtime", Val::Int(first.mtime));
-        let list = |of: &dyn Fn(&Taken) -> Val| Val::Slice((!copies.is_empty()).then(|| copies.iter().map(of).collect()));
-        set(&ENTRY, e, "copies", list(&|t| Val::Str(t.path.clone())));
-        let own = |t: &Taken| {
-            let path = Val::Str(t.path.clone());
-            Val::Struct(vec![path, Val::Int(t.uid), Val::Int(t.gid), Val::Uint(t.mode as u64), Val::Int(t.mtime)])
+        set(&ENTRY, e, "source", Val::Str(first.source.clone()));
+        let list = |v: Vec<Val>| Val::Slice(Some(v).filter(|v| !v.is_empty()));
+        set(&ENTRY, e, "copies", list(copies.iter().map(|t| Val::Str(t.path.clone())).collect()));
+        let own = |t: &Taken, source: &String| {
+            let (path, source) = (Val::Str(t.path.clone()), Val::Str(source.clone()));
+            Val::Struct(vec![path, Val::Int(t.uid), Val::Int(t.gid), Val::Uint(t.mode as u64), Val::Int(t.mtime), source])
         };
-        set(&ENTRY, e, "copies_as", list(&own));
+        let records =
+            all.iter().enumerate().flat_map(|(n, t)| (n > 0).then_some(&t.source).into_iter().chain(&t.also).map(|by| own(t, by)));
+        set(&ENTRY, e, "copies_as", list(records.collect()));
     }
 
-    /// Writes down one more place of an entry, or how the file was there this time.
-    fn add(self, e: &mut Val) {
+    /// Writes down one more place of an entry; or who took it from there again, and (but for the first place) how it was there now.
+    fn add(mut self, e: &mut Val) {
         let mut all = Taken::all(e);
-        match all.iter_mut().find(|t| t.path == self.path) {
-            Some(again) => *again = self,
+        match all.iter().position(|t| t.path == self.path) {
+            Some(n) => {
+                let mut also = std::mem::take(&mut all[n].also);
+                also.extend(Some(self.source).filter(|by| *by != all[n].source && !also.contains(by)));
+                self.source = all[n].source.clone();
+                all[n] = if n == 0 { all[0].clone() } else { self };
+                all[n].also = also;
+            }
             None => all.push(self),
         }
         Taken::put(&all, e);
@@ -561,7 +588,70 @@ impl Taken {
 
 /// Whether a held file still has to go back to `path`.
 pub fn is_from(e: &Val, path: &str) -> bool {
-    Taken::all(e).iter().any(|t| t.path == path)
+    places(e).iter().any(|p| p == path)
+}
+
+/// Every place a held file still has to go back to.
+pub fn places(e: &Val) -> Vec<String> {
+    Taken::all(e).into_iter().map(|t| t.path).collect()
+}
+
+/// The places from which `source` took the file of an entry.
+pub fn taken_by(e: &Val, source: &str) -> Vec<String> {
+    Taken::all(e).into_iter().filter(|t| t.source == source || t.also.iter().any(|by| by == source)).map(|t| t.path).collect()
+}
+
+/// Why the file of an entry stays in quarantine whatever its proof is: what it is by now.
+pub fn judged(e: &Val) -> Option<String> {
+    match s(e, "status").as_str() {
+        REFERENCE => Some(format!("ClamAV knows it as {}: it stays", s(e, "clamav"))),
+        IMMUNE => Some("it was confirmed as a threat: it stays".into()),
+        _ => None,
+    }
+}
+
+/// What the store has, for whoever puts signed copies back (HEI-131): no copy goes where the held file itself has to go back to, or
+/// brings back what was judged a threat.
+#[derive(Default)]
+pub struct Holds(Vec<Val>);
+
+impl Holds {
+    fn entry(&self, sha: &str) -> Option<&Val> {
+        Store::find(&self.0, sha).map(|n| &self.0[n])
+    }
+
+    /// Why no signed copy with that content is to be laid anywhere, if so.
+    pub fn threat(&self, sha: &str) -> Option<String> {
+        self.entry(sha).and_then(judged)
+    }
+
+    /// Why the signed copy with that content is not to be laid at `path`, if so.
+    pub fn of(&self, path: &str, sha: &str) -> Option<String> {
+        let e = self.entry(sha)?;
+        let held = || {
+            let (why, sha) = (s(e, "reason"), short(sha));
+            format!(
+                "it is held ({why}): sudo heimdalld immunity release {sha} puts it back as it was; if it cannot, sudo heimdalld \
+                 immunity forget {sha}, then sudo heimdalld trust restore {path} lays the signed copy"
+            )
+        };
+        judged(e).or_else(|| (s(e, "status") == HELD && is_from(e, path)).then(held))
+    }
+
+    /// The same, and why nothing is written over what lies there: something else was taken from that place, so it came later.
+    pub fn of_or_later(&self, path: &str, sha: &str, there: bool) -> Option<String> {
+        let taken = || self.0.iter().any(|e| s(e, "status") == HELD && is_from(e, path));
+        let later = || {
+            format!(
+                "what was there is held, and something else is there now: move it away, or sudo heimdalld trust restore {path} replaces it"
+            )
+        };
+        self.of(path, sha).or_else(|| (there && taken()).then(later))
+    }
+}
+
+fn short(sha: &str) -> &str {
+    &sha[..sha.len().min(12)]
 }
 
 static PATHS: Ty = Ty::Slice(&Ty::Str);
@@ -673,6 +763,10 @@ impl Store {
 
     fn entries(&self) -> Result<Vec<Val>, String> {
         Ok(self.load()?.unwrap_or_default())
+    }
+
+    pub fn holds(&self) -> Result<Holds, String> {
+        self.entries().map(Holds)
     }
 
     /// The index's lock, held while the file lives. Only root can open it, so nobody else can hold it.
@@ -1054,17 +1148,19 @@ impl Store {
             gid: info.gid().into(),
             mode: (info.permissions().mode() & 0o777).into(),
             mtime: crate::safefs::mtime_nanos(&info),
+            source: source.into(),
+            also: Vec::new(),
         };
         let before = self.keep(&b, &abs, reason, source, |e| {
             let status = s(e, "status");
             if [HELD, IMMUNE, REFERENCE].contains(&status.as_str()) {
                 // written before the file goes too, as below
                 let known = Taken::all(e).into_iter().find(|t| t.path == abs);
-                if place.is_ok() && s(e, "original") != abs {
+                if place.is_ok() {
                     taken.clone().add(e);
                     // (one place more than are named would be said to stay for good)
                     let left = Left::of(e);
-                    if left.copies.len() < Left::MOST {
+                    if s(e, "original") != abs && left.copies.len() < Left::MOST {
                         left.copy(&abs, Some(UNFINISHED)).put(e);
                     }
                 }
@@ -1084,7 +1180,6 @@ impl Store {
             set(&ENTRY, e, "unscanned", Val::Bool(true));
             set(&ENTRY, e, "held_at", Val::Time(now()));
             set(&ENTRY, e, "reason", Val::Str(one_line(reason)));
-            set(&ENTRY, e, "source", Val::Str(source.into()));
             Taken::put(std::slice::from_ref(&taken), e);
             Ok(None)
         })?;
@@ -1112,18 +1207,27 @@ impl Store {
         };
         let sha = hex_sha(&b);
         let gone = "the sample was forgotten meanwhile";
+        // it was not taken from there: what is written of that place is as it was before
+        let not_taken = |known: Option<Taken>, e: &mut Val| {
+            let as_before = |t: Taken| if t.path == abs { known.clone() } else { Some(t) };
+            let all: Vec<Taken> = Taken::all(e).into_iter().filter_map(as_before).collect();
+            Taken::put(&all, e);
+        };
         let entry = match before {
             // held from another place: what is to be said of this one is said too
             Some((e, known)) if s(&e, "original") != abs => self.change_one(&sha, gone, |e| {
                 Left::of(e).copy(&abs, left.as_deref().filter(|_| fate == Fate::Stays)).put(e);
                 if fate == Fate::Stays {
-                    let others: Vec<Taken> = Taken::all(e).into_iter().filter(|t| t.path != abs).collect();
-                    Taken::put(&others, e);
-                    known.into_iter().for_each(|before| before.add(e));
+                    not_taken(known, e);
                 }
             })?,
             // the same file: it was put back there
-            Some((e, _)) if *get(&ENTRY, &e, "report") != Val::Ptr(None) => self.change_one(&sha, gone, |e| Left::own(e, &own))?,
+            Some((e, known)) if *get(&ENTRY, &e, "report") != Val::Ptr(None) => self.change_one(&sha, gone, |e| {
+                Left::own(e, &own);
+                if fate == Fate::Stays {
+                    not_taken(known, e);
+                }
+            })?,
             // new, or the second try after a hold that was stopped halfway
             _ => {
                 let seen = if fate == Fate::Moved { self.inventory().remove(abs.as_bytes()) } else { None };
@@ -1208,13 +1312,16 @@ impl Store {
                 (f.mode, f.mtime) = (t.mode as u32, Some(t.mtime));
                 let left = until.saturating_duration_since(Instant::now());
                 let limit = if theirs(&t) { left.min(STRANGERS_PLACE) } else { left };
-                let put = || match crate::safefs::put_as(&t.path, &f, t.uid as u32, t.gid as u32) {
+                let (uid, gid) = (t.uid as u32, t.gid as u32);
+                let put = || match crate::safefs::folder_is_there(&t.path, uid).and_then(|()| crate::safefs::put_as(&t.path, &f, uid, gid))
+                {
                     // (put back by a release that was stopped before it was written down)
-                    Err(_) if is_back(&t, i(&e, "size"), &full) => Ok(String::new()),
+                    Err(_) if is_back(&t, i(&e, "size"), &full) => crate::safefs::keep_there(&t.path).map(|()| String::new()),
                     other => other.map(|()| String::new()),
                 };
                 match apart::within(limit, put) {
                     Ok(_) => done.back.push(t.path),
+                    Err(e) if e.ends_with(crate::safefs::MOUNTED) => done.left.push(format!("{}: {e}", t.path)),
                     Err(e) => done.left.push(format!("{}: {e} (if something is there now, move it away first)", t.path)),
                 }
             }
@@ -1257,7 +1364,8 @@ impl Store {
             let n = Self::find(&es, sha).ok_or_else(|| format!("no sample {sha}"))?;
             Ok::<Val, String>(es.swap_remove(n))
         };
-        let known = |e: &Val| (s(e, "status") == REFERENCE).then(|| format!("ClamAV knows it as {}: it stays", s(e, "clamav")));
+        // (in Go's words: of a confirmed one it says that there is no proof)
+        let known = |e: &Val| judged(e).filter(|_| s(e, "status") == REFERENCE);
         let e = entry()?;
         if let Some(why) = known(&e) {
             return Err(why);
@@ -1273,8 +1381,8 @@ impl Store {
             if unscanned(&e) {
                 let trouble = trouble.map(|t| format!(" ({t})")).unwrap_or_default();
                 return Err(format!(
-                    "it was there before, but ClamAV gave no answer about it{trouble}: it stays; sudo heimdalld immunity release {} puts it back all the same",
-                    &full[..full.len().min(12)]
+                    "it was there before, but ClamAV gave no answer about it{trouble}: it stays; sudo heimdalld immunity release {} tries to put it back all the same",
+                    short(&full)
                 ));
             }
         }
@@ -1289,7 +1397,17 @@ impl Store {
         }
         let path = crate::gopath::join(&[held_dir, &sha]);
         hash_is(&path, &sha)?;
-        let e = self.keep_as(&path, &path, "Limbo held it: a guest tried to hand it out and ClamAV knew it", "limbo")?;
+        let f = crate::safefs::open_no_links(&path, rustix::fs::OFlags::RDONLY, 0)?;
+        let b = content(&f, &path)?;
+        let report = make_report(&b, kind(&b[..b.len().min(512)]));
+        // (in one with the entry: should this end here, it does not look as if ClamAV had been asked)
+        let e = self.keep(&b, &path, "Limbo held it: a guest tried to hand it out and ClamAV knew it", "limbo", |e| {
+            if s(e, "status") == SUSPECT && s(e, "source") == "limbo" {
+                set(&ENTRY, e, "report", report);
+                set(&ENTRY, e, "unscanned", Val::Bool(true));
+            }
+            Ok(e.clone())
+        })?;
         let got = s(&e, "sha256");
         if got != sha {
             return Err(format!("{path} changed while it was read (now {got}): kept as a suspect, check Limbo's folder"));
@@ -1297,18 +1415,10 @@ impl Store {
         if s(&e, "status") != SUSPECT || s(&e, "source") != "limbo" {
             return Ok(e);
         }
-        let missing = format!("sample {sha} missing from the index right after it was kept");
-        if let Ok(b) = self.sample_bytes(&sha) {
-            let report = make_report(&b, &s(&e, "kind"));
-            self.change_one(&sha, &missing, |e| {
-                set(&ENTRY, e, "report", report);
-                set(&ENTRY, e, "unscanned", Val::Bool(true));
-            })?;
-        }
         // (without an answer the entry goes on saying so, and the next run asks again)
         let _ = self.judge(std::slice::from_ref(&sha), &Temp::new());
         let mut es = self.entries()?;
-        let n = Self::find(&es, &sha).ok_or(missing)?;
+        let n = Self::find(&es, &sha).ok_or_else(|| format!("sample {sha} missing from the index right after it was kept"))?;
         Ok(es.swap_remove(n))
     }
 
@@ -1511,7 +1621,8 @@ impl Proof {
         if self.signed.as_ref().is_some_and(|m| m.matches(&orig, &sha)) {
             return Some("the owner signed exactly this content (trust list)".into());
         }
-        if self.watch.watches(&orig) {
+        // (or he signed another content for that place, which goes back there)
+        if self.watch.watches(&orig) || self.signed.as_ref().is_some_and(|m| m.has(&orig)) {
             return None;
         }
         let (seen, held) = (t(e, "seen_since"), t(e, "held_at"));

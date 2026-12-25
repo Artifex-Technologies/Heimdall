@@ -1719,7 +1719,7 @@ fn a_proof_is_enough_only_where_there_is_no_clamav() {
     let sha = &held[0];
     let immunity = |args: &[&str], o: &Opts| r.run(&rust_bin(), &[&["immunity"][..], args].concat(), o);
     let o = immunity(&["release-if-proven", sha], &Opts::default());
-    let by_hand = format!("it stays; sudo heimdalld immunity release {} puts it back all the same", &sha[..12]);
+    let by_hand = format!("it stays; sudo heimdalld immunity release {} tries to put it back all the same", &sha[..12]);
     assert!(o.code == 1 && o.stderr.contains("but ClamAV gave no answer about it (") && o.stderr.contains(&by_hand), "{o:?}");
     assert!(r.read(file).is_none());
     // by a request the same

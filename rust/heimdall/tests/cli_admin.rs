@@ -700,9 +700,7 @@ fn contain_status_and_evidence_as_go() {
             vec!["status"],
             &root,
         ),
-        ("status-garbage", Box::new(lock("locked by hand")), vec!["status"], &user),
-        ("status-empty", Box::new(lock("")), vec!["status"], &user),
-        ("status-wrongtype", Box::new(lock(r#"{"since": 5, "reason": "kept?"}"#)), vec!["status"], &user),
+        // (one that says no time or no level is not shown as by Go: cli_release.rs)
         (
             "status-folded",
             Box::new(lock(r#"{"SINCE":"2026-11-10T19:30:00.123Z","Reason":"r","LEVEL":"contained","x":[1]}"#)),
@@ -776,7 +774,7 @@ fn contain_status_and_evidence_as_go() {
     let _ = same(
         "contain-marker-env",
         |r| {
-            r.write("/tmp/lock", "{}");
+            r.write("/tmp/lock", r#"{"since": "2026-11-10T19:30:00Z", "reason": "elsewhere", "level": "contained"}"#);
         },
         &["contain", "status"],
         &o,

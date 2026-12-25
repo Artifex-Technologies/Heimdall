@@ -7,6 +7,7 @@
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use super::goflag::FlagSet;
+use super::immunity::store::Store as Holdings;
 use crate::trust::{self, Store, WatchList};
 use std::io::Write;
 
@@ -222,14 +223,26 @@ fn run(args: &[String]) -> i32 {
                     }
                 }
                 _ => {
-                    let (back, err) = st.restore(&paths);
-                    for r in &back {
+                    // (what is held goes back from there, as it was. A trust folder of a test has a store only when it says so)
+                    let asked = test_dir.is_empty() || std::env::var_os("HEIMDALL_IMMUNITY_DIR").is_some();
+                    let holds = match asked.then(|| Holdings::default_store().holds()).transpose() {
+                        Ok(holds) => holds.unwrap_or_default(),
+                        Err(e) => return fail(&format!("what is held cannot be read, so nothing is put back: {e}")),
+                    };
+                    let done = st.restore(&paths, &|path, sha, _| holds.of(path, sha), &|| Ok(()));
+                    for r in &done.back {
                         println!("restored {} (it was {})", r.path, r.why);
                     }
-                    if let Some(e) = err {
+                    for l in &done.left {
+                        fail(&crate::gotext::escaped(&format!("not restored: {}: {}", l.path, l.why)));
+                    }
+                    if let Some(e) = done.trouble {
                         return fail(&e);
                     }
-                    if back.is_empty() {
+                    if !done.left.is_empty() {
+                        return 1;
+                    }
+                    if done.back.is_empty() {
                         println!("every signed file is as approved");
                     }
                 }

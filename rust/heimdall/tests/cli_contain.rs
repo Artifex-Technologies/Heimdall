@@ -202,7 +202,8 @@ fn containment_and_emergency_as_go() {
 /// for in vain, as on a disk that is kept busy; with MUTE_REQUEST the request for a containment is there, with that text, and cannot be
 /// removed. `mute` starts this one of the test program itself. It ends with the fake root, and with it everybody's wait: so whoever
 /// waits there is another process. With MUTE_FOR it goes away after so many seconds, and what waited there goes on in the folder it had
-/// hidden, as on a disk that has time again. With MUTE_LOCKED it answers that nobody may list its folder.
+/// hidden, as on a disk that has time again. With MUTE_LOCKED it answers that nobody may list its folder; with MUTE_OF, which account's
+/// folder it is.
 #[test]
 #[ignore = "a helper of the tests below, which they start"]
 fn a_mute_file_system() {
@@ -226,6 +227,7 @@ fn a_mute_file_system() {
     };
     let mut b = vec![0u8; 64 << 10];
     let (mut waiting, locked) = (Vec::<[u8; 8]>::new(), std::env::var_os("MUTE_LOCKED").is_some());
+    let of = std::env::var("MUTE_OF").ok().map(|uid| uid.parse::<u32>().unwrap());
     let end = std::env::var("MUTE_FOR").ok().map(|s| std::time::Instant::now() + std::time::Duration::from_secs(s.parse().unwrap()));
     loop {
         if let Some(end) = end {
@@ -254,7 +256,9 @@ fn a_mute_file_system() {
                 continue;
             }
             1 if writes => vec![],
-            3 if locked => [&[600, 0, 0, 0, 1][..], &[0; 14], &[libc::S_IFDIR | 0o755, 2, 0, 0, 0, 4096, 0]].concat(),
+            3 if locked || of.is_some() => {
+                [&[600, 0, 0, 0, 1][..], &[0; 14], &[libc::S_IFDIR | 0o755, 2, of.unwrap_or(0), 0, 0, 4096, 0]].concat()
+            }
             27 if locked => vec![],
             22 | 25 | 52 => vec![], // (no extended attributes, nothing to do at a close, and it is no older than what a look-up said)
             26 => [&[7, 31, 0, 0, 0, 4096][..], &[0; 10]].concat(),
@@ -915,10 +919,14 @@ fn a_lock_without_its_text_is_a_lock() {
         systemd(&r);
         let full = format!(
             "mkdir -p \"$R/etc/heimdall\"\nmount -t tmpfs -o size=4k none \"$R/etc/heimdall\"\n{before}\
-             cat /dev/zero > \"$R/etc/heimdall/full\" 2>/dev/null || :\n\
-             chroot \"$R\" /usr/bin/heimdalld contain now </dev/null >\"$R/tmp/now\" 2>&1\n"
+             cat /dev/zero > \"$R/etc/heimdall/full\" 2>/dev/null || :\nL=\"$R/etc/heimdall/contained\"\n\
+             [ ! -e \"$L\" ] || stat -c '%i %z' \"$L\" > \"$R/tmp/before\"\n\
+             chroot \"$R\" /usr/bin/heimdalld contain now </dev/null >\"$R/tmp/now\" 2>&1\nstat -c '%i %z' \"$L\" > \"$R/tmp/after\"\n"
         );
         let status = r.run(&rust_bin(), &["contain", "status"], &opts(&full));
+        // (the same lock, and a release that has begun sees that it is another containment's too: HEI-131)
+        let (was, is) = (r.read_str("/tmp/before"), r.read_str("/tmp/after"));
+        assert!(before.is_empty() || was != is && was.split(' ').next() == is.split(' ').next(), "{was} {is}");
         (r.read_str("/tmp/now"), status)
     };
     let older = r#"{"since":"2026-11-01T00:00:00Z","reason":"an older one","level":"contained"}"#;
@@ -1106,4 +1114,32 @@ fn a_strangers_place_that_does_not_answer_keeps_no_other_from_coming_back() {
     );
     let es: Vec<serde_json::Value> = serde_json::from_str(&r.read_str(index)).unwrap();
     assert!(es[0]["status"] == "held" && es[0]["original"] == theirs && es[0].get("copies").is_none(), "{es:?}");
+}
+
+/// HEI-132, point 3: whoever a file is written as ends with the release that gave it up. It waited in the account's file system, and
+/// when that answered laid the file there, of which by then was said that it is still held.
+#[test]
+fn what_was_given_up_is_not_written_later() {
+    let r = Root::new("release-given-up");
+    let (file, theirs, index) = ("/home/owner/tool", "/home/mallory/tool", "/var/lib/heimdall-immunity/immunity.json");
+    r.write(file, "what was theirs, long enough to be kept as a sample of sixty-four bytes, and one more\n").tool("clamscan", CLAMSCAN);
+    let held = r.run(&rust_bin(), &["immunity", "hold", "--reason", "odd", file], &opts(""));
+    let mut es: Vec<serde_json::Value> = serde_json::from_str(&r.read_str(index)).unwrap_or_else(|_| panic!("{held:?}"));
+    (es[0]["original"], es[0]["uid"], es[0]["gid"]) = (theirs.into(), 1002.into(), 1002.into());
+    r.write(index, serde_json::to_vec(&es).unwrap()).mkdir("/home/mallory", 0o755);
+    r.sh("chown 1002:1002 \"$R/home/mallory\"");
+    let me = std::env::current_exe().unwrap().display().to_string();
+    // the release, until its ten seconds are over; then until the file system is gone and nobody writes any more
+    let setup = format!(
+        "MUTE_OF=1002 MUTE_WRITES=1 MUTE_FOR=15 MUTE_AT=\"$R/home/mallory\" '{me}' --ignored --exact a_mute_file_system </dev/null >/dev/null 2>&1 &\n\
+         until grep -qs ' /[^ ]*/home/mallory fuse' /proc/mounts; do sleep 0.1; done\n\
+         chroot \"$R\" /usr/bin/heimdalld immunity release {} > \"$R/tmp/said\" 2>&1 || true\n\
+         grep -qs ' /[^ ]*/home/mallory fuse' /proc/mounts\n\
+         while grep -qs ' /[^ ]*/home/mallory fuse' /proc/mounts || grep -qs 'write-as[-]owner' \"$R\"/proc/[0-9]*/cmdline; do sleep 0.1; done\n",
+        es[0]["sha256"].as_str().unwrap()
+    );
+    let o = r.run(&rust_bin(), &["immunity", "list"], &opts(&setup));
+    let said = r.read_str("/tmp/said");
+    assert!(said.contains(&format!("heimdalld immunity: {theirs}: no answer within 10 seconds")), "{said} {o:?}");
+    assert!(o.code == 0 && o.stdout.contains("held") && !r.host(theirs).exists(), "{said} {o:?}");
 }
