@@ -186,12 +186,15 @@ fn after(before: &'static str, args: &[&'static str]) -> Step {
     Step { args: args.to_vec(), opts: Opts::default(), before }
 }
 
-/// What two runs may differ in: the time a list was signed (and so its signature) and, after `trust init`, the key.
+/// What two runs may differ in: the time a list was signed (and so its signature) and, after `trust init`, the key. And as what each
+/// file was signed, which Go does not write down (HEI-131).
 fn norm_tree(t: std::collections::BTreeMap<String, String>, keys_differ: bool) -> std::collections::BTreeMap<String, String> {
     t.into_iter()
         .map(|(k, v)| {
             let v = if k.ends_with("/manifest.sig") || (keys_differ && (k.ends_with("/owner.key") || k.ends_with("/owner.pub"))) {
                 v.split_once(' ').map(|(m, _)| format!("{m} <VARIES>")).unwrap_or(v)
+            } else if let Some((list, rest)) = v.split_once(",\n  \"files_as\": {").filter(|_| k.ends_with("/manifest.json")) {
+                normalize(&format!("{list}{}", &rest[rest.find("\n}").unwrap()..]))
             } else {
                 normalize(&v)
             };
@@ -292,6 +295,10 @@ fn trust_signing_restoring_and_forgetting_as_go() {
             "/etc/heimdall/trust/watch.json",
             "{\"files\":[\"/home/owner/.sarina/policy.json\",\"/home/owner/.sarina/mcp.json\",\"/etc/heimdall/config.json\",\"/home/owner/.sarina/gone.json\"],\"dirs\":[\"/home/owner/.sarina/skills\",\"/etc/sarina\",\"/nowhere\"]}",
         );
+        // (here and not before the step: on a busy computer it takes longer than a run may)
+        for n in 0..=5000 {
+            r.write(&format!("/big/f{n}"), "");
+        }
     };
     let n = steps(
         "trust-sign",
@@ -329,8 +336,8 @@ fn trust_signing_restoring_and_forgetting_as_go() {
             step(&["trust", "watch", "remove", "/srv", "/srv/notes.txt", "/rel/x", "/home/owner/.sarina/policy.json", "/home/owner/.sarina/mcp.json", "/etc/heimdall/config.json", "/home/owner/.sarina/gone.json"]),
             step(&["trust", "watch", "remove", "/home/owner/.sarina/skills", "/etc/sarina", "/nowhere"]),
             step(&["trust", "status"]),
-            after("mkdir -p \"$R/big\"; i=0; while [ $i -le 5000 ]; do : > \"$R/big/f$i\"; i=$((i+1)); done", &["trust", "sign", "/big"]),
-            after("rm -r \"$R/big\"; echo tampered >> \"$R/etc/heimdall/trust/manifest.json\"", &["trust", "status"]),
+            step(&["trust", "sign", "/big"]),
+            after("echo tampered >> \"$R/etc/heimdall/trust/manifest.json\"", &["trust", "status"]),
             user_step(&["trust", "verify"]),
             step(&["trust", "sign", "/srv/notes.txt"]),
             step(&["trust", "restore"]),
@@ -470,7 +477,7 @@ mod properties {
         #[test]
         fn a_signed_list_reads_back(seed in any::<[u8; 32]>(), files in proptest::collection::btree_map("/[ -~]{0,12}", "[0-9a-f]{0,64}", 0..6), flip in any::<usize>()) {
             let key = OwnerKey::from_seed(&seed);
-            let m = SignedList { signed_at: heimdall::gotime::Time::parse_rfc3339("2026-11-10T08:00:00Z").unwrap(), files: files.iter().map(|(k, v)| (k.as_bytes().to_vec(), v.clone())).collect() };
+            let m = SignedList { signed_at: heimdall::gotime::Time::parse_rfc3339("2026-11-10T08:00:00Z").unwrap(), files: files.iter().map(|(k, v)| (k.as_bytes().to_vec(), v.clone())).collect(), ..Default::default() };
             let d = std::env::temp_dir().join(format!("heimdall-cli-trust-p{}-{}", std::process::id(), flip));
             std::fs::create_dir_all(&d).unwrap();
             let st = Store::new(d.to_str().unwrap());

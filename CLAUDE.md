@@ -98,6 +98,7 @@ rust/heimdall/            the daemon and every command (heimdalld; the Wi-Fi hel
   src/sources/            agent sessions, vault, Limbo log, FIM, telemetry, /proc/net, journal, rogue router
   src/detect/             every detector; src/engine.rs, alert.rs, explain.rs, verify.rs, attack.rs, correlate.rs
   src/api.rs              the loopback API; src/response.rs, advisor.rs: the Limbo responder and Sarina's advisory
+  src/api/                whose a connection is (peer.rs), connections beside each other and their limits (serve.rs)
   src/cli/                one module per command (immunity, lan, wifitools, wifihealth, contain, grant, mesh, trust, netgate, ...)
   src/audit/              package, kernel and hardening audits (game time in gametime.rs)
 rust/privacy/             heimdall-fileguard (downloads guard, safe file intake), heimdall-strip, lookalike.rs: docs/PRIVACY_PACK.md

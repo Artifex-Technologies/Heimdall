@@ -126,22 +126,27 @@ pub struct Marker {
 static MARKER: Ty =
     Ty::Struct("contain.Marker", &[Field("since", &Ty::Time, false), Field("reason", &Ty::Str, false), Field("level", &Ty::Str, false)]);
 
-/// Go's ReadMarker: the lock when there is one; a lock that is not the JSON Go wrote is still a lock ("unreadable lock").
+/// Go's ReadMarker: the lock when there is one; a lock that is not the JSON Go wrote is still a lock ("unreadable lock"). One that
+/// does not say since when (it is empty after a full disk) is as old as its file (HEI-132, not as Go, who said the year 1).
 pub fn read_marker(path: &str) -> Option<Marker> {
     let b = crate::state::read(path).ok()?;
     let (v, err) = gostruct::unmarshal(&MARKER, &b);
-    if err.is_some() {
-        return Some(Marker { reason: "unreadable lock (still a lock)".into(), ..Marker::default() });
+    let mut m = Marker { reason: "unreadable lock (still a lock)".into(), ..Marker::default() };
+    if err.is_none() {
+        if let Some(Val::Time(t)) = gostruct::field(&MARKER, &v, "since") {
+            m.since = *t;
+        }
+        m.reason = gostruct::str_field(&MARKER, &v, "reason").to_string();
+        m.level = gostruct::str_field(&MARKER, &v, "level").to_string();
     }
-    let since = match gostruct::field(&MARKER, &v, "since") {
-        Some(Val::Time(t)) => *t,
-        _ => Time::default(),
-    };
-    Some(Marker {
-        since,
-        reason: gostruct::str_field(&MARKER, &v, "reason").to_string(),
-        level: gostruct::str_field(&MARKER, &v, "level").to_string(),
-    })
+    if m.since.is_zero() {
+        let written = std::fs::metadata(path).map(|f| crate::safefs::mtime_nanos(&f));
+        m.since = written.map_or(Time::default(), |t| Time::from_unix(0, 0).add(t));
+    }
+    if m.level.is_empty() {
+        m.level = "contained".into();
+    }
+    Some(m)
 }
 
 #[cfg(kani)]

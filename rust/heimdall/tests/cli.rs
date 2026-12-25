@@ -37,13 +37,71 @@ fn write_as_owner_child_as_go() {
             }
         };
         let o = Opts::user().stdin(stdin);
-        let Some(((g, rg), (r, rr))) = both("cli-writeas", build, args, &o) else { return };
+        let Some(go) = go_or_skip("cli-writeas") else { return };
+        let (rg, rr) = (Root::new("cli-writeas-go"), Root::new("cli-writeas-rs"));
+        [&rg, &rr].into_iter().for_each(build);
+        let g = rg.run(&go, args, &o);
+        // (ours is told how much is to come, HEI-131)
+        let size = stdin.len().to_string();
+        let mut r = rr.run(&rust_bin(), &[args, &[&size]].concat(), &o);
+        r.stderr = r.stderr.replace(" SIZE", "");
         assert_same(&format!("{args:?}"), &g, &r);
         assert_eq!(rg.tree(&["/tmp"]), rr.tree(&["/tmp"]), "{args:?}");
         if args.len() == 5 && args[3] != "0" && g.code == 0 {
             let m = |root: &Root| std::fs::metadata(root.host("/tmp/a/b/new")).unwrap();
             use std::os::unix::fs::MetadataExt;
             assert_eq!((m(&rg).mtime(), m(&rg).mtime_nsec()), (m(&rr).mtime(), m(&rr).mtime_nsec()));
+        }
+    }
+}
+
+/// HEI-131: of half a file, as somebody leaves it who is stopped at handing it over, nothing is made.
+#[test]
+fn write_as_owner_makes_no_file_of_a_part() {
+    let r = Root::new("cli-writeas-part");
+    r.write("/tmp/old", "as it was");
+    for (path, exclusive) in [("/tmp/new", "true"), ("/tmp/old", "false")] {
+        let args = ["__write-as-owner", path, "640", "0", exclusive, "10"];
+        let o = r.run(&rust_bin(), &args, &Opts::user().stdin(b"half"));
+        assert!(o.code == 1 && o.stderr.contains("4 of 10 bytes came: nothing is written"), "{o:?}");
+    }
+    assert_eq!(r.tree(&["/tmp"]).into_keys().collect::<Vec<_>>(), ["/tmp/old"]);
+    assert_eq!(r.read_str("/tmp/old"), "as it was");
+}
+
+/// HEI-133: the time limit of a run ended only `unshare`. What ran in there went on, and whoever read its output waited for ever.
+#[test]
+fn nothing_outlives_a_run_in_the_fake_root() {
+    let r = Root::new("cli-limit");
+    let sh = std::path::PathBuf::from("/usr/bin/sh");
+    // (a number of seconds that is in no other command line)
+    let sleeps = format!("sleep 9{}", std::process::id());
+    let runs = || {
+        let all = std::fs::read_dir("/proc").unwrap().flatten().filter_map(|e| std::fs::read(e.path().join("cmdline")).ok());
+        all.filter(|line| line.ends_with(&[&sleeps.replace(' ', "\0"), "\0"].concat().into_bytes()[..])).count()
+    };
+    for (pid, hangs) in [(true, true), (false, true), (false, false)] {
+        let line = if hangs { format!("{sleeps} & echo begun; {sleeps}") } else { format!("{sleeps} & echo begun") };
+        let mut limit = if hangs { 1 } else { 60 };
+        let out = loop {
+            let o = Opts { pid, timeout: std::time::Duration::from_secs(limit), ..Opts::default() };
+            let out = r.run_as("/usr/bin/probe", &sh, &["-c", &line], &o);
+            // (on a busy computer the limit can come before the command has begun)
+            if out.stdout == "begun\n" || limit > 60 {
+                break out;
+            }
+            limit *= 2;
+        };
+        assert_eq!(
+            (out.stdout.as_str(), out.code, out.stderr.contains(&format!("the test's time limit: ended after {limit} seconds"))),
+            ("begun\n", if hangs { -1 } else { 0 }, hangs),
+            "{out:?}"
+        );
+        let since = std::time::Instant::now();
+        // (killed, and gone a moment later)
+        while runs() > 0 {
+            assert!(since.elapsed().as_secs() < 30, "{pid} {hangs}: it goes on");
+            std::thread::sleep(std::time::Duration::from_millis(5));
         }
     }
 }

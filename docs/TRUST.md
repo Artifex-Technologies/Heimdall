@@ -49,6 +49,19 @@ sudo heimdalld trust watch add|remove PATH
 ```
 
 `restore` never deletes a file the list does not know (a planted file): the alert names it, and removing it is the owner's decision.
+Nor does it lay a copy where a file is missing because Heimdall holds it, or bring back what ClamAV knows or I confirmed as a threat: it
+names the file with the reason and ends with 1 (since 2026-12-24, HEI-131). A held file goes back as it was with `heimdalld immunity
+release`. That can fail: its copy in quarantine is damaged, or it was root's in a folder that an account can write to, where root writes
+nothing. Then `heimdalld immunity forget` lets go of it, and after that `trust restore` lays the signed copy. The line names all three
+commands. `heimdalld contain release` lays that copy by itself.
+
+It ends within limits also when a folder does not answer: five minutes to read or write one file, and two for all files together that are
+right already but were written within the last minutes, so that they are on the disk. The first file that fails ends it, with its name.
+
+A file comes back with the mode, the owner and the group it had when it was signed. In a folder that an account can write to only that
+account writes, so there it is the account's. A list that was signed before 2026-12-24 or by the Go heimdalld does not say what they were:
+then a program (ELF, or a script that begins with `#!`) comes back as 0755, all else as 0644, and it belongs to the owner of its folder.
+Signing a file again adds it.
 
 `sign` leaves out what is no plain file and every link in a folder, and names each on standard error: a link can lead to a file that
 only root can read, and whoever laid it there must not get that approved. To approve what a link leads to, put the file itself in
@@ -57,7 +70,8 @@ the folder.
 ## Files (`/etc/heimdall/trust`)
 
 `owner.key` (0600 root), `owner.pub`, `manifest.json` + `manifest.sig` (the list and its signature over the exact bytes), `mode`,
-`watch.json`, `approved/<sha256>` (0700 root: the known-good copies).
+`watch.json`, `approved/<sha256>` (0700 root: the known-good copies). The list has the SHA-256 of each file (`files`) and its mode, owner
+and group (`files_as`, [CONTRACTS.md](CONTRACTS.md)).
 
 ## Limits
 

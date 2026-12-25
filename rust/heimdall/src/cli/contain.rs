@@ -11,6 +11,7 @@ mod evidence;
 pub(super) mod hers;
 mod steps;
 
+use crate::cli::immunity::store::{self, i, s, Store};
 use crate::contain;
 use std::time::{Duration, Instant};
 
@@ -234,65 +235,143 @@ fn act(sub: &str, args: &[String]) -> i32 {
 /// How long a release waits for the files it puts back, ClamAV's answers about them included.
 const RELEASE: Duration = Duration::from_secs(5 * 60);
 
-/// `release`: the approved behaviour files put back, the lock lifted, proven holds of the containment put back.
+/// A line about a file, whose name may hold anything.
+fn say(line: &str) {
+    println!("{}", crate::gotext::escaped(line));
+}
+
+/// Which lock lies there: another containment lays one of its own, or changes something of the one that is there.
+type Lock = Option<(u64, u64, i64, i64)>;
+
+fn lock() -> Lock {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::symlink_metadata(marker()).ok().map(|m| (m.dev(), m.ino(), m.ctime(), m.ctime_nsec()))
+}
+
+/// Whether another containment has begun since the lock was the one `before`. (None there now: another release has lifted it.)
+fn another_begun(before: Lock) -> Result<(), String> {
+    let now = lock();
+    if now.is_some() && now != before {
+        return Err("another containment has begun meanwhile, so the lock stays; run the release again when it is over".into());
+    }
+    Ok(())
+}
+
+/// Held by who puts the lock at its place or takes it away: between a release's last look at it and its removal nobody lays another.
+/// In memory, where no account can fill or slow down the disk; root's alone to open, so nobody else can hold it.
+const TURN: &str = "/run/heimdall-contain.lock";
+
+/// Who has it does no more than a look and a rename or a removal. Whoever still has it after this long was stopped with it in his hand
+/// (an account can freeze what runs in its session, a release too), and does not come back.
+const STUCK: Duration = Duration::from_millis(300);
+
+/// The turn lasts while this file is locked and open. (None: it cannot be made. That is no reason to go without the lock.)
+#[expect(clippy::disallowed_methods, reason = "in root's own folder")]
+fn turn() -> Option<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut how = std::fs::File::options();
+    how.write(true).create(true).truncate(false).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(TURN).ok()
+}
+
+/// The turn for who lays the lock, which never waits for one that is stuck: he is ended, and at the worst it is laid out of turn. All of
+/// it is over before the first try to lay the lock is.
+fn turn_at_last() -> Option<std::fs::File> {
+    let f = turn()?;
+    if crate::safefs::lock_within(&f, STUCK).is_err() {
+        end_holder(&f, Instant::now() + STUCK / 3);
+        crate::safefs::lock_within(&f, STUCK).ok()?;
+    }
+    Some(f)
+}
+
+/// Ends whoever has `f` locked, and nobody else: by a descriptor that was his before he was seen to have it.
+fn end_holder(f: &std::fs::File, until: Instant) {
+    use rustix::process::{pidfd_open, pidfd_send_signal, PidfdFlags, Signal};
+    let Some(pid) = holder(f, until) else { return };
+    let Ok(his) = pidfd_open(pid, PidfdFlags::empty()) else { return };
+    if holder(f, until) == Some(pid) {
+        let _ = pidfd_send_signal(&his, Signal::KILL);
+    }
+}
+
+/// Who has `f` locked, by /proc/locks, read no longer than `until`: every account can make that long.
+fn holder(f: &std::fs::File, until: Instant) -> Option<rustix::process::Pid> {
+    use std::{io::BufRead, os::unix::fs::MetadataExt};
+    let m = f.metadata().ok()?;
+    let of = format!("{:02x}:{:02x}:{}", rustix::fs::major(m.dev()), rustix::fs::minor(m.dev()), m.ino());
+    #[expect(clippy::disallowed_methods, reason = "the kernel's file")]
+    let locks = std::io::BufReader::new(std::fs::File::open("/proc/locks").ok()?);
+    locks.lines().map_while(Result::ok).take_while(|_| Instant::now() < until).find_map(|l| {
+        match l.split_whitespace().collect::<Vec<_>>()[..] {
+            [_, "FLOCK", _, _, pid, file, ..] if file == of => {
+                pid.parse().ok().filter(|pid| *pid > 0).and_then(rustix::process::Pid::from_raw)
+            }
+            _ => None,
+        }
+    })
+}
+
+/// Removes the lock, if it is the one there was `before`.
+fn lift(before: Lock) -> Result<(), String> {
+    let turn = turn();
+    if let Some(Err(e)) = turn.as_ref().map(|f| crate::safefs::lock_within(f, Duration::from_secs(10))) {
+        // (gone meanwhile: that is all this would do)
+        return if lock().is_none() { Ok(()) } else { Err(format!("the lock stays: {TURN}: {e}")) };
+    }
+    another_begun(before)?;
+    let m = marker();
+    match std::fs::remove_file(&m) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(crate::goerr::path("remove", &m, &e)),
+        _ => Ok(()),
+    }
+}
+
+/// `release`: what the containment held goes back first, as it was; then the approved files that nobody holds; then the lock is
+/// lifted (HEI-131). Each step leaves alone what is done already, so one that was stopped is run again.
 fn release(test: bool, root: bool) -> i32 {
-    use crate::cli::immunity::{self, store};
     if !root {
         return 2;
     }
-    let say = |line: &str| println!("{}", crate::gotext::escaped(line));
-    let ts = crate::trust::Store::new(crate::trust::DEFAULT_DIR);
-    if ts.load().is_ok() {
-        let (back, err) = ts.restore(&[]);
-        for r in &back {
-            say(&format!("restored {} (it was {})", r.path, r.why));
-        }
-        if let Some(e) = err {
-            eprintln!("heimdalld contain: restoring failed, the lock stays: {}", crate::gotext::escaped(&e));
-            return 1;
-        }
-    } else {
-        println!("no signed list (heimdalld trust init), so nothing to restore");
+    let stays = |why: &str| {
+        eprintln!("heimdalld contain: {}", crate::gotext::escaped(why));
+        1
+    };
+    let (imm, before) = (Store::default_store(), lock());
+    // (two releases at once are in each other's way, and one of them can have done it all)
+    let and = |and: &str| match lock() {
+        None if before.is_some() => "but another release has lifted the lock".into(),
+        None => "and there is no lock".into(),
+        _ => format!("{and}the lock stays"),
+    };
+    if let Err(e) = held_go_back(&imm, before) {
+        return stays(&format!("what is held cannot be read, so nothing is put back {}: {e}", and("and ")));
     }
-    let m = marker();
-    match std::fs::remove_file(&m) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => {
-            eprintln!("heimdalld contain: {}", crate::goerr::path("remove", &m, &e));
-            return 1;
-        }
-    }
-    let imm = store::Store::default_store();
-    let proof = store::Proof::load();
-    let mut es = imm.load().ok().flatten().unwrap_or_default();
-    es.retain(|e| store::s(e, "status") == store::HELD && store::s(e, "source") == "containment");
-    // for a limited time in all: a file goes back into its account's folder, and ClamAV can take long
-    let until = Instant::now() + RELEASE;
-    // most of ClamAV's time goes into its signatures, so it is asked about all of them at once
-    let ask: Vec<String> = es.iter().filter(|e| store::unscanned(e) && proof.check(e).is_some()).map(|e| store::s(e, "sha256")).collect();
-    if !ask.is_empty() && immunity::scan::ClamAv::new().available() {
-        let limit = RELEASE - immunity::RELEASE_WAIT;
-        let files = if ask.len() == 1 { "a file before it goes".into() } else { format!("{} files before they go", ask.len()) };
-        println!("asking ClamAV about {files} back, for {} minutes at most", limit.as_secs() / 60);
-        let tmp = store::Temp::new();
-        if let Err(e) = crate::cli::apart::within(limit, || imm.judge(&ask, &tmp).map(|()| String::new())) {
-            say(&format!("ClamAV gave no answer about every file: {e}"));
-        }
-    }
-    for e in es {
-        let limit = immunity::RELEASE_WAIT.min(until.saturating_duration_since(Instant::now()));
-        let tmp = store::Temp::new();
-        let done = immunity::released_within(limit, |until| imm.release_if_proven(&store::s(&e, "sha256"), &proof, Some(&tmp), until));
-        let original = store::s(&e, "original");
-        match done {
-            Ok(done) => {
-                done.back.iter().for_each(|path| say(&format!("put back {path} ({})", done.by)));
-                done.left.iter().for_each(|why| say(&format!("still held, for you to judge: {why}")));
+    match restore_approved(&imm, true, &|| another_begun(before)) {
+        Ok(Err(_)) => println!("no signed list (heimdalld trust init), so nothing to restore"),
+        Ok(Ok(done)) => {
+            for r in &done.back {
+                say(&format!("restored {} (it was {})", r.path, r.why));
             }
-            Err(why) if why == store::NO_PROOF => say(&format!("still held, for you to judge: {original}")),
-            Err(why) => say(&format!("still held, for you to judge: {original}: {why}")),
+            for l in &done.left {
+                say(&format!("not restored: {}: {}", l.path, l.why));
+            }
+            if let Err(e) = another_begun(before) {
+                return stays(&e);
+            }
+            if let Some(e) = done.trouble {
+                return stays(&format!("restoring failed, {}: {e}", and("")));
+            }
+            // (a held program that is not there does nothing; Sarina without a file that decides how she behaves may do more)
+            let watch = crate::trust::Store::new(crate::trust::DEFAULT_DIR).watch();
+            let wrong = |l: &&crate::trust::Left| l.there || watch.watches(&l.path);
+            if let Some(l) = done.left.iter().find(wrong) {
+                return stays(&format!("{} is not as approved, {}; run the release again when it is", l.path, and("so ")));
+            }
         }
+        Err(e) => return stays(&format!("what is held cannot be read, {}: {e}", and("so "))),
+    }
+    if let Err(e) = lift(before) {
+        return stays(&e);
     }
     if !test {
         let _ = std::process::Command::new("systemctl")
@@ -304,4 +383,80 @@ fn release(test: bool, root: bool) -> i32 {
     }
     println!("released: Sarina may start again");
     0
+}
+
+/// The approved files put back from their signed copies, but for what the store holds; or why there is no signed list to do it from.
+/// The error: what is held cannot be read. `tried`: the held files were to go back before this, and one that could not is no reason to
+/// leave its place empty (but for what was judged a threat). `go_on` is asked before each file that is laid.
+fn restore_approved(imm: &Store, tried: bool, go_on: crate::trust::GoOn) -> Result<Result<crate::trust::Done, String>, String> {
+    let ts = crate::trust::Store::new(crate::trust::DEFAULT_DIR);
+    if let Err(e) = ts.load() {
+        return Ok(Err(e));
+    }
+    let holds = imm.holds()?;
+    let held = |path: &str, sha: &str, there: bool| if tried && !there { holds.threat(sha) } else { holds.of_or_later(path, sha, there) };
+    Ok(Ok(ts.restore(&[], &held, go_on)))
+}
+
+/// The files the containment held, each back at its place if there is proof that it was there before; a line for each that stays.
+/// It ends early when another containment begins: what that one takes is not for this one to put back.
+fn held_go_back(imm: &Store, before: Lock) -> Result<(), String> {
+    use crate::cli::immunity::{self, store::Proof};
+    const BY: &str = "containment";
+    // (whole seconds, as an entry's; an empty lock is as old as its file, to the nanosecond)
+    let since = contain::read_marker(&marker()).map(|m| m.since.truncate(1_000_000_000)).unwrap_or_default();
+    let es = imm.load()?.unwrap_or_default();
+    let stays = |path: &str, why: &str| say(&format!("still held, for you to judge: {path}{why}"));
+    let (mut held, others): (Vec<_>, Vec<_>) = es.into_iter().partition(|e| s(e, "status") == store::HELD && s(e, "source") == BY);
+    for e in &others {
+        // what ClamAV or the owner has judged since, and what is held from somewhere else too
+        let why = match store::judged(e) {
+            Some(why) if s(e, "source") != BY || store::t(e, "held_at").sub(&since) >= 0 => why,
+            None if s(e, "status") == store::HELD => String::new(),
+            _ => continue,
+        };
+        let (first, reason) = (s(e, "original"), s(e, "reason"));
+        for path in store::taken_by(e, BY) {
+            match why.as_str() {
+                "" if path == first => stays(&path, &format!(": it was held before that already ({reason})")),
+                "" => stays(&path, &format!(": the same file is held from {first} too ({reason})")),
+                why => stays(&path, &format!(": {why}")),
+            }
+        }
+    }
+    let proof = Proof::load();
+    // for a limited time in all: a file goes back into its account's folder, and ClamAV can take long
+    let until = Instant::now() + RELEASE;
+    // most of ClamAV's time goes into its signatures, so it is asked about all of them at once
+    let ask: Vec<String> = held.iter().filter(|e| store::unscanned(e) && proof.check(e).is_some()).map(|e| s(e, "sha256")).collect();
+    if !ask.is_empty() && immunity::scan::ClamAv::new().available() {
+        let limit = RELEASE - immunity::RELEASE_WAIT;
+        let files = if ask.len() == 1 { "a file before it goes".into() } else { format!("{} files before they go", ask.len()) };
+        println!("asking ClamAV about {files} back, for {} minutes at most", limit.as_secs() / 60);
+        let tmp = store::Temp::new();
+        if let Err(e) = crate::cli::apart::within(limit, || imm.judge(&ask, &tmp).map(|()| String::new())) {
+            say(&format!("ClamAV gave no answer about every file: {e}"));
+        }
+    }
+    // (root's last: they fill the folder of a disk that is not there, and it is by its files that an account's file knows the disk)
+    held.sort_by_key(|e| i(e, "uid") == 0);
+    for e in held {
+        if another_begun(before).is_err() {
+            break; // (which the caller says)
+        }
+        let limit = immunity::RELEASE_WAIT.min(until.saturating_duration_since(Instant::now()));
+        let tmp = store::Temp::new();
+        let done = immunity::released_within(limit, |until| imm.release_if_proven(&s(&e, "sha256"), &proof, Some(&tmp), until));
+        match done {
+            Ok(done) => {
+                done.back.iter().for_each(|path| say(&format!("put back {path} ({})", done.by)));
+                done.left.iter().for_each(|why| stays(why, ""));
+            }
+            Err(why) => {
+                let why = if why == store::NO_PROOF { String::new() } else { format!(": {why}") };
+                store::places(&e).iter().for_each(|path| stays(path, &why));
+            }
+        }
+    }
+    Ok(())
 }

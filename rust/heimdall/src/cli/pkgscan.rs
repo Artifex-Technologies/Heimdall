@@ -1022,6 +1022,7 @@ mod tests {
         std::os::unix::fs::symlink(&other, format!("{d}/linked")).unwrap();
         assert_eq!(queue(&format!("{d}/linked"), b"x\n"), 1);
         assert_eq!(std::fs::read_dir(&other).unwrap().count(), 0);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
@@ -1045,6 +1046,7 @@ mod tests {
         assert_eq!((s.too_big, s.over_cap), (1, 1));
         assert_eq!(s.data, BTreeMap::from([("documentation", 1), ("manual pages", 1), ("translations", 1)]));
         assert_eq!(s.skipped(), 5);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
@@ -1083,6 +1085,7 @@ mod tests {
         let found = Verdict::Found("Eicar-Signature".into());
         assert_eq!(v["/x/big"], Verdict::NotFully("Heuristics.Limits.Exceeded.MaxFileSize".into()));
         assert_eq!((&v["/x/bad"], &v["/x/both"], &v["/x/back"]), (&found, &found, &found));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     /// clamdscan says "OK" for a path clamd.conf excludes and for a link, and scans neither (HEI-121).
@@ -1101,6 +1104,7 @@ mod tests {
         assert_eq!(v["/x/a"], Verdict::Error(EXCLUDED.into()));
         assert_eq!(v[&link], Verdict::Error(IS_LINK.into()));
         assert_eq!(v["/x/b"], Verdict::Clean);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
@@ -1114,6 +1118,7 @@ mod tests {
         let (v, finished, _) = scan_list(&bin, false, "/nonexistent", &known, Duration::from_millis(500));
         assert!(!finished && t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
         assert_eq!(v, BTreeMap::from([("/x/a".to_string(), Verdict::Clean)]));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     /// The real clamscan where it is installed, run as this user over two files of a temporary folder: EICAR (put together
@@ -1203,6 +1208,7 @@ mod tests {
         std::fs::write(format!("{d}/file"), "").unwrap();
         let (_, warnings) = SkipRules::read(&format!("{d}/file"));
         assert_eq!(warnings, [format!("{d}/file is not a folder; its rules are ignored")]);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
@@ -1221,5 +1227,6 @@ mod tests {
         let pend = BTreeSet::from(["x".to_string(), "y".to_string()]);
         write_pending(&format!("{d}/pending.json"), &pend).unwrap();
         assert_eq!(read_pending(&format!("{d}/pending.json")), pend);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

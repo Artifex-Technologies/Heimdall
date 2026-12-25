@@ -49,10 +49,12 @@ so a good file not being in it is normal. Immunity is what Heimdall adds from wh
      A file that was taken from several places goes back to each, as it was there, and never over something that is there now. Other
      accounts' places come last and have ten seconds each, so that a folder that does not answer holds up none of mine. For each place
      it did not get back to a line says why, and the exit code is 1; the file stays held for these places, and the same command tries
-     them again.
+     them again. An account's file whose folder only root can write to goes back only when that folder is there and not empty: else its
+     disk or home may not be mounted, and what root wrote there would be hidden as soon as it is. The line asks about it. A file is on the disk, with its name, before its entry says that it is back.
    - A proof: Heimdall itself releases a held file when it can show it was there before: the owner signed exactly this content
      (trust list), or Heimdall's **inventory** had exactly this file at this path a day or more before it was held. For files that
-     decide how an AI agent behaves only the owner's signature counts (a planted skill could lie there for a day). Of a file taken
+     decide how an AI agent behaves, and where the owner signed another content for that path, only the owner's signature counts (a
+     planted skill could lie there for a day). Of a file taken
      from several places only the first is looked at, and with a proof for that one it goes back to all of them. When it did not get
      back to one of them, the next look is at the first place that is left: without a proof for that one, I release it. `heimdalld
      contain release` does this for what the containment held; Sarina's check-up asks for it (`POST /v1/quarantine/requests`) when a program
@@ -60,7 +62,7 @@ so a good file not being in it is normal. Immunity is what Heimdall adds from wh
      checks the proof, so none can release more than the proof covers, and nothing is released while Sarina is contained.
      A proof does not say what the file is: one that is still `unscanned` is asked about first. If ClamAV knows it, it stays, and that
      is the reason given, whether there is a proof or not; if ClamAV gives no answer, it stays too, with the reason and the command
-     that puts it back all the same (`release`). On a computer without ClamAV the proof is enough.
+     that tries to put it back all the same (`release`). On a computer without ClamAV the proof is enough.
 5. **Learned.** Malware ClamAV does not know gets a fingerprint (SHA-256 and size) in `/var/lib/clamav/heimdall-immunity.hsb`,
    which ClamAV loads with its own database: every scan from then on catches any copy, anywhere, as `Heimdall.Immunity.<kind>.<id>`.
    When the fingerprints change, the next scan looks at every file again.

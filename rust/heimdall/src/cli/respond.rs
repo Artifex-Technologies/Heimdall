@@ -1348,7 +1348,8 @@ mod tests {
         assert_eq!(parse_stat("4242 (short) S 1 2 3"), None);
         assert_eq!(parse_stat(""), None);
         let me = stat_of(std::process::id() as i32).expect("this process's stat");
-        assert!(matches!(me.0, 'R' | 'S'), "{me:?}");
+        // (the state is the first thread's: on a busy computer it waits for a page or for a lock on the memory, which is D)
+        assert!(matches!(me.0, 'R' | 'S' | 'D'), "{me:?}");
         assert_eq!(stat_of(std::process::id() as i32).unwrap().1, me.1, "the start time stays");
     }
 

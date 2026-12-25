@@ -104,15 +104,24 @@ proptest! {
         prop_assert_eq!(f.as_ref(), want.as_str());
     }
 
-    /// The invisible-character detector never flags plain ASCII, and always flags text holding a zero-width space.
+    /// The invisible-character detector never flags plain ASCII, unless that spells such a character as JSON does (HEI-133: random
+    /// text once did, with U+FFFA), and always flags text holding a zero-width space.
     #[test]
-    fn unicode_detector_bounds(ascii in "[ -~\t\n]{0,100}", at in 0usize..100) {
+    fn unicode_detector_bounds(
+        random in "[ -~\t\n]{0,100}",
+        at in 0usize..=100,
+        (escape, shows) in prop::sample::select(vec![("200b", false), ("FFFA", false), ("feFF", false), ("0041", true), ("d800", true)]),
+    ) {
+        let ascii = random.replace("\\u", "\\v");
         let mut d = UnicodeDetector::new();
-        let plain = d.inspect(&Event { text: ascii.clone(), ..Default::default() });
-        prop_assert!(plain.is_empty());
-        let mut with = ascii.clone();
-        with.insert(at.min(with.len()), '\u{200b}');
-        prop_assert_eq!(d.inspect(&Event { text: with, ..Default::default() }).len(), 1);
+        let mut found = |put: &str| {
+            let mut text = ascii.clone();
+            text.insert_str(at.min(ascii.len()), put);
+            d.inspect(&Event { text, ..Default::default() }).len()
+        };
+        prop_assert_eq!(found(""), 0);
+        prop_assert_eq!(found("\u{200b}"), 1);
+        prop_assert_eq!(found(&format!("\\u{escape}")), usize::from(!shows));
     }
 
     /// The burst detector never reports twice within its cooldown, whatever the times.

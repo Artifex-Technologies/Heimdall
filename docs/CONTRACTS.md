@@ -220,8 +220,8 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
 
 - **What:** the lock `/etc/heimdall/contained` is written first when Sarina is contained; Sarina refuses to start while it
   exists, whatever is in it (on a full disk it is empty), and Limbo stops and refuses her agents' runs. `heimdalld contain
-  status`, `sudo heimdalld contain release` (restore the approved files, then lift the lock; same exit codes and messages in
-  Rust and Go). `contain now` and `run-request` exit with 1 when the containment did not hold or it could not be told (since
+  status`, `sudo heimdalld contain release` (what was held goes back, then the approved files, then the lock is lifted).
+  `contain now` and `run-request` exit with 1 when the containment did not hold or it could not be told (since
   2026-12-23, the Rust heimdalld only: systemctl refused or did not start, `/proc` could not be read). When only systemd says that
   one of Sarina's units runs, or gives no answer in 20 seconds, both take ten seconds longer, and exit with 1 only if
   something of Sarina's is started or runs in that time. A model that is loaded again makes neither exit with 1 while nothing
@@ -231,6 +231,18 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   the path up to them. `contain release` prints a line for each place of a file the containment held, `put back PATH (WHY)` or
   `still held, for you to judge: PATH` (since 2026-12-23 with `: WHY` after it, unless there is just no proof), and before
   them `asking ClamAV about N files before they go back, for 4 minutes at most` when there are any; these change no exit code.
+  Since 2026-12-24 (HEI-131, the Rust heimdalld only) they come before the `restored PATH (it was changed|deleted)` lines, there is
+  also one for what was judged a threat since (`: ClamAV knows it as NAME: it stays`, `: it was confirmed as a threat: it stays`) and
+  for a place whose file is held from somewhere else too, and `not restored: PATH: WHY` names a signed file that is not put back,
+  as it is held or something was laid at its place meanwhile. The lock stays and the exit code is 1 when what is held cannot be read,
+  or a signed file is not as approved after it: something else lies there, or it is a watched one and missing. It may be run again
+  at any time, also after it was stopped. It also stays, with 1, when another containment begins during the release. `since` in the lock is
+  the time of the first containment, also after a second one or the emergency step, which write their own `reason` and `level`. A lock
+  without a time or a level (an empty one) is shown by `contain status` as `Sarina: contained since` the time of the file. Whoever
+  writes or removes the lock holds `/run/heimdall-contain.lock` (flock; root's, 0600) while it does. Who lays the lock kills whoever
+  still holds that file after 0.3 seconds, and lays the lock without it 0.3 seconds later: nothing but a look and a rename or a
+  removal belongs under it. `still held, for you to judge: PATH: DIR is not there|is empty: is the disk or the home it belongs to
+  mounted?` names an account's file that waits for its folder.
   In the lines, lists and notes of `contain`, `immunity` and `respond` a character that does not print is written as `\n` or
   `\x1b` (since 2026-12-23).
   [CONTAIN.md](CONTAIN.md).
@@ -242,7 +254,13 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
 
 - **What:** `heimdalld trust status|sign|restore` and the files it keeps (Sarina's `trust` reads the same files). Since
   2026-12-24 (HEI-130) `sign` names on standard error what it leaves out of a folder (links, pipes and such; Go passed over
-  them without a word); its standard output, its exit code and the list are as before. No link is ever on the list;
+  them without a word); its standard output, its exit code and the list are as before. No link is ever on the list. Since
+  2026-12-24 (HEI-131) the list (`manifest.json`) has an optional member after `files`: `files_as`, with `{"mode": N, "uid": N,
+  "gid": N}` for each path (numbers in decimal, the mode without setuid, setgid and the sticky bit): what the file had when it was
+  signed, and what `restore` gives it. A reader that does not know it passes over it (Go, Sarina), and the signature covers it as
+  all of the file. An older list has none, and neither has one after Go or an older heimdalld signed it again: `restore` then goes
+  by the kind (0755 for a program, else 0644). `restore` names on standard error what it leaves because it is held (`not restored:
+  PATH: WHY`) and then ends with 1;
   `heimdalld origin IP...` prints `IP  ORIGIN` lines; `heimdalld maintenance on|off|status`; `heimdalld scan-files` prints
   `INFECTED PATH: SIGNATURE` lines with exit codes 0 (nothing found), 1 (found), 2 (it did not run, or a file could not be
   scanned). Its last line on standard output is `scanned N files in T: X infected, Y could not be scanned`. A file past
@@ -263,7 +281,10 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   The held files as `GET /v1/quarantine` lists them (the store's `immunity.json`). Three optional fields since 2026-12-23
   (HEI-119, HEI-124, the Rust heimdalld): `left_in_place`, a text for people, `unscanned`, `true` as long as ClamAV has given
   no answer about it (not asked yet, failed, killed, stopped at a limit), and `copies_as`, a list with `path`, `uid`, `gid`,
-  `mode` and `mtime` for each of `copies`: as what that copy goes back (without it, as the first one). `left_in_place` says
+  `mode` and `mtime` for each of `copies`: as what that copy goes back (without it, as the first one); since 2026-12-24 (HEI-131)
+  also with `source`, who took the file from there, as the entry's own `source` (without it, the same one). When a second one took it from
+  a place again, `copies_as` has one more record for that `path` with that `source`, after the first one, and for `original` too,
+  which is not in `copies`. `left_in_place` says
   `not moved: WHY` of a file that is still where it was, how many other names (hard links) of a moved one there are,
   `; another copy at PATH was not moved: WHY` of files with the same content, and
   `its removal was not finished: it may still be there` while a hold is at it or after it was stopped there; it is absent when

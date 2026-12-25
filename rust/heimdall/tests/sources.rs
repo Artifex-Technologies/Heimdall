@@ -64,6 +64,8 @@ fn sessions_both_shapes_and_positions() {
     let issues = fresh.issues();
     assert_eq!(issues.len(), 1, "{issues:?}");
     assert_eq!(issues[0].code, agent::CODE_UNKNOWN_SHAPE);
+    std::fs::remove_file(&state).unwrap();
+    std::fs::remove_dir_all(&d).unwrap();
 }
 
 #[test]
@@ -84,6 +86,8 @@ fn positions_written_by_go_are_read() {
     std::fs::write(&state, format!(r#"{{"{f}":{{"mod_time":"{shown}","messages":1}}}}"#)).unwrap();
     let mut w = agent::Watcher::with_state(&d, &state);
     assert!(w.poll().unwrap().is_empty(), "the session Go already read is not read again");
+    std::fs::remove_file(&state).unwrap();
+    std::fs::remove_dir_all(&d).unwrap();
 }
 
 #[test]
@@ -104,6 +108,7 @@ fn limbo_offsets_and_lines() {
     assert_eq!(evs[0].f("guest"), "g", "a detail key can never spoof the guest");
     assert_eq!(evs[0].text, "limbo guest.start guest=g guest=spoof image=w");
     assert_eq!(w.skipped, 1);
+    std::fs::remove_dir_all(&d).unwrap();
 }
 
 /// Limbo's log lies in the owner's home: whatever is laid there instead holds nobody up (HEI-130), and nothing is read at one go
@@ -160,6 +165,7 @@ fn vault_and_fim_state() {
     let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&fstate).unwrap()).unwrap();
     let m: BTreeMap<String, serde_json::Value> = serde_json::from_value(v).unwrap();
     assert!(m[&file]["hash"].as_str().unwrap().len() == 64);
+    std::fs::remove_dir_all(&d).unwrap();
 }
 
 /// HEI-9, Go's TestAnAgentsWritesAreEvents on the same session text: each file an assistant's tool call wrote is an
@@ -194,6 +200,7 @@ fn an_agents_writes_are_events() {
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].summary.starts_with(r#"an AI agent wrote "src/main.rs" (edit_file) with marks"#), "{}", found[0].summary);
     assert_eq!((found[0].event.f("marks"), found[0].event.f("content")), ("invisible", ""));
+    std::fs::remove_dir_all(&d).unwrap();
 }
 
 const WRITES_SESSION: &str = r#"{"session_id":"w1","messages":[

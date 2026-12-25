@@ -70,6 +70,8 @@ pub static COPY: Ty = Ty::Struct(
         Field("gid", &Ty::Int, false),
         Field("mode", &Ty::Uint32, false),
         Field("mtime", &Ty::Int, false),
+        // who took it from there (HEI-131; none: whoever the entry's own source is)
+        Field("source", &Ty::Str, true),
     ],
 );
 static COPIES: Ty = Ty::Slice(&COPY);
