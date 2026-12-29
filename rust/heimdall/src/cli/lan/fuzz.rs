@@ -55,12 +55,21 @@ pub fn read_name_bounds(m: &[u8], off: usize) {
 
 #[cfg(kani)]
 mod proofs {
+    use super::dns::{name_step, NameStep};
+
+    /// Each step of a DNS name, at any place of any message, reads inside the message; a jump goes no further than its 14 bits
+    /// (`read_name` takes at most 17 of them, so it ends).
     #[kani::proof]
-    #[kani::unwind(24)]
-    fn read_name_stays_in_bounds() {
-        let m: [u8; 6] = kani::any();
+    fn a_step_of_a_name_stays_in_bounds() {
+        let message: [u8; 200] = kani::any();
+        let len: usize = kani::any();
+        kani::assume(len <= message.len());
         let off: usize = kani::any();
-        kani::assume(off < 8);
-        super::read_name_bounds(&m, off);
+        match name_step(&message[..len], off) {
+            Ok(NameStep::End) => assert!(off < len),
+            Ok(NameStep::Jump(to)) => assert!(off + 1 < len && to < 1 << 14),
+            Ok(NameStep::Label(l)) => assert!(!l.is_empty() && l.len() < 192 && off + 1 + l.len() <= len),
+            Err(_) => {}
+        }
     }
 }

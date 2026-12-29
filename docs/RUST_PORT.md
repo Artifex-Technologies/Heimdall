@@ -164,9 +164,11 @@ and words.
   structured inputs per target, every seed and its prefixes), so they run on every `cargo test`.
 - **Origins and threat lists**: `functions.json` holds Go's answers for 316 addresses in two made-up 1 MB IP databases
   (`testdata/parity/synthetic-*.mmdb`, from the harness's `genmmdb`) and a threat list; the Rust reader agrees on all.
-- **Kani** (`src/quarantine.rs`, `#[cfg(kani)]`): `a_request_never_loosens`, `a_hold_only_rises`, `requests_are_restrict`.
-  The same rules are tested exhaustively over every level and a spread of times without Kani. Kani is not installed on the
-  build machine; run with `cargo kani -p heimdall`.
+- **Kani** (`#[cfg(kani)]`, 13 proofs in 8 files; the first in `src/quarantine.rs`: `a_request_never_loosens`,
+  `a_hold_only_rises`, `requests_are_restrict`). The same rules are tested exhaustively over every level and a spread of times
+  without Kani. The CI job `kani` proves them all with a pinned version (`KANI_VERSION` in `.github/workflows/rust.yml`); by
+  hand: `cargo kani -p heimdall`. A proof takes the smallest part that holds the rule (one step of a DNS name, one base64
+  group, the length a maintenance window is granted) and leaves the rest to the properties and fuzz targets.
 - **The audits (step 2c)**: `testdata/parity/audits.json` (`internal/parity/audits.go`, the Go tests of pkgaudit, vercmp,
   kernelaudit, hardening and gametime plus generated cases) runs in `tests/audits.rs`: 3,030 version pairs, 2,599 CVSS
   vectors (every base-metric combination), 11 kernel versions; the three watchers over the same file trees step by step
@@ -177,8 +179,8 @@ and words.
   vercmp is antisymmetric and agrees with **pacman's own `vercmp`** on 300 random pairs per run, kernel versions order
   totally, a reported hole is always one a newer kernel fixes and never one fixed on the kernel's own line, a package is
   reported only when installed and older than the fix. Fuzz targets `tracker`, `kernel_list`, `gametime`. Kani
-  (`src/audit/vercmp.rs`): `vercmp_is_antisymmetric`, `vercmp_answers_minus_one_zero_or_one` (versions up to 4 bytes); the
-  same claim exhaustively over every version of up to 3 characters from `01a.-:` without Kani.
+  (`src/audit/vercmp.rs`): `parts_compare_antisymmetrically` (parts up to 3 bytes), `a_version_is_cut_into_its_parts` (up to 6);
+  the claim for whole versions exhaustively over every version of up to 3 characters from `01a.-:` without Kani.
 - **The correlator (step 3)**: `testdata/parity/correlate.json` (`internal/parity/correlate.go`: the 5 Go tests of
   internal/correlate and 20 generated sequences, two of them past the caps of 200 incidents, 64 keys and 50 members) runs in
   `tests/step3.rs`: 2,074 alerts written with a clock, every line passed on byte for byte (337 incident alerts) and the
@@ -290,8 +292,8 @@ and words.
   without the key trusts nothing. `tests/run.rs`: with trust on, both modes add the watch list to the file watch; off, not.
   Properties: base64 as Go reads it (round trip, newlines anywhere, padding required); "approved" only with the owner's
   signature over exactly that content (or a deletion the list does not expect), over random folders, keys, tampering and
-  questions; any bytes as a signed list read or refused. Fuzz target `trust_list`. Kani (`base64_never_panics`, inputs up
-  to 8 bytes; every input of up to 4 characters from a mixed alphabet without Kani).
+  questions; any bytes as a signed list read or refused. Fuzz target `trust_list`. Kani (`base64_never_panics`,
+  `base64_round_trips`: any one group of four characters; whole texts of up to 4 characters from a mixed alphabet without Kani).
 - **Measured in charge with the mesh (2026-11-10, release builds, the same made-up config, 60 s idle after 8 s)**: the
   mesh listening with one enrolled peer, the Sarina advisory and the Limbo responder configured, the API on: Go 17.0 MB
   PSS, 9 threads, 1.45 context switches a second; Rust **5.1 MB**, 4 threads (the loop, the API, the mesh's sender and

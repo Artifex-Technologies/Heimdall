@@ -98,6 +98,24 @@ jobs:
       - name: the Go daemon's rule drafts with the real checker
         working-directory: .
         run: HEIMDALL_TEST_YARA_X="$PWD/rust/yara-check/target/release/heimdall-yara-check" go test ./internal/immunity -run RealYARAX -v
+  # the proofs (#[kani::proof]): rules that hold for every input, not for the ones a test tries. Kani brings a compiler of its
+  # own; its version is pinned, as another one can need longer for a proof or read the code differently
+  kani:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      KANI_VERSION: "0.69.0"
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0, pinned by commit
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo install --locked kani-verifier --version "$KANI_VERSION" && cargo kani setup
+      # four proofs at once, each with ten minutes: one that has grown too large says so, and the others still have their answer
+      - run: cargo kani -p heimdall --output-format terse --jobs 4 -Z unstable-options --harness-timeout 10m
   audit:
     runs-on: ubuntu-latest
     timeout-minutes: 60

@@ -120,33 +120,34 @@ pub fn rpmvercmp(a: &[u8], b: &[u8]) -> i32 {
     1
 }
 
-/// Kani: the comparison never panics (no index past the end) and is antisymmetric, for every pair of short versions.
-/// Run with `cargo kani -p heimdall`; tests/audit_properties.rs checks the same exhaustively over a small alphabet.
+/// Kani: the comparison never panics (no index past the end) and is antisymmetric, for every pair of short versions, in two steps: the
+/// comparison of two parts, and the cut into parts. `vercmp` itself only compares its versions' parts one after the other; both whole
+/// in one proof took over an hour. Run with `cargo kani -p heimdall`; tests/audit_properties.rs checks `vercmp` exhaustively over a
+/// small alphabet.
 #[cfg(kani)]
 mod proofs {
     use super::*;
 
-    fn any_version() -> ([u8; 4], usize) {
-        let b: [u8; 4] = kani::any();
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn parts_compare_antisymmetrically() {
+        let (a, b): ([u8; 3], [u8; 3]) = (kani::any(), kani::any());
+        let (n, m): (usize, usize) = (kani::any(), kani::any());
+        kani::assume(n <= 3 && m <= 3);
+        let c = rpmvercmp(&a[..n], &b[..m]);
+        assert!((-1..=1).contains(&c));
+        assert_eq!(c, -rpmvercmp(&b[..m], &a[..n]));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(8)]
+    fn a_version_is_cut_into_its_parts() {
+        let b: [u8; 6] = kani::any();
         let n: usize = kani::any();
-        kani::assume(n <= 4);
-        (b, n)
-    }
-
-    #[kani::proof]
-    #[kani::unwind(6)]
-    fn vercmp_is_antisymmetric() {
-        let (a, n) = any_version();
-        let (b, m) = any_version();
-        assert_eq!(vercmp(&a[..n], &b[..m]), -vercmp(&b[..m], &a[..n]));
-    }
-
-    #[kani::proof]
-    #[kani::unwind(6)]
-    fn vercmp_answers_minus_one_zero_or_one() {
-        let (a, n) = any_version();
-        let (b, m) = any_version();
-        assert!((-1..=1).contains(&vercmp(&a[..n], &b[..m])));
+        kani::assume(n <= 6);
+        let (epoch, version, release) = evr(&b[..n]);
+        assert!(!epoch.is_empty() && epoch.iter().all(u8::is_ascii_digit));
+        assert!(version.len() + release.len() <= n && !release.contains(&b'-'));
     }
 }
 

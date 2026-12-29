@@ -78,13 +78,15 @@ impl Window {
     }
 }
 
+/// How long a window lasts that was asked for with length `d`: four hours at most; None for no length.
+fn granted(d: i64) -> Option<i64> {
+    (d > 0).then(|| d.min(MAX_DURATION))
+}
+
 /// Go's `Open`: a window of length `d` (capped at four hours) from `now`, in `now`'s offset (a fixed zone; the command
 /// moves `until` into the local zone itself, as Go's `time.Now().Add` does).
 pub fn open(actor: &str, reason: &str, d: i64, now: Time) -> Result<Window, String> {
-    if d <= 0 {
-        return Err("maintenance: the duration must be positive".into());
-    }
-    let d = d.min(MAX_DURATION);
+    let d = granted(d).ok_or("maintenance: the duration must be positive")?;
     if reason.is_empty() {
         return Err("maintenance: a reason is required".into());
     }
@@ -147,7 +149,7 @@ pub fn describe(w: Option<&Window>, now: &Time) -> String {
     }
 }
 
-/// The four-hour bound, as one check (the Kani harness below and tests/cli_admin.rs's properties run it): a window opened
+/// The four-hour bound on the times themselves, as one check (tests/cli_admin.rs's properties run it): a window opened
 /// for any length from any time ends at most four hours (and at most the length asked) after it opened.
 pub fn check_bound(unix_secs: i64, nanos: u32, d: i64, offset: i32) {
     let now = Time::from_unix(unix_secs, nanos % 1_000_000_000).at_offset(offset);
@@ -164,11 +166,13 @@ pub fn check_bound(unix_secs: i64, nanos: u32, d: i64, offset: i32) {
 
 #[cfg(kani)]
 mod proofs {
-    /// A maintenance window never lasts more than four hours, whatever length was asked for.
+    /// No more than four hours are ever granted, nor more than was asked for, whatever length that was.
     #[kani::proof]
-    fn a_window_never_lasts_more_than_four_hours() {
-        let secs: i64 = kani::any();
-        kani::assume(secs.unsigned_abs() < 1 << 40);
-        super::check_bound(secs, kani::any(), kani::any(), kani::any::<i16>() as i32 * 60);
+    fn no_more_than_four_hours_are_granted() {
+        let d: i64 = kani::any();
+        match super::granted(d) {
+            Some(g) => assert!(g > 0 && g <= super::MAX_DURATION && g <= d),
+            None => assert!(d <= 0),
+        }
     }
 }
