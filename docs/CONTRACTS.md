@@ -405,6 +405,20 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
 - **Who:** provided by Limbo; used by Heimdall.
 - **Where:** `rust/heimdall/src/response.rs`, `quarantine.rs`, `cli/immunity.rs`.
 
+## A problem report's security section: `heimdalld report`
+
+- **What:** since 2026-12-28 (HEI-83), plain English text on standard output, for a person who helps with a problem: whether
+  Heimdall's daemon answers, the firewall, the block list (how many names, from which day), VPN or tunnel, what connects the
+  computer, how the Wi-Fi network is locked, whether the internet is reached, Heimdall's units and their states, and of the
+  last hour what the firewall turned away (protocol, port, sent to this computer, to all or by this computer) and what
+  Heimdall noted (severity, detector, kind of event), each counted, at most 15 kinds. **It never holds an address, the name
+  of a network, a device, a program or a file, or an alert's text**; a detector of the owner's own rules is only "a rule of
+  the owner's own". What the account may not read is "not known". Exit status 0; 2 with an argument. The wording may change:
+  it is for people, no program reads it.
+- **Who:** Labyrinth OS and LykanOS name it in their `report` integration (`include.ID = Security | /usr/bin/heimdalld report`,
+  Yggdrasil's docs/INTEGRATIONS.md); Settings > About > Report a problem runs it as the user and scrubs it like every text.
+- **Where:** `rust/heimdall/src/cli/report.rs`, tests there and in `rust/heimdall/tests/cli_report.rs`.
+
 ## Game time (Heimdall asks Yggdrasil)
 
 - **What:** before each package audit, kernel audit and hardening check, heimdalld runs `/usr/bin/yggdrasil-gametime

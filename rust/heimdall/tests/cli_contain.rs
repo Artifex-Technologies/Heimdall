@@ -11,6 +11,8 @@ fn opts(extra: &str) -> Opts {
     Opts {
         pid: true,
         net: true,
+        // (whoever starts the tests may be logged in as uid 1000, and what runs in the owner's session counts as the owner's)
+        cgroup: true,
         setup: format!("chown -R 1000:1000 \"$R/home/owner\"\n{extra}"),
         timeout: std::time::Duration::from_secs(150),
         ..Opts::default()
