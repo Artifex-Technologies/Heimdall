@@ -136,6 +136,17 @@ impl Alert {
         out
     }
 
+    /// Whether both say the same thing: an alert about something that stands (`since`) comes again at every start of heimdalld.
+    fn repeats(&self, o: &Alert) -> bool {
+        let of = |a: &Alert| a.fields.get("since").cloned().unwrap_or_else(|| a.time.rfc3339_nano());
+        self.detector_id == o.detector_id
+            && self.event_kind == o.event_kind
+            && self.session_id == o.session_id
+            && self.summary == o.summary
+            && self.event_text == o.event_text
+            && of(self) == of(o)
+    }
+
     /// Reads one alert line (as the Go daemon or this one wrote it).
     pub fn from_json(line: &[u8]) -> Result<Alert, gojson::Error> {
         let mut r = AlertJson::default();
@@ -233,6 +244,12 @@ impl<W: Write + Send> Sink for WriterSink<W> {
 /// not on the ring (GET /v1/alerts/wait).
 pub type Watch = std::sync::Arc<(std::sync::Mutex<u64>, std::sync::Condvar)>;
 
+/// What of the alert log comes back into the list when heimdalld starts: critical alerts only, so many, no older, and looked for in the
+/// log's last bytes alone (it is never cut, and an alert can be long).
+const BACK: usize = 100;
+const BACK_DAYS: i64 = 30;
+const BACK_BYTES: u64 = 8 << 20;
+
 /// The last N alerts, newest first on reading (for the status API).
 pub struct Ring {
     buf: VecDeque<Arc<Alert>>,
@@ -251,6 +268,40 @@ impl Ring {
         self.watch.clone()
     }
 
+    /// Puts back the critical alerts from before this start, out of the alert log: one raised while nobody was signed in is still
+    /// listed after a restart of the computer (HEI-127). They were raised before, so they do not count for `watch`. Sarina's evals'
+    /// (practice) stay away, and a damaged line is passed over.
+    pub fn restore(&mut self, log: &str, now: Time) -> std::io::Result<()> {
+        use std::io::{Read, Seek, SeekFrom};
+        let (mut f, size) = crate::safefs::open_file(log)?;
+        let from = size.saturating_sub(BACK_BYTES);
+        f.seek(SeekFrom::Start(from))?;
+        let mut text = Vec::new();
+        f.take(BACK_BYTES).read_to_end(&mut text)?;
+        // the first line is cut off, unless the log begins with it
+        let whole = if from == 0 { 0 } else { text.iter().position(|b| *b == b'\n').map_or(text.len(), |i| i + 1) };
+        let day = 86_400 * 1_000_000_000;
+        let (oldest, newest) = (now.add(-BACK_DAYS * day), now.add(day));
+        let mut back: Vec<Alert> = Vec::new();
+        for line in text[whole..].rsplit(|b| *b == b'\n').filter(|l| !l.is_empty()) {
+            if back.len() == BACK.min(self.size) {
+                break;
+            }
+            let Ok(a) = Alert::from_json(line) else { continue };
+            let wanted = a.severity == Severity::Critical && a.fields.get("practice").map(String::as_str) != Some("1");
+            if wanted && a.time.after(&oldest) && a.time.before(&newest) && !back.iter().any(|b| b.repeats(&a)) {
+                back.push(a);
+            }
+        }
+        for a in back {
+            self.buf.push_front(Arc::new(a));
+        }
+        while self.buf.len() > self.size {
+            self.buf.pop_front();
+        }
+        Ok(())
+    }
+
     /// Up to n most recent alerts, newest first (n <= 0: all). They are the ring's own: each may hold 64 KiB of text.
     pub fn recent(&self, n: i64) -> Vec<Arc<Alert>> {
         let n = if n <= 0 || n as usize > self.buf.len() { self.buf.len() } else { n as usize };
@@ -260,6 +311,10 @@ impl Ring {
 
 impl Sink for Ring {
     fn write(&mut self, a: &Alert) -> std::io::Result<()> {
+        // what still stands is told again after a start, and may be back from before it
+        if a.fields.contains_key("since") {
+            self.buf.retain(|o| !o.repeats(a));
+        }
         if self.buf.len() == self.size {
             self.buf.pop_front();
         }
@@ -338,6 +393,65 @@ mod tests {
         let e = Event { kind: "lan_device_changed".into(), fields, ..Default::default() };
         let a = Alert::from_finding(&Finding::new("lan-watch", Severity::Info, "s".into(), &e));
         assert_eq!(a.fields["name"], "www.example.com", "another event's name was dropped");
+    }
+
+    /// HEI-127: what comes back out of the log, and what does not.
+    #[test]
+    fn critical_alerts_come_back_after_a_restart() {
+        let log = std::env::temp_dir().join(format!("heimdall-alerts-back-{}", std::process::id())).display().to_string();
+        let now = Time::parse_rfc3339("2026-12-28T20:00:00Z").unwrap();
+        let raised = |summary: &str, severity, time: &str, fields: &[(&str, &str)]| {
+            let fields = fields.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            let mut a = Alert::from_finding(&Finding::new("d", severity, summary.into(), &Event { fields, ..Default::default() }));
+            a.time = Time::parse_rfc3339(time).unwrap();
+            a
+        };
+        let critical = |summary: &str, time: &str, fields: &[(&str, &str)]| raised(summary, Severity::Critical, time, fields);
+        let since = [("since", "2026-12-20T00:00:00Z")];
+        let alerts = [
+            critical("too old", "2026-11-27T20:00:00Z", &[]),
+            critical("two weeks", "2026-12-14T20:00:00Z", &[]),
+            critical("stands", "2026-12-20T00:00:00Z", &since),
+            raised("a warning", Severity::Warning, "2026-12-27T20:00:00Z", &[]),
+            critical("an eval", "2026-12-27T20:00:01Z", &[("practice", "1")]),
+            critical("stands", "2026-12-28T08:00:00Z", &since),
+            critical("today", "2026-12-28T09:00:00Z", &[]),
+            critical("a clock far ahead", "2027-12-28T09:00:00Z", &[]),
+        ];
+        let lines: Vec<String> = alerts.iter().map(|a| a.to_json()).collect();
+        // cut off by a crash, and gone on after it
+        std::fs::write(&log, format!("{}\n{}\n{{\"time\":\"2026-12-2\n", lines.join("\n"), "no JSON")).unwrap();
+        let listed = |r: &Ring| r.recent(0).iter().map(|a| a.summary.clone()).collect::<Vec<_>>();
+        let mut r = Ring::new(500);
+        r.restore(&log, now).unwrap();
+        assert_eq!(listed(&r), ["today", "stands", "two weeks"]);
+        assert_eq!(*r.watch().0.lock().unwrap(), 0, "none was raised since the start");
+        assert_eq!(*r.recent(0)[0], alerts[6], "as it was");
+        // found again at this start, it is there once; one that stands anew is another one
+        r.write(&critical("stands", "2026-12-28T20:01:00Z", &since)).unwrap();
+        assert_eq!(listed(&r), ["stands", "today", "two weeks"]);
+        r.write(&critical("stands", "2026-12-28T21:00:00Z", &[("since", "2026-12-28T21:00:00Z")])).unwrap();
+        assert_eq!(listed(&r), ["stands", "stands", "today", "two weeks"]);
+        // the newest of many, in their order; a small list takes no more than it holds
+        let many: Vec<String> = (0..60 * 24)
+            .map(|m| critical(&format!("{m}"), &format!("2026-12-28T{:02}:{:02}:00Z", m / 60 % 20, m % 60), &[]).to_json())
+            .collect();
+        std::fs::write(&log, many.join("\n") + "\n").unwrap();
+        for (size, back) in [(500, 100), (7, 7)] {
+            let mut r = Ring::new(size);
+            r.restore(&log, now).unwrap();
+            assert_eq!(listed(&r), (1440 - back..1440).rev().map(|m| m.to_string()).collect::<Vec<_>>());
+        }
+        // of a long log only the end is read, from the first whole line on
+        let long = "x".repeat(60_000);
+        let far: Vec<String> = (0..200).map(|m| critical(&format!("{m} {long}"), "2026-12-28T09:00:00Z", &[]).to_json()).collect();
+        std::fs::write(&log, far.join("\n") + "\n").unwrap();
+        let mut r = Ring::new(500);
+        r.restore(&log, now).unwrap();
+        let back = listed(&r);
+        assert!(back[0].starts_with("199 ") && (50..=100).contains(&back.len()), "{}", back.len());
+        std::fs::remove_file(&log).unwrap();
+        assert!(r.restore(&log, now).is_err());
     }
 
     #[test]

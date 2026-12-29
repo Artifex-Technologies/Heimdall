@@ -70,6 +70,11 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   repeats what stands with nothing that says so. heimdalld keeps the times in `standing-remote-access.json`,
   `standing-crossview.json` and `standing-router.json` beside the alert log (root's, 0600, internal); without them what
   stands is new once.
+- **After a restart** (since 2026-12-28, HEI-127, the Rust heimdalld): the list begins with the critical alerts from before, read
+  from the end of the alert log, so one raised while nobody was signed in is still there: at most 100, none older than 30
+  days, each as it was raised (its own `time` and `since`). They do not count in `/v1/alerts/wait`, whose count begins at 0 as before.
+  Warnings and infos do not come back, nor do the alerts of Sarina's evals (`practice`). An alert with `since` that is raised
+  again at the start takes the place of its earlier one in the list; the log has both.
 - **A watched path that is no plain file any more** (since 2026-12-24, HEI-130, the Rust heimdalld): a `file-integrity` alert
   may carry `now`, what lies there instead, in plain words for people (`a named pipe`, `a folder`, `a link to X, where nothing
   is`, `a file larger than 1 GiB`): it has no `new_hash` then. `link` says where a link at the path leads when that is a plain

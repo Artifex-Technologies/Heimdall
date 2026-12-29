@@ -213,6 +213,13 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
     // the alert outputs: stdout, the recent ring (for the API, step 3) and the alert log
     let mut sinks: Vec<Box<dyn Sink>> = vec![Box::new(WriterSink::new(Stdout))];
     let ring = Arc::new(Mutex::new(Ring::new(cfg.ring_size)));
+    // what was critical before this start is still listed (an alert log that is not there yet has nothing to give)
+    if !cfg.alert_log_path.is_empty() {
+        let back = ring.lock().unwrap_or_else(|p| p.into_inner()).restore(&cfg.alert_log_path, crate::gotime::Time::now());
+        if let Err(e) = back.or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }) {
+            log(&format!("the critical alerts from before could not be read from {}: {e}", cfg.alert_log_path));
+        }
+    }
     sinks.push(Box::new(ring.clone()));
     // the telemetry's last hour, minute by minute: the baseline detector marks it, GET /v1/telemetry answers it (HEI-80)
     let minutes: crate::anomaly::Shared = Default::default();
