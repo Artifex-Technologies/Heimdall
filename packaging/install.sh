@@ -177,7 +177,7 @@ i 644 $p/net/units/heimdall-wifi-aps.service     usr/lib/systemd/system/heimdall
 l ../heimdall-wifi-aps.service                   usr/lib/systemd/system/multi-user.target.wants/heimdall-wifi-aps.service
 i 644 $p/net/user-units/heimdall-wifi-aps-ask.path    usr/lib/systemd/user/heimdall-wifi-aps-ask.path
 i 644 $p/net/user-units/heimdall-wifi-aps-ask.service usr/lib/systemd/user/heimdall-wifi-aps-ask.service
-l ../heimdall-wifi-aps-ask.path                  usr/lib/systemd/user/default.target.wants/heimdall-wifi-aps-ask.path
+l ../heimdall-wifi-aps-ask.path                  usr/lib/systemd/user/graphical-session.target.wants/heimdall-wifi-aps-ask.path
 i 644 $p/net/org.heimdall.wifi-aps.policy        usr/share/polkit-1/actions/org.heimdall.wifi-aps.policy
 
 # the DNS block list (NetworkManager's local DNS cache refuses malware, phishing and scam domains)

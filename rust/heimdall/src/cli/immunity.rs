@@ -1158,11 +1158,11 @@ pub fn scan_files(args: &[String]) -> Option<i32> {
     let mut state = scan::State::load(&fs.get_str("state"));
     state.use_signatures(&format!("{}{}", scan::file_stamp(store::DEFAULT_SIGNATURES), scan::rules_stamp("/var/lib/clamav")));
     let ex = scan::Excluder { patterns: fs.get_list("exclude") };
-    let files = scan::collect(fs.args(), &ex, fs.get_int("max-mb").wrapping_shl(20), &state);
+    let (files, partly_before) = scan::collect(fs.args(), &ex, fs.get_int("max-mb").wrapping_shl(20), &state);
     let (mut found, mut failed, mut partly) = (0, 0, 0);
     let mut out = std::io::stdout().lock();
     use std::io::Write;
-    for r in scan::run(&c, &files, &mut state) {
+    for r in partly_before.into_iter().chain(scan::run(&c, &files, &mut state)) {
         if r.at_limit() {
             // too large (or too deep) for ClamAV is no malware: never an INFECTED line (HEI-117)
             partly += 1;

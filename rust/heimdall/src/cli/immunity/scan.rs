@@ -43,6 +43,9 @@ pub struct ClamAv {
     bin: String,
 }
 
+/// How the names of ClamAV's limits begin.
+const AT_LIMIT: &str = "Heuristics.Limits.Exceeded";
+
 /// One file's result.
 #[derive(Clone, Debug, Default)]
 pub struct ScanResult {
@@ -56,7 +59,7 @@ impl ScanResult {
     /// ClamAV stopped at one of its limits (`Heuristics.Limits.Exceeded.*`): the file was not fully scanned, and no malware was
     /// found in it.
     pub fn at_limit(&self) -> bool {
-        self.signature.starts_with("Heuristics.Limits.Exceeded")
+        self.signature.starts_with(AT_LIMIT)
     }
 
     /// Whether this answer stays when ClamAV writes another line about the same file ("Virus(es) detected ERROR" after what it
@@ -294,8 +297,16 @@ fn base_bytes(p: &[u8]) -> Vec<u8> {
 /// The remembered files (Go's `scan.State`).
 pub struct State {
     path: String,
-    files: BTreeMap<Vec<u8>, (i64, i64)>,
+    files: BTreeMap<Vec<u8>, Stamp>,
     signatures: String,
+}
+
+/// A remembered file: its size, its time, and the limit ClamAV stopped at in it ("" when it was scanned in full).
+#[derive(Default)]
+struct Stamp {
+    size: i64,
+    mtime: i64,
+    limit: String,
 }
 
 impl State {
@@ -312,21 +323,18 @@ impl State {
                 match (i, val) {
                     (0, crate::gojson::Value::Object(files)) => {
                         for (k, f) in files {
-                            let mut size_mtime = (0i64, 0i64);
-                            if let Ok(Some(fm)) = crate::gojson::struct_members(f, &["size", "mtime"], "scan.stamp") {
+                            let mut stamp = Stamp::default();
+                            if let Ok(Some(fm)) = crate::gojson::struct_members(f, &["size", "mtime", "limit"], "scan.stamp") {
                                 for (j, x) in fm {
-                                    if let crate::gojson::Value::Number(n) = x {
-                                        if let Some(n) = crate::gotext::atoi(n) {
-                                            if j == 0 {
-                                                size_mtime.0 = n
-                                            } else {
-                                                size_mtime.1 = n
-                                            }
-                                        }
+                                    match (j, x) {
+                                        (0, crate::gojson::Value::Number(n)) => stamp.size = crate::gotext::atoi(n).unwrap_or(stamp.size),
+                                        (1, crate::gojson::Value::Number(n)) => stamp.mtime = crate::gotext::atoi(n).unwrap_or(stamp.mtime),
+                                        (2, crate::gojson::Value::String(s)) if s.starts_with(AT_LIMIT) => stamp.limit = s.clone(),
+                                        _ => {}
                                     }
                                 }
                             }
-                            st.files.insert(k.as_bytes().to_vec(), size_mtime);
+                            st.files.insert(k.as_bytes().to_vec(), stamp);
                         }
                     }
                     (0, crate::gojson::Value::Null) => {}
@@ -346,12 +354,14 @@ impl State {
         }
     }
 
-    fn unchanged(&self, path: &[u8], m: &std::fs::Metadata) -> bool {
-        self.files.get(path).is_some_and(|&(s, t)| s == m.size() as i64 && t == crate::safefs::mtime_nanos(m))
+    /// What is remembered of a file that is as it was.
+    fn unchanged(&self, path: &[u8], m: &std::fs::Metadata) -> Option<&Stamp> {
+        self.files.get(path).filter(|f| f.size == m.size() as i64 && f.mtime == crate::safefs::mtime_nanos(m))
     }
 
-    fn record(&mut self, path: &[u8], m: &std::fs::Metadata) {
-        self.files.insert(path.to_vec(), (m.size() as i64, crate::safefs::mtime_nanos(m)));
+    fn record(&mut self, r: &ScanResult, m: &std::fs::Metadata) {
+        let limit = if r.at_limit() { r.signature.clone() } else { String::new() };
+        self.files.insert(r.path.clone(), Stamp { size: m.size() as i64, mtime: crate::safefs::mtime_nanos(m), limit });
     }
 
     /// Go's `Save`: compact JSON, the keys in order, 0600 through a temporary file.
@@ -361,12 +371,17 @@ impl State {
         }
         let mut out = String::from("{\"files\":{");
         // Go sorts the keys as the strings Go holds (the raw bytes)
-        for (i, (k, (s, t))) in self.files.iter().enumerate() {
+        for (i, (k, f)) in self.files.iter().enumerate() {
             if i > 0 {
                 out.push(',');
             }
             crate::gojson::write_str(&mut out, &crate::gotext::lossy(k));
-            out.push_str(&format!(":{{\"size\":{s},\"mtime\":{t}}}"));
+            out.push_str(&format!(":{{\"size\":{},\"mtime\":{}", f.size, f.mtime));
+            if !f.limit.is_empty() {
+                out.push_str(",\"limit\":");
+                crate::gojson::write_str(&mut out, &f.limit);
+            }
+            out.push('}');
         }
         out.push('}');
         if !self.signatures.is_empty() {
@@ -419,8 +434,11 @@ pub fn rules_stamp(dir: &str) -> String {
 }
 
 /// Go's `scan.Collect`: the regular files under the roots, sorted, the excluded, too big and unchanged ones left out.
-pub fn collect(roots: &[String], ex: &Excluder, max_bytes: i64, st: &State) -> Vec<Vec<u8>> {
-    fn walk(p: &[u8], ft: Option<std::fs::FileType>, ex: &Excluder, max: i64, st: &State, out: &mut Vec<Vec<u8>>) {
+///
+/// Besides them, the unchanged files ClamAV stopped at a limit in: they are not scanned again, and still were not scanned in full.
+pub fn collect(roots: &[String], ex: &Excluder, max_bytes: i64, st: &State) -> (Vec<Vec<u8>>, Vec<ScanResult>) {
+    type Found = (Vec<Vec<u8>>, Vec<ScanResult>);
+    fn walk(p: &[u8], ft: Option<std::fs::FileType>, ex: &Excluder, max: i64, st: &State, out: &mut Found) {
         let os = OsStr::from_bytes(p);
         let ft = match ft {
             Some(t) => t,
@@ -449,16 +467,17 @@ pub fn collect(roots: &[String], ex: &Excluder, max_bytes: i64, st: &State) -> V
         if max > 0 && m.size() as i64 > max {
             return;
         }
-        if st.unchanged(p, &m) {
-            return;
+        match st.unchanged(p, &m) {
+            None => out.0.push(p.to_vec()),
+            Some(f) if f.limit.is_empty() => {}
+            Some(f) => out.1.push(ScanResult { path: p.to_vec(), infected: true, signature: f.limit.clone(), error: String::new() }),
         }
-        out.push(p.to_vec());
     }
-    let mut files = Vec::new();
+    let mut files = Found::default();
     for r in roots {
         walk(r.as_bytes(), None, ex, max_bytes, st, &mut files);
     }
-    files.sort();
+    files.0.sort();
     files
 }
 
@@ -508,7 +527,7 @@ pub fn run(c: &ClamAv, files: &[Vec<u8>], st: &mut State) -> Vec<ScanResult> {
         let before: Vec<_> = chunk.iter().map(|f| std::fs::metadata(OsStr::from_bytes(f)).ok()).collect();
         for (r, m) in c.scan_batch(chunk).into_iter().zip(before) {
             if let Some(m) = m.filter(|_| r.error.is_empty()) {
-                st.record(&r.path, &m);
+                st.record(&r, &m);
             }
             out.push(r);
         }

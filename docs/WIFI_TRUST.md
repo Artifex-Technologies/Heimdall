@@ -440,8 +440,8 @@ had switched the unit off, it stays off. A removed package leaves its link behin
 installed again (which switches the notifier on, as every first install does). A text-only login that is open during the
 upgrade keeps the old unit until it ends.
 
-`heimdall-wifi-aps-ask.path` (the "Join it" question, next section; with the package) is still on in every login. Since
-2026-12-18 both are only for people's accounts (`ConditionUser=!@system`, HEI-108): the login screen's greeter is a system
+`heimdall-wifi-aps-ask.path` (the "Join it" question, next section; with the package) belongs to the graphical session too
+since 2026-12-28 (HEI-126); its link comes with the package, so an upgrade moves it. Since 2026-12-18 both are only for people's accounts (`ConditionUser=!@system`, HEI-108): the login screen's greeter is a system
 account with a user manager of its own, and there the notifier would fail to make `/.local/state/heimdall` (the greeter's home
 is `/`; read in its code and run with that home, not yet seen at a real login screen), and the question would go where no one
 could answer it. The notifier's service has the same condition, because the path unit also starts it by itself.

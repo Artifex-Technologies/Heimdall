@@ -470,7 +470,9 @@ crate::go_struct!(Current { ssid: "ssid", iface: "iface", gateway: "gateway", ga
 pub struct RouterSource {
     current: String,
     proc_root: String,
+    /// What was reported during this visit to the network. The next one starts afresh: the same attack is news again then.
     reported: BTreeSet<String>,
+    visit: String,
     /// Since when a router is replaced or imitated (standing.rs).
     pub standing: Standing,
     next: Instant,
@@ -482,9 +484,17 @@ impl RouterSource {
             current: current.into(),
             proc_root: proc_root.into(),
             reported: BTreeSet::new(),
+            visit: String::new(),
             standing: Standing::default(),
             next: Instant::now(),
         }
+    }
+
+    /// The untrusted network the computer is on, by the guard's word and the kernel's route.
+    fn here(&self) -> Option<Current> {
+        let c = gojson::unmarshal(&crate::state::read(&self.current).ok()?, Current::default()).ok()?;
+        let known = !c.trusted && !c.iface.is_empty() && !c.gateway.is_empty() && !c.gateway_mac.is_empty();
+        (known && self.gateway(&c.iface) == c.gateway).then_some(c)
     }
 
     fn gateway(&self, iface: &str) -> String {
@@ -512,11 +522,14 @@ impl RouterSource {
 
     /// One look; `now` gets what is wrong at this moment, reported before or not.
     fn look(&mut self, now: &mut BTreeSet<String>) -> Vec<Event> {
-        let Ok(b) = crate::state::read(&self.current) else { return Vec::new() };
-        let Ok(c) = gojson::unmarshal(&b, Current::default()) else { return Vec::new() };
-        if c.trusted || c.iface.is_empty() || c.gateway.is_empty() || c.gateway_mac.is_empty() || self.gateway(&c.iface) != c.gateway {
-            return Vec::new();
+        let here = self.here();
+        let visit =
+            here.as_ref().map(|c| [&c.ssid, &c.iface, &c.gateway, &c.gateway_mac].map(String::as_str).join("\n")).unwrap_or_default();
+        if self.visit != visit {
+            self.reported.clear();
+            self.visit = visit;
         }
+        let Some(c) = here else { return Vec::new() };
         let mut out = Vec::new();
         let Ok(arp) = crate::state::kernel_text(format!("{}/net/arp", self.proc_root)) else { return out };
         for line in arp.lines().skip(1) {
@@ -1317,11 +1330,17 @@ mod tests {
         let first = since(&mut w);
         assert!(first.len() == 1 && !first[0].is_empty(), "{first:?}");
         assert_eq!(since(&mut start()), first);
+        // once for each visit (HEI-128)
+        assert!(since(&mut w).is_empty());
         std::fs::write(at("current.json"), "{}").unwrap();
         assert!(since(&mut w).is_empty());
         std::fs::write(at("current.json"), here).unwrap();
-        let later = since(&mut start());
+        let later = since(&mut w);
         assert!(later.len() == 1 && later != first, "{later:?}");
+        assert!(since(&mut w).is_empty());
+        // straight from there to another network whose router has the same address
+        std::fs::write(at("current.json"), here.replace("Cafe", "Hotel")).unwrap();
+        assert_eq!(since(&mut w).len(), 1);
         let _ = std::fs::remove_dir_all(&root);
     }
 

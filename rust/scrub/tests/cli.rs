@@ -66,6 +66,72 @@ fn usage_and_refusals() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// `cmd`, on a file system that answers these system calls with these errors.
+fn refused(cmd: &mut Command, calls: &[(libc::c_long, i32)]) {
+    use std::os::unix::process::CommandExt;
+    // the number of the call; for each one: jump over the answer unless it is that; let the others through
+    let op = |code: u32, jf: u8, k: u32| libc::sock_filter { code: code as u16, jt: 0, jf, k };
+    let mut filter = vec![op(libc::BPF_LD | libc::BPF_W | libc::BPF_ABS, 0, 0)];
+    for (call, errno) in calls {
+        filter.push(op(libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K, 1, *call as u32));
+        filter.push(op(libc::BPF_RET | libc::BPF_K, 0, libc::SECCOMP_RET_ERRNO | *errno as u32));
+    }
+    filter.push(op(libc::BPF_RET | libc::BPF_K, 0, libc::SECCOMP_RET_ALLOW));
+    // SAFETY: two system calls between fork and exec, on a list that was made before
+    unsafe {
+        cmd.pre_exec(move || {
+            let program = libc::sock_fprog { len: filter.len() as u16, filter: filter.as_ptr().cast_mut() };
+            if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0
+                || libc::prctl(libc::PR_SET_SECCOMP, libc::SECCOMP_MODE_FILTER as libc::c_ulong, &program) != 0
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+}
+
+/// HEI-129: a stick (vfat, exFAT) has no hard links, and a cloud drive may not know the rename that replaces nothing either. The copy is
+/// put in place on both, and what appeared at its name meanwhile stays.
+#[test]
+fn a_copy_is_made_where_there_are_no_hard_links() {
+    if !have_ffmpeg() {
+        eprintln!("ffmpeg/ffprobe not found: skipped");
+        return;
+    }
+    let no_links = (libc::SYS_linkat, libc::EPERM);
+    for (name, calls) in [("stick", vec![no_links]), ("cloud", vec![no_links, (libc::SYS_renameat2, libc::EINVAL)])] {
+        let d = dir(name);
+        let (a, out) = (d.join("a.wav"), d.join("b.wav"));
+        wav(&a, 2);
+        for taken in [false, true] {
+            let _ = std::fs::remove_file(&out);
+            let mut cmd = Command::new(bin());
+            cmd.arg(&a).arg(&out);
+            refused(&mut cmd, &calls);
+            if taken {
+                let tools = d.join("tools");
+                std::fs::create_dir_all(&tools).unwrap();
+                let ffmpeg = tools.join("ffmpeg");
+                // the last run of ffmpeg makes the copy; the name is taken while it works
+                let script = format!("#!/bin/sh\n: > '{}'\nPATH=/usr/bin:/bin exec ffmpeg \"$@\"\n", out.display());
+                std::fs::write(&ffmpeg, script).unwrap();
+                std::fs::set_permissions(&ffmpeg, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+                cmd.env("PATH", format!("{}:/usr/bin:/bin", tools.display()));
+            }
+            let r = cmd.output().unwrap();
+            let said = String::from_utf8_lossy(&r.stderr);
+            assert_eq!(r.status.success(), !taken, "{name}: {said}");
+            assert_eq!(std::fs::metadata(&out).unwrap().len() > 10_000, !taken, "{name}: {said}");
+            assert!(!taken || said.contains("File exists"), "{name}: {said}");
+        }
+        let mut left: Vec<_> = std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name()).collect();
+        left.sort();
+        assert_eq!(left, ["a.wav", "b.wav", "tools"], "{name}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
 #[test]
 fn scrubs_a_copy_and_says_where() {
     if !have_ffmpeg() {

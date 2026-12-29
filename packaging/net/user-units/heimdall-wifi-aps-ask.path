@@ -1,6 +1,8 @@
 [Unit]
 Description=Ask before a saved Wi-Fi network joins through an access point it has never joined
-# on for every account (default.target.wants, from the package), so it also watched in the login screen's greeter, a system
+# only in a graphical session: a text-only login has nothing that shows the question (HEI-126)
+PartOf=graphical-session.target
+# on for every account (graphical-session.target.wants, from the package), so it also watched in the login screen's greeter, a system
 # account where the question reached no one who could answer it (HEI-108). People's accounts only
 ConditionUser=!@system
 
@@ -8,4 +10,4 @@ ConditionUser=!@system
 PathChanged=/run/heimdall-wifi-aps/ask
 
 [Install]
-WantedBy=default.target
+WantedBy=graphical-session.target

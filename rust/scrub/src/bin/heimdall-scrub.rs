@@ -194,6 +194,27 @@ fn audio_only_container(out: &Path) -> bool {
 }
 
 /// A private folder next to the output (same file system, so the result can be linked into place), removed on drop.
+/// Renames `from` to `to` unless something is there. The kernel's file systems check that themselves (vfat and exFAT too, which have no
+/// hard links); one that cannot, as a cloud drive may not, gets a last look before an ordinary rename.
+fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes());
+    let (f, t) = (c(from)?, c(to)?);
+    // SAFETY: two strings that end in a zero and live until the call is over
+    if unsafe { libc::renameat2(libc::AT_FDCWD, f.as_ptr(), libc::AT_FDCWD, t.as_ptr(), libc::RENAME_NOREPLACE) } == 0 {
+        return Ok(());
+    }
+    let e = std::io::Error::last_os_error();
+    if !matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)) {
+        return Err(e);
+    }
+    match to.symlink_metadata() {
+        Ok(_) => Err(std::io::Error::from_raw_os_error(libc::EEXIST)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => std::fs::rename(from, to),
+        Err(e) => Err(e),
+    }
+}
+
 struct TempDir(PathBuf);
 
 impl TempDir {
@@ -526,12 +547,9 @@ fn scrub_file(a: &Args) -> Result<(), String> {
         }
     }
     g.finish("encoding")?;
-    // never over an existing file unless asked: a hard link fails if OUT appeared meanwhile
-    if a.force {
-        std::fs::rename(&tmp_out, &output).map_err(|e| format!("{}: {e}", output.display()))?;
-    } else {
-        std::fs::hard_link(&tmp_out, &output).map_err(|e| format!("{}: {e}", output.display()))?;
-    }
+    // never over an existing file unless asked, also when OUT appeared meanwhile
+    let placed = if a.force { std::fs::rename(&tmp_out, &output) } else { rename_new(&tmp_out, &output) };
+    placed.map_err(|e| format!("{}: {e}", output.display()))?;
     prog.set(1.0);
     println!("{}: {:.1} s", input.file_name().map(|f| f.to_string_lossy()).unwrap_or_default(), p.duration);
     for s in summary {
