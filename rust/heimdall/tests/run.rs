@@ -258,6 +258,20 @@ fn in_charge_the_api_is_served_and_its_alerts_reach_the_log_in_shadow_mode_none(
     assert_eq!(code, 0, "{err}");
     assert!(err.contains(&format!("status API listening on 127.0.0.1:{port}")), "{err}");
 
+    // started again, the API still lists what was critical, and the log has it once (HEI-127)
+    let critical = |text: &str| text.matches(r#""severity":"critical""#).count();
+    let before = std::fs::read_to_string(&log).unwrap();
+    assert!(critical(&before) > 0, "{before}");
+    let c = start(&d, false);
+    wait_for("the API again", || request(port, "GET", "/healthz", "").is_ok_and(|r| r.ends_with("\r\n\r\nok\n")));
+    let r = request(port, "GET", "/v1/alerts", "").unwrap();
+    assert!(critical(&r) >= critical(&before) && r.contains(r#""session_id":"s-run""#), "{r}");
+    assert!(!r.contains(r#""detector_id":"grant-request""#), "a warning is not kept: {r}");
+    let (code, err) = stop(c);
+    assert_eq!(code, 0, "{err}");
+    let after = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(after.matches(r#""session_id":"s-run""#).count(), before.matches(r#""session_id":"s-run""#).count(), "{after}");
+
     // shadow mode, the same config: no API, and it says so
     std::fs::write(format!("{d}/events.jsonl"), "").unwrap();
     let c = start(&d, true);
