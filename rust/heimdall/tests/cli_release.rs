@@ -93,6 +93,24 @@ fn a_held_signed_program_comes_back_as_it_was() {
     assert!(o.stderr.is_empty() && !there(&r, LOCK), "{o:?}");
 }
 
+/// HEI-137: a list that is there but cannot be gone by was said not to be there at all.
+#[test]
+fn a_signed_list_that_does_not_verify_is_named() {
+    let r = signed("release-list", |r| drop(r.write("/etc/sarina/a.md", text("a")).path.clone()), &["/etc/sarina/a.md"]);
+    let release = |r: &Root| {
+        r.write(LOCK, "{\"reason\": \"a test\"}\n");
+        let o = heimdalld(r, &["contain", "release"]);
+        assert!(o.code == 0 && !there(r, LOCK), "{o:?}");
+        o.stdout
+    };
+    r.write("/etc/heimdall/trust/manifest.json", "{\"files\": {}}\n");
+    let said = release(&r);
+    let why = "the signed list cannot be used (the signed list of approved files does not match its signature (changed by someone without the key))";
+    assert!(said.contains(&format!("{why}, so nothing to restore\n")), "{said}");
+    r.sh("rm \"$R/etc/heimdall/trust/manifest.json\"");
+    assert!(release(&r).contains("no signed list (heimdalld trust init), so nothing to restore\n"));
+}
+
 /// Programs in a folder of root's and in the owner's home, and a file that decides how an agent behaves; by each way back. The owner's
 /// file in a folder of root's, where he can write nothing, could not go back at all, and one in a folder that gives its group to what
 /// is made in it (and that he cannot list himself) came back with that group.
@@ -849,7 +867,7 @@ fn what_goes_back_is_on_the_disk_before_anything_lets_go_of_it() {
     let content = made.read(again).unwrap();
     contained(&made, &[held, his, again]);
     made.write_mode(again, content, 0o755).sh(&format!(
-        "rm -r \"$R/opt/agent\" \"$R{gone}\"; echo changed > \"$R{changed}\"; chown 1000:1000 \"$R{changed}\"; touch -d 2026-01-01 \"$R{right}\"; chmod 700 \"$R{right}\""
+        "rm -r \"$R/opt/agent\" \"$R{gone}\"; echo changed > \"$R{changed}\"; chown 1000:1000 \"$R{changed}\"; touch -d 2026-01-01 \"$R{right}\""
     ));
     let (r, o) = cut(&made, "contain release", 0, false);
     assert!(!there(&r, LOCK) && all.iter().all(|p| was(&r, p).contains(" 7")), "{o:?}");

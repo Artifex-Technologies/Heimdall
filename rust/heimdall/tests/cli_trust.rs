@@ -415,6 +415,54 @@ fn a_signed_path_that_is_no_file_any_more_is_changed() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
+/// HEI-137: a file with the signed content but another mode was "ok", and `restore` left it so. And two restores at once wrote the
+/// same temporary files, so that both could fail: they take turns.
+#[test]
+fn a_signed_file_with_another_mode_is_told_and_put_back() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = std::env::temp_dir().join(format!("heimdall-cli-trust-mode-{}", std::process::id()));
+    let trust = |args: &[&str]| {
+        let mut port = std::process::Command::new("timeout");
+        port.args(["-s", "KILL", "60", env!("CARGO_BIN_EXE_heimdalld-rs"), "trust"]).args(args);
+        port.env("HEIMDALL_TRUST_DIR", d.join("trust"));
+        port
+    };
+    let done = |args: &[&str]| {
+        let o = trust(args).output().unwrap();
+        (o.status.code(), String::from_utf8(o.stdout).unwrap(), String::from_utf8(o.stderr).unwrap())
+    };
+    std::fs::create_dir_all(&d).unwrap();
+    let f = d.join("f");
+    let to = |mode: u32| std::fs::set_permissions(&f, std::fs::Permissions::from_mode(mode)).unwrap();
+    let mode = || std::fs::metadata(&f).unwrap().permissions().mode() & 0o777;
+    std::fs::write(&f, "what I signed").unwrap();
+    if std::fs::metadata(&d).is_ok_and(|m| std::os::unix::fs::MetadataExt::uid(&m) == 0) {
+        // (root writes nothing below a folder that all may write to: there it is an account's file)
+        [&d, &f].iter().for_each(|p| std::os::unix::fs::chown(p, Some(1000), Some(1000)).unwrap());
+    }
+    to(0o640);
+    assert_eq!((done(&["init"]).0, done(&["sign", f.to_str().unwrap()]).0), (Some(0), Some(0)));
+    let line = |word: &str| format!("{word:<9}{}\n", f.display());
+    assert_eq!(done(&["verify"]), (Some(0), line("ok"), String::new()));
+    to(0o666);
+    let (code, said, how) = done(&["verify"]);
+    assert_eq!((code, said), (Some(1), line("CHANGED")));
+    assert!(how.starts_with(&format!("only its mode or owner was changed: {}: mode 0666, ", f.display())), "{how}");
+    assert_eq!((done(&["restore"]).0, mode()), (Some(0), 0o640));
+    assert_eq!(done(&["verify"]).0, Some(0));
+
+    // while another has the turn nothing is written; then it goes on
+    let turn = std::fs::File::open(d.join("trust/approved")).unwrap();
+    rustix::fs::flock(&turn, rustix::fs::FlockOperation::LockExclusive).unwrap();
+    to(0o600);
+    let mut waits = trust(&["restore"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!((waits.try_wait().unwrap(), mode()), (None, 0o600));
+    drop(turn);
+    assert_eq!((waits.wait().unwrap().code(), mode()), (Some(0), 0o640));
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
 /// HEI-130: an agent reads through a link, and a pipe holds up whoever opens it. Neither can be signed, and `verify` tells of
 /// both; Go passes over them without a word (docs/RUST_CLI.md).
 #[test]

@@ -347,7 +347,7 @@ fn release(test: bool, root: bool) -> i32 {
         return stays(&format!("what is held cannot be read, so nothing is put back {}: {e}", and("and ")));
     }
     match restore_approved(&imm, true, &|| another_begun(before)) {
-        Ok(Err(_)) => println!("no signed list (heimdalld trust init), so nothing to restore"),
+        Ok(Err(e)) => println!("{}, so nothing to restore", crate::gotext::escaped(&no_list(&e))),
         Ok(Ok(done)) => {
             for r in &done.back {
                 say(&format!("restored {} (it was {})", r.path, r.why));
@@ -383,6 +383,16 @@ fn release(test: bool, root: bool) -> i32 {
     }
     println!("released: Sarina may start again");
     0
+}
+
+/// Why nothing is compared or restored: there is no signed list, or there is one that cannot be gone by, which `load` said why.
+fn no_list(why: &str) -> String {
+    let there = |name: &str| std::fs::symlink_metadata(format!("{}/{name}", crate::trust::DEFAULT_DIR)).is_ok();
+    if there("manifest.json") {
+        format!("the signed list cannot be used ({why})")
+    } else {
+        "no signed list (heimdalld trust init)".into()
+    }
 }
 
 /// The approved files put back from their signed copies, but for what the store holds; or why there is no signed list to do it from.

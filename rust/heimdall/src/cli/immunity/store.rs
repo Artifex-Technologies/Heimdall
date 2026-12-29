@@ -394,6 +394,8 @@ type Answer = (String, Result<String, String>);
 
 /// How long the index's lock is waited for. It is held only while the store's own small files are read and written.
 const LOCK_WAIT: Duration = Duration::from_secs(10);
+/// How long one program waits, for all it takes away, until the samples are on the disk.
+const SYNCS: Duration = Duration::from_secs(2);
 
 /// What became of a file whose copy `quarantine` kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -896,6 +898,23 @@ impl Store {
         done
     }
 
+    /// Waits until the sample and its entry are on the disk, before the file itself goes: after a power cut there would be neither
+    /// (HEI-137). Not for long, `SYNCS` in all for this program: an account can keep the disk busy, and what is taken away may be running.
+    fn keep_sample(&self, sha: &str) -> bool {
+        static SPENT: std::sync::Mutex<Duration> = std::sync::Mutex::new(Duration::ZERO);
+        let left = SYNCS.saturating_sub(*SPENT.lock().unwrap_or_else(|p| p.into_inner()));
+        if left.is_zero() {
+            return false;
+        }
+        let began = Instant::now();
+        let files = [self.sample(sha), self.index()];
+        let keep = || files.iter().try_for_each(|f| crate::safefs::keep_there(f)).map(|()| String::new());
+        // (the unit tests take files away on many threads, where a child would hold the locks of the others: `FORKS`)
+        let done = if cfg!(test) { keep() } else { apart::within(left, keep) };
+        *SPENT.lock().unwrap_or_else(|p| p.into_inner()) += began.elapsed();
+        done.is_ok()
+    }
+
     /// Go's `sampleBytes`: the sample back, checked against its fingerprint.
     pub fn sample_bytes(&self, sha: &str) -> Result<Vec<u8>, String> {
         let p = self.sample(sha);
@@ -1183,6 +1202,9 @@ impl Store {
             Taken::put(std::slice::from_ref(&taken), e);
             Ok(None)
         })?;
+        if place.is_ok() {
+            self.keep_sample(&hex_sha(&b));
+        }
         let removed = place.map(|p| p.remove());
         let names = f.metadata().map_or(0, |m| m.nlink());
         let (fate, left) = match removed {
@@ -2422,6 +2444,18 @@ mod tests {
         assert_eq!((m.left(&there).as_str(), m.left(&gone), m.left(&other)), (UNFINISHED, String::new(), String::new()));
         // the next hold finishes it
         assert!(m.quarantine(None, &format!("{}/files/there", m.0)).fate == Fate::Moved && m.left(&there).is_empty());
+    }
+
+    /// HEI-137: a file goes when its sample is on the disk, and it goes all the same when the disk does not say so.
+    #[test]
+    fn a_sample_is_on_the_disk_before_the_file_goes() {
+        let _closed = apart::FORKS.read().unwrap_or_else(|p| p.into_inner());
+        let m = Made::new("synced");
+        let refused = |f: &(dyn Fn() -> bool + Sync)| crate::safefs::tests::refused(&[(libc::SYS_fsync, 0)], f);
+        let sha = s(&m.quarantine(None, &m.file("a", "one")).entry, "sha256");
+        assert!(m.1.keep_sample(&sha) && !refused(&|| m.1.keep_sample(&sha)) && !m.1.keep_sample("no such sample"));
+        let b = m.file("b", "another");
+        assert!(refused(&|| m.quarantine(None, &b).fate == Fate::Moved) && !there(&b));
     }
 
     /// Finding 9, and finding 3 for the store: what does not fit leaves nothing behind, and what is too large is not read.

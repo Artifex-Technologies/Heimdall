@@ -61,6 +61,15 @@ impl As {
         gostruct::to_json(&AS, &Val::Struct(vec![n(self.mode), n(self.uid), n(self.gid)])).unwrap_or_default()
     }
 
+    /// Why the file at `path` is not as this, if so. As what `restore` gives it there is right too: of a file root had in an account's
+    /// folder that is the folder's owner. What cannot be told is no reason.
+    pub fn differs(self, path: &str) -> Option<String> {
+        let have = As::of(&std::fs::metadata(path).ok()?);
+        let goes_back = As { mode: self.mode, ..owner_at(path, Some(&self)).ok()? };
+        let words = |a: As| format!("mode {:04o}, uid {}, gid {}", a.mode, a.uid, a.gid);
+        (have != self && have != goes_back).then(|| format!("{} (signed as {})", words(have), words(self)))
+    }
+
     /// None: it says something else than that.
     fn read(v: &Value) -> Option<As> {
         let mut cx = gostruct::Ctx { top: "As", first: None };
@@ -455,6 +464,8 @@ pub fn write_file(path: &str, data: &[u8], mode: u32) -> Result<(), String> {
 
 /// How long one file may take to be read, or to be put back: 1 GiB is the most it holds, and its disk can be a slow one.
 const PUT: Duration = Duration::from_secs(5 * 60);
+/// How long a restore waits for another one to end.
+const TURN: Duration = Duration::from_secs(10);
 /// How long all that is right already may take, together, to be on the disk.
 const SYNCS: Duration = Duration::from_secs(2 * 60);
 
@@ -726,6 +737,10 @@ impl Store {
     /// `paths`, or all), never through a link. Files the list does not know are left, and so are those that somebody holds: they
     /// go back from there, as they were (HEI-131).
     pub fn restore(&self, paths: &[String], held: Held, go_on: GoOn) -> Done {
+        // two at once would write the same temporary files, and both could fail (HEI-137). Whoever has the turn and hangs is not waited
+        // for: without it this is no worse than it was
+        let turn = safefs::open_no_links(&self.path("approved"), rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::DIRECTORY, 0).ok();
+        let _ = turn.as_ref().map(|t| safefs::lock_within(t, TURN));
         let mut done = Done::default();
         done.trouble = self.restore_each(paths, held, go_on, &mut done).err();
         done
@@ -738,7 +753,7 @@ impl Store {
         let copy = |want: &str| format!("{}/{want}", self.path("approved"));
         let listed = || m.files.iter().filter(|(f, _)| within(f));
         // (apart, as all that touches these places: a folder can be on a file system that never answers)
-        let look_at_all = |say: &mut apart::Say| listed().for_each(|(f, want)| say.say(look(f, want, &copy(want))));
+        let look_at_all = |say: &mut apart::Say| listed().for_each(|(f, want)| say.say(look(f, want, &copy(want), m.files_as.get(f))));
         let mut looks = apart::Apart::start(look_at_all).map_err(|e| crate::goerr::text(&e))?;
         let mut just_written = Vec::new();
         for (f, want) in listed() {
@@ -819,14 +834,16 @@ const CHANGED: &str = "changed";
 const DELETED: &str = "deleted";
 const DEAD_LINK: &str = "a link to nothing";
 
-/// What lies at the place of a signed file, whose content is to be `want`; `copy` is the approved one.
-fn look(path: &str, want: &str, copy: &str) -> &'static str {
+/// What lies at the place of a signed file, whose content is to be `want`; `copy` is the approved one, `signed` as what it was signed.
+fn look(path: &str, want: &str, copy: &str, signed: Option<&As>) -> &'static str {
     // (one of another size is another file, and is not read for it: an account can make one of any size)
     let size = |p: &str| std::fs::metadata(p).ok().map(|m| m.len());
     let same_size = size(copy).is_none_or(|n| size(path).is_none_or(|m| m == n));
     match same_size.then(|| hash_file(path.as_bytes())) {
         Some(Ok(have)) if have == want => {
-            if just_written(path) {
+            if signed.is_some_and(|s| s.differs(path).is_some()) {
+                CHANGED
+            } else if just_written(path) {
                 JUST_WRITTEN
             } else {
                 RIGHT
@@ -855,13 +872,18 @@ fn just_written(path: &str) -> bool {
 fn put(path: &str, data: Vec<u8>, signed: Option<&As>, there: bool) -> Result<(), String> {
     let run = data.starts_with(b"\x7fELF") || data.starts_with(b"#!");
     let mode = signed.map_or(if run { 0o755 } else { 0o644 }, |s| s.mode);
-    let (uid, gid) = safefs::owner_of(path)?;
-    let owner = match signed {
-        Some(s) if s.uid == uid || safefs::root_only(&crate::gopath::dir(path)).is_ok() => (s.uid, s.gid),
-        _ => (uid, gid),
-    };
+    let owner = owner_at(path, signed)?;
     // (what is laid there while this looks is somebody's own)
-    safefs::put_as(path, &safefs::File { data, mode, mtime: None, exclusive: !there }, owner.0, owner.1)
+    safefs::put_as(path, &safefs::File { data, mode, mtime: None, exclusive: !there }, owner.uid, owner.gid)
+}
+
+/// Whose the signed copy of `path` becomes there (its mode is not said).
+fn owner_at(path: &str, signed: Option<&As>) -> Result<As, String> {
+    let (uid, gid) = safefs::owner_of(path)?;
+    Ok(match signed {
+        Some(s) if s.uid == uid || safefs::root_only(&crate::gopath::dir(path)).is_ok() => *s,
+        _ => As { mode: 0, uid, gid },
+    })
 }
 
 /// The fuzz target's body: any bytes as a signed list (read or refused, never a panic; an empty hash never matches)
@@ -1038,6 +1060,27 @@ mod tests {
         }
         let m = read(&format!(r#"{{"/a": {good}, "/b": {{"mode": -1}}}}"#)).unwrap();
         assert_eq!(m.files_as.into_iter().collect::<Vec<_>>(), [("/a".into(), As { mode: 0o600, uid: 1, gid: 2 })]);
+    }
+
+    /// HEI-137: what is told of a file with the signed content but another mode or owner. As the folder's owner's it is right where
+    /// `restore` can give it to nobody else.
+    #[test]
+    fn a_signed_file_with_another_mode_differs() {
+        use std::os::unix::fs::PermissionsExt;
+        let top = std::env::temp_dir().join(format!("heimdall-signed-mode-{}", std::process::id())).to_str().unwrap().to_string();
+        std::fs::create_dir_all(&top).unwrap();
+        let f = format!("{top}/f");
+        let to = |mode: u32| std::fs::set_permissions(&f, std::fs::Permissions::from_mode(mode)).unwrap();
+        std::fs::write(&f, "x").unwrap();
+        to(0o640);
+        let signed = As::of(&std::fs::metadata(&f).unwrap());
+        assert!(signed.differs(&f).is_none() && signed.differs(&format!("{top}/none")).is_none());
+        let roots = As { uid: signed.uid + 1, gid: signed.gid + 1, ..signed };
+        assert_eq!(roots.differs(&f).is_none(), safefs::root_only(&top).is_err());
+        to(0o666);
+        let how = signed.differs(&f).unwrap();
+        assert!(how.starts_with("mode 0666, ") && how.contains("(signed as mode 0640, "), "{how}");
+        std::fs::remove_dir_all(&top).unwrap();
     }
 
     /// A file that is right already but was written just now has to be on the disk too, and one that cannot be told to be is named. Also
