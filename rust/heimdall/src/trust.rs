@@ -126,27 +126,45 @@ static WATCH: Ty =
 /// Go's base64.StdEncoding.DecodeString: padding required, newlines (\r, \n) skipped, anything else outside the alphabet
 /// refused.
 pub fn std_base64(s: &str) -> Option<Vec<u8>> {
-    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let b: Vec<u8> = s.bytes().filter(|c| *c != b'\r' && *c != b'\n').collect();
     if b.len() % 4 != 0 {
         return None;
     }
     let mut out = Vec::with_capacity(b.len() / 4 * 3);
     for (i, q) in b.chunks(4).enumerate() {
-        let last = i == b.len() / 4 - 1;
-        let pad = q.iter().rev().take_while(|c| **c == b'=').count();
-        if pad > 2 || (pad > 0 && !last) {
+        let (bytes, len) = decode_group([q[0], q[1], q[2], q[3]])?;
+        if len < 3 && i != b.len() / 4 - 1 {
             return None;
         }
-        let mut n = 0u32;
-        for (j, c) in q.iter().enumerate() {
-            let v = if j >= 4 - pad { 0 } else { A.iter().position(|a| a == c)? as u32 };
-            n = n << 6 | v;
-        }
-        let bytes = [(n >> 16) as u8, (n >> 8) as u8, n as u8];
-        out.extend_from_slice(&bytes[..3 - pad]);
+        out.extend_from_slice(&bytes[..len]);
     }
     Some(out)
+}
+
+/// The 6 bits a character of base64's alphabet stands for.
+fn sextet(c: u8) -> Option<u32> {
+    Some(u32::from(match c {
+        b'A'..=b'Z' => c - b'A',
+        b'a'..=b'z' => c - b'a' + 26,
+        b'0'..=b'9' => c - b'0' + 52,
+        b'+' => 62,
+        b'/' => 63,
+        _ => return None,
+    }))
+}
+
+/// Four characters of base64: the bytes they stand for, and how many of the three there are (fewer with padding).
+fn decode_group(q: [u8; 4]) -> Option<([u8; 3], usize)> {
+    let len = match q {
+        [_, _, b'=', b'='] => 1,
+        [_, _, _, b'='] => 2,
+        _ => 3,
+    };
+    let mut n = 0;
+    for (j, c) in q.into_iter().enumerate() {
+        n = n << 6 | if j > len { 0 } else { sextet(c)? };
+    }
+    Some(([(n >> 16) as u8, (n >> 8) as u8, n as u8], len))
 }
 
 fn read(path: &str) -> Result<Vec<u8>, String> {
@@ -340,19 +358,15 @@ pub fn parse_mode(s: &str) -> Result<&'static str, String> {
 
 /// Go's base64.StdEncoding.EncodeToString.
 pub fn std_base64_encode(b: &[u8]) -> String {
+    b.chunks(3).flat_map(encode_group).map(char::from).collect()
+}
+
+/// One to three bytes as four characters of base64, padded.
+fn encode_group(c: &[u8]) -> [u8; 4] {
     const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(b.len().div_ceil(3) * 4);
-    for c in b.chunks(3) {
-        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
-        for i in 0..4 {
-            if i <= c.len() {
-                out.push(A[(n >> (18 - 6 * i) & 63) as usize] as char);
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
+    let at = |i: usize| u32::from(c.get(i).copied().unwrap_or(0));
+    let n = at(0) << 16 | at(1) << 8 | at(2);
+    std::array::from_fn(|i| if i <= c.len() { A[(n >> (18 - 6 * i) & 63) as usize] } else { b'=' })
 }
 
 /// The signed list as the owner's side works on it: paths as bytes (a file found in a signed folder may have a name that is
@@ -914,30 +928,25 @@ pub fn fuzz_list(data: &[u8]) {
 mod proofs {
     use super::*;
 
-    /// Go's base64 reader never panics and never makes more than 3 bytes of 4 (inputs up to 8 bytes).
+    /// Any four bytes are read as one to three bytes or refused, and never panic.
     #[kani::proof]
-    #[kani::unwind(10)]
+    #[kani::unwind(5)]
     fn base64_never_panics() {
-        let b: [u8; 8] = kani::any();
-        let len: usize = kani::any();
-        kani::assume(len <= 8);
-        if let Ok(s) = std::str::from_utf8(&b[..len]) {
-            if let Some(out) = std_base64(s) {
-                assert!(out.len() * 4 <= len * 3);
-            }
+        if let Some((_, len)) = decode_group(kani::any()) {
+            assert!((1..=3).contains(&len));
         }
     }
 
-    /// The base64 writer of the owner's key and signature files reads back exactly, for any bytes up to 5.
+    /// Any one to three bytes, written as the owner's key and signature files are, read back exactly.
     #[kani::proof]
-    #[kani::unwind(8)]
+    #[kani::unwind(5)]
     fn base64_round_trips() {
-        let b: [u8; 5] = kani::any();
+        let b: [u8; 3] = kani::any();
         let len: usize = kani::any();
-        kani::assume(len <= 5);
-        let text = std_base64_encode(&b[..len]);
-        assert_eq!(text.len(), len.div_ceil(3) * 4);
-        assert_eq!(std_base64(&text).as_deref(), Some(&b[..len]));
+        kani::assume(1 <= len && len <= 3);
+        let (out, n) = decode_group(encode_group(&b[..len])).expect("what is written reads");
+        assert_eq!(n, len);
+        assert!((0..len).all(|i| out[i] == b[i]));
     }
 }
 
@@ -945,7 +954,7 @@ mod proofs {
 mod tests {
     use super::*;
 
-    /// The Kani claim over every input of up to 4 characters from a mixed alphabet, without Kani.
+    /// The whole reader over every input of up to 4 characters from a mixed alphabet (Kani proves one group).
     #[test]
     fn base64_never_panics() {
         let alphabet = b"Aa0+/=\r\n-.";
@@ -962,7 +971,7 @@ mod tests {
         assert!(n > 11_000);
     }
 
-    /// The second Kani claim without Kani: every input of up to 2 bytes, and lengths up to 5 with a few byte values.
+    /// The whole writer and reader (Kani proves one group): every input of up to 2 bytes, and lengths up to 5 with a few byte values.
     #[test]
     fn base64_round_trips() {
         let mut n = 0;

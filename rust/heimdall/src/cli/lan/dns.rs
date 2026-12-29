@@ -62,30 +62,40 @@ pub fn read_name(m: &[u8], mut off: usize) -> Result<(Vec<u8>, usize), Error> {
     let mut end: Option<usize> = None;
     let mut jumps = 0;
     loop {
-        if off >= m.len() {
-            return Err(Error::Short);
+        match name_step(m, off)? {
+            NameStep::End => return Ok((labels.join(&b"."[..]), end.unwrap_or(off + 1))),
+            NameStep::Jump(_) if jumps > 16 => return Err(Error::Short),
+            NameStep::Jump(to) => {
+                end.get_or_insert(off + 2);
+                off = to;
+                jumps += 1;
+            }
+            NameStep::Label(label) => {
+                labels.push(label);
+                off += 1 + label.len();
+            }
         }
-        let l = m[off] as usize;
-        if l == 0 {
-            off += 1;
-            let end = end.unwrap_or(off);
-            return Ok((labels.join(&b"."[..]), end));
-        } else if l & 0xc0 == 0xc0 {
-            if off + 1 >= m.len() || jumps > 16 {
-                return Err(Error::Short);
-            }
-            if end.is_none() {
-                end = Some(off + 2);
-            }
-            off = (be16(m, off) & 0x3fff) as usize;
-            jumps += 1;
-        } else {
-            if off + 1 + l > m.len() {
-                return Err(Error::Short);
-            }
-            labels.push(&m[off + 1..off + 1 + l]);
-            off += 1 + l;
-        }
+    }
+}
+
+/// What stands at one place of a name.
+#[derive(Debug)]
+pub(super) enum NameStep<'a> {
+    End,
+    Jump(usize),
+    Label(&'a [u8]),
+}
+
+/// Reads one step of a name at `off`. Every one that reads lies inside the message with its length byte.
+pub(super) fn name_step(m: &[u8], off: usize) -> Result<NameStep<'_>, Error> {
+    let l = *m.get(off).ok_or(Error::Short)? as usize;
+    if l == 0 {
+        Ok(NameStep::End)
+    } else if l & 0xc0 == 0xc0 {
+        let low = *m.get(off + 1).ok_or(Error::Short)? as usize;
+        Ok(NameStep::Jump((l & 0x3f) << 8 | low))
+    } else {
+        m.get(off + 1..off + 1 + l).map(NameStep::Label).ok_or(Error::Short)
     }
 }
 

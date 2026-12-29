@@ -167,7 +167,8 @@ and words.
 - **Kani** (`#[cfg(kani)]`, 13 proofs in 8 files; the first in `src/quarantine.rs`: `a_request_never_loosens`,
   `a_hold_only_rises`, `requests_are_restrict`). The same rules are tested exhaustively over every level and a spread of times
   without Kani. The CI job `kani` proves them all with a pinned version (`KANI_VERSION` in `.github/workflows/rust.yml`); by
-  hand: `cargo kani -p heimdall`.
+  hand: `cargo kani -p heimdall`. A proof takes the smallest part that holds the rule (one step of a DNS name, one base64
+  group, the length a maintenance window is granted) and leaves the rest to the properties and fuzz targets.
 - **The audits (step 2c)**: `testdata/parity/audits.json` (`internal/parity/audits.go`, the Go tests of pkgaudit, vercmp,
   kernelaudit, hardening and gametime plus generated cases) runs in `tests/audits.rs`: 3,030 version pairs, 2,599 CVSS
   vectors (every base-metric combination), 11 kernel versions; the three watchers over the same file trees step by step
@@ -291,8 +292,8 @@ and words.
   without the key trusts nothing. `tests/run.rs`: with trust on, both modes add the watch list to the file watch; off, not.
   Properties: base64 as Go reads it (round trip, newlines anywhere, padding required); "approved" only with the owner's
   signature over exactly that content (or a deletion the list does not expect), over random folders, keys, tampering and
-  questions; any bytes as a signed list read or refused. Fuzz target `trust_list`. Kani (`base64_never_panics`, inputs up
-  to 8 bytes; every input of up to 4 characters from a mixed alphabet without Kani).
+  questions; any bytes as a signed list read or refused. Fuzz target `trust_list`. Kani (`base64_never_panics`,
+  `base64_round_trips`: any one group of four characters; whole texts of up to 4 characters from a mixed alphabet without Kani).
 - **Measured in charge with the mesh (2026-11-10, release builds, the same made-up config, 60 s idle after 8 s)**: the
   mesh listening with one enrolled peer, the Sarina advisory and the Limbo responder configured, the API on: Go 17.0 MB
   PSS, 9 threads, 1.45 context switches a second; Rust **5.1 MB**, 4 threads (the loop, the API, the mesh's sender and

@@ -62,7 +62,7 @@ mod proofs {
     #[kani::proof]
     fn overlap_is_symmetric_on_2_4() {
         let (a, b, w): (i64, i64, i64) = (kani::any(), kani::any(), kani::any());
-        kani::assume(a.abs() < 1 << 40 && b.abs() < 1 << 40);
+        kani::assume(a.unsigned_abs() < 1 << 40 && b.unsigned_abs() < 1 << 40);
         assert_eq!(parse::overlaps("2.4 GHz", a, w, b), parse::overlaps("2.4 GHz", b, w, a));
     }
 }
