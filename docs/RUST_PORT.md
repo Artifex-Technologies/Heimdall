@@ -164,9 +164,10 @@ and words.
   structured inputs per target, every seed and its prefixes), so they run on every `cargo test`.
 - **Origins and threat lists**: `functions.json` holds Go's answers for 316 addresses in two made-up 1 MB IP databases
   (`testdata/parity/synthetic-*.mmdb`, from the harness's `genmmdb`) and a threat list; the Rust reader agrees on all.
-- **Kani** (`src/quarantine.rs`, `#[cfg(kani)]`): `a_request_never_loosens`, `a_hold_only_rises`, `requests_are_restrict`.
-  The same rules are tested exhaustively over every level and a spread of times without Kani. Kani is not installed on the
-  build machine; run with `cargo kani -p heimdall`.
+- **Kani** (`#[cfg(kani)]`, 13 proofs in 8 files; the first in `src/quarantine.rs`: `a_request_never_loosens`,
+  `a_hold_only_rises`, `requests_are_restrict`). The same rules are tested exhaustively over every level and a spread of times
+  without Kani. The CI job `kani` proves them all with a pinned version (`KANI_VERSION` in `.github/workflows/rust.yml`); by
+  hand: `cargo kani -p heimdall`.
 - **The audits (step 2c)**: `testdata/parity/audits.json` (`internal/parity/audits.go`, the Go tests of pkgaudit, vercmp,
   kernelaudit, hardening and gametime plus generated cases) runs in `tests/audits.rs`: 3,030 version pairs, 2,599 CVSS
   vectors (every base-metric combination), 11 kernel versions; the three watchers over the same file trees step by step
