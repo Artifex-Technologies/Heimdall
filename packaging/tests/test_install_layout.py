@@ -3,6 +3,7 @@
 helpers are installed, and the Wi-Fi helpers are links to heimdalld, started under their own names (the guard's and the
 notifier's Python programs are gone since HEI-72; heimdall-wifi-check's stays in packaging/arch as its port's reference, never
 installed). Without a Rust build the package is not made at all."""
+import glob
 import os
 import re
 import shlex
@@ -421,6 +422,19 @@ class UserUnits(unittest.TestCase):
         self.assertEqual(settings(service, "[Service]", "Restart"), [])
         # a path unit is ordered before paths.target, which the session's target comes after: this would be a cycle
         self.assertEqual(settings(path, "[Unit]", "After="), [])
+
+    def test_the_question_belongs_to_the_graphical_session(self):
+        """HEI-126: nothing shows the "Join it" question in a text-only login; it is on by a link in the package."""
+        units, _ = user_units()
+        self.assertEqual(settings(units["heimdall-wifi-aps-ask.path"], "[Install]"), ["WantedBy=graphical-session.target"])
+        for unit in ("heimdall-wifi-aps-ask.path", "heimdall-wifi-aps-ask.service"):
+            self.assertIn("PartOf=graphical-session.target", settings(units[unit], "[Unit]"))
+            # ordered before paths.target, which the session's target comes after: this would be a cycle
+            self.assertEqual(settings(units[unit], "[Unit]", "After="), [])
+        d, _ = install(True)
+        top = os.path.join(d, "usr/lib/systemd/user")
+        links = [os.path.relpath(p, top) for p in glob.glob(os.path.join(top, "*.wants/heimdall-wifi-aps-ask.path"))]
+        self.assertEqual(links, ["graphical-session.target.wants/heimdall-wifi-aps-ask.path"])
 
     def test_an_upgrade_moves_the_notifier_to_the_graphical_session(self):
         """HEI-110: the path unit was on for every login (default.target), by a link heimdall-enable-defaults made; it never

@@ -565,6 +565,27 @@ fn scan_files_as_go() {
     let (_, out) = p.step(&["scan-files", "/data/two"], &Opts::default());
     assert_eq!(out.code, 1, "{}{}", out.stdout, out.stderr);
     assert!(out.stdout.starts_with("INFECTED /data/two/big.zip: Heimdall.Test.Evil\n"), "{}", out.stdout);
+    // remembered as not scanned in full: said again without another scan, until the file changes (HEI-125; Rust only)
+    std::fs::remove_file(p.rr.host("/run/clamav/clamd.ctl")).unwrap();
+    let why = "could not scan /data/two/big.zip in full: ClamAV stopped at a limit (Heuristics.Limits.Exceeded.MaxFileSize)\n";
+    let scans = |clamscan: &str| {
+        p.rr.tool("clamscan", clamscan);
+        p.rr.run(&rust_bin(), &["scan-files", "--state", "/tmp/limit.json", "/data/two"], &Opts::default())
+    };
+    let limit = "echo '/data/two/big.zip: Heuristics.Limits.Exceeded.MaxFileSize FOUND'\nexit 1\n";
+    for (clamscan, files) in [(limit, 1), ("echo scanned again >&2\nexit 2\n", 0)] {
+        let out = scans(clamscan);
+        assert_eq!((out.code, out.stderr.as_str()), (0, why), "{}", out.stdout);
+        assert!(out.stdout.starts_with(&format!("scanned {files} files in ")), "{}", out.stdout);
+        assert!(out.stdout.ends_with(": 0 infected, 0 could not be scanned, 1 not scanned in full\n"), "{}", out.stdout);
+    }
+    p.rr.write("/data/two/big.zip", "small now");
+    for files in [1, 0] {
+        let out = scans("echo '/data/two/big.zip: OK'\n");
+        assert_eq!((out.code, out.stderr.as_str()), (0, ""));
+        assert!(out.stdout.starts_with(&format!("scanned {files} files in ")), "{}", out.stdout);
+        assert!(out.stdout.ends_with(": 0 infected, 0 could not be scanned\n"), "{}", out.stdout);
+    }
 }
 
 /// A scripted sarina-service on loopback (never the real one): the create and chat replies, every request it was sent, and

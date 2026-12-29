@@ -598,7 +598,8 @@ switches its signature updates on, since 2026-11-05); without it the command say
 - **Runs as the user whose files it reads.** A home folder is not readable by the `heimdall` system user (and the unit has ProtectHome), so the
   scan of Downloads is a per-user job (a user service or on demand from Settings), and its findings reach the desktop as notifications.
 - **Reports, never moves.** Quarantine, "restore / delete / always allow" are desktop actions (notification buttons exist now).
-- **Exclusions are first-class:** a folder, a file or a glob; the state file skips unchanged files (an infected file is reported once).
+- **Exclusions are first-class:** a folder, a file or a glob; the state file skips unchanged files (an infected file is reported once; one that ClamAV
+  stopped at a limit in is not scanned again either, but is named as not scanned in full every time, HEI-125).
 - **Done 2026-10-16:** ClamAV installed here (signatures update through clamav-freshclam.service); tested with the EICAR test file (found), an exclusion (skipped) and the remembered state (unchanged files skipped); one ClamAV run scans a whole batch (clamscan loads the signatures on every start, about 7 s; the clamd daemon, `systemctl enable --now clamav-daemon`, keeps them loaded and makes it fast but uses about 1-2 GB of memory, so it is off).
 - **Built on Labyrinth OS's side:** the per-user service (`labyrinth-scan-downloads`: the places files arrive, every ten minutes and
   on arrival) and, since 2026-11-07, the weekly scan of the whole home folder (`--full`, `labyrinth-scan-full.timer`, Sunday

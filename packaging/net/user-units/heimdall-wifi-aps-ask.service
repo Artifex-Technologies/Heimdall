@@ -1,5 +1,6 @@
 [Unit]
 Description=Ask before a saved Wi-Fi network joins through an access point it has never joined
+PartOf=graphical-session.target
 
 [Service]
 Type=oneshot
