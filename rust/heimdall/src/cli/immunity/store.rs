@@ -1235,14 +1235,27 @@ impl Store {
             let all: Vec<Taken> = Taken::all(e).into_iter().filter_map(as_before).collect();
             Taken::put(&all, e);
         };
+        // since when the inventory knows exactly this file at this place, once it is taken from there
+        let seen = |fate: Fate| {
+            let known = if fate == Fate::Moved { self.inventory().remove(abs.as_bytes()) } else { None };
+            known.filter(|seen| seen.sha256 == sha).map(|seen| seen.first_seen)
+        };
         let entry = match before {
             // held from another place: what is to be said of this one is said too
-            Some((e, known)) if s(&e, "original") != abs => self.change_one(&sha, gone, |e| {
-                Left::of(e).copy(&abs, left.as_deref().filter(|_| fate == Fate::Stays)).put(e);
-                if fate == Fate::Stays {
-                    not_taken(known, e);
-                }
-            })?,
+            Some((e, known)) if s(&e, "original") != abs => {
+                let seen = seen(fate);
+                self.change_one(&sha, gone, |e| {
+                    Left::of(e).copy(&abs, left.as_deref().filter(|_| fate == Fate::Stays)).put(e);
+                    if fate == Fate::Stays {
+                        not_taken(known, e);
+                    }
+                    // the copy taken first may be the new one, and this one the old
+                    let before = t(e, "seen_since");
+                    if let Some(at) = seen.filter(|at| before.is_zero() || before.sub(at) > 0) {
+                        set(&ENTRY, e, "seen_since", Val::Time(at));
+                    }
+                })?
+            }
             // the same file: it was put back there
             Some((e, known)) if *get(&ENTRY, &e, "report") != Val::Ptr(None) => self.change_one(&sha, gone, |e| {
                 Left::own(e, &own);
@@ -1252,15 +1265,15 @@ impl Store {
             })?,
             // new, or the second try after a hold that was stopped halfway
             _ => {
-                let seen = if fate == Fate::Moved { self.inventory().remove(abs.as_bytes()) } else { None };
+                let seen = seen(fate);
                 let report = make_report(&b, kind(&b[..b.len().min(512)]));
                 self.change_one(&sha, gone, |e| {
                     if fate == Fate::Stays && s(e, "status") == HELD {
                         set(&ENTRY, e, "status", Val::Str(SUSPECT.into()));
                     }
                     Left::own(e, &own);
-                    if let Some(seen) = seen.filter(|seen| seen.sha256 == sha) {
-                        set(&ENTRY, e, "seen_since", Val::Time(seen.first_seen));
+                    if let Some(at) = seen {
+                        set(&ENTRY, e, "seen_since", Val::Time(at));
                     }
                     set(&ENTRY, e, "report", report);
                 })?
@@ -1639,12 +1652,15 @@ impl Proof {
         if s(e, "status") != HELD {
             return None;
         }
-        let (orig, sha) = (s(e, "original"), s(e, "sha256"));
-        if self.signed.as_ref().is_some_and(|m| m.matches(&orig, &sha)) {
+        // (a release puts it back to every place it was taken from, so every place counts; Go knows the first one only)
+        let (from, sha) = (places(e), s(e, "sha256"));
+        let signed =
+            |is: &dyn Fn(&crate::trust::Manifest, &str) -> bool| self.signed.as_ref().is_some_and(|m| from.iter().any(|path| is(m, path)));
+        if signed(&|m, path| m.matches(path, &sha)) {
             return Some("the owner signed exactly this content (trust list)".into());
         }
         // (or he signed another content for that place, which goes back there)
-        if self.watch.watches(&orig) || self.signed.as_ref().is_some_and(|m| m.has(&orig)) {
+        if from.iter().any(|path| self.watch.watches(path)) || signed(&|m, path| m.has(path)) {
             return None;
         }
         let (seen, held) = (t(e, "seen_since"), t(e, "held_at"));
@@ -2271,6 +2287,36 @@ mod tests {
         }
         mode(0o700);
         assert!(m.quarantine(None, &second).fate == Fate::Moved && m.left(&sha).is_empty());
+    }
+
+    /// A release puts a file back to every place it was taken from: each of them can prove it, and each can speak against it.
+    #[test]
+    fn a_proof_is_looked_for_at_every_place() {
+        let m = Made::new("proof");
+        let [new, old] = ["new", "old"].map(|name| m.file(name, "a file in a new and an old place"));
+        let sha = hex_sha(&std::fs::read(&old).unwrap());
+        let then = "2026-01-01T00:00:00Z";
+        let seen = serde_json::json!({&old: {"sha256": sha, "size": 1, "mtime": 1, "first_seen": then, "last_seen": then}});
+        std::fs::create_dir_all(&m.1.dir).unwrap();
+        std::fs::write(m.1.inventory_path(), seen.to_string()).unwrap();
+        let proof = |signed: &[(&str, &str)], watched: &[&str]| Proof {
+            signed: Some(crate::trust::Manifest {
+                version: 1,
+                signed_at: now(),
+                files: signed.iter().map(|(path, sha)| (path.to_string(), sha.to_string())).collect(),
+                files_as: BTreeMap::new(),
+            }),
+            watch: crate::trust::WatchList { files: Some(watched.iter().map(|f| f.to_string()).collect()), dirs: None },
+        };
+        let e = m.quarantine(None, &new).entry;
+        assert_eq!(proof(&[], &[]).check(&e), None, "nothing knows the new place");
+        let e = m.quarantine(None, &old).entry;
+        assert_eq!(places(&e), [new.clone(), old.clone()]);
+        assert!(proof(&[], &[]).check(&e).is_some_and(|why| why.contains("(Heimdall's inventory)")));
+        // the second place is one that is watched, or the owner signed another content for it
+        assert_eq!(proof(&[], &[&old]).check(&e), None);
+        assert_eq!(proof(&[(&old, "another")], &[]).check(&e), None);
+        assert!(proof(&[(&old, &sha)], &[&new]).check(&e).is_some_and(|why| why.contains("signed exactly this content")));
     }
 
     /// An account can put the same content in any number of places: a few are named.

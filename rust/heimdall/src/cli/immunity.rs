@@ -465,6 +465,13 @@ pub fn main(args: &[String]) -> Option<i32> {
                 if !left.is_empty() {
                     extra += &format!(" ({left})");
                 }
+                // (any account can make copies without end: a few are named)
+                let more = store::places(e).split_off(1);
+                if !more.is_empty() {
+                    let named = more.iter().take(3).map(String::as_str).collect::<Vec<_>>().join(", ");
+                    let rest = more.len().saturating_sub(3);
+                    extra += &format!(" (also from {named}{})", if rest > 0 { format!(" and {rest} more") } else { String::new() });
+                }
                 let sha = s(e, "sha256");
                 let line = format!(
                     "{} {}  {} {:>8} B  {}  {}: {}{extra}",

@@ -54,9 +54,9 @@ so a good file not being in it is normal. Immunity is what Heimdall adds from wh
    - A proof: Heimdall itself releases a held file when it can show it was there before: the owner signed exactly this content
      (trust list), or Heimdall's **inventory** had exactly this file at this path a day or more before it was held. For files that
      decide how an AI agent behaves, and where the owner signed another content for that path, only the owner's signature counts (a
-     planted skill could lie there for a day). Of a file taken
-     from several places only the first is looked at, and with a proof for that one it goes back to all of them. When it did not get
-     back to one of them, the next look is at the first place that is left: without a proof for that one, I release it. `heimdalld
+     planted skill could lie there for a day). Of a file taken from several places a proof for any of them is enough, and it goes back to
+     all of them; one place of that kind among them is enough that only a signature counts. When it did not get back to one of them, the
+     next look is at the places that are left: when the signature was for one it is back in, I release the rest. `heimdalld
      contain release` does this for what the containment held; Sarina's check-up asks for it (`POST /v1/quarantine/requests`) when a program
      that was there before stops working (a failed service, a crash) because its file is held. A request only names the file; root
      checks the proof, so none can release more than the proof covers, and nothing is released while Sarina is contained.
@@ -77,7 +77,7 @@ Sarina nor the daemon's account can write it.
 
 ```
 sudo heimdalld immunity hold --reason "why" FILE      quarantine it (ClamAV asked at once)
-sudo heimdalld immunity list                           held / reference / immune / released / suspect
+sudo heimdalld immunity list                           held / reference / immune / released / suspect, with a file's places
 sudo heimdalld immunity release SHA256                 it is good
 sudo heimdalld immunity release-if-proven SHA256       only with a proof
 sudo heimdalld immunity confirm SHA256                 it is malware: learn it
