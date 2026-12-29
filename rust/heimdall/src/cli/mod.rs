@@ -11,6 +11,7 @@ pub mod tabwriter;
 pub mod attacklayer;
 pub mod contain;
 pub mod dnsnames;
+pub mod examine;
 pub mod grant;
 pub mod immunity;
 pub mod intel;
@@ -54,6 +55,7 @@ pub fn dispatch(cmd: &str, args: &[String]) -> Option<i32> {
         "report" => report::main(args),
         "respond" => respond::main(args),
         "dns-names" => dnsnames::main(args),
+        "examine" => examine::main(args),
         "pkgscan" => pkgscan::main(args),
         "attack-layer" => attacklayer::main(args),
         crate::safefs::CHILD_COMMAND => Some(match crate::safefs::child(args) {
@@ -156,6 +158,8 @@ Only in the Rust heimdalld:
                                     Names beside addresses (off unless switched on): dnsmasq's query log read by heimdalld,
                                     each name kept beside its address in memory only, on new destinations' events; while on,
                                     DNS waits whenever heimdalld runs but does not read (root; docs/ARCHITECTURE.md).
+  heimdalld examine FILE            Take a file apart in Limbo's sealed machine and print the report. A copy goes there: the file
+                                    stays where it is, and nothing of it is run (root; docs/IMMUNITY.md).
   heimdalld pkgscan queue | run | list
                                     ClamAV looks at the files of each package pacman installs or upgrades: the pacman hook
                                     queues the names, heimdall-pkgscan.service scans them at idle priority after any game

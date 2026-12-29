@@ -127,6 +127,9 @@ class Layout(unittest.TestCase):
         # Settings' names beside addresses: `pkexec /usr/bin/heimdalld dns-names on|off` only
         self.assertEqual(found["org.heimdall.dns-names"],
                          ("org.heimdall.dns-names.policy", "/usr/bin/heimdalld", "dns-names", "auth_admin_keep", "no"))
+        # the downloads scan's "Examine in Limbo": `pkexec /usr/bin/heimdalld examine FILE` only, with a password each time
+        self.assertEqual(found["org.heimdall.examine"],
+                         ("org.heimdall.examine.policy", "/usr/bin/heimdalld", "examine", "auth_admin", "no"))
         # no action covers every heimdalld command: one for heimdalld always names its first argument
         for action, (_, path, argv1, _, _) in found.items():
             if path == "/usr/bin/heimdalld":

@@ -189,6 +189,8 @@ i 644 $p/net/dns-allow.txt                       etc/heimdall/dns-allow.txt
 i 644 $p/net/heimdall-dns-block.tmpfiles         usr/lib/tmpfiles.d/heimdall-dns.conf
 i 644 $p/net/units/heimdall-dns-blocklist.service usr/lib/systemd/system/heimdall-dns-blocklist.service
 i 644 $p/net/units/heimdall-dns-blocklist.timer  usr/lib/systemd/system/heimdall-dns-blocklist.timer
+# "Examine in Limbo" on the downloads scan's warning (`pkexec /usr/bin/heimdalld examine FILE`)
+i 644 $p/arch/org.heimdall.examine.policy        usr/share/polkit-1/actions/org.heimdall.examine.policy
 # names beside addresses (heimdalld dns-names on|off, off unless switched on): the socket starts only when the switch's
 # NetworkManager drop-in wants it; Settings' switch through pkexec; off before Heimdall is removed
 i 644 $p/net/units/heimdall-dns-names.socket     usr/lib/systemd/system/heimdall-dns-names.socket
