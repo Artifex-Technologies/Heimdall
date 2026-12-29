@@ -20,6 +20,7 @@ pub mod mesh;
 pub mod netgate;
 pub mod pkgscan;
 pub mod remote;
+pub mod report;
 pub mod respond;
 pub mod scan;
 pub mod shtools;
@@ -50,6 +51,7 @@ pub fn dispatch(cmd: &str, args: &[String]) -> Option<i32> {
         "wifi-health" => wifihealth::main(args),
         "lan" => lan::main(args),
         "remote" => remote::main(args),
+        "report" => report::main(args),
         "respond" => respond::main(args),
         "dns-names" => dnsnames::main(args),
         "pkgscan" => pkgscan::main(args),
@@ -162,6 +164,9 @@ Only in the Rust heimdalld:
                                     Listen to a network for a few seconds (default 8) and print who was heard, as JSON: the
                                     neighbour table and multicast DNS this computer already receives. Sends nothing, keeps
                                     nothing; any account may run it (Settings does, when a network's page opens).
+  heimdalld report                  This computer's security in numbers for a problem report: firewall, block list, VPN, the kind
+                                    of network, Heimdall's services, and what was turned away and noted in the last hour; no
+                                    address and no name. Any account may run it.
 "#;
 
 #[cfg(test)]
