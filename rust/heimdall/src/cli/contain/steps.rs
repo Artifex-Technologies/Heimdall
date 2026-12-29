@@ -335,12 +335,30 @@ impl Runner {
 
     /// What of Sarina still runs, or cannot be told, by the processes.
     fn still_running(&self) -> Vec<String> {
-        let look = look(&self.accounts, &mut |_, _| {});
+        // (one that hands on to a next process before it is looked at is found by no single look: each has a new number)
+        let (mut looks, mut before) = (0, BTreeSet::new());
+        let look = loop {
+            let mut look = look(&self.accounts, &mut |_, _| {});
+            let slipped = std::mem::take(&mut look.slipped);
+            if look.hers().next().is_some() || slipped.is_subset(&before) {
+                looks = 0;
+                break look;
+            }
+            looks += 1;
+            if looks == PASSES {
+                break look;
+            }
+            before.extend(slipped);
+            std::thread::sleep(Duration::from_millis(10));
+        };
         let mut hers: Vec<String> = look.hers().map(|n| n.to_string()).collect();
         hers.sort();
         let mut left: Vec<String> = hers.iter().take(NAMED).map(|p| format!("Sarina process still running: {p}")).collect();
         if hers.len() > NAMED {
             left.push(format!("{} more Sarina processes still running", hers.len() - NAMED));
+        }
+        if looks > 0 {
+            left.push(format!("in Sarina's services processes start and end faster than they can be looked at ({looks} looks)"));
         }
         left.extend(look.trouble.as_ref().map(|t| format!("not every process could be looked at: {t}")));
         let strangers: Vec<String> = look.strangers().map(|n| n.to_string()).collect();

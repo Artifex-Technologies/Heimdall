@@ -263,6 +263,8 @@ pub struct Look {
     pub found: Vec<Named>,
     /// Processes of hers that had ended before they could be looked at.
     pub gone: BTreeSet<i32>,
+    /// Those of them that a service listed, which it does only while they run: another may run on in their place.
+    pub slipped: BTreeSet<i32>,
     /// Why not all of them could be looked at.
     pub trouble: Option<String>,
 }
@@ -311,6 +313,7 @@ fn look_into(numbers: impl Iterator<Item = i32>, until: Option<Instant>, see: &m
             _ => drop(look.gone.insert(pid)),
         }
     }
+    look.slipped = look.gone.clone();
     look.trouble = (late > 0).then(|| format!("there was no time left for {late} processes of Sarina's services"));
     look
 }
