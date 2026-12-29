@@ -102,7 +102,7 @@ jobs:
   # own; its version is pinned, as another one can need longer for a proof or read the code differently
   kani:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 45
     env:
       KANI_VERSION: "0.69.0"
     defaults:
@@ -114,7 +114,8 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal
       - run: cargo install --locked kani-verifier --version "$KANI_VERSION" && cargo kani setup
-      - run: cargo kani -p heimdall --output-format terse
+      # four proofs at once, each with ten minutes: one that has grown too large says so, and the others still have their answer
+      - run: cargo kani -p heimdall --output-format terse --jobs 4 -Z unstable-options --harness-timeout 10m
   audit:
     runs-on: ubuntu-latest
     timeout-minutes: 60

@@ -178,8 +178,8 @@ and words.
   vercmp is antisymmetric and agrees with **pacman's own `vercmp`** on 300 random pairs per run, kernel versions order
   totally, a reported hole is always one a newer kernel fixes and never one fixed on the kernel's own line, a package is
   reported only when installed and older than the fix. Fuzz targets `tracker`, `kernel_list`, `gametime`. Kani
-  (`src/audit/vercmp.rs`): `vercmp_is_antisymmetric`, `vercmp_answers_minus_one_zero_or_one` (versions up to 4 bytes); the
-  same claim exhaustively over every version of up to 3 characters from `01a.-:` without Kani.
+  (`src/audit/vercmp.rs`): `parts_compare_antisymmetrically` (parts up to 3 bytes), `a_version_is_cut_into_its_parts` (up to 6);
+  the claim for whole versions exhaustively over every version of up to 3 characters from `01a.-:` without Kani.
 - **The correlator (step 3)**: `testdata/parity/correlate.json` (`internal/parity/correlate.go`: the 5 Go tests of
   internal/correlate and 20 generated sequences, two of them past the caps of 200 incidents, 64 keys and 50 members) runs in
   `tests/step3.rs`: 2,074 alerts written with a clock, every line passed on byte for byte (337 incident alerts) and the
