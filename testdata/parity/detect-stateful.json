@@ -3069,7 +3069,7 @@
    {"event":{"source":"limbo","session_id":"","time":"","kind":"gate.blocked","text":"","fields":{"guest":"lab"}},"expect":[{"detector":"limbo-guest","severities":["warning"]}]}
   ],
   "golden": [
-   ["{\"time\":\"0001-01-01T00:00:00Z\",\"detector_id\":\"limbo-guest\",\"severity\":\"warning\",\"summary\":\"guest \\\"lab\\\" blocked by the Windows license gate: \",\"source\":\"limbo\",\"event_kind\":\"gate.blocked\",\"event_text\":\"\",\"fields\":{\"guest\":\"lab\"},\"explain\":{\"what\":\"A program running in a Limbo sandbox broke the sandbox's safety rules: “lab”.\",\"serious\":\"Worth a look soon; nothing is broken yet.\",\"done\":\"Heimdall asked Limbo to cut the sandbox off (quarantine). Limbo never lets Heimdall release it; only you can.\",\"do\":\"Look at the quarantine in Settings \\u003e Security before releasing anything; if unsure, delete the sandbox.\"}}"]
+   ["{\"time\":\"0001-01-01T00:00:00Z\",\"detector_id\":\"limbo-guest\",\"severity\":\"warning\",\"summary\":\"Limbo did not let guest \\\"lab\\\" start: \",\"source\":\"limbo\",\"event_kind\":\"gate.blocked\",\"event_text\":\"\",\"fields\":{\"guest\":\"lab\"},\"explain\":{\"what\":\"A program running in a Limbo sandbox broke the sandbox's safety rules: “lab”.\",\"serious\":\"Worth a look soon; nothing is broken yet.\",\"done\":\"Heimdall asked Limbo to cut the sandbox off (quarantine). Limbo never lets Heimdall release it; only you can.\",\"do\":\"Look at the quarantine in Settings \\u003e Security before releasing anything; if unsure, delete the sandbox.\"}}"]
   ]},
 {"name":"TestLimboGuestDetectorSequences/other sources ignored","deps":{},
   "steps": [

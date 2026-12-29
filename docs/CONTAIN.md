@@ -28,8 +28,9 @@ before did not hold.
    containment (since 2026-12-24, HEI-131).
    The lock survives a restart: nothing comes back until the owner releases Sarina. Limbo stops the runs Sarina's agents started
    and refuses new ones while the lock exists.
-2. **Check.** A minute later: does a Sarina process run, or does systemd call one of Sarina's services, timers or scopes active? If
-   not, containment held, and the desktop, games and everything else keep running. When only systemd says so, Sarina's services are
+2. **Check.** A minute later: does a Sarina process run, or does systemd call one of Sarina's services, timers or scopes active? A
+   program that hands on to a new process before it can be looked at counts too, when ten looks in a row find new numbers in
+   Sarina's services and none of them running any more. If nothing runs, containment held, and the desktop, games and everything else keep running. When only systemd says so, Sarina's services are
    watched for ten seconds more, and what happens there decides (see below). What came back is stopped once more, but the
    containment did not hold. A model that is loaded again is unloaded once more, and a line says it; it counts only together with
    something of Sarina's that runs (see below).

@@ -1235,14 +1235,27 @@ impl Store {
             let all: Vec<Taken> = Taken::all(e).into_iter().filter_map(as_before).collect();
             Taken::put(&all, e);
         };
+        // since when the inventory knows exactly this file at this place, once it is taken from there
+        let seen = |fate: Fate| {
+            let known = if fate == Fate::Moved { self.inventory().remove(abs.as_bytes()) } else { None };
+            known.filter(|seen| seen.sha256 == sha).map(|seen| seen.first_seen)
+        };
         let entry = match before {
             // held from another place: what is to be said of this one is said too
-            Some((e, known)) if s(&e, "original") != abs => self.change_one(&sha, gone, |e| {
-                Left::of(e).copy(&abs, left.as_deref().filter(|_| fate == Fate::Stays)).put(e);
-                if fate == Fate::Stays {
-                    not_taken(known, e);
-                }
-            })?,
+            Some((e, known)) if s(&e, "original") != abs => {
+                let seen = seen(fate);
+                self.change_one(&sha, gone, |e| {
+                    Left::of(e).copy(&abs, left.as_deref().filter(|_| fate == Fate::Stays)).put(e);
+                    if fate == Fate::Stays {
+                        not_taken(known, e);
+                    }
+                    // the copy taken first may be the new one, and this one the old
+                    let before = t(e, "seen_since");
+                    if let Some(at) = seen.filter(|at| before.is_zero() || before.sub(at) > 0) {
+                        set(&ENTRY, e, "seen_since", Val::Time(at));
+                    }
+                })?
+            }
             // the same file: it was put back there
             Some((e, known)) if *get(&ENTRY, &e, "report") != Val::Ptr(None) => self.change_one(&sha, gone, |e| {
                 Left::own(e, &own);
@@ -1252,15 +1265,15 @@ impl Store {
             })?,
             // new, or the second try after a hold that was stopped halfway
             _ => {
-                let seen = if fate == Fate::Moved { self.inventory().remove(abs.as_bytes()) } else { None };
+                let seen = seen(fate);
                 let report = make_report(&b, kind(&b[..b.len().min(512)]));
                 self.change_one(&sha, gone, |e| {
                     if fate == Fate::Stays && s(e, "status") == HELD {
                         set(&ENTRY, e, "status", Val::Str(SUSPECT.into()));
                     }
                     Left::own(e, &own);
-                    if let Some(seen) = seen.filter(|seen| seen.sha256 == sha) {
-                        set(&ENTRY, e, "seen_since", Val::Time(seen.first_seen));
+                    if let Some(at) = seen {
+                        set(&ENTRY, e, "seen_since", Val::Time(at));
                     }
                     set(&ENTRY, e, "report", report);
                 })?
@@ -1470,7 +1483,7 @@ impl Store {
         let mut inv: BTreeMap<Vec<u8>, Seen> = BTreeMap::new();
         for pattern in roots {
             for root in glob(pattern) {
-                walk_inventory(&root, None, &old, now, &mut inv);
+                walk_inventory(&root, &old, now, &mut inv);
             }
         }
         crate::gopath::mkdir_all(&self.dir, 0o750)?;
@@ -1639,12 +1652,15 @@ impl Proof {
         if s(e, "status") != HELD {
             return None;
         }
-        let (orig, sha) = (s(e, "original"), s(e, "sha256"));
-        if self.signed.as_ref().is_some_and(|m| m.matches(&orig, &sha)) {
+        // (a release puts it back to every place it was taken from, so every place counts; Go knows the first one only)
+        let (from, sha) = (places(e), s(e, "sha256"));
+        let signed =
+            |is: &dyn Fn(&crate::trust::Manifest, &str) -> bool| self.signed.as_ref().is_some_and(|m| from.iter().any(|path| is(m, path)));
+        if signed(&|m, path| m.matches(path, &sha)) {
             return Some("the owner signed exactly this content (trust list)".into());
         }
         // (or he signed another content for that place, which goes back there)
-        if self.watch.watches(&orig) || self.signed.as_ref().is_some_and(|m| m.has(&orig)) {
+        if from.iter().any(|path| self.watch.watches(path)) || signed(&|m, path| m.has(path)) {
             return None;
         }
         let (seen, held) = (t(e, "seen_since"), t(e, "held_at"));
@@ -1759,44 +1775,58 @@ pub fn glob(pattern: &str) -> Vec<Vec<u8>> {
 const MAX_INVENTORY_FILES: usize = 50000;
 const MAX_INVENTORY_BYTES: u64 = 128 << 20;
 
-fn walk_inventory(p: &[u8], ft: Option<std::fs::FileType>, old: &BTreeMap<Vec<u8>, Seen>, now: Time, inv: &mut BTreeMap<Vec<u8>, Seen>) {
-    if inv.len() >= MAX_INVENTORY_FILES {
-        return;
+/// Everything beneath `root`, each folder's entries by name. The folders still to go into are a list: an account can lay two thousand
+/// into one another, too many for a function that calls itself.
+fn walk_inventory(root: &[u8], old: &BTreeMap<Vec<u8>, Seen>, now: Time, inv: &mut BTreeMap<Vec<u8>, Seen>) {
+    let mut left = vec![(root.to_vec(), None)];
+    while let Some((p, ft)) = left.pop() {
+        if inv.len() >= MAX_INVENTORY_FILES {
+            return;
+        }
+        // (the first by name is the next one taken)
+        left.extend(take_stock(&p, ft, old, now, inv).into_iter().rev());
     }
+}
+
+type Entry = (Vec<u8>, Option<std::fs::FileType>);
+
+/// Puts the file `p` into the inventory when it belongs there; for a folder what is in it.
+fn take_stock(
+    p: &[u8],
+    ft: Option<std::fs::FileType>,
+    old: &BTreeMap<Vec<u8>, Seen>,
+    now: Time,
+    inv: &mut BTreeMap<Vec<u8>, Seen>,
+) -> Vec<Entry> {
+    let none = Vec::new();
     let os = OsStr::from_bytes(p);
     let ft = match ft {
         Some(t) => t,
         None => match std::fs::symlink_metadata(os) {
             Ok(m) => m.file_type(),
-            Err(_) => return,
+            Err(_) => return none,
         },
     };
     if ft.is_dir() {
-        let Ok(rd) = std::fs::read_dir(os) else { return };
-        let mut ents: Vec<(Vec<u8>, Option<std::fs::FileType>)> =
-            rd.flatten().map(|e| (e.file_name().into_vec(), e.file_type().ok())).collect();
+        let Ok(rd) = std::fs::read_dir(os) else { return none };
+        let mut ents: Vec<Entry> = rd.flatten().map(|e| (e.file_name().into_vec(), e.file_type().ok())).collect();
         ents.sort_by(|a, b| a.0.cmp(&b.0));
-        for (name, t) in ents {
-            let mut c = p.to_vec();
-            c.push(b'/');
-            c.extend_from_slice(&name);
-            walk_inventory(&super::scan::clean_bytes(&c), t, old, now, inv);
-        }
-        return;
+        let within = |name: Vec<u8>| super::scan::clean_bytes(&[p, b"/", &name].concat());
+        return ents.into_iter().map(|(name, t)| (within(name), t)).collect();
     }
     if !ft.is_file() {
-        return;
+        return none;
     }
-    let Ok(m) = std::fs::symlink_metadata(os) else { return };
+    let Ok(m) = std::fs::symlink_metadata(os) else { return none };
     if m.size() > MAX_INVENTORY_BYTES {
-        return;
+        return none;
     }
     let ext = {
         let base = p.rsplit(|&c| c == b'/').next().unwrap_or(p);
         base.iter().rposition(|&c| c == b'.').map(|i| &base[i..]).unwrap_or(b"")
     };
     if m.permissions().mode() & 0o111 == 0 && ext != b".service" && ext != b".timer" && ext != b".desktop" {
-        return;
+        return none;
     }
     let mt = crate::safefs::mtime_nanos(&m);
     if let Some(o) = old.get(p) {
@@ -1804,17 +1834,18 @@ fn walk_inventory(p: &[u8], ft: Option<std::fs::FileType>, old: &BTreeMap<Vec<u8
             let mut o = o.clone();
             o.last_seen = now;
             inv.insert(p.to_vec(), o);
-            return;
+            return none;
         }
     }
     // (an account may have laid something else there since the look)
     let hashed = crate::safefs::open_plain(os).and_then(|f| crate::safefs::hash(f, MAX_INVENTORY_BYTES));
-    let Ok(Some(sum)) = hashed else { return };
+    let Ok(Some(sum)) = hashed else { return none };
     let first = match old.get(p) {
         Some(o) if o.sha256 == sum => o.first_seen,
         _ => now,
     };
     inv.insert(p.to_vec(), Seen { sha256: sum, size: m.size() as i64, mtime: mt, first_seen: first, last_seen: now });
+    none
 }
 
 // ---- Limbo
@@ -2033,6 +2064,36 @@ pub fn analysis_fields(a: &Val) -> (String, String, String, String) {
 mod tests {
     use super::*;
 
+    /// HEI-132: two thousand folders in one another, which an account can lay, on a stack that has no room for a function calling itself
+    /// that often.
+    #[test]
+    fn a_deep_tree_is_walked_to_its_end() {
+        let top = std::env::temp_dir().join(format!("heimdall-deep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&top);
+        std::fs::create_dir(&top).unwrap();
+        let mut deep = top.clone();
+        // (as deep as a path may be)
+        while deep.as_os_str().len() < 4070 {
+            deep.push("d");
+            std::fs::create_dir(&deep).unwrap();
+        }
+        let program = |p: std::path::PathBuf| {
+            std::fs::write(&p, "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p.into_os_string().into_vec()
+        };
+        let mut made = [program(top.join("a")), program(deep.join("p")), program(top.join("z"))];
+        made.sort();
+        let root = top.clone().into_os_string().into_vec();
+        let walked = std::thread::Builder::new().stack_size(256 << 10).spawn(move || {
+            let mut inv = BTreeMap::new();
+            walk_inventory(&root, &BTreeMap::new(), now(), &mut inv);
+            inv.into_keys().collect::<Vec<_>>()
+        });
+        assert!(walked.unwrap().join().unwrap() == made);
+        std::fs::remove_dir_all(&top).unwrap();
+    }
+
     /// A store of its own, and a folder for files, in one temporary folder. Each test that makes one says first whether anything is
     /// forked off in it (`FORKS`): the children of another test would hold the index's lock for as long as they live.
     struct Made(String, Store);
@@ -2226,6 +2287,36 @@ mod tests {
         }
         mode(0o700);
         assert!(m.quarantine(None, &second).fate == Fate::Moved && m.left(&sha).is_empty());
+    }
+
+    /// A release puts a file back to every place it was taken from: each of them can prove it, and each can speak against it.
+    #[test]
+    fn a_proof_is_looked_for_at_every_place() {
+        let m = Made::new("proof");
+        let [new, old] = ["new", "old"].map(|name| m.file(name, "a file in a new and an old place"));
+        let sha = hex_sha(&std::fs::read(&old).unwrap());
+        let then = "2026-01-01T00:00:00Z";
+        let seen = serde_json::json!({&old: {"sha256": sha, "size": 1, "mtime": 1, "first_seen": then, "last_seen": then}});
+        std::fs::create_dir_all(&m.1.dir).unwrap();
+        std::fs::write(m.1.inventory_path(), seen.to_string()).unwrap();
+        let proof = |signed: &[(&str, &str)], watched: &[&str]| Proof {
+            signed: Some(crate::trust::Manifest {
+                version: 1,
+                signed_at: now(),
+                files: signed.iter().map(|(path, sha)| (path.to_string(), sha.to_string())).collect(),
+                files_as: BTreeMap::new(),
+            }),
+            watch: crate::trust::WatchList { files: Some(watched.iter().map(|f| f.to_string()).collect()), dirs: None },
+        };
+        let e = m.quarantine(None, &new).entry;
+        assert_eq!(proof(&[], &[]).check(&e), None, "nothing knows the new place");
+        let e = m.quarantine(None, &old).entry;
+        assert_eq!(places(&e), [new.clone(), old.clone()]);
+        assert!(proof(&[], &[]).check(&e).is_some_and(|why| why.contains("(Heimdall's inventory)")));
+        // the second place is one that is watched, or the owner signed another content for it
+        assert_eq!(proof(&[], &[&old]).check(&e), None);
+        assert_eq!(proof(&[(&old, "another")], &[]).check(&e), None);
+        assert!(proof(&[(&old, &sha)], &[&new]).check(&e).is_some_and(|why| why.contains("signed exactly this content")));
     }
 
     /// An account can put the same content in any number of places: a few are named.

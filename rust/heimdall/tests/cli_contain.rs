@@ -529,7 +529,11 @@ fn a_crowd_keeps_nobody_running() {
 /// HEI-119: what cannot be looked at, asked or done is no "nobody is left".
 #[test]
 fn what_cannot_be_told_did_not_hold() {
-    let cases: [(&str, &str, String, &str); 8] = [
+    // (one hands on to the next: whatever is listed has ended, and it is another one each time)
+    let slips = "S=\"$R/sys/fs/cgroup/system.slice/sarina-service.service\"\nmkdir -p \"$S\"\n: > \"$S/cgroup.kill\"\n\
+         echo 900000 > \"$S/cgroup.procs\"\n(n=900000; while n=$((n + 1)); do echo $n > \"$S/next\"; mv \"$S/next\" \"$S/cgroup.procs\"; \
+         done </dev/null >/dev/null 2>&1 &)\n";
+    let cases: [(&str, &str, String, &str); 9] = [
         ("no", "echo 'Access denied' >&2\nexit 1\n", SARINA.into(), "stopped: exit status 1: Access denied"),
         ("hangs", "sleep 300\n", SARINA.into(), "systemd did not say whether Sarina's services are stopped: no answer within 20 seconds"),
         ("missing", "", format!("{SARINA}mount --bind /dev/null \"$R/usr/bin/systemctl\"\n"), "systemctl did not start: permission denied"),
@@ -546,6 +550,7 @@ fn what_cannot_be_told_did_not_hold() {
             format!("{SARINA}(while :; do chroot \"$R\" /tmp/sarina || :; sleep 0.1; done </dev/null >/dev/null 2>&1 &)\n"),
             "Sarina process still running: sarina (",
         ),
+        ("slips", "exit 0\n", slips.into(), "in Sarina's services processes start and end faster than they can be looked at (10 looks)"),
         ("lock", "exit 0\n", format!("{SARINA}mount -t tmpfs -o ro none \"$R/etc/heimdall\"\n"), "the lock could not be written: open "),
         // (any account can keep a disk busy; she runs on for a second for it, and the second try has longer)
         ("disk", "exit 0\n", format!("{SARINA}{}", slow_disk()), "the lock could not be written: no answer within 30 seconds"),
@@ -556,7 +561,7 @@ fn what_cannot_be_told_did_not_hold() {
                 let r = Root::new(&format!("contain-{name}"));
                 trust(&r);
                 r.tool("systemctl", systemctl);
-                let stops = !["proc", "again"].contains(name);
+                let stops = !["proc", "again", "slips"].contains(name);
                 let watch = if stops { watch("sarina") } else { String::new() };
                 let o = Opts { setup: format!("{setup}{watch}"), timeout: std::time::Duration::from_secs(400), ..opts("") };
                 let out = r.run(&rust_bin(), &["contain", "now"], &o);

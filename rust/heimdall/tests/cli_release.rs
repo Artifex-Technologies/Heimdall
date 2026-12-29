@@ -541,8 +541,8 @@ fn where_the_held_file_cannot_go_back_its_signed_copy_is_laid() {
     assert_eq!(as_it_is(&r), ["0:0 750", "1000:1000 644"]);
 }
 
-/// The proof is looked for at the first place only, and that can be any account's copy of the program: the signed place gets its copy, a
-/// line tells of both, and an entry that an older heimdalld wrote says no less.
+/// The first place can be any account's copy of the program: the signature for the second one is proof enough, and both get it back, by
+/// an entry that an older heimdalld wrote too. While it stays held, a line tells of both.
 #[test]
 fn a_signed_place_that_is_not_the_first_one_is_not_left_empty() {
     let (theirs, program) = ("/home/mallory/run", "/opt/agent/run");
@@ -579,7 +579,13 @@ fn a_signed_place_that_is_not_the_first_one_is_not_left_empty() {
         }
         r.write(INDEX, serde_json::to_vec(&made).unwrap()).write(LOCK, "");
         let o = heimdalld(&r, &["contain", "release"]);
-        assert!(o.code == 0 && told(&o, "") && was(&r, program).starts_with("0:0 755 ") && !there(&r, theirs), "older: {older}, {o:?}");
+        // (one that does not say whose file it was takes it for theirs, which does not go into root's empty folder: the signed copy does)
+        let of = |p: &str| match (older, p == program) {
+            ("copies_as", true) => format!("restored {p} (it was deleted)\n"),
+            _ => format!("put back {p} (proof: the owner signed exactly this content (trust list))\n"),
+        };
+        let back = [theirs, program].iter().all(|p| o.stdout.contains(&of(p)) && there(&r, p));
+        assert!(o.code == 0 && back && was(&r, program).starts_with("0:0 755 "), "older: {older}, {o:?}");
     }
 }
 

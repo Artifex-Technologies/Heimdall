@@ -87,7 +87,7 @@ func (d *LimboGuestDetector) Inspect(e Event) []Finding {
 		}
 		return finding(SeverityCritical, "guest %q base image failed checksum verification: %s", g, e.Fields["reason"])
 	case "gate.blocked":
-		return finding(SeverityWarning, "guest %q blocked by the Windows license gate: %s", g, e.Fields["reason"])
+		return finding(SeverityWarning, "Limbo did not let guest %q start: %s", g, e.Fields["reason"])
 	case "wine.start":
 		// limbo wine runs as the person, in bubblewrap: Wine is no security boundary, and there is no guest to restrict
 		sha := e.Fields["sha256"]

@@ -185,7 +185,11 @@ impl Pair {
             std::thread::sleep(std::time::Duration::from_millis(1010 - ms.min(1000)));
         }
         let g = norm(&self.rg.run(&self.go, args, o));
-        let r = as_go_asks(norm(&self.rr.run(&rust_bin(), args, o)));
+        let mut r = as_go_asks(norm(&self.rr.run(&rust_bin(), args, o)));
+        if args[..] == ["immunity", "list"] {
+            // not 1:1 on purpose: Go names the first place of a held file only (HEI-132)
+            r.stdout = r.stdout.lines().map(|l| l.split(" (also from ").next().unwrap().to_owned() + "\n").collect();
+        }
         assert_same(&format!("{args:?}"), &g, &r);
         let (a, b): (std::collections::BTreeMap<_, _>, std::collections::BTreeMap<_, _>) =
             (snapshot(&self.rg).into_iter().collect(), snapshot(&self.rr).into_iter().collect());
@@ -1758,6 +1762,27 @@ fn a_proof_is_enough_only_where_there_is_no_clamav() {
     assert!(o.code == 0 && r.read(file).as_ref() == Some(&before), "{o:?}");
     let o = ask(&held[1], &none);
     assert!(o.stdout.contains(&format!("(Heimdall's inventory)): {other}\n")) && r.read(other).is_some(), "{o:?}");
+}
+
+/// The list names the other places a held file goes back to, a few of them.
+#[test]
+fn the_list_names_every_place_of_a_held_file() {
+    let r = Root::new("imm-list-places");
+    system(&r);
+    let names = ["one.sh", "two.sh", "three.sh", "four.sh", "five.sh"];
+    let held = |names: &[&str]| {
+        for n in names {
+            r.write(&format!("/home/owner/Downloads/{n}"), filler("the same in each"));
+        }
+        hold_each(&r, names);
+        r.run(&rust_bin(), &["immunity", "list"], &Opts::default()).stdout
+    };
+    let at = |n: &str| format!("/home/owner/Downloads/{n}");
+    let said = held(&names[..2]);
+    assert!(said.contains(&at("one.sh")) && said.contains(&format!("(also from {})", at("two.sh"))), "{said}");
+    let said = held(&names[2..]);
+    let more = format!("(also from {}, {}, {} and 1 more)", at("two.sh"), at("three.sh"), at("four.sh"));
+    assert!(said.contains(&more), "{said}");
 }
 
 /// Finding 5: an entry somebody was stopped at removing the file of says so only while that very file is there.
