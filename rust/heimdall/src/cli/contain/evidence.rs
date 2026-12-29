@@ -1191,9 +1191,11 @@ fn too_large(f: &str) -> Part {
 /// suspect unless trust is off.
 fn behaviour_files(c: &mut Collection, accounts: &Accounts) {
     let ts = crate::trust::Store::new(crate::trust::DEFAULT_DIR);
-    let Ok(m) = ts.load() else {
-        c.notes.push((c.names.len() + 1, "no signed list (heimdalld trust init): her behaviour files could not be compared".into()));
-        return;
+    let m = match ts.load() {
+        Ok(m) => m,
+        Err(e) => {
+            return c.notes.push((c.names.len() + 1, format!("{}: her behaviour files could not be compared", super::no_list(&e))));
+        }
     };
     let (m, hold) = (std::sync::Arc::new(m), ts.mode() != "off");
     // first how large each is, then the smallest first: an account can make files of any size and any number

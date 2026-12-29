@@ -264,7 +264,8 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   "gid": N}` for each path (numbers in decimal, the mode without setuid, setgid and the sticky bit): what the file had when it was
   signed, and what `restore` gives it. A reader that does not know it passes over it (Go, Sarina), and the signature covers it as
   all of the file. An older list has none, and neither has one after Go or an older heimdalld signed it again: `restore` then goes
-  by the kind (0755 for a program, else 0644). `restore` names on standard error what it leaves because it is held (`not restored:
+  by the kind (0755 for a program, else 0644). Since 2026-12-28 (HEI-137) `verify` says `CHANGED` and `restore` puts back also what
+  has the signed content but not the mode or the owner in `files_as`. `restore` names on standard error what it leaves because it is held (`not restored:
   PATH: WHY`) and then ends with 1;
   `heimdalld origin IP...` prints `IP  ORIGIN` lines; `heimdalld maintenance on|off|status`; `heimdalld scan-files` prints
   `INFECTED PATH: SIGNATURE` lines with exit codes 0 (nothing found), 1 (found), 2 (it did not run, or a file could not be

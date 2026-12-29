@@ -299,7 +299,14 @@ fn run(args: &[String]) -> i32 {
                         }
                     }
                     Err(_) => continue,
-                    Ok(s) if m.matches(&f, s) => "ok       ",
+                    Ok(s) if m.matches(&f, s) => match std::str::from_utf8(&f).ok().and_then(|p| m.files_as.get(&f)?.differs(p)) {
+                        None => "ok       ",
+                        Some(how) => {
+                            bad += 1;
+                            eprintln!("only its mode or owner was changed: {}: {how}", crate::gotext::escaped(&crate::gotext::lossy(&f)));
+                            "CHANGED  "
+                        }
+                    },
                     Ok(_) if m.has(&f) => {
                         bad += 1;
                         "CHANGED  "

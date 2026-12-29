@@ -55,6 +55,11 @@ release`. That can fail: its copy in quarantine is damaged, or it was root's in 
 nothing. Then `heimdalld immunity forget` lets go of it, and after that `trust restore` lays the signed copy. The line names all three
 commands. `heimdalld contain release` lays that copy by itself.
 
+A file whose content is as signed but whose mode or owner was changed is `CHANGED` too, with a line on standard error that says how,
+and `restore` gives it back what it had (since 2026-12-28, HEI-137; only for a file signed since 2026-12-24, as the older lists do not
+say). A file of root's in a folder that an account can write to comes back as that account's: then that is right too. The file watch
+goes by the content alone, so a change of the mode raises no alert by itself. Two restores at once take turns.
+
 It ends within limits also when a folder does not answer: five minutes to read or write one file, and two for all files together that are
 right already but were written within the last minutes, so that they are on the disk. The first file that fails ends it, with its name.
 

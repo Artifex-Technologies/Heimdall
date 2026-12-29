@@ -157,7 +157,10 @@ HEI-97, 2026-12-22, the Rust heimdalld):
 - A request leaves the folder just before it is carried out, one for Sarina too, so a run that is stopped (a shutdown,
   `systemctl stop`) leaves what it has not come to for the next run, and none is run twice. What was under way at that moment
   is lost; for Sarina's the journal has the line that she was asked. With `heimdall-requests.path` running, the next run
-  starts two seconds later: to keep the queue still, stop that unit too.
+  starts two seconds later: to keep the queue still, stop that unit too. It stays so (HEI-137): a request that is taken off only when it
+  is done would be run again and again if it is what ends the run. Whoever asked sees that the file is still held, and asks again.
+- A file goes only when its sample and the entry are on the disk, so a power cut cannot take both (since 2026-12-28, HEI-137). One program
+  waits two seconds for that in all: an account can keep the disk busy, and what is taken away may be running.
 - A bad request (not JSON, nothing asked, two things asked, not a SHA-256) is refused and the run goes on. Its name and its
   text are printed quoted, so they cannot pass for a line of Heimdall's.
 - A request starts a run at once; after each run the unit rests for two seconds, and what came meanwhile is the next run's. No
