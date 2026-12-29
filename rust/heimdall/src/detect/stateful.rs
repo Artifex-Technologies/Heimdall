@@ -834,13 +834,9 @@ impl Detector for LimboGuestDetector {
                 };
                 return vec![Finding::new(id, Severity::Critical, summary, e)];
             }
+            // (a license that is missing, a hold, a guest that runs already, no answer from libvirt: the reason says which)
             "gate.blocked" => {
-                return vec![Finding::new(
-                    id,
-                    Severity::Warning,
-                    format!("guest {q} blocked by the Windows license gate: {}", e.f("reason")),
-                    e,
-                )];
+                return vec![Finding::new(id, Severity::Warning, format!("Limbo did not let guest {q} start: {}", e.f("reason")), e)];
             }
             "wine.start" => {
                 // limbo wine runs as the person, in bubblewrap: Wine is no security boundary, and there is no guest to restrict
