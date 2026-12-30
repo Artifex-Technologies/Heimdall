@@ -368,6 +368,17 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   `packaging/net/units/heimdall-dns-names.socket`, `packaging/net/org.heimdall.dns-names.policy`,
   `packaging/net/heimdall-dns-names-off.hook`.
 
+## Taking a file apart (Labyrinth's downloads scan calls Heimdall)
+
+- **What:** `heimdalld examine FILE` (root; the whole path). Exit 0 with the report on standard output (its first line is the path,
+  the second the SHA-256, the size and Limbo's run; then the text the machine printed, untrusted, with everything that does not
+  print written out). Exit 1 with one line on standard error: the file cannot be read, or Limbo is not there, refused or failed.
+  Exit 2 for a usage error or not root. It takes up to 25 minutes. polkit's action `org.heimdall.examine`
+  (`/usr/share/polkit-1/actions/org.heimdall.examine.policy`, `auth_admin`) covers `pkexec /usr/bin/heimdalld examine ...` and
+  nothing else of heimdalld; its file is there exactly when the command is. Under pkexec the file has to belong to `PKEXEC_UID`.
+- **Who:** me, in a terminal; `labyrinth-scan-downloads`, which offers it only where the policy file and Limbo are.
+- **Where:** `rust/heimdall/src/cli/examine.rs`, `packaging/arch/org.heimdall.examine.policy`. Rust only.
+
 ## Limbo's event log (Heimdall reads)
 
 - **What:** Limbo's `events.jsonl` (spec: Limbo's `docs/EVENTS.md`: one JSON object per line with `time`, `kind`, `guest`

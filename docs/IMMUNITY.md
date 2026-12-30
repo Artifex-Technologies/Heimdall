@@ -440,6 +440,20 @@ at a limit, not that it knows the file: `heimdalld immunity` (Go and Rust) repor
 does not confirm it either way, so it stays held, never listed as known to ClamAV under that name. In the Rust heimdalld it is no
 answer: the file stays `unscanned`, and is asked about again.
 
+## A file that is not held
+
+`sudo heimdalld examine FILE` (HEI-35, 2026-12-29; the Rust heimdalld only) takes a file apart as a held one is (step 3 at the top):
+Limbo's sealed `malware-analysis` machine, no route out, nothing of the file is run, the machine destroyed afterwards. The file
+stays where it is, no entry is made, and the report is printed: hints, not a verdict.
+
+- Labyrinth OS's downloads scan offers it on its warning about a find it is not certain of, through pkexec. The password is the
+  one confirmation (polkit's `org.heimdall.examine`, asked for every time). Through pkexec only a file of the account that asked
+  is read: root would read any, and the report tells what is in it.
+- No link is followed on the path. At most 64 MiB, which is what Limbo takes.
+- What was read from the file is a stranger's text: what does not print is written out, so it neither moves the cursor nor starts a
+  line that looks like ours.
+- Without Limbo, or when it refuses, one line says so and the exit code is 1.
+
 ## Limits
 
 - A rule is only as good as its strings: one taken from a common library would match harmless programs. The test catches

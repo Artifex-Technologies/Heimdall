@@ -1896,6 +1896,16 @@ impl Limbo {
 
     /// Go's `Limbo.run`: what the analysis became (an Analysis value).
     fn run(&self, st: &Store, sha: &str) -> Val {
+        self.take_apart(st.sample_bytes(sha), &format!("{sha}.sample"))
+    }
+
+    /// An analysis of this file, which is no sample of the store's: its status, Limbo's run, the error and the output. `name`: what
+    /// the copy is called in Limbo's inbox meanwhile.
+    pub fn examine(&self, sample: &[u8], name: &str) -> (String, String, String, String) {
+        analysis_fields(&self.take_apart(Ok(sample.to_vec()), name))
+    }
+
+    fn take_apart(&self, sample: Result<Vec<u8>, String>, name: &str) -> Val {
         let mut a = gostruct::zero(analysis_ty());
         let at = analysis_ty();
         set(at, &mut a, "time", Val::Time(now()));
@@ -1905,12 +1915,11 @@ impl Limbo {
             set(at, &mut a, "error", Val::Str(msg));
             a
         };
-        let b = match st.sample_bytes(sha) {
+        let b = match sample {
             Ok(b) => b,
             Err(e) => return fail(a, "failed", format!("the sample could not be read: {e}")),
         };
-        let name = format!("{sha}.sample");
-        let path = crate::gopath::join(&[&self.inbox, &name]);
+        let path = crate::gopath::join(&[&self.inbox, name]);
         if let Err(e) = crate::gopath::write_file(&path, &b, 0o600) {
             return fail(a, "unavailable", format!("Limbo's inbox: {e} (is Limbo installed and running?)"));
         }
@@ -1926,7 +1935,7 @@ impl Limbo {
         body.push_str(",\"profile\":");
         crate::gojson::write_str(&mut body, &self.profile);
         body.push_str(",\"sample\":");
-        crate::gojson::write_str(&mut body, &name);
+        crate::gojson::write_str(&mut body, name);
         body.push_str(",\"timeout_seconds\":900}");
         let (status, rb) = match self.call("POST", "/v1/sample-runs", Some(&body)) {
             Ok(r) => r,

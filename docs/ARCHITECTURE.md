@@ -611,7 +611,8 @@ switches its signature updates on, since 2026-11-05); without it the command say
   priority, after any game, each package once per version, and the daemon raises a critical `package-malware` alert for
   each file ClamAV knows. What is left out and why: [IMMUNITY.md](IMMUNITY.md), "Packages pacman installs"; the packages
   an OS's rules leave out (`/etc/heimdall/pkgscan-skip.d`, LykanOS's security tools) are named in each scan's summary.
-- **Not built:** sending suspicious unknowns to a Limbo guest, and the exclusions list in Settings.
+- **A find ClamAV is not certain of** can be taken apart in Limbo's sealed machine, one file at a time and only when I say so
+  (HEI-35): `heimdalld examine FILE`, [IMMUNITY.md](IMMUNITY.md), "A file that is not held".
 
 ## Limbo guests: lifecycle, network, exchange
 

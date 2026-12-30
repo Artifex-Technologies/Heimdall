@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- "Examine in Limbo" on the downloads scan's warning: `pkexec /usr/bin/heimdalld examine FILE`. pkexec picks this action by the
+     program and its first argument (exec.argv1), so only `heimdalld examine` gets it. An administrator's password each time: it
+     is what confirms that the file goes to a sealed machine. The scan offers it only where this file is. -->
+<policyconfig>
+  <vendor>Heimdall</vendor>
+  <action id="org.heimdall.examine">
+    <description>Take a file apart in a sealed machine</description>
+    <message>Authentication is required to send a copy of the file to one of Limbo's sealed machines and read what is in it</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/heimdalld</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">examine</annotate>
+  </action>
+</policyconfig>
