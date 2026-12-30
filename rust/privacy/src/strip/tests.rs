@@ -229,7 +229,7 @@ fn kinds_are_read_from_content() {
     assert_eq!(k(&samples::mp3()), Some(Kind::Mp3));
     assert_eq!(k(&samples::flac()), Some(Kind::Flac));
     assert_eq!(k(&samples::wav()), Some(Kind::Wav));
-    assert_eq!(k(b"just text"), None);
+    assert_eq!(k(b"just text"), Some(Kind::Text));
     assert_eq!(kind(b"\0\0\0\x18ftypisom\0\0\0\0", || None, true), Some(Kind::Media("mp4")));
     assert_eq!(kind(b"\0\0\0\x18ftypisom\0\0\0\0", || None, false), None, "without ffmpeg");
 }
@@ -336,5 +336,236 @@ fn video_loses_its_location() {
     let text = String::from_utf8_lossy(&p.stdout);
     assert!(!text.contains("48.8584") && !text.contains("Secret"), "{text}");
     assert!(text.contains("mpeg4"), "the same picture stream");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A text cleaned as a file, and what the list says.
+fn text(s: &str) -> (String, String) {
+    let mut r = vec![];
+    let out = clean(Kind::Text, s.as_bytes(), &mut r).unwrap();
+    let mut again = vec![];
+    assert_eq!(clean(Kind::Text, &out, &mut again).unwrap(), out);
+    assert!(again.is_empty(), "a clean copy has nothing more to remove: {again:?}");
+    (String::from_utf8(out).unwrap(), r.join("; "))
+}
+
+#[test]
+fn a_text_loses_what_nobody_sees_and_keeps_every_word() {
+    let (out, said) =
+        text("The\u{200B} quick\u{200B} bro\u{200D}wn\u{2060} fox\u{FEFF}, co\u{AD}operative\u{FE0F}.\r\n\tNext\u{A0}line \u{2009}\r\n");
+    assert_eq!(out, "The quick brown fox, cooperative.\r\n\tNext\u{A0}line \u{2009}\r\n");
+    assert_eq!(
+        said,
+        "Invisible characters in the text (2 zero-width spaces, 1 zero-width joiner, 1 word joiner, 1 byte order mark inside the text, \
+         1 soft hyphen, 1 variation selector)"
+    );
+    // a message written in tags, and one in selectors behind an ordinary letter or an emoji
+    let hidden: String = "copy 4711".bytes().map(|b| char::from_u32(0xE0000 + b as u32).unwrap()).collect();
+    assert_eq!(text(&format!("Hello{hidden} there")), ("Hello there".into(), "Invisible characters in the text (9 tags)".into()));
+    let (out, said) = text("a\u{E0101}\u{E0120}\u{FE03} 😀\u{FE0F}\u{FE01}\u{E0155}");
+    assert_eq!((out.as_str(), said.contains("5 variation selectors")), ("a 😀\u{FE0F}", true), "{said}");
+    // nothing there: the same bytes, and no word about it
+    let plain = "Ünïcode — “quotes”, 1 000 €\n";
+    assert_eq!(text(plain), (plain.into(), String::new()));
+}
+
+#[test]
+fn what_a_script_or_an_emoji_needs_stays() {
+    for (what, s) in [
+        ("Persian", "می\u{200C}خواهم کتاب\u{200C}ها را بخوانم، PDF\u{200C}ها"),
+        ("Arabic with a mark for the direction", "النص C++\u{200E} هنا\u{200F}!"),
+        ("Hindi", "क्\u{200D}ष और क्\u{200C}ष"),
+        ("Sinhala", "ශ්\u{200D}රී ලංකා"),
+        ("Bengali", "র\u{200D}্যাব"),
+        ("Hebrew", "שלום \u{200E}(abc)\u{200F} וגם בְּ\u{34F}ֽ"),
+        ("Thai", "ภาษา\u{200B}ไทย"),
+        ("Khmer", "ភាសា\u{200B}ខ្មែរ"),
+        ("Mongolian", "ᠮᠣᠩᠭᠣᠯ\u{180E}ᠠ ᠨ\u{180B}"),
+        (
+            "a family, a flag, a heart",
+            "👩\u{200D}👩\u{200D}👧 🏳\u{FE0F}\u{200D}🌈 ❤\u{FE0F}\u{200D}🔥 👩🏽\u{200D}💻 1\u{FE0F}\u{20E3} ☎\u{FE0E}",
+        ),
+        ("England", "🏴\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"),
+        ("a Japanese name's own form", "葛\u{E0100}城市"),
+        ("a script letter and a slashed zero", "\u{1D49C}\u{FE00} 0\u{FE00} ∩\u{FE00}"),
+        ("old Korean", "\u{115F}\u{1161}\u{11AB}"),
+    ] {
+        assert_eq!(text(s), (s.to_string(), String::new()), "{what}");
+    }
+    // one is enough, and only where it has a part
+    assert_eq!(text("می\u{200C}\u{200C}\u{200D}خواهم").0, "می\u{200C}خواهم");
+    assert_eq!(text("👩\u{200D}💻\u{200D} and\u{200D} so").0, "👩\u{200D}💻 and so");
+    assert_eq!(text("ภาษา\u{200B}ไทย and\u{200B} so").0, "ภาษา\u{200B}ไทย and so");
+    // more tags than a region has, or without their end: a message behind a flag
+    assert_eq!(text("🏴\u{E0067}\u{E0062}\u{E0065}!").0, "🏴!");
+    assert_eq!(text(&format!("🏴{}\u{E007F}!", "\u{E0061}".repeat(7))).0, "🏴!");
+    // direction marks go from the lines that have nothing to turn, not from the others
+    assert_eq!(text("if access\u{202E} level\u{2066} {\nשלום\u{200F}!\n").0, "if access level {\nשלום\u{200F}!\n");
+}
+
+#[test]
+fn a_text_file_comes_back_the_way_it_was_written() {
+    // the mark at the start stays, one inside goes
+    let mut r = vec![];
+    assert_eq!(clean(Kind::Text, "\u{FEFF}a\u{FEFF}b".as_bytes(), &mut r).unwrap(), "\u{FEFF}ab".as_bytes());
+    // UTF-16 in both orders, with a character of two units
+    for little in [true, false] {
+        let write =
+            |s: &str| -> Vec<u8> { s.encode_utf16().flat_map(|u| if little { u.to_le_bytes() } else { u.to_be_bytes() }).collect() };
+        let d = write("\u{FEFF}Hal\u{200B}lo 😀\r\n");
+        assert_eq!(kind(&d, || None, false), Some(Kind::Text));
+        assert_eq!(kind(&d[..15], || None, false), Some(Kind::Text), "cut in the middle of a character");
+        assert_eq!(clean(Kind::Text, &d, &mut vec![]).unwrap(), write("\u{FEFF}Hallo 😀\r\n"));
+        assert!(clean(Kind::Text, &d[..d.len() - 1], &mut vec![]).is_err());
+    }
+    // what is no plain text, or keeps its maker somewhere else
+    let k = |d: &[u8]| kind(d, || None, false);
+    assert_eq!(k("grün".as_bytes()), Some(Kind::Text));
+    assert_eq!(k(&"grün".as_bytes()[..3]), Some(Kind::Text), "cut in the middle of a character");
+    for d in [&b""[..], b"gr\xFCn", b"a\0b", b"{\\rtf1 {\\info {\\author x}}}", b"%!PS-Adobe-3.0", b"<?xml version=\"1.0\"?>\n<svg x=\"\">"]
+    {
+        assert_eq!(k(d), None, "{d:?}");
+    }
+    assert!(clean(Kind::Text, b"text, then \xFF\xFE", &mut vec![]).unwrap_err().contains("not UTF-8"));
+}
+
+/// A ZIP-based sample with other words in one part.
+fn with_part(z: &[u8], name: &str, body: &str) -> Vec<u8> {
+    let a = zip::read(&z).unwrap();
+    let mut w = zip::Writer::new(vec![]);
+    let mut budget = 1 << 30;
+    for e in a.entries.iter().filter(|e| e.name != name.as_bytes()) {
+        w.file(&e.name, &zip::content(&z, e, 1 << 26, &mut budget).unwrap(), e.name == b"mimetype").unwrap();
+    }
+    w.file(name.as_bytes(), body.as_bytes(), false).unwrap();
+    w.finish().unwrap()
+}
+
+fn part(z: &[u8], name: &str) -> String {
+    let a = zip::read(&z).unwrap();
+    String::from_utf8(zip::content(&z, a.find(name).unwrap(), 1 << 26, &mut { 1 << 30 }).unwrap()).unwrap()
+}
+
+#[test]
+fn documents_lose_invisible_characters_in_their_text_only() {
+    // Word: a Persian word over two runs keeps its joiner, a name and a field code stay as they are
+    let doc = "<?xml version=\"1.0\"?><w:document><w:body><w:p><w:r><w:t>He\u{200B}llo &amp;&#x200B;&#8203; </w:t></w:r><w:r><w:t>می</w:t></w:r>\
+               <w:r><w:rPr><w:b/></w:rPr><w:t>\u{200C}خواهم</w:t></w:r></w:p><w:p><w:bookmarkStart w:name=\"a\u{200B}b\"/>\
+               <w:instrText>REF a\u{200B}b</w:instrText><m:t>sin\u{2061}x</m:t><w:t xml:space=\"preserve\"> b\u{202E}c</w:t></w:p></w:body></w:document>";
+    let mut r = vec![];
+    let out = clean(Kind::Office, &with_part(&samples::docx(false), "word/document.xml", doc), &mut r).unwrap();
+    assert!(has(&r, "Invisible characters in the text (3 zero-width spaces, 1 direction mark)"), "{r:?}");
+    let want = doc.replace("He\u{200B}llo &amp;&#x200B;&#8203; ", "Hello &amp; ").replace("b\u{202E}c", "bc");
+    assert_eq!(part(&out, "word/document.xml"), want);
+    let mut again = vec![];
+    clean(Kind::Office, &out, &mut again).unwrap();
+    assert!(again.is_empty(), "{again:?}");
+
+    // Excel: the words, not the formula that names a sheet
+    let sheet = "<worksheet><c><f>'A\u{200B}'!B1</f><v>1</v></c><c><is><t>in\u{200B}line</t></is></c></worksheet>";
+    let mut r = vec![];
+    let out = clean(Kind::Office, &with_part(&samples::docx(false), "xl/worksheets/sheet1.xml", sheet), &mut r).unwrap();
+    assert_eq!(part(&out, "xl/worksheets/sheet1.xml"), sheet.replace("in\u{200B}line", "inline"));
+
+    // OpenDocument
+    let content = "<?xml version=\"1.0\"?><office:text><text:p text:style-name=\"x\u{200B}\">On<text:span>\u{200B}e</text:span>\
+                   <text:s/>ภาษา\u{200B}ไทย<!-- a\u{200B} --></text:p></office:text>";
+    let mut r = vec![];
+    let out = clean(Kind::OpenDocument, &with_part(&samples::odt(false), "content.xml", content), &mut r).unwrap();
+    assert!(has(&r, "(1 zero-width space)"), "{r:?}");
+    assert_eq!(part(&out, "content.xml"), content.replace("<text:span>\u{200B}e", "<text:span>e"));
+}
+
+#[test]
+fn content_credentials_are_named_and_gone() {
+    let store = {
+        let mut b = b"\0\0\0\x40jumb\0\0\0\x20jumdc2pa\0\x11\0\x10".to_vec();
+        b.extend_from_slice(b"signed by Jane Roe with FakeCam");
+        b
+    };
+    let check = |k: Kind, d: &[u8]| {
+        let mut r = vec![];
+        let out = clean(k, d, &mut r).unwrap();
+        assert!(r.iter().any(|x| x == CREDENTIALS), "{k:?}: {r:?}");
+        no_secret(&out);
+        let mut again = vec![];
+        clean(k, &out, &mut again).unwrap();
+        assert!(!has(&again, "Content credentials"), "{k:?}: {again:?}");
+        out
+    };
+    // JPEG: an APP11 segment of JPEG's box kind, its number and place in the row before the box
+    let mut j = samples::jpeg();
+    let mut seg = vec![0xFF, 0xEB];
+    seg.extend_from_slice(&((2 + 8 + store.len()) as u16).to_be_bytes());
+    seg.extend_from_slice(b"JP\0\x01\0\0\0\x01");
+    seg.extend_from_slice(&store);
+    j.splice(2..2, seg);
+    check(Kind::Jpeg, &j);
+    // PNG: a chunk of its own, before the picture data
+    let mut p = samples::png();
+    p.splice(33..33, image::png_chunk(b"caBX", &store));
+    check(Kind::Png, &p);
+    // WebP
+    let mut w = samples::webp();
+    w.extend_from_slice(b"C2PA");
+    w.extend_from_slice(&(store.len() as u32).to_le_bytes());
+    w.extend_from_slice(&store);
+    w.resize(w.len().next_multiple_of(2), 0);
+    let n = (w.len() - 8) as u32;
+    w[4..8].copy_from_slice(&n.to_le_bytes());
+    check(Kind::Webp, &w);
+    // HEIF: a box of its own at the end, with a short and with a long size; nothing moves
+    let mut body = CREDENTIALS_BOX.to_vec();
+    body.extend_from_slice(b"\0\0\0\0manifest\0\0\0\0\0\0\0\0\0");
+    body.extend_from_slice(&store);
+    let mut short = (8 + body.len() as u32).to_be_bytes().to_vec();
+    short.extend_from_slice(b"uuid");
+    let mut long = b"\0\0\0\x01uuid".to_vec();
+    long.extend_from_slice(&(16 + body.len() as u64).to_be_bytes());
+    for head in [short.clone(), long] {
+        let mut h = samples::heic();
+        h.extend_from_slice(&head);
+        h.extend_from_slice(&body);
+        let out = check(Kind::Heif, &h);
+        assert_eq!(out.len(), h.len());
+        assert_eq!(kind(&out, || None, false), Some(Kind::Heif));
+    }
+    // PDF: an attached file, found by its name for it and by how it begins
+    let bytes = String::from_utf8(store.clone()).unwrap();
+    for relation in ["/AFRelationship /C2PA_Manifest", ""] {
+        let file = format!("<< /Type /EmbeddedFile /Length {} >>\nstream\n{bytes}\nendstream", bytes.len());
+        let d = samples::pdf_from(
+            &[
+                "<< /Type /Catalog /Pages 2 0 R /AF [4 0 R] >>",
+                "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>",
+                &format!("<< /Type /Filespec {relation} /F (manifest.c2pa) /EF << /F 5 0 R >> >>"),
+                &file,
+            ],
+            "",
+        );
+        verify_pdf(&check(Kind::Pdf, &d)).unwrap();
+    }
+    // MP4
+    if !media::available() {
+        eprintln!("ffmpeg/ffprobe are not installed: skipped");
+        return;
+    }
+    let d = scratch("credentials");
+    let input = d.join("clip.mp4");
+    let st = std::process::Command::new("ffmpeg")
+        .args(["-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=32x32:rate=5:duration=1", "-c:v", "mpeg4"])
+        .args(["-fflags", "+bitexact", "-flags:v", "+bitexact"])
+        .arg(&input)
+        .status()
+        .unwrap();
+    assert!(st.success());
+    let mut m = std::fs::read(&input).unwrap();
+    m.extend_from_slice(&short);
+    m.extend_from_slice(&body);
+    std::fs::write(&input, &m).unwrap();
+    let o = run(&input, None, false).unwrap();
+    assert!(o.removed.iter().any(|x| x == CREDENTIALS), "{:?}", o.removed);
+    no_secret(&std::fs::read(o.wrote.unwrap()).unwrap());
     let _ = std::fs::remove_dir_all(&d);
 }

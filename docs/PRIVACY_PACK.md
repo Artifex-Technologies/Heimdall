@@ -131,7 +131,28 @@ hidden temporary name and linked into place only where nothing is, so it never r
 | MP3 | ID3v2 (at the start or end), ID3v1, APE, Lyrics3 | the frames, byte for byte (the encoder's frame for gapless playback included) |
 | FLAC | Vorbis comments, pictures, application data, cue sheets, padding, an ID3 tag before it | STREAMINFO, the seek table, the frames |
 | WAV | LIST/INFO, marker labels, bext (originator, date and time, history), iXML, id3, XMP, private chunks | fmt, fact, cue, smpl, inst, data |
+| Text, Markdown, source code (UTF-8, or UTF-16 with its mark) | invisible characters, below | everything else, byte for byte; the mark a file starts with |
 | MP4, MOV, M4A, 3GP, MKV, WebM, Ogg, Opus, AVI, ASF | with ffmpeg (argv, `file:` before each path, `-c copy`: nothing is encoded again): every tag (the location a phone writes, `©xyz` and `com.apple.quicktime.location.ISO6709`, dates, device, software, titles), chapters, data tracks (a camera's GPS track); ffprobe says first what was there | the picture, sound and subtitle streams, and their languages |
+
+**Invisible characters** (HEI-138, `strip/text.rs`). Put into a text on purpose, they can mark whose copy it is, or hide a message.
+From plain text files, and from the text in Office and OpenDocument files, these go: zero-width spaces, joiners and word joiners,
+byte order marks inside the text, tags, variation selectors, direction marks, soft hyphens and a few rarer ones. The list says how
+many of each: `Invisible characters in the text (3 zero-width spaces, 1 direction mark)`.
+
+- What the writing needs stays, judged where it stands: joiners between the letters of Persian, Arabic, Hindi and their like; the
+  breaks between Thai, Lao, Khmer and Burmese words; direction marks on a line or in a paragraph with right-to-left letters;
+  the joiners and selectors of emoji, the selectors Unicode lists, and the tags of the flags of England, Scotland and Wales. A second one behind
+  it goes. So a mark can still hide where such a character belongs: no program can tell the two apart.
+- The words are never changed, nor any space or quotation mark one can see. Rewriting a text is not part of this.
+- In Office files only the text elements are looked at (`w:t`, `w:delText`, `a:t`, `t`). Formulas, field codes, equations and names
+  refer to each other and stay. A part that unpacks to more than 256 MiB is copied as it is. Text inside a PDF is not looked at.
+- RTF, PostScript and SVG are not offered: they are text inside, but say who made them in places this does not clean.
+- Checked against Unicode's `emoji-test.txt`, `emoji-variation-sequences.txt` and `StandardizedVariants.txt`, and LibreOffice's
+  Persian, Hindi, Arabic, Hebrew, Thai and Sinhala dictionaries (2026-12-30): nothing taken from any of them.
+
+**Content credentials** (C2PA: a signed record of how a file was made and changed, also by which AI program) are named as such in
+the list. They go from JPEG (APP11), PNG (`caBX`), WebP (`C2PA`), HEIF and AVIF (the box stays, empty, so no offset moves), PDF (the
+attached file stays, empty) and MP4 or MOV.
 
 Encrypted PDFs and ZIP files are not changed (the tool says so). Camera raw files (TIFF with sub-pictures), BigTIFF, old-style
 JPEG in TIFF, RF64 and items stored inside a HEIF's own box are refused with a message, never half-cleaned.

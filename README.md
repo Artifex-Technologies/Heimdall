@@ -203,7 +203,7 @@ contact a server as soon as it is opened: an Office document's remote template o
 itself, an SVG or web page loading from outside, a playlist on a server, a shortcut, such files inside a ZIP. It never
 changes the file (a torrent keeps seeding). **Remove hidden info** (`heimdall-strip IN [OUT]`, Minos' right-click menu) writes
 "name (clean).ext" without the GPS position, camera, author, company, template path and the rest: JPEG, PNG, WebP, HEIC,
-TIFF, PDF, Office, OpenDocument, ZIP, MP3, FLAC and WAV by its own code, videos with ffmpeg (streams copied). A shared
+TIFF, PDF, Office, OpenDocument, ZIP, MP3, FLAC, WAV and plain text by its own code, videos with ffmpeg (streams copied). A shared
 **look-alike check** flags names that imitate others ("Vivаldi" with a Cyrillic а). Same package as the private microphone.
 
 ## Commands

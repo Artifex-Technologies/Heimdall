@@ -17,8 +17,8 @@ const HELP: &str = "heimdall-strip: save a copy of a file without its hidden inf
   heimdall-strip --check [--json] IN   only say what would be removed
   heimdall-strip --can IN              exit 0 (and print the kind) when IN can be cleaned, 1 when not
 
-Pictures (JPEG, PNG, WebP, HEIC/AVIF, TIFF), PDF, Office and OpenDocument files, ZIP archives, MP3, FLAC and WAV are cleaned
-by its own code; videos and other sound files (MP4, MOV, M4A, MKV, WebM, Ogg, Opus, AVI) with ffmpeg, streams copied as they are.";
+Pictures (JPEG, PNG, WebP, HEIC/AVIF, TIFF), PDF, Office and OpenDocument files, ZIP archives, MP3, FLAC, WAV and plain text
+(characters nobody sees) are cleaned by its own code; videos and other sound files (MP4, MOV, M4A, MKV, WebM, Ogg, Opus, AVI) with ffmpeg, streams copied as they are.";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();

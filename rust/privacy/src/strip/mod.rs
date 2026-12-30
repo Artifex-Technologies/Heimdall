@@ -2,7 +2,7 @@
 //! where and with what, beside the original as "name (clean).ext". The original is never changed, and the copy never
 //! replaces a file: it is written under a temporary name and linked into place only where nothing is.
 //!
-//! Our own code: JPEG, PNG, WebP, HEIF/AVIF, TIFF, PDF, Office, OpenDocument, ZIP, MP3, FLAC, WAV. ffmpeg (copying the
+//! Our own code: JPEG, PNG, WebP, HEIF/AVIF, TIFF, PDF, Office, OpenDocument, ZIP, MP3, FLAC, WAV, plain text. ffmpeg (copying the
 //! streams, `media.rs`): MP4/MOV/M4A/3GP, Matroska/WebM, Ogg/Opus, AVI, ASF.
 
 pub mod audio;
@@ -10,6 +10,7 @@ pub mod doc;
 pub mod exif;
 pub mod image;
 pub mod media;
+pub mod text;
 
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
@@ -17,6 +18,17 @@ use std::path::{Path, PathBuf};
 
 /// What was taken out, in plain words, each once.
 pub type Removed = Vec<String>;
+
+/// The signed record in a file of how it was made and changed (C2PA), by whichever way its format carries it.
+pub(crate) const CREDENTIALS: &str = "Content credentials (C2PA: how it was made and changed, signed)";
+/// The id of the box that holds them in HEIF, AVIF and MP4.
+pub(crate) const CREDENTIALS_BOX: [u8; 16] =
+    [0xD8, 0xFE, 0xC3, 0xD6, 0x1B, 0x0E, 0x48, 0x3C, 0x92, 0x97, 0x58, 0x28, 0x87, 0x7E, 0xC4, 0x81];
+
+/// Whether bytes are such a record (a JUMBF box that says "c2pa").
+pub(crate) fn is_credentials(d: &[u8]) -> bool {
+    d.get(4..8) == Some(b"jumb") && contains(&d[..d.len().min(256)], b"c2pa")
+}
 
 pub(crate) fn note(r: &mut Removed, s: &str) {
     if !r.iter().any(|x| x == s) && r.len() < 64 {
@@ -39,6 +51,8 @@ pub enum Kind {
     Mp3,
     Flac,
     Wav,
+    /// Text, Markdown, source code: UTF-8, or UTF-16 with its mark.
+    Text,
     /// ffmpeg, with this format.
     Media(&'static str),
 }
@@ -58,6 +72,7 @@ impl Kind {
             Kind::Mp3 => "mp3",
             Kind::Flac => "flac",
             Kind::Wav => "wav",
+            Kind::Text => "text",
             Kind::Media(f) => f,
         }
     }
@@ -101,10 +116,10 @@ pub fn kind(head: &[u8], zip_kind: impl FnOnce() -> Option<Kind>, media: bool) -
     if at(0, b"ID3") || head.len() >= 2 && head[0] == 0xFF && head[1] & 0xE6 == 0xE2 {
         return Some(Kind::Mp3);
     }
-    if media {
-        return media::muxer(head).map(Kind::Media);
+    if let Some(m) = media::muxer(head) {
+        return media.then_some(Kind::Media(m));
     }
-    None
+    text::is_plain(head).then_some(Kind::Text)
 }
 
 fn contains(h: &[u8], n: &[u8]) -> bool {
@@ -145,6 +160,7 @@ pub fn clean(k: Kind, d: &[u8], r: &mut Removed) -> Result<Vec<u8>, String> {
         Kind::Mp3 => audio::mp3(d, r),
         Kind::Flac => audio::flac(d, r),
         Kind::Wav => audio::wav(d, r),
+        Kind::Text => text::plain(d, r),
         Kind::Media(_) => Err("this kind needs ffmpeg".into()),
     }
 }
