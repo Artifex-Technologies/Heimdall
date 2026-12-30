@@ -88,6 +88,8 @@ i 644 LICENSE                                    usr/share/licenses/heimdall/LIC
 # MITRE's terms for the ATT&CK table compiled into heimdalld (docs/ATTACK.md)
 i 644 NOTICE-ATTACK                              usr/share/licenses/heimdall/NOTICE-ATTACK
 i 644 README.md                                  usr/share/doc/heimdall/README.md
+i 644 docs/FEATURES.md                           usr/share/doc/heimdall/FEATURES.md
+i 644 docs/COMMANDS.md                           usr/share/doc/heimdall/COMMANDS.md
 i 644 $p/arch/heimdall.service                   usr/lib/systemd/system/heimdall.service
 i 644 $p/arch/heimdall.sysusers                  usr/lib/sysusers.d/heimdall.conf
 i 644 $p/arch/config.json.example                etc/heimdall/config.json.example
