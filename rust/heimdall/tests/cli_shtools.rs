@@ -1167,6 +1167,49 @@ fn enable_defaults_as_the_script() {
     report("enable_defaults_as_the_script", n);
 }
 
+/// HEI-139: pacman was killed while it installed Heimdall, so its first-install hook never ran. An upgrade switches it on then, and
+/// only then.
+#[test]
+fn missed_first_install() {
+    const SYSTEMCTL: &str = "[ \"$1\" = is-enabled ] || exit 0\nshift; for u; do grep -s \"^$u \" /units | cut -d' ' -f2 | grep . || echo disabled; done\nexit 1\n";
+    let run = |build: &dyn Fn(&Root)| {
+        let r = Root::new("missed");
+        r.tool("systemctl", SYSTEMCTL);
+        build(&r);
+        let o = r.run_as("/usr/bin/heimdall-enable-defaults", &rust_bin(), &["--if-missed"], &Opts::default());
+        let text = o.stdout;
+        assert_eq!(o.code, 0, "{text}");
+        (text, r.calls().lines().filter(|l| l.contains(" enable ")).count())
+    };
+    let (said, enabled) = run(&|_| {});
+    assert!(said.contains("cut short before it was switched on") && enabled == 11, "{enabled}: {said}");
+    // it was on, or somebody chose what is on, or it ran once and was switched off, or the image leaves it off, or nobody can say
+    let nothing: [&dyn Fn(&Root); 6] = [
+        &|r| {
+            r.write("/units", "heimdall.service enabled\n");
+        },
+        &|r| {
+            r.write("/units", "heimdall.service masked\n");
+        },
+        &|r| {
+            r.mkdir("/var/lib/heimdall", 0o750);
+        },
+        &|r| {
+            r.write("/etc/heimdall/defaults-off", "");
+        },
+        &|r| {
+            r.tool("systemctl", "exit 1\n");
+        },
+        &|r| {
+            r.write("/units", "heimdall.service not-found\n");
+        },
+    ];
+    for (n, build) in nothing.iter().enumerate() {
+        let (said, enabled) = run(build);
+        assert_eq!((enabled, said.as_str()), (0, ""), "{n}");
+    }
+}
+
 // ---- 91-heimdall-netid
 
 #[test]
