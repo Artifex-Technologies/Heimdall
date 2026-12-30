@@ -3,6 +3,8 @@
 //!
 //! - threat lists of known malware, botnet and criminal addresses (Spamhaus DROP, FireHOL Level 1, Emerging Threats) and Arch
 //!   Linux's security tracker, daily;
+//! - on a system that has Labyrinth's package key, Labyrinth's security bulletins, signed with that key, daily (HEI-140; the
+//!   script did not have them);
 //! - the Linux kernel's CVE records (osv.dev) with CISA's known-exploited list, weekly;
 //! - the IP databases that say where an address belongs (IPinfo Lite with the owner's token, else DB-IP Lite), monthly.
 //!
@@ -14,6 +16,7 @@
 
 use super::coreutils::{find_fresh, mkdir_p, mktemp_d, mv_f, rm_rf, strerror, warn};
 use super::fetch;
+use crate::audit::pkg;
 use crate::cli::intel;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
@@ -27,6 +30,8 @@ pub const LISTS: [(&str, &str, &str); 5] = [
     ("https://rules.emergingthreats.net/blockrules/compromised-ips.txt", "list", "et-compromised.list"),
     ("https://security.archlinux.org/issues/all.json", "tracker", "arch-security.json"),
 ];
+/// Labyrinth's security bulletins, beside its package lists; ".sig" is their signature.
+pub const BULLETINS_URL: &str = "https://github.com/Artifex-Technologies/Labyrinth_OS/releases/download/packages/security.json";
 pub const KEV_URL: &str = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json";
 pub const OSV_URL: &str = "https://osv-vulnerabilities.storage.googleapis.com/Linux/all.zip";
 pub const IPINFO_URL: &str = "https://ipinfo.io/data/ipinfo_lite.mmdb";
@@ -75,6 +80,35 @@ pub fn months() -> [String; 2] {
 fn readable(p: &Path) -> bool {
     let Ok(c) = std::ffi::CString::new(p.as_os_str().as_bytes()) else { return false };
     unsafe { libc::faccessat(libc::AT_FDCWD, c.as_ptr(), libc::R_OK, libc::AT_EACCESS) == 0 }
+}
+
+/// When FILE was signed, if SIG is a good signature of it by a key in KEYRING: gpgv's status line has the time.
+fn signed_at(keyring: &Path, sig: &Path, file: &Path) -> Option<u64> {
+    let mut gpgv = std::process::Command::new("gpgv");
+    // (GNUPGHOME: gpgv looks for a trust list of its own there; the folder of the files has none)
+    gpgv.args(["--status-fd", "1", "--keyring"]).args([keyring, sig, file]).env("GNUPGHOME", file.parent()?);
+    let out = gpgv.stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?;
+    let said = String::from_utf8_lossy(&out.stdout);
+    let valid = said.lines().find_map(|l| l.strip_prefix("[GNUPG:] VALIDSIG "))?;
+    // the key's fingerprint, the day, the time
+    valid.split(' ').nth(2).filter(|_| out.status.success())?.parse().ok()
+}
+
+/// The bulletins fetched, checked and put in place. A list signed before the one that is here is refused: an old list would hide a
+/// hole. Err: why not.
+fn bulletins(keyring: &Path, new: &Path, intel: &Path) -> Result<(), String> {
+    let with_sig = |dir: &Path| (dir.join(pkg::BULLETINS), dir.join(format!("{}.sig", pkg::BULLETINS)));
+    let ((file, sig), (last, last_sig)) = (with_sig(new), with_sig(intel));
+    if !fetch(BULLETINS_URL, &file, None) || !fetch(&format!("{BULLETINS_URL}.sig"), &sig, None) {
+        return Err("not fetched".into());
+    }
+    let signed = signed_at(keyring, &sig, &file).ok_or("no good signature")?;
+    if signed_at(keyring, &last_sig, &last).is_some_and(|t| signed < t) {
+        return Err("signed before the one that is here".into());
+    }
+    pkg::load_tracker(&s(&file)).map_err(|e| e.to_string())?;
+    mv_f(&file, &last)?;
+    mv_f(&sig, &last_sig)
 }
 
 pub fn main(_args: &[String]) -> i32 {
@@ -138,6 +172,15 @@ pub fn main(_args: &[String]) -> i32 {
             intel_ok = true;
         } else {
             warn(&format!("{ME}: {name} not updated; the last good copy stays"));
+        }
+    }
+
+    // ---- Labyrinth's security bulletins (daily), only where its key is
+    let keyring = env_or("HEIMDALL_BULLETINS_KEYRING", "/usr/share/pacman/keyrings/labyrinth.gpg");
+    if readable(&keyring) {
+        match bulletins(&keyring, &itmp, &intel) {
+            Ok(()) => intel_ok = true,
+            Err(why) => warn(&format!("{ME}: {} not updated ({why}); the last good copy stays", pkg::BULLETINS)),
         }
     }
 

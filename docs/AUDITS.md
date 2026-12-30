@@ -5,12 +5,22 @@ itself: each finding says how to fix it, and Sarina (when installed) explains th
 
 | detector | what | where the data comes from |
 | --- | --- | --- |
-| `package-vulnerability` | an installed package version with a known vulnerability | Arch's security tracker, daily |
+| `package-vulnerability` | an installed package version with a known vulnerability | Arch's security tracker, daily; on Labyrinth also its own security bulletins |
 | `kernel-vulnerability` | an installed kernel with known holes that a newer kernel fixes | the kernel CVE team's records (osv.dev), with CISA's list of vulnerabilities exploited in the wild, weekly |
 | `hardening` | a setting that leaves a known kind of hole open where closing it costs nothing noticeable | this computer (/dev, /sys, /proc, the SSH server's and BlueZ's settings) |
 
 `heimdall-intel-update` does every download (heimdalld never connects off the machine): only public lists are fetched, nothing
 about this computer is sent.
+
+## Labyrinth's bulletins
+
+Holes in Labyrinth's own programs are not in Arch's tracker. Labyrinth publishes them as bulletins, one signed list in the tracker's
+format (`security.json`, in its docs/CONTRACTS.md). `heimdall-intel-update` fetches it once a day where Labyrinth's package key is
+installed (`/usr/share/pacman/keyrings/labyrinth.gpg`), and nowhere else. It takes the list only with a good signature by that key
+(`gpgv`), and never one that was signed before the list that is here, since an old list would hide a hole. The list then lies beside
+the tracker's as `bulletins.json`, and the audit reads both. A finding names the bulletin with its sentence:
+
+> limbo-git 1.1.0-6 has a known High vulnerability (LSB-2027-001: A guest could read a folder): it is fixed in 1.1.0-7 ...
 
 ## Kernel holes
 

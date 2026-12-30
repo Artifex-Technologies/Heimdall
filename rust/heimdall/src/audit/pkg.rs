@@ -135,6 +135,27 @@ pub fn load_tracker(path: &str) -> Result<Vec<Group>, AuditError> {
     gojson::unmarshal(&b, Vec::<Group>::new()).map_err(|e| AuditError::other(format!("the security tracker file is not readable: {e}")))
 }
 
+/// Labyrinth's own security bulletins (HEI-140), in the tracker's format, beside the tracker's file: only
+/// `heimdall-intel-update` writes it, after it checked the signature.
+pub const BULLETINS: &str = "bulletins.json";
+
+/// The tracker and, where there are any, the bulletins. The audit needs the tracker; bulletins that cannot be read are left out.
+pub fn load_all(tracker: &str) -> Result<Vec<Group>, AuditError> {
+    let mut groups = load_tracker(tracker)?;
+    let beside = std::path::Path::new(tracker).with_file_name(BULLETINS);
+    groups.extend(beside.to_str().and_then(|p| load_tracker(p).ok()).unwrap_or_default());
+    Ok(groups)
+}
+
+/// The words in brackets after "known vulnerability": the tracker's entry with its CVEs, or a bulletin with its sentence.
+pub fn about(advisory: &str, cves: &str, type_: &str, between: &str) -> String {
+    if advisory.starts_with("LSB-") {
+        format!("{advisory}: {type_}")
+    } else {
+        format!("{advisory}{between}{cves}")
+    }
+}
+
 fn rank(sev: &str) -> i32 {
     match gotext::to_lower(sev).as_str() {
         "critical" => 4,
@@ -181,7 +202,7 @@ pub struct Watcher {
 
 impl Watcher {
     pub fn poll(&self) -> Result<Vec<Event>, AuditError> {
-        let groups = load_tracker(&self.tracker_path)?;
+        let groups = load_all(&self.tracker_path)?;
         let inst = installed(&self.pacman_db).map_err(|e| AuditError::io("open", &self.pacman_db, &e))?;
         let seen = read_seen(&self.state_path);
         let now = Time::now();
@@ -198,12 +219,11 @@ impl Watcher {
             let installed = gotext::lossy(&f.installed);
             let cves = f.group.issues.as_deref().unwrap_or_default().join(" ");
             let text = format!(
-                "{} {} is installed and has a known {} vulnerability ({}, {}; {})",
+                "{} {} is installed and has a known {} vulnerability ({}; {})",
                 f.package,
                 installed,
                 gotext::to_lower(&f.group.severity),
-                f.group.name,
-                cves,
+                about(&f.group.name, &cves, &f.group.type_, ", "),
                 fix
             );
             let fields = Fields::from([

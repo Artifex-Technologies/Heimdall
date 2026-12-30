@@ -43,7 +43,7 @@ struct Kernel {
 pub fn build(c: &Computer) -> String {
     let mut missing: Vec<&str> = Vec::new();
     let mut packages: Option<String> = None;
-    match pkg::load_tracker(&c.tracker) {
+    match pkg::load_all(&c.tracker) {
         Err(_) => missing.push("the package security tracker"),
         Ok(groups) => {
             if let Ok(inst) = pkg::installed(&c.pacman_db) {

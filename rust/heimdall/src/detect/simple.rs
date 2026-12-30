@@ -272,8 +272,8 @@ impl Detector for PackageVulnerabilityDetector {
             "High" => Severity::Warning,
             _ => Severity::Info,
         };
-        let what =
-            format!("{} {} has a known {} vulnerability ({} {})", f("package"), f("installed"), f("severity"), f("advisory"), f("cves"));
+        let about = crate::audit::pkg::about(f("advisory"), f("cves"), f("type"), " ");
+        let what = format!("{} {} has a known {} vulnerability ({about})", f("package"), f("installed"), f("severity"));
         let todo = if f("no_fix") == "true" {
             format!("there is no fixed version yet; if you do not need it, removing it closes the hole (sudo pacman -Rs {})", f("package"))
         } else {

@@ -99,6 +99,7 @@ const HOSTS: &[(&str, &str)] = &[
     ("127.0.0.19", "cdn.example.com"),
     ("127.0.0.21", "raw.githubusercontent.com"),
     ("127.0.0.22", "malware-filter.gitlab.io"),
+    ("127.0.0.23", "github.com"),
 ];
 
 // ---- responses
@@ -538,7 +539,8 @@ fn intel_net() -> Net {
 }
 
 fn intel_case(name: &str, net: Net, build: impl Fn(&Root) + Send + Sync + 'static) -> Case {
-    case(name, INTEL, &[], build).net(net).dirs(&["/var/lib/heimdall", "/etc/heimdall"])
+    // (the script knows nothing of Labyrinth's bulletins, and this computer may have the key they are asked for with)
+    case(name, INTEL, &[], build).net(net).dirs(&["/var/lib/heimdall", "/etc/heimdall"]).env("HEIMDALL_BULLETINS_KEYRING", "/nowhere")
 }
 
 fn none(_: &Root) {}
@@ -809,6 +811,108 @@ fn intel_update_as_the_script() {
         }
     }
     report("intel_update_as_the_script", n);
+}
+
+/// Two made-up keys, Labyrinth's and another, from January 2026: each keyring, and what signs with a key on a day.
+struct Keys(PathBuf);
+
+impl Keys {
+    fn new() -> Keys {
+        // (a short path: the agent's socket is in it)
+        let k = Keys(std::env::temp_dir().join(format!("hb-{}", std::process::id())));
+        let _ = std::fs::remove_dir_all(&k.0);
+        std::fs::create_dir_all(&k.0).unwrap();
+        std::fs::set_permissions(&k.0, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        for who in ["ours", "other"] {
+            k.gpg("20260101", &["--passphrase", "", "--quick-generate-key", who, "ed25519", "sign", "never"]);
+            k.gpg("20260101", &["--output", k.0.join(who).to_str().unwrap(), "--export", who]);
+        }
+        k
+    }
+    fn gpg(&self, day: &str, args: &[&str]) {
+        let mut c = std::process::Command::new("gpg");
+        c.args(["--batch", "--quiet", "--yes", "--faked-system-time", &format!("{day}T000000!")]).args(args);
+        let out = c.env("GNUPGHOME", &self.0).output().unwrap();
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+    fn sign(&self, who: &str, day: &str, list: &str) -> Vec<u8> {
+        let (f, sig) = (self.0.join("list"), self.0.join("list.sig"));
+        std::fs::write(&f, list).unwrap();
+        self.gpg(day, &["--local-user", who, "--detach-sign", "--output", sig.to_str().unwrap(), f.to_str().unwrap()]);
+        std::fs::read(sig).unwrap()
+    }
+}
+
+impl Drop for Keys {
+    fn drop(&mut self) {
+        let _ = std::process::Command::new("gpgconf").args(["--kill", "all"]).env("GNUPGHOME", &self.0).status();
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// HEI-140: Labyrinth's bulletins are taken only where its key is, only with a good signature of that key, and never an older list
+/// than the one that is here. Whatever is wrong with them, the other lists are fetched all the same.
+#[test]
+fn bulletins_are_taken_only_with_a_good_signature_and_never_an_older_list() {
+    use heimdall::cli::shtools::intel_update::BULLETINS_URL as URL;
+    const FILE: &str = "/var/lib/heimdall/intel/bulletins.json";
+    let keys = Keys::new();
+    let list = |n: u32| {
+        format!(
+            r#"[{{"name":"LSB-2026-{n:03}","packages":["limbo-git"],"status":"Fixed","severity":"High","type":"A sentence","affected":"","fixed":"1.1.0-{n}","issues":[],"published":"2026-02-01"}}]"#
+        )
+    };
+    let sig_url = format!("{URL}.sig");
+    // GitHub sends a download on to another address
+    let serve = |list: &str, sig: Vec<u8>| {
+        intel_net()
+            .at(URL, redirect(302, "https://cdn.example.com/security.json"))
+            .at("https://cdn.example.com/security.json", ok(list.as_bytes()))
+            .at(&sig_url, ok(&sig))
+    };
+    let go = |name: &str, net: Net, keyring: bool, before: Option<(&str, &[u8])>| {
+        let r = Root::new(&format!("bulletins-{name}"));
+        net.lay(&r);
+        r.write("/var/lib/heimdall/intel/linux-kernel.json", "{}");
+        r.write("/var/lib/heimdall/ipdb/dbip-country-lite.mmdb", b"new");
+        if keyring {
+            r.write("/etc/heimdall/ours.gpg", std::fs::read(keys.0.join("ours")).unwrap());
+        }
+        if let Some((list, sig)) = before {
+            r.write(FILE, list);
+            r.write(&format!("{FILE}.sig"), sig);
+        }
+        let mut o = Opts { pid: true, net: true, timeout: Duration::from_secs(120), ..Opts::default() };
+        o = o.env("HEIMDALL_BULLETINS_KEYRING", "/etc/heimdall/ours.gpg");
+        o.setup = net.start();
+        let out = r.run_as("/usr/bin/heimdall-intel-update", &rust_bin(), &[], &o);
+        assert_eq!(out.code, 0, "{name}: {out:?}");
+        assert!(r.host("/var/lib/heimdall/intel/arch-security.json").exists(), "{name}: the other lists are there");
+        let now = r.host(FILE).exists().then(|| r.read_str(FILE));
+        (now, out.stderr, r.read_str("/srv/net.log"))
+    };
+    let (feb, mar) = (list(1), list(2));
+    let (feb_sig, mar_sig) = (keys.sign("ours", "20260201", &feb), keys.sign("ours", "20260301", &mar));
+
+    let (now, said, _) = go("first", serve(&feb, feb_sig.clone()), true, None);
+    assert_eq!((now.as_deref(), said.contains("bulletins")), (Some(&*feb), false), "{said}");
+    let (now, said, _) = go("newer", serve(&mar, mar_sig.clone()), true, Some((&feb, &feb_sig)));
+    assert_eq!((now.as_deref(), said.contains("bulletins")), (Some(&*mar), false), "{said}");
+
+    let nothing = r#"{"no":"list"}"#;
+    for (name, net, why) in [
+        ("older", serve(&feb, feb_sig.clone()), "signed before the one that is here"),
+        ("changed", serve(&feb, mar_sig.clone()), "no good signature"),
+        ("other-key", serve(&feb, keys.sign("other", "20260401", &feb)), "no good signature"),
+        ("no-signature", serve(&feb, feb_sig.clone()).at(&sig_url, status(404)), "not fetched"),
+        ("no-list", serve(nothing, keys.sign("ours", "20260401", nothing)), "not readable"),
+    ] {
+        let (now, said, _) = go(name, net, true, Some((&mar, &mar_sig)));
+        assert_eq!(now.as_deref(), Some(&*mar), "{name}: the last good list stays");
+        assert!(said.contains(&format!("bulletins.json not updated ({why}")) || said.contains(why), "{name}: {said}");
+    }
+    let (now, said, asked) = go("no-key", serve(&feb, feb_sig), false, None);
+    assert!(now.is_none() && !said.contains("bulletins") && !asked.contains("security.json"), "no key, no question: {said} {asked}");
 }
 
 // ---- heimdall-dns-blocklist

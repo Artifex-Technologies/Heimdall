@@ -209,3 +209,36 @@ fn the_game_time_answers_are_read_as_go_reads_them() {
     assert_eq!(g.playing(), (false, String::new()));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// HEI-140: a bulletin of Labyrinth's is reported like a hole the tracker knows, with its sentence, once, until the update; bulletins
+/// that cannot be read leave the audit as it is.
+#[test]
+fn a_bulletin_is_reported_with_its_sentence() {
+    let d = tmp("bulletins");
+    let install = |version: &str| {
+        let _ = std::fs::remove_dir_all(format!("{d}/db"));
+        std::fs::create_dir_all(format!("{d}/db/limbo-git-{version}")).unwrap();
+        std::fs::write(format!("{d}/db/limbo-git-{version}/desc"), format!("%NAME%\nlimbo-git\n\n%VERSION%\n{version}\n")).unwrap();
+    };
+    install("1.1.0-6");
+    std::fs::write(format!("{d}/tracker.json"), "[]").unwrap();
+    let w = pkg::Watcher { tracker_path: format!("{d}/tracker.json"), pacman_db: format!("{d}/db"), state_path: format!("{d}/state.json") };
+    assert!(w.poll().unwrap().is_empty());
+    std::fs::write(format!("{d}/{}", pkg::BULLETINS), "{").unwrap();
+    assert!(w.poll().unwrap().is_empty());
+    let list = r#"[{"name":"LSB-2027-001","packages":["limbo-git"],"status":"Fixed","severity":"High","type":"A guest could read a folder",
+        "affected":"","fixed":"1.1.0-7","issues":[],"published":"2027-01-12"}]"#;
+    std::fs::write(format!("{d}/{}", pkg::BULLETINS), list).unwrap();
+    let events = w.poll().unwrap();
+    assert_eq!(
+        events.iter().map(|e| e.text.as_str()).collect::<Vec<_>>(),
+        ["limbo-git 1.1.0-6 is installed and has a known high vulnerability (LSB-2027-001: A guest could read a folder; fixed in 1.1.0-7)"]
+    );
+    let found = heimdall::event::Detector::inspect(&mut heimdall::detect::simple::PackageVulnerabilityDetector, &events[0]);
+    assert!(found[0].summary.starts_with(
+        "limbo-git 1.1.0-6 has a known High vulnerability (LSB-2027-001: A guest could read a folder): it is fixed in 1.1.0-7: update with"
+    ), "{}", found[0].summary);
+    assert!(w.poll().unwrap().is_empty(), "once");
+    install("1.1.0-7");
+    assert!(w.poll().unwrap().is_empty(), "quiet after the update");
+}
