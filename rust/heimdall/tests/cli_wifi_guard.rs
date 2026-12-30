@@ -889,8 +889,37 @@ fn an_iphones_usb_link_keeps_its_address_but_not_its_name() {
     assert!(conf.contains("match-device=type:ethernet,except:driver:ipheth"));
     let phone = conf.split("[connection-heimdall-phone-link-privacy]").nth(1).unwrap().split("\n[").next().unwrap();
     assert!(phone.contains("match-device=driver:ipheth"));
-    assert!(phone.contains("ipv4.dhcp-send-hostname=false"));
+    assert!(phone.contains("ipv4.dhcp-send-hostname=0"));
     assert!(!phone.contains("cloned-mac-address"));
+}
+
+#[test]
+fn a_name_held_back_as_nmcli_says_it() {
+    use heimdall::cli::wifitools::guard::sends_no_name;
+    assert!(sends_no_name("0\n") && sends_no_name("no\n"));
+    for sent in ["-1\n", "1\n", "yes\n", ""] {
+        assert!(!sends_no_name(sent), "{sent:?}");
+    }
+}
+
+/// NetworkManager's own defaults: what it wants as a number it passes over when it is a word, without a sound (HEI-141: the computer's
+/// name went out at the first connection to each network). A key that is in neither list is to be looked up first.
+#[test]
+fn networkmanagers_defaults_are_written_as_it_reads_them() {
+    const NUMBERS: [&str; 4] = ["ipv4.dhcp-send-hostname", "ipv6.dhcp-send-hostname", "ipv6.ip6-privacy", "ipv6.addr-gen-mode"];
+    const WORDS: [&str; 5] =
+        ["match-device", "wifi.cloned-mac-address", "ethernet.cloned-mac-address", "ipv4.dhcp-client-id", "ipv6.dhcp-duid"];
+    let conf = std::fs::read_to_string(repo().join("packaging/net/heimdall-wifi-privacy.conf")).unwrap();
+    let mut names = 0;
+    for (key, value) in conf.lines().filter(|l| !l.starts_with('#')).filter_map(|l| l.split_once('=')) {
+        assert!(NUMBERS.contains(&key) || WORDS.contains(&key), "{key}: a number or a word?");
+        assert_eq!(NUMBERS.contains(&key), value.parse::<u8>().is_ok(), "{key}={value}");
+        if key.ends_with("dhcp-send-hostname") {
+            assert_eq!(value, "0", "no computer name");
+            names += 1;
+        }
+    }
+    assert_eq!(names, 6, "for IPv4 and IPv6: Wi-Fi, wired, the phone's cable");
 }
 
 #[test]
