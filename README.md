@@ -17,7 +17,7 @@ and says in plain words what is wrong and what to do.</p>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MPL--2.0-blue.svg" alt="License"></a>
 </p>
 
-<p align="center"><img src="docs/pictures/security.png" width="860" alt="Settings, Security: Heimdall is watching, no critical alerts and no warnings in the last 24 hours"></p>
+<p align="center"><img src="docs/pictures/security.png" width="860" alt="Settings, Security, Heimdall: it is watching; recent alerts, new connections and the quarantine"></p>
 
 **Every check runs on this computer, and nothing about it is ever sent.** Heimdall itself never connects off the machine. A separate
 updater downloads the public lists it checks against.
