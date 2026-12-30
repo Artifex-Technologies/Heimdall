@@ -1213,7 +1213,7 @@ impl Guard {
         let firewall = self.ufw_drops()? && allowed.is_empty();
         let not_announcing = iface.starts_with("wl") && !discoverable && self.quiet_loaded(false)?;
         let own = self.own_address(iface)?;
-        let no_name = py::strip(&self.out(&["nmcli", "-g", "ipv4.dhcp-send-hostname", "connection", "show", uuid])?) == "no";
+        let no_name = sends_no_name(&self.out(&["nmcli", "-g", "ipv4.dhcp-send-hostname", "connection", "show", uuid])?);
         let mut d = Dict::new();
         d.set("firewall", Val::Bool(firewall));
         d.set("allowed_in", Val::List(allowed.iter().map(|a| py::s(a)).collect()));
@@ -2669,6 +2669,12 @@ fn dispatch(g: &Guard, a: &[String]) -> PyResult<i32> {
         }
     }
     Ok(0)
+}
+
+/// What `nmcli -g ipv4.dhcp-send-hostname` says of a profile that holds the computer's name back: "0" since NetworkManager 1.52, "no"
+/// before. "-1", a profile that says nothing itself, is no such answer: the guard writes it into each untrusted profile.
+pub fn sends_no_name(shown: &str) -> bool {
+    ["0", "no"].contains(&py::strip(shown))
 }
 
 /// The program (`args`: the words after its name).
