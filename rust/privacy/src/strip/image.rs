@@ -84,6 +84,10 @@ pub fn jpeg(d: &[u8], r: &mut Removed) -> Result<Vec<u8>, String> {
                 note(r, "Photoshop and IPTC data (captions, places, names)");
                 false
             }
+            0xEB if body.get(8..).is_some_and(super::is_credentials) => {
+                note(r, super::CREDENTIALS);
+                false
+            }
             0xE2..=0xEF => {
                 note(r, &format!("Maker data (APP{})", m - 0xE0));
                 false
@@ -153,7 +157,7 @@ const PNG_KEEP: &[&[u8; 4]] = &[
     b"fcTL", b"fdAT", b"cICP", b"mDCv", b"cLLi",
 ];
 
-fn png_chunk(ty: &[u8], body: &[u8]) -> Vec<u8> {
+pub(super) fn png_chunk(ty: &[u8], body: &[u8]) -> Vec<u8> {
     let mut c = (body.len() as u32).to_be_bytes().to_vec();
     c.extend_from_slice(ty);
     c.extend_from_slice(body);
@@ -204,6 +208,7 @@ pub fn png(d: &[u8], r: &mut Removed) -> Result<Vec<u8>, String> {
                 }
             }
             b"tIME" => note(r, "Time it was last changed"),
+            b"caBX" => note(r, super::CREDENTIALS),
             _ => note(r, &format!("Private data ({})", String::from_utf8_lossy(ty).escape_default())),
         }
     }
@@ -255,6 +260,7 @@ pub fn webp(d: &[u8], r: &mut Removed) -> Result<Vec<u8>, String> {
                 }
             }
             b"XMP " => note(r, "XMP metadata"),
+            b"C2PA" => note(r, super::CREDENTIALS),
             _ => note(r, &format!("Private data ({})", String::from_utf8_lossy(id).escape_default())),
         }
     }
@@ -348,8 +354,19 @@ pub fn heif(d: &[u8], r: &mut Removed) -> Result<Vec<u8>, String> {
             }
         }
     }
+    let mut out = d.to_vec();
+    // content credentials have a box of their own: it stays in place, empty, as free room
+    for &(ty, s, e) in &top {
+        if &ty == b"uuid" && d.get(s..s + 16) == Some(&super::CREDENTIALS_BOX) {
+            note(r, super::CREDENTIALS);
+            // (a box with a long size has that behind its name)
+            let name = if d[s - 4..s] == ty { s - 4 } else { s - 12 };
+            out[name..name + 4].copy_from_slice(b"free");
+            out[s..e].fill(0);
+        }
+    }
     if targets.is_empty() {
-        return Ok(d.to_vec());
+        return Ok(out);
     }
     let &(_, s, e) = inner.iter().find(|b| &b.0 == b"iloc").ok_or("no item locations")?;
     let ver = d[s];
@@ -359,7 +376,6 @@ pub fn heif(d: &[u8], r: &mut Removed) -> Result<Vec<u8>, String> {
     let idx_sz = if ver >= 1 { sizes[1] & 15 } else { 0 };
     i += 2;
     let count = read_n(d, &mut i, if ver < 2 { 2 } else { 4 }).ok_or("short iloc")?;
-    let mut out = d.to_vec();
     for _ in 0..count.min(65_536) {
         let Some(id) = read_n(d, &mut i, if ver < 2 { 2 } else { 4 }) else { break };
         let method = if ver >= 1 { read_n(d, &mut i, 2).unwrap_or(0) & 15 } else { 0 };

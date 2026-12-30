@@ -35,6 +35,7 @@ pub fn strip(data: &[u8]) {
         Kind::Mp3,
         Kind::Flac,
         Kind::Wav,
+        Kind::Text,
     ];
     for k in kinds {
         let mut r = vec![];

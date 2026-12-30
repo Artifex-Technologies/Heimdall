@@ -604,7 +604,7 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
 
 - **What:** `~/.config/heimdall/privacy.json` `{"downloads_guard","remove_hidden_info","lookalike_warnings","folders_guard"}`,
   each missing = on; Settings writes it and the guard follows it live. `heimdall-strip --can IN` and `heimdall-strip --json
-  IN OUT` (`{"wrote","removed","kind"}`; exit 0/1/2; never over a file). [PRIVACY_PACK.md](PRIVACY_PACK.md).
+  IN OUT` (`{"wrote","removed","kind"}`; exit 0/1/2; never over a file); plain text is a kind, too (`text`, 2026-12-30). [PRIVACY_PACK.md](PRIVACY_PACK.md).
 - **Who:** Yggdrasil Settings > Security > Privacy (the switches), Minos (Remove hidden info), Settings > Apps and Agora
   (look-alike warnings).
 - **Where:** `rust/privacy`.

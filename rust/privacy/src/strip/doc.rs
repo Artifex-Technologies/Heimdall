@@ -3,6 +3,7 @@
 //! A ZIP-based file is written anew: unchanged parts are copied as they are compressed, changed parts deflated again, every
 //! entry with the same fixed time and no extra fields.
 
+use super::text::{self, Xml};
 use super::{note, Removed};
 use crate::markup;
 use crate::pdf;
@@ -97,6 +98,14 @@ fn entries_note(a: &zip::Archive, r: &mut Removed) {
     }
 }
 
+/// A part's text without characters nobody sees, if it had any. One too large to look through in memory stays as it is.
+fn visible(src: &dyn zip::Source, e: &zip::Entry, kind: Xml, counts: &mut text::Counts) -> Option<Vec<u8>> {
+    const MOST: u64 = 4 * PART;
+    // (a damaged part is copied as it is, too)
+    let x = zip::content(src, e, MOST, &mut { MOST }).ok()?;
+    text::clean_xml(&x, kind, counts)
+}
+
 fn check_zip(a: &zip::Archive) -> Result<(), String> {
     if a.entries.iter().any(|e| e.encrypted()) {
         return Err("it has encrypted files; it is not changed".into());
@@ -116,6 +125,7 @@ pub fn office(d: &[u8], r: &mut Removed) -> Result<Vec<u8>, String> {
     let a = zip::read(src)?;
     check_zip(&a)?;
     let mut budget = 4 * PART;
+    let mut counts = text::Counts::default();
     let mut w = zip::Writer::new(Vec::with_capacity(d.len()));
     for e in &a.entries {
         let name = e.name_lossy();
@@ -194,6 +204,9 @@ pub fn office(d: &[u8], r: &mut Removed) -> Result<Vec<u8>, String> {
                 }
                 t.then_some(x)
             }
+            n if n.ends_with(".xml") && ["word/", "ppt/", "xl/"].iter().any(|d| n.starts_with(d)) => {
+                visible(src, e, Xml::Office, &mut counts)
+            }
             _ => None,
         };
         match new {
@@ -202,6 +215,7 @@ pub fn office(d: &[u8], r: &mut Removed) -> Result<Vec<u8>, String> {
         }
         .map_err(|e| e.to_string())?;
     }
+    counts.say(r);
     entries_note(&a, r);
     w.finish().map_err(|e| e.to_string())
 }
@@ -211,6 +225,7 @@ pub fn odf(d: &[u8], r: &mut Removed) -> Result<Vec<u8>, String> {
     let a = zip::read(src)?;
     check_zip(&a)?;
     let mut budget = 4 * PART;
+    let mut counts = text::Counts::default();
     let mut w = zip::Writer::new(Vec::with_capacity(d.len()));
     // "mimetype" first and stored, as OpenDocument requires
     let mime = a.find("mimetype").ok_or("no mimetype")?;
@@ -254,6 +269,7 @@ pub fn odf(d: &[u8], r: &mut Removed) -> Result<Vec<u8>, String> {
                 }
                 t.then_some(x)
             }
+            "content.xml" | "styles.xml" => visible(src, e, Xml::OpenDocument, &mut counts),
             _ => None,
         };
         match new {
@@ -262,6 +278,7 @@ pub fn odf(d: &[u8], r: &mut Removed) -> Result<Vec<u8>, String> {
         }
         .map_err(|e| e.to_string())?;
     }
+    counts.say(r);
     entries_note(&a, r);
     w.finish().map_err(|e| e.to_string())
 }
@@ -319,6 +336,7 @@ pub fn pdf(d: &[u8], r: &mut Removed) -> Result<Vec<u8>, String> {
     if nums.last().is_some_and(|&m| m as usize > 10 * nums.len() + 10_000) {
         return Err("its object numbers are far beyond its objects (damaged?)".into());
     }
+    let credentials = credentials_of(&doc);
     let mut out = format!("%PDF-{}\n", if doc.version.is_empty() { "1.7" } else { &doc.version }).into_bytes();
     // the second line's bytes above 127 say the file is binary
     out.extend_from_slice(b"%\xE2\xE3\xCF\xD3\n");
@@ -359,6 +377,15 @@ pub fn pdf(d: &[u8], r: &mut Removed) -> Result<Vec<u8>, String> {
             }
         }
         let stream = o.stream.map(|(s, e)| &d[s..e]);
+        // the attached file stays, empty: other objects name it
+        if credentials.contains(&n) && stream.is_some_and(|s| !s.is_empty()) {
+            note(r, super::CREDENTIALS);
+            offsets.push((n, o.gen, out.len()));
+            out.extend_from_slice(
+                format!("{n} {} obj\n<< /Type /EmbeddedFile /Length 0 >>\nstream\n\nendstream\nendobj\n", o.gen).as_bytes(),
+            );
+            continue;
+        }
         if let (Some(s), Some((a, b))) = (stream, pdf::get(&es, b"Length")) {
             let (vs, ve) = (t[a].start, t[b - 1].end);
             cuts.push((vs, ve, s.len().to_string().into_bytes()));
@@ -401,6 +428,30 @@ pub fn pdf(d: &[u8], r: &mut Removed) -> Result<Vec<u8>, String> {
         format!("trailer\n<< /Size {size} /Root {root} {} R >>\nstartxref\n{xref}\n%%EOF\n", doc.objs[&root].gen).as_bytes(),
     );
     Ok(out)
+}
+
+/// The attached files that are content credentials: named as such by what attaches them, or by how they begin.
+fn credentials_of(doc: &pdf::Doc) -> Vec<u32> {
+    let mut out = vec![];
+    for (n, o) in &doc.objs {
+        let t = doc.toks(o);
+        let es = pdf::entries(&t, 0);
+        let named =
+            |es: &[(Vec<u8>, usize, usize)], key: &[u8]| pdf::get(es, key).and_then(|(a, b)| pdf::as_name(&t, a, b)).map(<[u8]>::to_vec);
+        if named(&es, b"AFRelationship").as_deref() == Some(b"C2PA_Manifest") {
+            if let Some((a, _)) = pdf::get(&es, b"EF") {
+                let files = pdf::entries(&t, a);
+                out.extend([&b"F"[..], b"UF"].iter().filter_map(|k| pdf::get(&files, k).and_then(|(a, b)| pdf::as_ref(&t, a, b))));
+            }
+        }
+        if o.stream.is_some()
+            && named(&es, b"Type").as_deref() == Some(b"EmbeddedFile")
+            && doc.stream_data(o, PART).is_some_and(|d| super::is_credentials(&d))
+        {
+            out.push(*n);
+        }
+    }
+    out
 }
 
 fn trim(b: &[u8]) -> &[u8] {

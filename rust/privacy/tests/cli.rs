@@ -27,8 +27,15 @@ fn strip_command() {
     let o = cmd(bin, &h).arg("--can").arg(&input).output().unwrap();
     assert!(o.status.success());
     assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), "jpeg");
-    std::fs::write(h.join("notes.txt"), b"hello").unwrap();
-    assert_eq!(cmd(bin, &h).arg("--can").arg(h.join("notes.txt")).status().unwrap().code(), Some(1));
+    std::fs::write(h.join("data.bin"), b"hel\0lo").unwrap();
+    assert_eq!(cmd(bin, &h).arg("--can").arg(h.join("data.bin")).status().unwrap().code(), Some(1));
+    let notes = h.join("notes.txt");
+    std::fs::write(&notes, "he\u{200B}llo").unwrap();
+    assert_eq!(String::from_utf8_lossy(&cmd(bin, &h).arg("--can").arg(&notes).output().unwrap().stdout).trim(), "text");
+    let o = cmd(bin, &h).arg("--json").arg(&notes).output().unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!((&v["kind"], &v["removed"][0]), (&"text".into(), &"Invisible characters in the text (1 zero-width space)".into()));
+    assert_eq!(std::fs::read(h.join("notes (clean).txt")).unwrap(), b"hello");
     // --check writes nothing
     let o = cmd(bin, &h).args(["--check", "--json"]).arg(&input).output().unwrap();
     let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();

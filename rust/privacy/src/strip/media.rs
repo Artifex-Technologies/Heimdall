@@ -130,6 +130,9 @@ pub fn describe(p: &Path, r: &mut Removed) -> Result<Langs, String> {
         return Err("ffprobe could not read it".into());
     }
     let v: serde_json::Value = serde_json::from_slice(&out).map_err(|_| "ffprobe's answer could not be read")?;
+    if credentials(p).unwrap_or(false) {
+        note(r, super::CREDENTIALS);
+    }
     let skip = ["major_brand", "minor_version", "compatible_brands", "language", "handler_name", "vendor_id", "duration", "encoder"];
     let words = |tags: &serde_json::Value, r: &mut Removed| {
         if let Some(m) = tags.as_object() {
@@ -173,6 +176,35 @@ pub fn describe(p: &Path, r: &mut Removed) -> Result<Langs, String> {
         note(r, "Chapters");
     }
     Ok(langs)
+}
+
+/// Whether an MP4 or MOV file has content credentials: a box of their own at the top, which ffmpeg does not copy.
+fn credentials(p: &Path) -> std::io::Result<bool> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(p)?;
+    let len = f.metadata()?.len();
+    let mut at = 0u64;
+    // (a file in pieces can have thousands of boxes; these stand near its start)
+    for _ in 0..4096 {
+        let mut b = vec![];
+        f.seek(SeekFrom::Start(at))?;
+        f.by_ref().take(32).read_to_end(&mut b)?;
+        let (Some(size), Some(ty)) = (b.get(..4), b.get(4..8)) else { break };
+        let size = u32::from_be_bytes(size.try_into().unwrap_or_default()) as u64;
+        let (head, size) = match (size, b.get(8..16)) {
+            (0, _) => (8, len - at),
+            (1, Some(long)) => (16, u64::from_be_bytes(long.try_into().unwrap_or_default())),
+            _ => (8, size),
+        };
+        if ty == b"uuid" && b.get(head..head + 16) == Some(&super::CREDENTIALS_BOX) {
+            return Ok(true);
+        }
+        match at.checked_add(size) {
+            Some(next) if size >= 8 && next < len => at = next,
+            _ => break,
+        }
+    }
+    Ok(false)
 }
 
 /// Writes the cleaned copy to `out` (which must not exist; ffmpeg is told never to overwrite).
