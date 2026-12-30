@@ -52,6 +52,7 @@ The same as the daemon's port:
 | my graphical session (`heimdall-wifi-notify.path`, a user unit; once at its start, then at each change) | `heimdall-wifi-notify` | the exit code: 1 when a notice could not be shown, which is then not noted as shown. It calls `notify-send`, or for the "Trust this network" button `systemd-run --user --service-type=notify` with `heimdall-wifi-notify trust-ask UUID STAMP`, which calls `notify-send -p -A` and `pkexec /usr/bin/heimdall-wifi-guard trust --uuid UUID` (docs/WIFI_TRUST.md) |
 | units (timers, daily) | `heimdall-intel-update` (as heimdall), `heimdall-dns-blocklist update`, then `apply` as root | the exit code, the journal |
 | the pacman hook `heimdall-install.hook` (first install; LykanOS's image build), Labyrinth's `bootfinish` | `heimdall-enable-defaults [--force]` | the exit code |
+| the pacman hook `heimdall-install-missed.hook` (each upgrade, HEI-139) | `heimdall-enable-defaults --if-missed` | the exit code |
 | NetworkManager's dispatcher (root, every connection event) | `91-heimdall-netid IFACE ACTION` | nothing; the daemon's router watch reads `/run/heimdall-net/netid.jsonl` |
 | me, in a terminal | `heimdall-dns-blocklist status|test|allow` | the text and exit code |
 
@@ -642,6 +643,8 @@ Not 1:1:
   the port's line for those names what failed. Not reached by the units (root's folders).
 - `HEIMDALL_INTEL_DIR` with spaces or `*` in it: the script split the CISA file's path (`$kev` unquoted); the port passes
   it whole.
+- `heimdall-enable-defaults --if-missed` (2026-12-30, HEI-139) is new in the port; `missed_first_install` in `tests/cli_shtools.rs` runs it
+  alone.
 - enable-defaults without `systemd-detect-virt`: sh printed "not found" (and treated it as not a chroot, as the port does,
   silently).
 - An argument that is not UTF-8 is read with U+FFFD where it breaks (as for the Wi-Fi helpers); interface names and

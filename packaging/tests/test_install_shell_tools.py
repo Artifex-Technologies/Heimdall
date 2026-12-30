@@ -83,6 +83,7 @@ class ShellTools(unittest.TestCase):
             ("usr/lib/systemd/system/heimdall-dns-blocklist.service", "ExecStart=/usr/bin/heimdall-dns-blocklist update\n"),
             ("usr/lib/systemd/system/heimdall-dns-blocklist.service", "ExecStartPost=+/usr/bin/heimdall-dns-blocklist apply\n"),
             ("usr/share/libalpm/hooks/heimdall-install.hook", "Exec = /usr/bin/heimdall-enable-defaults\n"),
+            ("usr/share/libalpm/hooks/heimdall-install-missed.hook", "Exec = /usr/bin/heimdall-enable-defaults --if-missed\n"),
         ]:
             with open(os.path.join(d, f)) as fh:
                 self.assertIn(want, fh.read(), f)
