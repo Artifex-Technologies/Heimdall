@@ -529,9 +529,10 @@ fn a_crowd_keeps_nobody_running() {
 /// HEI-119: what cannot be looked at, asked or done is no "nobody is left".
 #[test]
 fn what_cannot_be_told_did_not_hold() {
-    // (one hands on to the next: whatever is listed has ended, and it is another one each time)
+    // (one hands on to the next: whatever is listed has ended, and it is another one each time. A pipe, so each look waits until it
+    // is given a new number, however seldom a busy computer lets the shell run)
     let slips = "S=\"$R/sys/fs/cgroup/system.slice/sarina-service.service\"\nmkdir -p \"$S\"\n: > \"$S/cgroup.kill\"\n\
-         echo 900000 > \"$S/cgroup.procs\"\n(n=900000; while n=$((n + 1)); do echo $n > \"$S/next\"; mv \"$S/next\" \"$S/cgroup.procs\"; \
+         mkfifo \"$S/cgroup.procs\"\n(n=900000; while n=$((n + 1)); do echo $n > \"$S/cgroup.procs\"; sleep 0.01; \
          done </dev/null >/dev/null 2>&1 &)\n";
     let cases: [(&str, &str, String, &str); 9] = [
         ("no", "echo 'Access denied' >&2\nexit 1\n", SARINA.into(), "stopped: exit status 1: Access denied"),
