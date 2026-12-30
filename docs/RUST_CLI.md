@@ -596,6 +596,9 @@ tools; CI runs this test in an Arch container (job `shtools-arch` in `.github/wo
 it (`HEIMDALL_SHTOOLS_RUN_IN_ARCH`): there, uutils coreutils words its errors otherwise and awk is only a link through
 `/etc/alternatives`, which the fake root's own `/etc` does not have:
 
+- **intel-update, Labyrinth's bulletins** (HEI-140): the port's alone, the script never had them, so the comparison runs it without
+  the key. A test of its own serves a list signed with made-up keys: a good one, a newer, an older, a changed one, another key's, one
+  without its signature, a file that is no list, and a computer without the key, which asks for nothing.
 - **intel-update** (35 runs): everything answering (DB-IP this month, chunked and close-delimited bodies), last good
   copies to compare with, fresh files (the kernel list under six days, a database under 25: not fetched) and the two
   `FORCE` switches, the IPinfo token (sent, redirected to a storage host without it, refused, junk, empty, a folder,
