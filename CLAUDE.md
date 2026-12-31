@@ -128,5 +128,5 @@ packaging/net/, privacy/  NetworkManager dispatcher scripts, units, PipeWire/Wir
   deliberate change, and the diff is reviewed). The old shell programs are the reference of `tests/cli_shtools.rs`.
 - Tooling trap: shell heredocs and scripted edits turn `\n` and `\u...` into real characters; use the editor for source
   with escapes, and never leave a raw invisible character in source (write it as an escape).
-- Versions: `VERSION` is Heimdall's own (1.0.0 since 2026-11-11); the package is `heimdall-git` `VERSION-<build>`
+- Versions: `VERSION` is Heimdall's own (raised once a week if something changed); the package is `heimdall-git` `VERSION-<build>`
   (Labyrinth_OS docs/VERSIONING.md).
