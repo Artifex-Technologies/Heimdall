@@ -754,8 +754,8 @@ impl Detector for InboundDetector {
     }
 }
 
-/// Limbo's own safety ordering, audited from outside: a guest started with no policy, a policy removed under a running guest;
-/// and Limbo's own alarms.
+/// Limbo's own safety ordering, audited from outside: a guest started with no policy, a policy removed under a running guest,
+/// or taken away by something else on this computer; and Limbo's own alarms.
 #[derive(Default)]
 pub struct LimboGuestDetector {
     policy_up: HashMap<String, bool>,
@@ -823,6 +823,27 @@ impl Detector for LimboGuestDetector {
                         e,
                     )];
                 }
+            }
+            // something else on this computer took the guest's firewall table away, as `nft flush ruleset` does (HEI-143)
+            "policy.restore" => {
+                let hold = if e.f("rules") == "hold" { ", which is held," } else { "" };
+                let (sev, summary) = match e.f("result") {
+                    // (Limbo takes the guest's network link down until the table is back)
+                    "failed" => (
+                        Severity::Critical,
+                        format!(
+                            "something took away the firewall of guest {q}{hold} and Limbo could not load it again ({}); Limbo cuts its network until it can",
+                            e.f("reason")
+                        ),
+                    ),
+                    "loaded" => {
+                        self.policy_up.insert(g, true);
+                        let to = format!("the firewall of guest {q}{hold} was taken away and loaded again: until then nothing held the guest back");
+                        (Severity::Warning, to)
+                    }
+                    other => (Severity::Warning, format!("the firewall of guest {q}{hold} was taken away; what came of it: {}", quote(other))),
+                };
+                return vec![Finding::new(id, sev, summary, e)];
             }
             "image.rejected" => {
                 // Limbo's own check of its images (the weekly one): no guest, the image's path and when it was checked
