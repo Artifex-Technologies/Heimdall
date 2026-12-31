@@ -2,7 +2,8 @@
 
 **Why.** Sarina's behaviour is set by files: Sarina's rules (`~/.sarina/policy.json`), Sarina's tool connections (`mcp.json`), Sarina's skills
 and skill collections (`~/.sarina/skills`, `skills.json`, `vendor/`), Sarina's agent profiles (`~/.sarina/agents`), and the settings
-of Sarina's service (`/etc/sarina`) and of Heimdall (`/etc/heimdall/config.json`). Most of them are writable by the user's account, so
+of Sarina's service (`/etc/sarina`) and of Heimdall (`/etc/heimdall/config.json`). The add-ons that packages bring
+(`/usr/share/sarina/addons`) say which programs Sarina starts and which tools a turn gets. Most of them are writable by the user's account, so
 any program running as the user (an AI-aimed virus, a poisoned download) could change how Sarina behaves by editing a Markdown file.
 
 **What.** The owner keeps a list of those files with the SHA-256 of the content they approved, signed with an Ed25519 key that only
@@ -12,6 +13,8 @@ file against the list.
 - **Heimdall** watches the listed files and folders. A change that matches the signed list is an *info* finding (an approved change);
   a change, a new file in a watched folder (a planted skill) or a deletion that does not match is *critical*. Changes are judged after
   a two-minute grace, so a change made and then signed is quiet.
+  A file under `/usr` that is just as its package ships it, by pacman's own list, is *info* without a signature: an add-on installed
+  or brought up to date by pacman. One that no package has, or that differs from the package's, is critical (HEI-104, 2026-12-31).
   What takes the place of a watched file and is no plain file (a named pipe, a folder, a socket, a link that leads nowhere, a file
   larger than 1 GiB) is critical too, whatever the list says: nobody can check what an agent reads there. So is a link laid into a
   watched folder; the alert names where it leads, and a change of the file it leads to is told as well (HEI-130, 2026-12-24).
@@ -67,6 +70,11 @@ A file comes back with the mode, the owner and the group it had when it was sign
 account writes, so there it is the account's. A list that was signed before 2026-12-24 or by the Go heimdalld does not say what they were:
 then a program (ELF, or a script that begins with `#!`) comes back as 0755, all else as 0644, and it belongs to the owner of its folder.
 Signing a file again adds it.
+
+What a package ships under `/usr` needs no signature: `sign --watched` leaves it out and says so, and `verify` calls it `ok` while it is
+as shipped. So `restore` never lays an outdated copy over a newer package's.
+
+A watch list made before 2026-12-31 does not have the add-ons yet: `sudo heimdalld trust watch add /usr/share/sarina/addons`.
 
 `sign` leaves out what is no plain file and every link in a folder, and names each on standard error: a link can lead to a file that
 only root can read, and whoever laid it there must not get that approved. To approve what a link leads to, put the file itself in

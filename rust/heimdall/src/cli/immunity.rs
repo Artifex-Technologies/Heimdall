@@ -102,7 +102,7 @@ fn sarina_here() -> bool {
 }
 
 /// Go's `heimdallConfig`: /etc/heimdall/config.json (the defaults when it cannot be read).
-fn heimdall_config() -> crate::config::Config {
+pub(super) fn heimdall_config() -> crate::config::Config {
     crate::config::Config::load_go("/etc/heimdall/config.json").unwrap_or_default()
 }
 

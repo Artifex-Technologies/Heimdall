@@ -19,7 +19,7 @@ func defaultWatch(home string) trust.WatchList {
 	s := filepath.Join(home, ".sarina")
 	return trust.WatchList{
 		Files: []string{filepath.Join(s, "policy.json"), filepath.Join(s, "mcp.json"), filepath.Join(s, "skills.json"), "/etc/heimdall/config.json"},
-		Dirs:  []string{filepath.Join(s, "skills"), filepath.Join(s, "agents"), filepath.Join(s, "vendor"), "/etc/sarina"},
+		Dirs:  []string{filepath.Join(s, "skills"), filepath.Join(s, "agents"), filepath.Join(s, "vendor"), "/etc/sarina", "/usr/share/sarina/addons"},
 	}
 }
 

@@ -507,6 +507,62 @@ fn links_and_pipes_in_a_folder_are_said_and_never_signed() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
+/// HEI-104: a file under /usr that is as its package ships it needs no signature, so `restore` never lays an outdated copy over the
+/// next version's; one that no package has, or that was changed, is told like any other.
+#[test]
+fn what_a_package_ships_needs_no_signature() {
+    use std::io::Write;
+    let r = Root::new("trust-shipped");
+    planted_key(&r);
+    let (dir, db) = ("/usr/local/share/addons", "/var/lib/pacman/local/addon-1-1");
+    r.write("/etc/heimdall/trust/watch.json", format!("{{\"files\":[],\"dirs\":[\"{dir}\",\"/etc/sarina\"]}}"));
+    r.write(&format!("{dir}/theirs.json"), "version 1");
+    r.write("/etc/sarina/service.env", "A=1\n");
+    // (both are the package's; only what is under /usr is taken as it ships it)
+    let ship = |theirs: &str| {
+        let listed = |path: &str, text: &str| format!("./{path} time=1.0 size=9 sha256digest={}\n", sha256(text));
+        let mtree = listed("usr/local/share/addons/theirs.json", theirs) + &listed("etc/sarina/service.env", "A=1\n");
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        gz.write_all(mtree.as_bytes()).unwrap();
+        r.write(&format!("{db}/mtree"), gz.finish().unwrap());
+        r.write(&format!("{db}/files"), "%FILES%\nusr/local/share/addons/theirs.json\netc/sarina/service.env\n");
+    };
+    ship("version 1");
+    let trust = |args: &[&'static str]| {
+        let s = step(&[&["trust"], args].concat());
+        let o = r.run(&rust_bin(), &s.args, &s.opts);
+        (o.code, o.stdout, o.stderr)
+    };
+    let said = format!("heimdalld trust: needs no signature: {dir}/theirs.json is as its package ships it\n");
+    assert_eq!(trust(&["sign", "--watched"]), (0, "signed   /etc/sarina/service.env\n".into(), said.clone()));
+    let service = "ok       /etc/sarina/service.env\n";
+    assert_eq!(trust(&["verify"]), (0, format!("{service}ok       {dir}/theirs.json\n"), String::new()));
+    // brought up to date by pacman: still right, and nothing to put back
+    r.write(&format!("{dir}/theirs.json"), "version 2");
+    ship("version 2");
+    assert_eq!(trust(&["verify"]).0, 0);
+    assert_eq!(trust(&["restore"]), (0, "every signed file is as approved\n".into(), String::new()));
+    // changed by somebody else, and one that no package has
+    r.write(&format!("{dir}/theirs.json"), "version X");
+    r.write(&format!("{dir}/planted.json"), "mine");
+    let wrong = format!("{service}UNSIGNED {dir}/planted.json\nUNSIGNED {dir}/theirs.json\n");
+    assert_eq!(trust(&["verify"]), (1, wrong, String::new()));
+    // signed with the watched ones: only what no package answers for
+    r.write(&format!("{dir}/theirs.json"), "version 2");
+    let signed = format!("signed   {dir}/planted.json\nsigned   /etc/sarina/service.env\n");
+    assert_eq!(trust(&["sign", "--watched"]), (0, signed, said));
+    // the add-ons are on the list that a new system gets
+    std::fs::remove_file(r.host("/etc/heimdall/trust/watch.json")).unwrap();
+    let init = step(&["trust", "init"]);
+    assert_eq!(r.run(&rust_bin(), &init.args, &init.opts.env("SUDO_USER", "owner")).code, 0);
+    assert!(trust(&["status"]).1.contains("  folder /usr/share/sarina/addons\n"));
+}
+
+fn sha256(text: &str) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(text).iter().map(|b| format!("{b:02x}")).collect()
+}
+
 mod properties {
     use super::*;
     use proptest::prelude::*;

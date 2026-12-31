@@ -27,6 +27,13 @@ pub struct FileIntegrityDetector {
     pub trust: Option<Box<dyn TrustJudge>>,
 }
 
+impl FileIntegrityDetector {
+    /// The package that ships the file of this event, under /usr, just as it is now.
+    fn shipped(&self, e: &Event) -> Option<String> {
+        crate::pkgverify::shipped(self.verify.as_deref()?, e.f("path"), e.f("new_hash"))
+    }
+}
+
 fn verb(kind: &str) -> &'static str {
     match kind {
         "file_created" => "new file",
@@ -62,6 +69,10 @@ impl Detector for FileIntegrityDetector {
                         return one(id, Severity::Info, format!("{named}: {}, approved (it matches the signed list)", verb(kind)), e)
                     }
                     "unsigned" => {
+                        // what a package put under /usr needs no signature: only root can, and Sarina uses it unsigned too
+                        if let Some(pkg) = self.shipped(e).filter(|_| now.is_empty()) {
+                            return one(id, Severity::Info, format!("{named}: {}, as package {pkg} ships it", verb(kind)), e);
+                        }
                         let why = if now.is_empty() { why } else { format!("what lies there is {now}: its content cannot be checked") };
                         let mut f = Finding::new(
                             id,

@@ -88,6 +88,15 @@ impl Verifier {
     }
 }
 
+/// The package that ships the file PATH under /usr with this very content. None: no package does, or it was changed.
+pub fn shipped(packages: &dyn PackageVerifier, path: &str, sha: &str) -> Option<String> {
+    if !path.starts_with("/usr/") || sha.is_empty() {
+        return None;
+    }
+    let (pkg, recorded, owned) = packages.expected(path);
+    (owned && recorded == sha).then_some(pkg)
+}
+
 impl PackageVerifier for Verifier {
     fn expected(&self, path: &str) -> (String, String, bool) {
         Verifier::expected(self, path)
@@ -142,5 +151,42 @@ mod tests {
         );
         assert_eq!(told("bb22").severity, Severity::Critical);
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    struct Shipped;
+    impl PackageVerifier for Shipped {
+        fn expected(&self, _: &str) -> (String, String, bool) {
+            ("addon-2-1".into(), "aa11".into(), true)
+        }
+    }
+    struct NothingSigned;
+    impl crate::detect::TrustJudge for NothingSigned {
+        fn judge(&self, _: &str, _: &str, _: bool) -> (String, String) {
+            ("unsigned".into(), "it is not on the signed list".into())
+        }
+    }
+
+    /// HEI-104: an add-on that pacman installs or updates is no alarm (it could contain the agents by itself); the same file with
+    /// other content, one outside /usr and what is no plain file are, as before.
+    #[test]
+    fn an_agents_file_that_its_package_ships_needs_no_signature() {
+        let mut d = crate::detect::simple::FileIntegrityDetector { verify: Some(Box::new(Shipped)), trust: Some(Box::new(NothingSigned)) };
+        let mut told = |kind: &str, path: &str, hash: &str, now: &str| {
+            let fields = [("path", path), ("new_hash", hash), ("now", now)].map(|(k, v)| (k.to_string(), v.to_string()));
+            let f = d.inspect(&Event { kind: kind.into(), fields: Fields::from(fields), ..Default::default() }).remove(0);
+            (f.severity, f.summary)
+        };
+        let addon = "/usr/share/sarina/addons/tarot.json";
+        let quiet = |verb: &str| (Severity::Info, format!("{addon}: {verb}, as package addon-2-1 ships it"));
+        assert_eq!(told("file_created", addon, "aa11", ""), quiet("new file"));
+        assert_eq!(told("file_modified", addon, "aa11", ""), quiet("changed"));
+        for (path, hash, now) in
+            [(addon, "bb22", ""), (addon, "", "a named pipe"), (addon, "aa11", "a folder"), ("/etc/sarina/a", "aa11", "")]
+        {
+            let (severity, summary) = told("file_modified", path, hash, now);
+            assert_eq!(severity, Severity::Critical, "{path} {hash} {now}");
+            assert!(summary.ends_with("it decides how an AI agent behaves"), "{summary}");
+        }
+        assert_eq!(told("file_deleted", addon, "", "").0, Severity::Critical, "(the judge says when one may go)");
     }
 }

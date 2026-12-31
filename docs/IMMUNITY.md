@@ -240,10 +240,11 @@ library; without one the request is as before.
 Her session is written to her session folder like any other, so Heimdall's own watch reads it too (strings from a sample can
 look like an injection there: that is evidence, not her doing).
 
-**Setting it up on Sarina's side** (once): `SARINA_REVERSE=on` in `/etc/sarina/service.env`,
+**Setting it up on Sarina's side** (once): Sarina's `reverse` add-on where it is installed, which switches the tools on by itself, or
+`SARINA_REVERSE=on` in `/etc/sarina/service.env` (a value set there wins over the add-on);
 REA and Ghidra where the `sarina` account can read them (`LABYRINTH_APPS`), and its quarantine folder linked to the share:
 `/var/lib/sarina/.local/share/labyrinth/quarantine -> /var/lib/heimdall-sarina-share`. It needs a Sarina that reads
-`/quarantine/...` paths (Sarina, 2026-11-17). With `SARINA_REVERSE=on`, other service sessions that do not narrow their tools
+`/quarantine/...` paths (Sarina, 2026-11-17). With the tools on, other service sessions that do not narrow their tools
 are offered the reverse tools too.
 
 ## Rules: catching variants (YARA)

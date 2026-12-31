@@ -12,13 +12,14 @@ use crate::trust::{self, Store, WatchList};
 use std::io::Write;
 
 /// The watch list `trust init` makes for one user: Sarina's rules, tool connections, skill list, skills, agents and skill
-/// collections, and the settings of Sarina's service and of Heimdall itself (Go: defaultWatch).
+/// collections, the settings of Sarina's service and of Heimdall itself, and the add-ons that packages bring, which say what
+/// programs Sarina starts (Go: defaultWatch).
 fn default_watch(home: &str) -> WatchList {
     let s = crate::gopath::join(&[home, ".sarina"]);
     let j = |x: &str| crate::gopath::join(&[&s, x]);
     WatchList {
         files: Some(vec![j("policy.json"), j("mcp.json"), j("skills.json"), "/etc/heimdall/config.json".into()]),
-        dirs: Some(vec![j("skills"), j("agents"), j("vendor"), "/etc/sarina".into()]),
+        dirs: Some(vec![j("skills"), j("agents"), j("vendor"), "/etc/sarina".into(), "/usr/share/sarina/addons".into()]),
     }
 }
 
@@ -67,6 +68,32 @@ pub fn home_of(name: &str) -> Result<String, String> {
 /// A path somebody else may have named, for a line on standard error.
 fn shown(path: &[u8]) -> String {
     crate::gotext::escaped(&crate::gotext::lossy(path))
+}
+
+/// The package that ships this file under /usr just as it is.
+fn shipped(path: &[u8]) -> Option<String> {
+    let path = std::str::from_utf8(path).ok().filter(|p| p.starts_with("/usr/"))?;
+    let packages = crate::pkgverify::Verifier::new(&super::immunity::heimdall_config().pacman_db);
+    crate::pkgverify::shipped(&packages, path, &trust::hash_file(path.as_bytes()).ok()?)
+}
+
+/// PATHS to sign, without what a package ships: that needs no signature, and `restore` would lay an outdated copy over the package's
+/// next one.
+fn without_shipped(paths: Vec<String>) -> Vec<String> {
+    let mut out = Vec::new();
+    for p in paths {
+        let found = if p.starts_with("/usr/") { trust::expand(&p) } else { trust::Named::default() };
+        let (theirs, own): (Vec<_>, Vec<_>) = found.files.into_iter().partition(|f| shipped(f).is_some());
+        if theirs.is_empty() {
+            out.push(p);
+            continue;
+        }
+        for f in theirs {
+            eprintln!("heimdalld trust: needs no signature: {} is as its package ships it", shown(&f));
+        }
+        out.extend(own.into_iter().filter_map(|f| String::from_utf8(f).ok()));
+    }
+    out
 }
 
 fn say_unlisted(found: &trust::Named) {
@@ -195,8 +222,8 @@ fn run(args: &[String]) -> i32 {
             if cmd == "sign" && paths.len() == 1 && paths[0] == "--watched" {
                 // everything watched now, as it is: the starting point when trust is switched on
                 let w = st.watch();
-                paths =
-                    w.files.into_iter().flatten().chain(w.dirs.into_iter().flatten()).filter(|p| std::fs::metadata(p).is_ok()).collect();
+                let all = w.files.into_iter().flatten().chain(w.dirs.into_iter().flatten());
+                paths = without_shipped(all.filter(|p| std::fs::metadata(p).is_ok()).collect());
             }
             match cmd {
                 "sign" => {
@@ -307,6 +334,7 @@ fn run(args: &[String]) -> i32 {
                             "CHANGED  "
                         }
                     },
+                    Ok(_) if shipped(&f).is_some() => "ok       ",
                     Ok(_) if m.has(&f) => {
                         bad += 1;
                         "CHANGED  "

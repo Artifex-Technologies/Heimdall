@@ -752,5 +752,7 @@ Not 1:1: a `key.pem` holding a PRIVATE KEY block whose DER is damaged or not ed2
 - `trust restore` leaves a file that is held to its release, and names it with the reason (HEI-131); Go lays the signed copy there.
   It gives a file the mode, owner and group it had when it was signed. For that the signed list has a member that Go does not know and
   passes over, `files_as` ([CONTRACTS.md](CONTRACTS.md)); when Go signs, it is gone. Go's restore writes every file as 0644.
+- A file under `/usr` that is as its package ships it needs no signature (HEI-104): the file watch says so as info, `trust sign
+  --watched` leaves it out and names it, `trust verify` calls it `ok`. Go asks for a signature there too.
 - `contain release` puts what was held back first, `contain status` says since when a lock without its text is there, and a second
   containment keeps the time of the first ("contain and admin" above).

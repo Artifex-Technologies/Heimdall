@@ -199,7 +199,7 @@ impl Sarina {
             return Err(fail(
                 CODE_TOOLS_MISMATCH,
                 format!("sarina did not confirm a session with only {ANALYSIS_TOOL} (tools={got}); refusing to send the file"),
-                "switch the tool on for sarina-service (SARINA_REVERSE=on in /etc/sarina/service.env, labyrinth-rea set up for its account; docs/IMMUNITY.md)",
+                "switch the tool on for sarina-service (Sarina's reverse add-on, or SARINA_REVERSE=on in /etc/sarina/service.env, and labyrinth-rea set up for its account; docs/IMMUNITY.md)",
             ));
         }
         let mut body = String::new();
