@@ -57,7 +57,7 @@ an ATT&CK Navigator layer: `heimdalld attack-layer > heimdall-layer.json`, then 
 
 | Technique | Watched by |
 | --- | --- |
-| T1686 Disable or Modify System Firewall | `limbo-guest (guest.start)`, `limbo-guest (policy.remove)` |
+| T1686 Disable or Modify System Firewall | `limbo-guest (guest.start)`, `limbo-guest (policy.remove)`, `limbo-guest (policy.restore)` |
 
 ## Credential Access
 

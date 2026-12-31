@@ -377,6 +377,21 @@ pub fn for_alert(detector: &str, kind: &str, severity: &str, fields: &Fields) ->
                 "Nothing was stopped: limbo wine runs as you, in its own sandbox, and is not a Limbo guest Heimdall can cut off.".into();
             t.r#do = "Stop the program (close it, or end the run in Limbo), find where that copy came from and delete it. The held sample's page in Settings > Security says what is known about it.".into();
         }
+        "limbo-guest" if kind == "policy.restore" => {
+            let guest = or_unknown(q("guest"), "a sandbox");
+            t.what = format!("Something else on this computer took away the firewall rules that hold the Limbo sandbox {guest}. That is what \"nft flush ruleset\" does, which many a firewall file begins with. Until the rules were back, the sandbox could reach this computer and your home network.");
+            (t.done, t.r#do) = if get(fields, "result") == "failed" {
+                (
+                    "Limbo could not load the rules again, so it takes down the sandbox's network connection and tries again every few seconds.".into(),
+                    "Look at what changed the firewall just now, and run sudo limbo doctor. If in doubt, stop the sandbox.".into(),
+                )
+            } else {
+                (
+                    "Limbo has loaded the rules again.".into(),
+                    "If you reloaded the firewall yourself just now, nothing to do: load such a file while no sandbox runs. If not, find out what did, and stop the sandbox if you do not trust what runs in it.".into(),
+                )
+            };
+        }
         "limbo-guest" => {
             t.what = format!("A program running in a Limbo sandbox broke the sandbox's safety rules{}.", or_empty(q("guest"), ": "));
             t.done = "Heimdall asked Limbo to cut the sandbox off (quarantine). Limbo never lets Heimdall release it; only you can.".into();

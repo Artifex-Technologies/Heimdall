@@ -122,7 +122,7 @@ order. `sudo heimdalld kernel-check` lists the holes per kernel.
 - **Limbo.** Heimdall reads Limbo's audit log. With `limbo_auto_quarantine`, it restricts a guest that misbehaves and attaches
   Sarina's advisory (which waits while a conversation with Sarina is open, ten minutes at most; a critical alert's never
   waits). It can tighten a guest but never loosen one. Detectors: `limbo-guest` (a guest started without its
-  firewall, or the firewall removed under it), `limbo-network` (a guest reaching for this computer or the home network:
+  firewall, or the firewall removed under it; also when another program took it away and Limbo loaded it again), `limbo-network` (a guest reaching for this computer or the home network:
   critical; a scan or IPv6: warning; reaching for this computer, the home network, or scanning also restricts it) and
   `limbo-exchange` (a guest tried to hand out a file ClamAV knows: warning; the guest is restricted and root keeps a copy by
   itself, or by hand with `sudo heimdalld immunity take-limbo SHA256`). Normal guest traffic (`net.flow`) is never an alert.

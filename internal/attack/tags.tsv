@@ -33,6 +33,7 @@ remote-access	remote_access	place=preload	T1574.006
 remote-access	remote_access	place=pth	T1546.018
 limbo-guest	guest.start	*	T1686
 limbo-guest	policy.remove	*	T1686
+limbo-guest	policy.restore	*	T1686
 limbo-network	net.anomaly	reason=scan	T1046
 limbo-exchange	exchange.held	*	T1570
 package-malware	package_malware	*	T1195.002

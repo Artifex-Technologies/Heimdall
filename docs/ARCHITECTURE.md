@@ -620,7 +620,9 @@ Limbo (the sandbox) writes an append-only event log (Limbo's docs/EVENTS.md); `i
 detectors read it, each keeping no state beyond what the lifecycle check needs:
 
 - `limbo-guest`: Limbo's own safety ordering, checked from outside (a guest started with no firewall policy loaded first, a
-  policy removed under a running guest), plus `image.rejected` and `gate.blocked`.
+  policy removed under a running guest), plus `image.rejected` and `gate.blocked`, and `policy.restore` (HEI-143): something
+  else on this computer took a guest's firewall table away, as `nft flush ruleset` does. `loaded` is a warning, `failed` (Limbo
+  takes the guest's network down itself then) critical. Neither asks Limbo for a hold.
 - `limbo-network` (2026-11-05): `net.anomaly` is Limbo's own judgement that a guest's refused packets look like probing.
   `host_probe` (this computer) and `lan_probe` (the home network, the router, other guests) are critical; `scan` and `ipv6`
   warnings; an unknown reason a warning; `net.capped` info. `net.flow` (allowed traffic) and `net.blocked` (one refusal) are
