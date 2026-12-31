@@ -506,7 +506,10 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   only.
   [WIFI_TRUST.md](WIFI_TRUST.md).
 - **Who:** Yggdrasil Settings (`packages/settings/src/wifitrust.rs`), the device list (reads the levels), `heimdall-wifi-notify`
-  (the button: reads `state.json`'s `wifi` and `level`, runs `trust --uuid`).
+  (the button: reads `state.json`'s `wifi` and `level`, runs `trust --uuid`), Yggdrasil's game time
+  (`packages/gametime/src/network.rs`, HEI-27: while `level` is `untrusted` and `protections.vpn` is not true, and internet
+  traffic would leave over `iface`, the chores that download wait, `heimdall-intel-update` and `heimdall-dns-blocklist` among
+  them, a day at most).
 - **Where:** `rust/heimdall/src/cli/wifitools/guard.rs`; its tests `rust/heimdall/tests/cli_wifi_guard.rs` and `cli_wifitools.rs` (the runs recorded in `testdata/wifitools`).
 
 ## Several connections at once: `heimdall-multilink`
