@@ -198,7 +198,7 @@ func (s *Sarina) consultIn(ctx context.Context, prompt string, spec sessionSpec)
 		if len(spec.allowlist) == 0 {
 			return "", &SarinaError{CodeToolsNonzero, "sarina did not confirm a tool-less session (tools=" + got + "); refusing to send evidence", "upgrade sarina-service to a build that supports tool_allowlist"}
 		}
-		return "", &SarinaError{CodeToolsMismatch, "sarina did not confirm a session with only " + AnalysisTool + " (tools=" + got + "); refusing to send the file", "switch the tool on for sarina-service (SARINA_REVERSE=on in /etc/sarina/service.env, labyrinth-rea set up for its account; docs/IMMUNITY.md)"}
+		return "", &SarinaError{CodeToolsMismatch, "sarina did not confirm a session with only " + AnalysisTool + " (tools=" + got + "); refusing to send the file", "switch the tool on for sarina-service (Sarina's reverse add-on, or SARINA_REVERSE=on in /etc/sarina/service.env, and labyrinth-rea set up for its account; docs/IMMUNITY.md)"}
 	}
 	var chat struct {
 		FinalOutput string `json:"final_output"`
