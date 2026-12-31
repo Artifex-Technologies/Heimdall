@@ -228,9 +228,14 @@ links it would open the file by its name again. An answer that is not about the 
 **What ClamAV's start costs.** clamd keeps its signatures loaded and answers for a small file at once; clamdscan's own start is
 a few milliseconds, and four run at a time (400 small files took 1.6 seconds on my busy computer). clamscan loads all of them
 each time it starts, whatever it is given: 8 to 12 seconds of processor time and 975 MiB on my computer (ClamAV 1.5.5,
-2026-12-22), the same for one small file as for 200. So the files of one run are handed over together, up to 200 to a start,
-and an archive of 200 files costs no more than one file taken out of it with `extract --file`, which is unpacked in a few
-hundredths of a second and then waits for that one start.
+2026-12-22), whatever it is given. So all files of one run are handed over together, up to 20,000 to a start, and a few files
+cost about what one costs that is taken out with `extract --file`: that one start. After it, clamscan takes about 10 milliseconds
+for a small file and 0.9 seconds for a photo of 12 megapixels. For much work up to four clamscans share the files: no
+more than half as many as there are processors, and one for each 3 GB of free memory. If a file makes clamscan crash, the files it had not come to are scanned again, 200
+to a start.
+
+An archive of 11,000 files (710 MB) took 53 seconds with this and one of 60 photos 25 seconds (HEI-142; 16 threads, 2026-12-30).
+Without ClamAV they are unpacked and checked in 2.7 and 0.8 seconds.
 
 ### ClamAV's limits
 
