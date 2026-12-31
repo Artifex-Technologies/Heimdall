@@ -1314,6 +1314,33 @@ fn missed_first_install() {
     }
 }
 
+/// HEI-144: systemd leaves a path unit that failed off until the computer restarts. An upgrade starts it again, if it is switched on.
+#[test]
+fn a_failed_watch_is_started_again() {
+    // (/units: a unit, whether it is switched on, its state)
+    const SYSTEMCTL: &str = "case \"$1\" in\nis-enabled) shift; [ \"$1\" = --quiet ] && { grep -q \"^$2 enabled\" /units; exit; }; \
+        for u; do grep \"^$u \" /units | cut -d' ' -f2 | grep . || echo enabled; done; exit 1 ;;\nis-failed) grep -q \"^$3 .* failed\" /units ;;\nesac\n";
+    let run = |chroot: &str| {
+        let r = Root::new("failed-watch");
+        r.tool("systemctl", SYSTEMCTL).tool("systemd-detect-virt", chroot);
+        r.mkdir("/run/systemd/system", 0o755).mkdir("/var/lib/heimdall", 0o750);
+        r.write("/units", "heimdall-contain.path enabled failed\nheimdall-respond.path disabled failed\nheimdall.service enabled failed\n");
+        let o = r.run_as("/usr/bin/heimdall-enable-defaults", &rust_bin(), &["--if-missed"], &Opts::default());
+        assert_eq!(o.code, 0, "{o:?}");
+        let did: Vec<String> = r
+            .calls()
+            .lines()
+            .filter(|l| l.contains(" start ") || l.contains(" reset-failed ") || l.contains(" enable "))
+            .map(String::from)
+            .collect();
+        (o.stdout, did)
+    };
+    let (said, did) = run("exit 1\n");
+    assert_eq!(said, "heimdall: heimdall-contain.path had failed, so it is started again\n");
+    assert_eq!(did, ["systemctl reset-failed heimdall-contain.path heimdall-contain.service", "systemctl start heimdall-contain.path"]);
+    assert_eq!(run("exit 0\n"), (String::new(), vec![]), "in a chroot no unit runs");
+}
+
 // ---- 91-heimdall-netid
 
 #[test]

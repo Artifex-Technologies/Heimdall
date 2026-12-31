@@ -106,6 +106,8 @@ what undoes it:
 switch is on, decides again by itself: the tool must be in the built-in catalog, not approved (an implant never can be),
 and not one of the kernel's own servers. A program a request names is held only when root itself recognises it as that
 tool, by its name or by the Go modules it is built from. A request can therefore never make root act on anything else.
+However many requests come, the unit does not give up: it rests for a second after each run and takes what came meanwhile in the
+next one (since 2026-12-31; before, more than five in ten seconds switched it off until the computer was restarted).
 
 **Never held:**
 - A tool I approved (`sudo heimdalld remote approve ID`). Approving a tool that is held releases nothing by itself;

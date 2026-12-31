@@ -1,12 +1,13 @@
 # When pacman is killed while it installs Heimdall, heimdall-install.hook never runs, and the next update or the repair of this one is
 # an upgrade to pacman: Heimdall would be there and never switched on (HEI-139). This switches it on when each of its units is off and
 # nothing of it has ever run; whoever switched it off keeps it off, and so does /etc/heimdall/defaults-off.
+# It also starts a watch of Heimdall's again that had failed (HEI-144): systemd would leave it off until the computer restarts.
 [Trigger]
 Operation = Upgrade
 Type = Path
 Target = usr/bin/heimdalld
 
 [Action]
-Description = Looking whether Heimdall was switched on when it was installed...
+Description = Looking whether Heimdall is on as it should be...
 When = PostTransaction
 Exec = /usr/bin/heimdall-enable-defaults --if-missed

@@ -1,6 +1,9 @@
 [Unit]
 Description=Ask before a saved Wi-Fi network joins through an access point it has never joined
 PartOf=graphical-session.target
+# a Wi-Fi that keeps dropping may be held many times in a few seconds; at systemd's limit (five starts in ten seconds) the path unit
+# would fail too, and no later question would be asked for the rest of the session
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot

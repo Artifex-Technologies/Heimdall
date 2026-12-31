@@ -3,6 +3,9 @@ Description=Heimdall containment requests
 
 [Path]
 PathChanged=/var/lib/heimdall/contain-request.json
+# never give up watching either, however often the file changes. A change, not a state: nothing here starts it again and again. (No
+# rest after a run as heimdall-respond.service has it: a change during the rest would be missed)
+TriggerLimitIntervalSec=0
 
 [Install]
 WantedBy=multi-user.target

@@ -626,7 +626,7 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
 - **What:** `/etc/heimdall/defaults-off` makes the install hook (`heimdall-enable-defaults`) leave Heimdall off
   (`--force` switches it on anyway). When pacman was killed before that hook, the next upgrade switches Heimdall on
   (`--if-missed`, 2026-12-30: only when all its units are off and `/var/lib/heimdall` was never made; `defaults-off` counts
-  there too). `/etc/heimdall/security-tools` lists the security tools whose activity the tool rules
+  there too). Each upgrade also starts a path unit of Heimdall's again that is on and had failed (2026-12-31). `/etc/heimdall/security-tools` lists the security tools whose activity the tool rules
   summarise instead of alerting on. [TOOL_RULES.md](TOOL_RULES.md), [STANDALONE.md](STANDALONE.md).
   `/etc/heimdall/pkgscan-skip.d/*.conf` (2026-12-02, LYK-44): the packages the package scan (`heimdalld pkgscan run`)
   leaves out, one package name or pattern a line (`*` any run of characters, `?` one; letters, digits and `@._+-`

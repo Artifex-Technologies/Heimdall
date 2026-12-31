@@ -255,6 +255,38 @@ class Layout(unittest.TestCase):
         limit = re.search(r"(?m)^RuntimeMaxSec=(\d+)h$", svc)
         self.assertLess(140 + int(wait.group(1)), int(limit.group(1)) * 60)
 
+    def test_no_number_of_requests_switches_a_watch_off(self):
+        """HEI-144: at systemd's own start limit (5 in 10 seconds) a service fails, its path unit fails with it, and what it watches for
+        is not carried out until the computer restarts. So the service of every path unit has none. And the path unit's own limit
+        (200 in 2 seconds) is off where it watches for a change. Where it watches a state, which starts the service again as long as
+        it lasts, the service rests after each run or stays "active" after the first."""
+        d, r = install(True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        # a session's few verdicts and questions; and reading Sarina's folder, which runs once
+        few = {"heimdall-wifi-notify", "heimdall-wifi-aps-ask"}
+        once = {"heimdall-sarina-access"}
+        seen = set()
+        for folder in ("system", "user"):
+            units = os.path.join(d, "usr/lib/systemd", folder)
+            for name in sorted(n[:-5] for n in os.listdir(units) if n.endswith(".path")):
+                with open(os.path.join(units, name + ".path")) as fh:
+                    path = fh.read()
+                named = re.search(r"(?m)^Unit=(.+)\.service$", path)
+                with open(os.path.join(units, (named.group(1) if named else name) + ".service")) as fh:
+                    svc = fh.read()
+                seen.add(name)
+                with self.subTest(name):
+                    if name in once:
+                        self.assertRegex(svc, r"(?m)^RemainAfterExit=yes$")
+                        continue
+                    self.assertRegex(svc, r"(?ms)^\[Unit\].*^StartLimitIntervalSec=0$.*^\[Service\]")
+                    unlimited = re.search(r"(?m)^TriggerLimitIntervalSec=0$", path) is not None
+                    rests = re.search(r"(?m)^ExecStopPost=/usr/bin/sleep [1-9]\d*$", svc) is not None
+                    self.assertTrue(unlimited or rests or name in few)
+                    # a oneshot that rests misses a change that comes during the rest; a state is looked at again
+                    self.assertFalse(rests and "PathChanged=" in path)
+        self.assertLessEqual({"heimdall-contain", "heimdall-respond", "heimdall-requests", "heimdall-pkgscan"} | few | once, seen)
+
     def test_the_folder_any_account_could_write_to_is_closed_and_removed(self):
         """HEI-113: at the update (the package manager's hook: --create) the old folder is closed, at the next start it goes, if it is
         empty. What others left in it is neither followed nor gone through, and a link in its place leads nowhere."""

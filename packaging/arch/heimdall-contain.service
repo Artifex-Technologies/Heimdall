@@ -1,6 +1,9 @@
 [Unit]
 Description=Heimdall -- contain a compromised AI agent (when automatic containment is on)
 Documentation=https://github.com/Artifex-Technologies/Heimdall/blob/main/docs/CONTAIN.md
+# no start limit (HEI-144): with systemd's own (5 starts in 10 seconds) a few quick changes of the request file failed this unit and
+# heimdall-contain.path with it, and no agent was contained until a restart of the computer
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
