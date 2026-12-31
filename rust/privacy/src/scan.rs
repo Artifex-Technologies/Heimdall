@@ -248,9 +248,38 @@ pub fn with_clamav(items: &mut [Checked], sc: &clamav::Scanner) {
     }
 }
 
+/// `f` of each, in order, done by up to eight threads (half of the processors): one takes the next as soon as it is through with its
+/// own, as one file can take as long as a thousand others.
+fn side_by_side<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let ways = (std::thread::available_parallelism().map_or(1, |n| n.get()) / 2).min(8).min(items.len());
+    if ways < 2 {
+        return items.iter().map(f).collect();
+    }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let work = || {
+        let mut done = vec![];
+        while let Some((i, item)) = Some(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)).and_then(|i| Some((i, items.get(i)?))) {
+            done.push((i, f(item)));
+        }
+        done
+    };
+    let mut all: Vec<(usize, R)> = std::thread::scope(|s| {
+        // (as much stack as the main thread has: a check goes into what is nested)
+        let start = |_| std::thread::Builder::new().stack_size(8 << 20).spawn_scoped(s, work);
+        let threads: Vec<_> = (1..ways).filter_map(|n| start(n).ok()).collect();
+        let mut all = work();
+        for t in threads {
+            all.extend(t.join().unwrap_or_else(|e| std::panic::resume_unwind(e)));
+        }
+        all
+    });
+    all.sort_unstable_by_key(|(i, _)| *i);
+    all.into_iter().map(|(_, r)| r).collect()
+}
+
 /// The whole check of several files.
 pub fn scan(paths: &[PathBuf], s: &Settings, sc: &clamav::Scanner) -> Vec<Checked> {
-    let mut items: Vec<Checked> = paths.iter().map(|p| own(p, s)).collect();
+    let mut items = side_by_side(paths, |p| own(p, s));
     with_clamav(&mut items, sc);
     items
 }

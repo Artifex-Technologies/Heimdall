@@ -40,6 +40,17 @@ exit 0
     p
 }
 
+#[test]
+fn done_side_by_side_the_order_stays() {
+    let items: Vec<u64> = (0..500).collect();
+    let slow = |n: &u64| {
+        std::thread::sleep(std::time::Duration::from_micros((n % 7) * 100));
+        n * 2
+    };
+    assert_eq!(side_by_side(&items, slow), items.iter().map(|n| n * 2).collect::<Vec<_>>());
+    assert!(side_by_side(&[], slow).is_empty());
+}
+
 fn local() -> Settings {
     Settings { worker: None, archives: true }
 }

@@ -210,17 +210,119 @@ pub fn verdict(rest: &str) -> Clam {
     Clam::NotFully(format!("ClamAV gave no clear answer ({rest})"))
 }
 
-/// Scans files, 200 per clamscan run; one answer per file, in order.
+/// So many files are open at once at least.
+const FEW: usize = 200;
+/// And at most: they are all named on one command line.
+const MANY: usize = 20_000;
+
+/// Scans files; one answer per file, in order.
 pub fn scan(sc: &Scanner, files: &[&Path]) -> Vec<Clam> {
     let Some(prog) = &sc.prog else { return files.iter().map(|_| Clam::Unavailable(None)).collect() };
-    let mut out = Vec::with_capacity(files.len());
-    for chunk in files.chunks(200) {
-        out.extend(run(prog, sc.daemon, chunk));
+    if sc.daemon {
+        return files.chunks(FEW).flat_map(|part| run(prog, true, part).0).collect();
+    }
+    let free = std::fs::read_to_string("/proc/meminfo").map_or(0, |s| available(&s));
+    let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let each = |part: &[&Path]| {
+        let costs: Vec<u64> = part.iter().map(|f| cost(std::fs::metadata(f).map_or(0, |m| m.len()))).collect();
+        clamscan(prog, part, &shares(&costs, ways(costs.iter().sum(), cpus, free)))
+    };
+    files.chunks(can_open(files.len())).flat_map(each).collect()
+}
+
+/// How many files can be open for this. A program starts with a limit of 1024 and may raise it by itself.
+fn can_open(files: usize) -> usize {
+    /// What else is open: the pipes to clamscan and the like.
+    const OTHERS: u64 = 64;
+    let want = files.clamp(FEW, MANY) as u64 + OTHERS;
+    let mut l = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: both calls only read and write `l`
+    unsafe {
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut l) != 0 {
+            return FEW;
+        }
+        if l.rlim_cur < want {
+            let more = libc::rlimit { rlim_cur: want.min(l.rlim_max), rlim_max: l.rlim_max };
+            if libc::setrlimit(libc::RLIMIT_NOFILE, &more) == 0 {
+                l = more;
+            }
+        }
+    }
+    (l.rlim_cur.min(want).saturating_sub(OTHERS) as usize).max(FEW)
+}
+
+/// MemAvailable of /proc/meminfo, in bytes.
+fn available(meminfo: &str) -> u64 {
+    let line = meminfo.lines().find_map(|l| l.strip_prefix("MemAvailable:"));
+    line.and_then(|l| l.split_whitespace().next()?.parse::<u64>().ok()).unwrap_or(0) << 10
+}
+
+/// About how many milliseconds clamscan takes for a file of this size. Measured with 1.5.5: 10 for a web page, 900 for a photo of
+/// 5 MB, and not much more for a library of 150 MB.
+fn cost(bytes: u64) -> u64 {
+    10 + bytes.min(8 << 20) / 6000
+}
+
+/// How many clamscans share work of so many milliseconds. Each loads all signatures: about 7 seconds and a gigabyte. So a second
+/// one is for much work only, and only while a good deal of memory stays free.
+fn ways(work: u64, cpus: usize, free: u64) -> usize {
+    ((work / 7000) as usize + 1).min(cpus / 2).min((free / (3 << 30)) as usize).clamp(1, 4)
+}
+
+/// Which files each of so many clamscans gets, so that they end at about the same time: the longest first, each to the one with
+/// the least to do.
+fn shares(costs: &[u64], ways: usize) -> Vec<Vec<usize>> {
+    let mut all: Vec<usize> = (0..costs.len()).collect();
+    if ways < 2 {
+        return vec![all];
+    }
+    all.sort_by_key(|&i| std::cmp::Reverse(costs[i]));
+    let mut out: Vec<(u64, Vec<usize>)> = vec![(0, vec![]); ways];
+    for i in all {
+        let least = out.iter_mut().min_by_key(|(work, _)| *work).expect("two or more");
+        least.0 += costs[i];
+        least.1.push(i);
+    }
+    out.into_iter().map(|(_, share)| share).collect()
+}
+
+/// A clamscan for each share, side by side. One that ended early (a file it breaks on) said nothing about what came after: those are
+/// scanned again in small parts, so that one file costs the others no answer.
+fn clamscan(prog: &Path, files: &[&Path], shares: &[Vec<usize>]) -> Vec<Clam> {
+    let mut out = vec![Clam::Unavailable(None); files.len()];
+    let mut broke = false;
+    let ask = |part: &[usize]| run(prog, false, &part.iter().map(|&i| files[i]).collect::<Vec<_>>());
+    std::thread::scope(|s| {
+        let all: Vec<_> = shares.iter().map(|share| (share, s.spawn(|| ask(share)))).collect();
+        for (share, t) in all {
+            let Ok((answers, ended)) = t.join() else { continue };
+            broke |= ended;
+            for (&i, a) in share.iter().zip(answers) {
+                out[i] = a;
+            }
+        }
+    });
+    if broke && files.len() > FEW {
+        let left: Vec<usize> = (0..out.len()).filter(|&i| matches!(out[i], Clam::Unavailable(_))).collect();
+        let mut silent = 0;
+        for part in left.chunks(FEW) {
+            let again = ask(part).0;
+            let said = again.iter().any(|a| !matches!(a, Clam::Unavailable(_)));
+            for (&i, a) in part.iter().zip(again) {
+                out[i] = a;
+            }
+            // (it breaks on everything: too little memory, say)
+            silent = if said { 0 } else { silent + 1 };
+            if silent == 2 {
+                break;
+            }
+        }
     }
     out
 }
 
-fn run(prog: &Path, daemon: bool, files: &[&Path]) -> Vec<Clam> {
+/// One answer per file, and whether clamscan was ended by a signal (it crashed, or was killed).
+fn run(prog: &Path, daemon: bool, files: &[&Path]) -> (Vec<Clam>, bool) {
     let mut res: Vec<Clam> = files.iter().map(|_| Clam::Unavailable(Some("ClamAV did not answer for it".into()))).collect();
     let mut open: Vec<(usize, std::fs::File)> = vec![];
     for (i, f) in files.iter().enumerate() {
@@ -233,13 +335,14 @@ fn run(prog: &Path, daemon: bool, files: &[&Path]) -> Vec<Clam> {
         }
     }
     if open.is_empty() {
-        return res;
+        return (res, false);
     }
-    // a hostile file can keep ClamAV busy: two minutes per file is its own limit, and the whole run stops at 30 minutes
-    let limit = Duration::from_secs((120 + 60 * open.len() as u64).min(1800));
+    // a hostile file can keep ClamAV busy: two minutes per file is its own limit, and the whole run stops at 30 minutes for
+    // each 200 files
+    let limit = Duration::from_secs((120 + 60 * open.len() as u64).min(1800 * open.len().div_ceil(FEW) as u64));
     if daemon {
         ask_clamd(prog, open, limit, &mut res);
-        return res;
+        return (res, false);
     }
     let fds: Vec<i32> = open.iter().map(|(_, f)| f.as_raw_fd()).collect();
     let mut cmd = Command::new(prog);
@@ -264,7 +367,7 @@ fn run(prog: &Path, daemon: bool, files: &[&Path]) -> Vec<Clam> {
             for (i, _) in &open {
                 res[*i] = no_start(&e);
             }
-            return res;
+            return (res, false);
         }
     };
     let out = crate::intake::wait_output(child, limit, 32 << 20);
@@ -290,7 +393,7 @@ fn run(prog: &Path, daemon: bool, files: &[&Path]) -> Vec<Clam> {
         }
     }
     drop(open);
-    res
+    (res, !out.timed_out && out.status.is_some_and(|s| s.code().is_none()))
 }
 
 /// How many files clamd scans for one caller at once (it takes ten, clamd.conf's MaxThreads).
@@ -491,6 +594,71 @@ done
             std::fs::write(d.join("says"), says).unwrap();
             assert_eq!(scan(&sc, &[&f]), [Clam::Unavailable(why.map(String::from))], "{says}");
         }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_second_clamscan_is_for_many_files_and_much_memory() {
+        const GB: u64 = 1 << 30;
+        let work = |files: u64, bytes: u64| files * cost(bytes);
+        assert_eq!(ways(work(11_000, 20 << 10), 16, 40 * GB), 4);
+        assert_eq!(ways(work(60, 5 << 20), 16, 40 * GB), 4, "60 photos");
+        assert_eq!(ways(work(500, 1 << 10), 16, 40 * GB), 1);
+        assert_eq!(ways(work(11_000, 0), 4, 40 * GB), 2);
+        assert_eq!(ways(work(11_000, 0), 16, 7 * GB), 2);
+        assert_eq!(ways(work(11_000, 0), 1, 0), 1);
+        assert_eq!(shares(&[1, 9, 2, 3, 4], 2), [vec![1, 0], vec![4, 3, 2]]);
+        assert_eq!(shares(&[1, 9], 1), [[0, 1]]);
+        assert_eq!(available("MemTotal: 32 kB\nMemAvailable:    2048 kB\n"), 2 << 20);
+        assert_eq!(available(""), 0);
+    }
+
+    /// clamscan loads its signatures at each start, 7 seconds: an archive of 11,000 files took more than six minutes when only
+    /// 200 were handed over to a start (HEI-142).
+    #[test]
+    fn many_files_are_few_starts_and_one_it_breaks_on_costs_the_others_nothing() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = dir("many");
+        let prog = d.join("clamscan");
+        let script = r#"#!/bin/bash
+echo start >> "${0%/*}/starts"
+while [ "$1" != -- ]; do shift; done; shift
+for a in "$@"; do
+  read -r w < "$a"
+  case "$w" in BREAK) kill -SEGV $$;; BAD) echo "$a: Win.Trojan.Agent-1 FOUND";; *) echo "$a: OK";; esac
+done
+"#;
+        std::fs::write(&prog, script).unwrap();
+        std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let files: Vec<PathBuf> = (0..900).map(|i| d.join(format!("{i}"))).collect();
+        for (i, f) in files.iter().enumerate() {
+            std::fs::write(f, if i == 700 { "BAD\n" } else { "fine\n" }).unwrap();
+        }
+        let paths: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
+        let bad = Clam::Infected("Win.Trojan.Agent-1".into());
+        let starts = || {
+            let n = std::fs::read_to_string(d.join("starts")).unwrap_or_default().lines().count();
+            let _ = std::fs::remove_file(d.join("starts"));
+            n
+        };
+        assert_eq!(can_open(900), 900);
+        for ways in [1, 3] {
+            let said = clamscan(&prog, &paths, &shares(&vec![1; paths.len()], ways));
+            assert_eq!(starts(), ways);
+            assert!(said.len() == 900 && said.iter().enumerate().all(|(i, a)| *a == if i == 700 { bad.clone() } else { Clam::Clean }));
+        }
+        // it breaks on the first one of all: only what came in the same small part has no answer
+        std::fs::write(&files[0], "BREAK\n").unwrap();
+        let said = clamscan(&prog, &paths, &shares(&vec![1; paths.len()], 1));
+        assert_eq!(said.iter().filter(|a| matches!(a, Clam::Unavailable(_))).count(), FEW);
+        assert_eq!((&said[700], &said[899]), (&bad, &Clam::Clean));
+        starts();
+        // it breaks on everything: that is not tried for each part
+        for f in &files {
+            std::fs::write(f, "BREAK\n").unwrap();
+        }
+        assert!(clamscan(&prog, &paths, &shares(&vec![1; paths.len()], 1)).iter().all(|a| matches!(a, Clam::Unavailable(_))));
+        assert_eq!(starts(), 3);
         let _ = std::fs::remove_dir_all(&d);
     }
 
