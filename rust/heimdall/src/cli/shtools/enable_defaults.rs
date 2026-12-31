@@ -5,6 +5,9 @@
 //! When pacman is killed while it installs Heimdall, the hook never runs, and what finishes the update is an upgrade to pacman. So an
 //! upgrade asks (`--if-missed`, HEI-139): Heimdall was never switched on when each of its units is off and nothing of it has ever run.
 //!
+//! The same upgrade starts a path unit again that had failed (HEI-144): systemd leaves such a unit off until the computer restarts,
+//! and what it watches for is not carried out meanwhile.
+//!
 //! An operating system that ships Heimdall but leaves it off at first (LykanOS, until Heimdall has its rules for the security
 //! tools there) puts an empty /etc/heimdall/defaults-off in its image: then nothing is switched on, and
 //! `heimdall-enable-defaults --force` (as root) switches it all on later.
@@ -39,9 +42,40 @@ fn quiet(prog: &str, args: &[&str]) -> bool {
     Command::new(prog).args(args).stdin(Stdio::inherit()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
 }
 
+/// Whether systemd runs here, and this is not the inside of an installer's chroot (systemd-detect-virt's own errors on standard
+/// error, as in the script).
+fn running() -> bool {
+    std::path::Path::new("/run/systemd/system").is_dir()
+        && !Command::new("systemd-detect-virt")
+            .args(["--chroot", "--quiet"])
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit())
+            .status()
+            .is_ok_and(|s| s.success())
+}
+
+/// Starts each path unit again that is switched on and had failed.
+fn start_failed() {
+    let failed = |u: &&str| {
+        u.ends_with(".path") && quiet("systemctl", &["is-failed", "--quiet", u]) && quiet("systemctl", &["is-enabled", "--quiet", u])
+    };
+    for u in UNITS.into_iter().filter(failed) {
+        let service = u.replace(".path", ".service");
+        quiet("systemctl", &["reset-failed", u, &service]);
+        if quiet("systemctl", &["start", u]) {
+            say(&format!("heimdall: {u} had failed, so it is started again"));
+        } else {
+            warn(&format!("heimdall: {u} had failed and could not be started again"));
+        }
+    }
+}
+
 pub fn main(args: &[String]) -> i32 {
     let if_missed = args.first().map(String::as_str) == Some("--if-missed");
     if if_missed && !missed() {
+        if running() {
+            start_failed();
+        }
         return 0;
     }
     if std::path::Path::new("/etc/heimdall/defaults-off").exists() && args.first().map(String::as_str) != Some("--force") {
@@ -60,20 +94,11 @@ pub fn main(args: &[String]) -> i32 {
         }
     }
     // on a running system (Agora, an OS's first login) they start now too, not only at the next start; an installer's
-    // chroot only enables them (systemd-detect-virt's own errors on standard error, as in the script)
-    let running = std::path::Path::new("/run/systemd/system").is_dir();
-    if running {
-        let chroot = Command::new("systemd-detect-virt")
-            .args(["--chroot", "--quiet"])
-            .stdout(Stdio::inherit())
-            .stderr(Stdio::inherit())
-            .status()
-            .is_ok_and(|s| s.success());
-        if !chroot {
-            for u in UNITS {
-                if !quiet("systemctl", &["start", u]) {
-                    warn(&format!("heimdall: could not start {u}"));
-                }
+    // chroot only enables them
+    if running() {
+        for u in UNITS {
+            if !quiet("systemctl", &["start", u]) {
+                warn(&format!("heimdall: could not start {u}"));
             }
         }
     }

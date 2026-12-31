@@ -159,7 +159,7 @@ What this does not cover:
 (`/var/lib/heimdall/contain-request.json`); the root unit `heimdall-contain.path` / `.service` carries it out. The findings that
 count: an unapproved change to one of the agents' behaviour files (trust in watch or enforce mode), and a session that kept asking
 for tools its tier does not allow. An injection phrase alone does not: it is often only text Sarina read. At most one request every
-ten minutes, none while the lock is there.
+ten minutes, none while the lock is there. However often that file changes, the units do not give up (since 2026-12-31).
 
 ## Switches (`/etc/heimdall/contain.json`, root-owned)
 
