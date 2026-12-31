@@ -5889,6 +5889,27 @@
     "names": null
    },
    {
+    "detector": "limbo-guest",
+    "kind": "policy.restore",
+    "fields": null,
+    "ids": [
+     "T1686"
+    ],
+    "names": [
+     {
+      "id": "T1686",
+      "name": "Disable or Modify System Firewall"
+     }
+    ]
+   },
+   {
+    "detector": "limbo-guest",
+    "kind": "policy.restore_not",
+    "fields": null,
+    "ids": null,
+    "names": null
+   },
+   {
     "detector": "limbo-network",
     "kind": "net.anomaly",
     "fields": {
