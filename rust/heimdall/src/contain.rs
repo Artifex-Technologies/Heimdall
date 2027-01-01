@@ -38,10 +38,15 @@ static CONFIG: Ty = Ty::Struct("contain.Config", &[Field("auto_contain", &Ty::Bo
 
 /// Whether automatic containment is on (Go: LoadConfig(path).AutoContain): a missing or unreadable file is off; the file is
 /// read as Go's json.Unmarshal reads it (a type error elsewhere keeps what was read).
-pub fn auto_contain(path: &str) -> bool {
-    let Ok(b) = crate::state::read(path) else { return false };
+/// An error when that cannot be known now, for want of descriptors or memory.
+fn auto_contain(path: &str) -> std::io::Result<bool> {
+    let b = match crate::state::read(path) {
+        Ok(b) => b,
+        Err(e) if crate::state::used_up(&e) => return Err(e),
+        Err(_) => return Ok(false),
+    };
     let (v, _) = gostruct::unmarshal(&CONFIG, &b);
-    matches!(gostruct::field(&CONFIG, &v, "auto_contain"), Some(Val::Bool(true)))
+    Ok(matches!(gostruct::field(&CONFIG, &v, "auto_contain"), Some(Val::Bool(true))))
 }
 
 /// Whether the lock is there (Go: ReadMarker): any file that reads is a lock, even one that is not JSON.
@@ -81,14 +86,18 @@ impl Trigger {
 impl Sink for Trigger {
     fn write(&mut self, a: &Alert) -> std::io::Result<()> {
         let r = self.next.write(a);
-        if !about_agents(a) || !auto_contain(&self.config_path) || locked(&self.marker_path) {
+        if !about_agents(a) || locked(&self.marker_path) {
             return r;
         }
+        let on = match auto_contain(&self.config_path) {
+            Ok(false) => return r,
+            Ok(true) => Ok(()),
+            Err(e) => Err(crate::sources::go_path_error("open", &self.config_path, &e)),
+        };
         let now = (self.now)();
         if !due(self.last.map(|l| now.sub(&l))) {
             return r;
         }
-        self.last = Some(now);
         // Go: json.Marshal(Request{Time: now.UTC(), Reason: a.Summary, Auto: true})
         let mut b = String::new();
         let mut o = gojson::ObjectWriter::new(&mut b);
@@ -96,7 +105,20 @@ impl Sink for Trigger {
         o.str("reason", &a.summary);
         o.raw("auto", "true");
         o.end();
-        let _ = crate::state::write_atomic(&self.request_path, b.as_bytes(), 0o644);
+        let ask = || crate::state::write_atomic(&self.request_path, b.as_bytes(), 0o644);
+        match on.and_then(|()| ask().map_err(|e| crate::sources::go_path_error("write", &self.request_path, &e))) {
+            Ok(()) => self.last = Some(now),
+            // (the next such alert asks again)
+            Err(why) => {
+                let what = "the AI agents are not contained, root's unit could not be asked for it";
+                let _ = self.next.write(&Alert::not_asked(
+                    "contain",
+                    what,
+                    &why,
+                    "if the finding is right, contain them by hand: sudo heimdalld contain now",
+                ));
+            }
+        }
         r
     }
 }

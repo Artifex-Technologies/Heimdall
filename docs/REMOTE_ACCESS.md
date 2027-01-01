@@ -55,7 +55,8 @@ Heimdall's package audit).
 
 Where Tailscale is installed (`/usr/bin/tailscale`), the daemon asks it every five minutes (`sources/tailscale.rs`):
 `tailscale status --json`, `tailscale debug prefs` and `tailscale serve status --json`. The three commands run on a thread
-of their own with five seconds each, so a Tailscale that hangs never holds the daemon. These are said whether or not I
+of their own with five seconds each, so a Tailscale that hangs never holds the daemon; when there is no thread for them, an
+alert says so (`daemon_part_off`) and they are run five minutes later. These are said whether or not I
 approved Tailscale, because an approved tool can still open more than I meant:
 
 | What Tailscale has on | Alert |

@@ -2,7 +2,7 @@
 //! (inotify, no polling), its SHA-256 kept in vault-notes.json (the Go daemon's file) so a restart reports only what changed.
 
 use super::inotify::{self, Inotify, Mask};
-use super::{Msg, Source};
+use super::{Issue, Msg, Source};
 use crate::event::{Event, Fields};
 use crate::gojson::{self, FromGo};
 use crate::gotime::Time;
@@ -10,7 +10,11 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
 use std::os::fd::BorrowedFd;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+pub const CODE_INCOMPLETE: &str = "vault_watch_incomplete";
+/// How often everything is looked at while not all of it can be watched.
+const RESCAN: Duration = Duration::from_secs(600);
 
 const MAX_NOTE: u64 = 1 << 20;
 const MAX_NOTES: usize = 20_000;
@@ -31,11 +35,13 @@ pub struct Watcher {
     dirty: bool,
     /// Problems to log (the Go daemon logs them, "vault watch: ...").
     pub issues: Vec<String>,
+    /// Why a folder or a note could not be read or watched, when that was for want of something that may be there later.
+    pub missed: Option<std::io::Error>,
 }
 
 impl Watcher {
     pub fn new(roots: Vec<String>, state_path: &str) -> Watcher {
-        Watcher { roots, state_path: state_path.into(), seen: None, dirty: false, issues: Vec::new() }
+        Watcher { roots, state_path: state_path.into(), seen: None, dirty: false, issues: Vec::new(), missed: None }
     }
 
     fn seen(&mut self) -> &mut BTreeMap<String, String> {
@@ -77,8 +83,20 @@ impl Watcher {
         }
     }
 
+    fn miss(&mut self, e: std::io::Error) {
+        if crate::state::used_up(&e) {
+            self.missed = Some(e);
+        }
+    }
+
     fn check(&mut self, root: &str, path: &str) -> Option<Event> {
-        let b = read_note(path)?;
+        let b = match read_note(path) {
+            Ok(b) => b?,
+            Err(e) => {
+                self.miss(e);
+                return None;
+            }
+        };
         let h = crate::state::hex(&Sha256::digest(&b));
         if self.seen().get(path) == Some(&h) {
             return None;
@@ -133,7 +151,13 @@ impl Watcher {
             return true;
         }
         dirs.push(dir.to_owned());
-        let Ok(rd) = std::fs::read_dir(dir) else { return true };
+        let rd = match std::fs::read_dir(dir) {
+            Ok(rd) => rd,
+            Err(e) => {
+                self.miss(e);
+                return true;
+            }
+        };
         let mut entries: Vec<(Vec<u8>, std::fs::FileType)> = rd
             .filter_map(|e| e.ok())
             .filter_map(|e| Some((std::os::unix::ffi::OsStrExt::as_bytes(e.file_name().as_os_str()).to_vec(), e.file_type().ok()?)))
@@ -167,41 +191,67 @@ impl Watcher {
     }
 }
 
-fn read_note(path: &str) -> Option<Vec<u8>> {
-    let mut f = crate::safefs::open_plain(path).ok()?;
-    let md = f.metadata().ok()?;
+/// A note's content; None: it is larger than a note is.
+fn read_note(path: &str) -> std::io::Result<Option<Vec<u8>>> {
+    let mut f = crate::safefs::open_plain(path)?;
+    let md = f.metadata()?;
     if md.len() > MAX_NOTE {
-        return None;
+        return Ok(None);
     }
     let mut b = Vec::with_capacity(md.len() as usize);
-    (&mut f).take(MAX_NOTE).read_to_end(&mut b).ok()?;
-    Some(b)
+    (&mut f).take(MAX_NOTE).read_to_end(&mut b)?;
+    Ok(Some(b))
 }
 
 fn mask() -> Mask {
     Mask::CLOSE_WRITE | Mask::MOVED_TO | Mask::CREATE | Mask::DONT_FOLLOW
 }
 
-/// The vaults on the daemon's loop: a first scan, then the kernel's word only.
+/// The vaults on the daemon's loop: a first scan, then the kernel's word only. While a folder cannot be watched or a note not be read
+/// (no inotify watches or descriptors left), everything is looked at every 10 minutes, and the watch tried again (HEI-147).
 pub struct VaultSource {
     w: Watcher,
     ino: Option<Inotify>,
     paths: HashMap<i32, String>,
-    started: bool,
-    /// When the first scan is due (the loop's start): a fixed instant, never "now", or the loop would never reach it.
-    start: Instant,
+    /// When everything is to be looked at: at the start (a fixed instant, never "now", or the loop would never reach it), and again
+    /// while the watch is not complete.
+    scan_at: Option<Instant>,
+    /// That it is not complete was told.
+    told: bool,
 }
 
 impl VaultSource {
     pub fn new(w: Watcher) -> VaultSource {
-        VaultSource { w, ino: None, paths: HashMap::new(), started: false, start: Instant::now() }
+        VaultSource { w, ino: None, paths: HashMap::new(), scan_at: Some(Instant::now()), told: false }
     }
 
     fn add(&mut self, dir: &str) {
-        if let Some(ino) = &self.ino {
-            if let Ok(wd) = ino.add(dir, mask()) {
-                self.paths.insert(wd, dir.to_owned());
+        match self.ino.as_ref().map(|ino| ino.add(dir, mask())) {
+            Some(Ok(wd)) => drop(self.paths.insert(wd, dir.to_owned())),
+            Some(Err(e)) => self.w.miss(e),
+            None => {}
+        }
+    }
+
+    /// After a look: whether everything is watched and was read, or is to be looked at again.
+    fn complete(&mut self, now: Instant, out: &mut Vec<Msg>) {
+        if let Some(e) = self.w.missed.take() {
+            // (a look that is due before stays: notes missed again and again never put it off)
+            let again = now + RESCAN;
+            self.scan_at = Some(self.scan_at.map_or(again, |at| at.min(again)));
+            if !std::mem::replace(&mut self.told, true) {
+                out.push(Msg::Issue(Issue {
+                    code: CODE_INCOMPLETE.into(),
+                    path: self.w.roots.join(", "),
+                    detail: format!(
+                        "not every folder and note can be watched and read ({}): all of them are looked at every 10 minutes until they can",
+                        super::go_errno(&e)
+                    ),
+                    remedy: "fewer folders in vault_dirs, or more inotify watches (sysctl fs.inotify.max_user_watches)".into(),
+                }));
             }
+        } else if self.scan_at.is_none() && std::mem::take(&mut self.told) {
+            out.push(Msg::Log("vault watch: every folder is watched again".into()));
         }
     }
 
@@ -218,38 +268,41 @@ impl Source for VaultSource {
         self.ino.as_ref().map(Inotify::fd)
     }
     fn due(&self) -> Option<Instant> {
-        if self.started {
-            None
-        } else {
-            Some(self.start)
-        }
+        self.scan_at
     }
-    fn run(&mut self, _now: Instant, out: &mut Vec<Msg>) {
-        self.started = true;
+    fn run(&mut self, now: Instant, out: &mut Vec<Msg>) {
+        self.scan_at = None;
         let (events, dirs) = self.w.look();
         self.issues(out);
         out.extend(events.into_iter().map(Msg::Event));
         if dirs.is_empty() {
             return;
         }
-        match Inotify::new() {
-            Ok(i) => self.ino = Some(i),
-            Err(e) => {
-                out.push(Msg::Log(format!("vault watch: {}", super::go_errno(&e))));
-                return;
+        if self.ino.is_none() {
+            self.paths.clear();
+            match Inotify::new() {
+                Ok(i) => self.ino = Some(i),
+                Err(e) => {
+                    out.push(Msg::Log(format!("vault watch: {}", super::go_errno(&e))));
+                    self.w.miss(e);
+                }
             }
         }
         for d in dirs {
             self.add(&d);
         }
+        self.complete(now, out);
     }
-    fn ready(&mut self, _now: Instant, out: &mut Vec<Msg>) {
+    fn ready(&mut self, now: Instant, out: &mut Vec<Msg>) {
         let Some(ino) = &self.ino else { return };
         let Ok(evs) = ino.read() else {
-            self.ino = None;
+            (self.ino, self.scan_at) = (None, Some(now));
             return;
         };
         for ev in evs {
+            if ev.mask & inotify::IN_Q_OVERFLOW != 0 {
+                self.scan_at = Some(now); // (the kernel had no room for more: look at everything)
+            }
             let Some(dir) = self.paths.get(&ev.wd).cloned() else { continue };
             if ev.name.is_empty() {
                 continue;
@@ -283,6 +336,7 @@ impl Source for VaultSource {
                 out.push(Msg::Event(e));
             }
         }
+        self.complete(now, out);
     }
     fn taken(&mut self) {
         self.w.save();

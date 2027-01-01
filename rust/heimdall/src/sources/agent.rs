@@ -632,7 +632,12 @@ impl AgentSource {
         // the watch comes before the look, so nothing saved in between is missed
         let watch = Inotify::new().and_then(|ino| {
             let dir = ino.add(&self.w.dir, dir_mask())?;
-            let agent = ino.add(&format!("{}/agent", self.w.dir), dir_mask()).ok();
+            let agent = match ino.add(&format!("{}/agent", self.w.dir), dir_mask()) {
+                Ok(a) => Some(a),
+                // (most sessions are in there: no watch left for it is no watch)
+                Err(e) if crate::state::used_up(&e) => return Err(e),
+                Err(_) => None,
+            };
             Ok(Watch { ino, dir, agent })
         });
         match watch {
@@ -707,9 +712,17 @@ impl Source for AgentSource {
                 && ev.mask & (inotify::IN_CREATE | inotify::IN_MOVED_TO) != 0
             {
                 if watch.agent.is_none() {
-                    if let Ok(a) = watch.ino.add(&format!("{dir}/agent"), dir_mask()) {
-                        watch.agent = Some(a);
-                        self.full(now, out); // sessions may have come with the folder
+                    match watch.ino.add(&format!("{dir}/agent"), dir_mask()) {
+                        Ok(a) => {
+                            watch.agent = Some(a);
+                            self.full(now, out); // sessions may have come with the folder
+                        }
+                        Err(e) if crate::state::used_up(&e) => {
+                            self.watch = None;
+                            self.poll_at = now;
+                            return;
+                        }
+                        Err(_) => {}
                     }
                 }
             } else if ev.name.ends_with(".json") && ev.wd == watch.dir {

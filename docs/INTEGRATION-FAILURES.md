@@ -135,7 +135,7 @@ Heimdall's side is harmless.
 
 Heimdall reads a session when the kernel says it changed (inotify), looks at the
 whole folder every 10 minutes, and polls every `poll_interval` only while the
-folder cannot be watched (missing or unreadable). A problem never stops the
+folder cannot be watched (missing, unreadable, or no inotify watch left for it). A problem never stops the
 reading, files that can be read are still scanned, and each distinct problem is
 reported once per file version (a persistent directory error once until it
 clears). A file whose permissions are fixed is read again at once.
@@ -174,10 +174,39 @@ while it lasts (`fim.json` remembers it over a restart):
 | More than 5,000 files in a watched folder | `fim_too_many` | those past the limit are not watched, unless they were known before | counted, with links, pipes and folders that cannot be read | watch the files that matter by name, or a folder with fewer |
 | A file or folder does not answer (a network drive, a dying disk) | `fim_look_hangs` | no change of a watched file is seen until it does; everything else goes on | the look has not come back after 5 minutes; told once an hour at most (another one within that hour is told at its end, if it still hangs), and the log says when it is back | see whether that drive answers; take what lies on it off the list |
 | Sarina's sessions, a vault or Limbo's log lie on something that does not answer | `source_look_hangs` | nothing new from there is seen until it does; everything else goes on | as for the watched files: after 5 minutes, once an hour at most, and the log says when it is back | see whether that drive answers |
-| heimdalld crashed, was killed, or its loop stood still for 15 minutes and systemd ended it | `daemon_ended_unasked` | nothing was watched until systemd started it again | the file `running` beside the alert log is still there at the next start, and the heimdalld it names runs no more (not after a start of the computer; once an hour at most) | `journalctl -u heimdall -b`: `Failed with result 'watchdog'` means it stood still |
+| heimdalld crashed, was killed, could not start one of its watches or the response to Limbo's guests, lost the reader of the DNS cache's names, or its loop stood still for 15 minutes and systemd ended it | `daemon_ended_unasked` | nothing was watched until systemd started it again | the file `running` beside the alert log is still there at the next start, and the heimdalld it names runs no more (not after a start of the computer; once an hour at most) | `journalctl -u heimdall -b`: `Failed with result 'watchdog'` means it stood still, `... could not start: ...` or `stopped reading ...` names what was missing |
 
 `heimdalld scan` prints `heimdalld: warning: watched files: ...` for a watched file or folder it cannot read and exits 2, unless
 it found something (1).
+
+### When threads, descriptors, memory, inotify watches or disk space are used up
+
+What protects must not be missing without a word (HEI-147, 2027-01-01). There are three ways, and which one it is depends on
+what is left without the part:
+
+- **heimdalld ends with 1, and systemd starts it again 5 seconds later**, when the response to Limbo's guests, the file
+  watch, the reading of sessions, vaults and Limbo's log, or the reader of the DNS cache's names cannot start, or when that
+  reader stops. Without these it would only look as if it watched, and the DNS cache would wait for its reader. The log says
+  `... could not start: ...` (or `stopped reading the DNS cache's query log`), and the next start that gets further raises
+  `daemon_ended_unasked`.
+- **The rest runs on, and the part is tried again**, when the cause may last and another start would not help: another program
+  has the API's port, the disk is full, a limit on inotify watches. Ending for these would leave the computer without any watch
+  again and again.
+- **systemd ends it**, when the running heimdalld has no file descriptor left. Its word to systemd needs one too, so after 15
+  minutes without it systemd starts heimdalld again. The alert comes first.
+
+When `fim.json` cannot be read for want of a descriptor or memory, the look at the watched files is put off until it can be (the log
+says so each time): a look without it would take a file that changed while heimdalld was away as it is now.
+
+| Failure mode | Code | Symptom | How Heimdall detects it | Remedy |
+| --- | --- | --- | --- | --- |
+| The status API (its port is taken, no thread) or the audits (no thread) cannot start; the mesh, a part of it, or the question to Tailscale cannot either (`path` says which) | `daemon_part_off` | API: the desktop shows no alerts, and Sarina's reviews fail open. Audits: no word of packages with known holes, old kernels and weak settings. Mesh: nothing is sent to a peer, or nothing received. Tailscale: no change of its settings is seen | the start is refused; told once | API and audits are tried again every minute, Tailscale every 5 minutes, the mesh at the next start: see what the message names (`ss -ltnp` for the port), then `sudo systemctl restart heimdall` |
+| heimdalld can open no more files | `daemon_no_descriptors` | connections, listening programs, kernel modules and changed files are not seen | reading `/proc/meminfo` fails for want of a descriptor or memory; told once an hour at most | `sudo systemctl restart heimdall` (systemd does it after 15 minutes without a descriptor); if it comes back, report it with `sudo ls -l /proc/$(pidof heimdalld)/fd` |
+| The alert log cannot be opened or written (a full disk, permissions) | `alert_log_unwritable` | alerts are missing in `alerts.jsonl`; the journal and the API have them | the write fails; told once an hour at most, with the number of missing alerts. The next alert is tried again, on a line of its own | make room, or let heimdalld's user write there; `journalctl -u heimdall` has the missing ones |
+| A vault's folder cannot be watched or a note not be read, for want of inotify watches, descriptors or memory | `vault_watch_incomplete` | a changed note is seen up to 10 minutes late | adding the watch or opening the note fails; told once until the watch is whole again. Everything is looked at every 10 minutes meanwhile | fewer folders in `vault_dirs`, or a higher `fs.inotify.max_user_watches` |
+| `journalctl` cannot start, or ends at once, twice in a row | `journal_unfollowed` | what the firewall blocks and who fails to sign in over SSH is not seen; nothing is lost, the next one that stays goes on at the same place | it ended within a minute and without a line; told once until a line comes or one stays longer | `journalctl -u heimdall \| grep 'firewall watch'` has what it said |
+| No thread for a caller of the API | `api_no_thread` | that caller gets `503` and can ask again | the start of the thread is refused; told once an hour at most | find what uses up the threads or the memory (`systemctl status heimdall`, `ps -eLf`) |
+| A request to root's unit cannot be written, or the switch for it not be read for want of a descriptor or memory (`request`: `contain`, `hold`, `copy`) | `root_request_failed` | the agents are not contained, the tool is not held, or no copy is made of a file Limbo holds | writing the request or reading the switch fails; told each time | by hand: `sudo heimdalld contain now` if the finding is right, or stop the tool. Containment is asked for again with the next such alert |
 
 ## Sarina consulting Heimdall (`POST /v1/review`)
 

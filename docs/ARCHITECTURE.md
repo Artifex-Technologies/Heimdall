@@ -723,8 +723,9 @@ lay a pipe over one of the agents' behaviour files, and Heimdall stood still wit
   of its own can give itself such a path, and what lies there for heimdalld is a process's command line.
 - **If the loop stands still nevertheless, systemd ends heimdalld and starts it again** (`WatchdogSec=15min` in
   `heimdall.service`). The loop gives the word that systemd waits for by going on: between its sources, messages and
-  alerts. No thread does, as it would go on while the loop stands still. The next start tells that
-  the last run ended without being asked to (`daemon_ended_unasked`), also after a crash or a kill. The core dump that systemd
+  alerts. No thread does, as it would go on while the loop stands still. The next start tells that the last run ended without
+  being asked to (`daemon_ended_unasked`), also after a crash, a kill, or a start that could not have all its watches (what
+  ends heimdalld and what it goes on without: [INTEGRATION-FAILURES.md](INTEGRATION-FAILURES.md)). The core dump that systemd
   would ask for is off: heimdalld's memory holds what it read of sessions and notes.
 
   Why 15 minutes: the longest honest silence I found is one message of 30 MiB made of nothing but attack text, 1.8 s for one step

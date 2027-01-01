@@ -132,6 +132,10 @@ fn run(args: &[String]) -> i32 {
             eprintln!("heimdalld: warning: vault: {i}");
             incomplete = true;
         }
+        if let Some(e) = &vw.missed {
+            eprintln!("heimdalld: warning: vault: not every note was read: {}", sources::go_errno(e));
+            incomplete = true;
+        }
         events.iter().for_each(|e| eng.handle(e));
     }
 
@@ -145,6 +149,7 @@ fn run(args: &[String]) -> i32 {
         for n in &found.notes {
             logger.print(&crate::gotext::escaped(n));
         }
+        incomplete |= fw.waits();
         for (path, why) in fw.unread() {
             eprintln!("heimdalld: warning: watched files: {} is {why}: not looked into", crate::gotext::escaped(&path));
             incomplete = true;
@@ -155,8 +160,8 @@ fn run(args: &[String]) -> i32 {
     // telemetry and the ports are best-effort in a one-shot scan: a missing /proc is silent, anything else printed
     match sources::telemetry::Telemetry::default().poll() {
         Ok(e) => eng.handle(&e),
-        Err((not_exist, e)) => {
-            if !not_exist {
+        Err((why, e)) => {
+            if why.is_none_or(|e| e.kind() != std::io::ErrorKind::NotFound) {
                 eprintln!("heimdalld: telemetry poll error: {e}");
             }
         }
