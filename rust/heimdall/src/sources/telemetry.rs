@@ -1,9 +1,11 @@
 //! Host telemetry (Go: internal/sources/hostsource/telemetry.go): memory in use and load per CPU, two /proc reads.
 
-use super::{Msg, Source};
+use super::{Issue, Msg, Source};
 use crate::event::{Event, Fields};
 use crate::gotime::Time;
 use std::time::{Duration, Instant};
+
+pub const CODE_NO_FILES: &str = "daemon_no_descriptors";
 
 /// MemTotal and MemAvailable in kB.
 pub fn parse_meminfo(s: &str) -> Result<(u64, u64), String> {
@@ -54,13 +56,17 @@ impl Default for Telemetry {
 }
 
 impl Telemetry {
-    pub fn poll(&self) -> Result<Event, (bool, String)> {
+    /// The error, when the kernel gave one, and its text.
+    pub fn poll(&self) -> Result<Event, (Option<std::io::Error>, String)> {
         let rd = |p: &str| {
-            crate::state::kernel_text(p).map_err(|e| (e.kind() == std::io::ErrorKind::NotFound, super::go_path_error("open", p, &e)))
+            crate::state::kernel_text(p).map_err(|e| {
+                let text = super::go_path_error("open", p, &e);
+                (Some(e), text)
+            })
         };
-        let (total, avail) = parse_meminfo(&rd(&self.meminfo)?).map_err(|e| (false, e))?;
+        let (total, avail) = parse_meminfo(&rd(&self.meminfo)?).map_err(|e| (None, e))?;
         let mem = 100.0 * (1.0 - avail as f64 / total as f64);
-        let load = parse_loadavg(&rd(&self.loadavg)?).map_err(|e| (false, e))?;
+        let load = parse_loadavg(&rd(&self.loadavg)?).map_err(|e| (None, e))?;
         let per = if self.cpus > 0 { load / self.cpus as f64 } else { load };
         Ok(Event {
             source: "host-telemetry".into(),
@@ -73,18 +79,20 @@ impl Telemetry {
     }
 }
 
-/// Telemetry on the daemon's loop: a first read only to see that /proc is there (as in Go), then every interval.
+/// Telemetry on the daemon's loop: a first read only to see that /proc is there (as in Go), then every interval. When heimdalld has
+/// no file descriptor left, this is where it shows: the other sources then find nothing, and take it for quiet (HEI-147).
 pub struct TelemetrySource {
     t: Telemetry,
     interval: Duration,
     next: Instant,
     checked: bool,
     off: bool,
+    told: crate::daemon::LogOnce,
 }
 
 impl TelemetrySource {
     pub fn new(t: Telemetry, interval: Duration) -> TelemetrySource {
-        TelemetrySource { t, interval, next: Instant::now(), checked: false, off: false }
+        TelemetrySource { t, interval, next: Instant::now(), checked: false, off: false, told: Default::default() }
     }
 }
 
@@ -98,10 +106,25 @@ impl Source for TelemetrySource {
     fn run(&mut self, now: Instant, out: &mut Vec<Msg>) {
         self.next = now + self.interval;
         let r = self.t.poll();
+        if let Err((Some(e), _)) = &r {
+            if crate::state::used_up(e) && self.told.first(CODE_NO_FILES, now) {
+                out.push(Msg::Issue(Issue {
+                    code: CODE_NO_FILES.into(),
+                    path: "heimdalld".into(),
+                    detail: format!(
+                        "it can open no more files ({}): until it can, most of what it watches is not seen (connections, listening \
+                         programs, kernel modules, changed files)",
+                        super::go_errno(e)
+                    ),
+                    remedy: "sudo systemctl restart heimdall; if it happens again, report it with: sudo ls -l /proc/$(pidof heimdalld)/fd"
+                        .into(),
+                }));
+            }
+        }
         if !self.checked {
             self.checked = true;
-            if let Err((missing, e)) = r {
-                if missing {
+            if let Err((why, e)) = r {
+                if why.is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
                     self.off = true;
                     out.push(Msg::Log(format!("host telemetry unavailable, disabling: {e}")));
                 } else {

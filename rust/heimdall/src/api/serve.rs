@@ -17,12 +17,16 @@
 //! - A panic ends the one connection: its place is given back, the locks' content stays usable.
 
 use super::{read_request, seq_json, text, write_response, Api, Response};
+use crate::alert::Alert;
+use crate::event::Fields;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::os::fd::AsRawFd;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
+
+pub const CODE_NO_THREAD: &str = "api_no_thread";
 
 /// How long a whole request may take to arrive, and how long its answer may take to go out.
 const TIME: Duration = Duration::from_secs(10);
@@ -172,6 +176,7 @@ fn listen(addr: &str) -> std::io::Result<TcpListener> {
 fn accept(l: &TcpListener, api: &Arc<Api>) {
     let (places, others) = (Places::new(PLACES, PLACES_EACH), Places::new(OTHERS, OTHERS));
     let (waiting, large) = (Places::new(WAITING, WAITING_EACH), Places::new(LARGE_ANSWERS, 1));
+    let mut told = crate::daemon::LogOnce::default();
     for s in l.incoming() {
         let Ok(s) = s else {
             // no descriptor or no memory left for it: not again and again at full speed
@@ -204,12 +209,17 @@ fn accept(l: &TcpListener, api: &Arc<Api>) {
                 continue;
             }
         };
-        let (api, waiting, large) = (api.clone(), waiting.clone(), large.clone());
-        // should the thread not start, the connection is closed with it: there is nothing left to answer with
-        let _ = std::thread::Builder::new()
-            .name("api-call".into())
-            .stack_size(STACK)
-            .spawn(move || answer(&api, &s, peer, place, [&waiting, &large], came + time));
+        let (its, s) = ((api.clone(), waiting.clone(), large.clone()), Arc::new(s));
+        let conn = s.clone();
+        let call = move || answer(&its.0, &conn, peer, place, [&its.1, &its.2], came + time);
+        if let Err(e) = std::thread::Builder::new().name("api-call".into()).stack_size(STACK).spawn(call) {
+            turn_away(&s, &text(503, "no thread for an answer; ask again in a moment"));
+            if told.first(CODE_NO_THREAD, came) {
+                let what = format!("the API cannot answer, no thread could be started for it: {e}");
+                let remedy = "find what uses up the threads or the memory (systemctl status heimdall, ps -eLf)";
+                (api.alerts)(Alert::integration(CODE_NO_THREAD, &what, remedy, &Fields::new()));
+            }
+        }
     }
 }
 

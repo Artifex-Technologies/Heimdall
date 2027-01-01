@@ -154,8 +154,8 @@ impl Watcher {
     /// One look at everything watched.
     pub fn look(&mut self) -> Look {
         let mut out = Look::default();
-        if self.round == 0 {
-            self.begin(&mut out);
+        if self.round == 0 && !self.begin(&mut out) {
+            return out;
         }
         self.round += 1;
         let watched = self.watched.clone();
@@ -207,16 +207,30 @@ impl Watcher {
         out
     }
 
-    /// What the last run knew of what is still watched.
-    fn begin(&mut self, out: &mut Look) {
+    /// Whether it has not had its first look: what the last run knew cannot be read for now.
+    pub fn waits(&self) -> bool {
+        self.round == 0
+    }
+
+    /// What the last run knew of what is still watched. False: that cannot be read for want of descriptors or memory. The look is
+    /// then put off: made now, it would take a file that changed while heimdalld was away as it is (HEI-147).
+    fn begin(&mut self, out: &mut Look) -> bool {
         if self.state_path.is_empty() {
-            return;
+            return true;
         }
         self.go_to(&self.state_path);
         let mut known: BTreeMap<String, Baseline> = BTreeMap::new();
         let trouble = match crate::state::read(&self.state_path) {
             Ok(b) if gojson::parse(&b).is_ok_and(|v| known.read_into(&v, "").is_ok()) => None,
             Ok(_) => Some("damaged".into()),
+            Err(e) if crate::state::used_up(&e) => {
+                let why = super::go_errno(&e);
+                out.notes.push(format!(
+                    "fim state read error: {}: {why} (the watched files are looked at once it can be read)",
+                    self.state_path
+                ));
+                return false;
+            }
             Err(e) => (e.kind() != std::io::ErrorKind::NotFound).then(|| super::go_errno(&e)),
         };
         if let Some(why) = trouble {
@@ -234,6 +248,7 @@ impl Watcher {
             None => files.contains(path) || dirs.iter().any(|d| within(d, path)),
         });
         self.baselines = known;
+        true
     }
 
     /// Whether the `i`th of fim_paths is a folder. What it is known as, that it stays, whatever has taken its place since.

@@ -84,6 +84,10 @@ pub struct Mark {
     path: Option<String>,
     /// The last run left its own behind, and that is to be told.
     pub tell: bool,
+    /// What the file says around when it was told; and this start, in seconds after the computer's.
+    boot: String,
+    whose: String,
+    up: u64,
 }
 
 impl Mark {
@@ -91,6 +95,11 @@ impl Mark {
         let kernel = |path: &str| crate::state::kernel_text(path).unwrap_or_default();
         let up = kernel("/proc/uptime").split('.').next().and_then(|s| s.parse().ok()).unwrap_or(0);
         Mark::set_at(dir, kernel("/proc/sys/kernel/random/boot_id").trim(), up)
+    }
+
+    /// Left behind: this run ends because something could not start, and the next one that can go on tells it (HEI-147).
+    pub fn leave(self) {
+        std::mem::forget(self);
     }
 
     fn set_at(dir: &str, boot: &str, up: u64) -> Mark {
@@ -101,16 +110,27 @@ impl Mark {
         let mut number = || words.next().and_then(|w| w.parse::<u64>().ok());
         let (me, whose) = (u64::from(std::process::id()), number().zip(number()));
         if left_boot == Some(boot) && whose.is_some_and(|(pid, start)| pid != me && goes_on(pid, start)) {
-            return Mark { path: None, tell: false };
+            return Mark { path: None, tell: false, boot: String::new(), whose: String::new(), up };
         }
         // (one from before the computer started again says nothing: it may have lost its power)
         let told = left_told.filter(|_| left_boot == Some(boot)).map(|told| told.parse::<u64>().ok());
         let tell = told.is_some_and(|t| t.is_none_or(|t| up.saturating_sub(t) >= AGAIN));
-        let told = if tell { Some(up) } else { told.flatten() };
-        let told = told.map_or("never".to_string(), |t| t.to_string());
         let start = process(me, "stat").and_then(|s| parse_stat(&s)).map_or(0, |(_, start)| start);
-        let _ = crate::state::write_atomic(&path, format!("{boot} {told} {me} {start}\n").as_bytes(), 0o600);
-        Mark { path: Some(path), tell }
+        let m = Mark { path: Some(path), tell, boot: boot.into(), whose: format!("{me} {start}"), up };
+        m.write(told.flatten());
+        m
+    }
+
+    fn write(&self, told: Option<u64>) {
+        let told = told.map_or("never".to_string(), |t| t.to_string());
+        if let Some(path) = &self.path {
+            let _ = crate::state::write_atomic(path, format!("{} {told} {}\n", self.boot, self.whose).as_bytes(), 0o600);
+        }
+    }
+
+    /// It was told. (Not before: a start that gets no further leaves it to the next.)
+    pub fn told(&self) {
+        self.write(Some(self.up));
     }
 }
 
@@ -229,7 +249,10 @@ mod tests {
         let killed = |boot: &str, up: u64| {
             let m = Mark::set_at(&d, boot, up);
             let tell = m.tell;
-            std::mem::forget(m);
+            if tell {
+                m.told();
+            }
+            m.leave();
             tell
         };
         assert!(!killed("boot-1", 100));
@@ -241,6 +264,9 @@ mod tests {
         // again and again: once an hour
         assert!(!killed("boot-1", 210) && !killed("boot-1", 200 + AGAIN - 1));
         assert!(killed("boot-1", 200 + AGAIN) && !killed("boot-1", 300 + AGAIN));
+        // a start that got no further than the mark has told nobody: the next one does
+        Mark::set_at(&d, "boot-1", 300 + 2 * AGAIN).leave();
+        assert!(killed("boot-1", 301 + 2 * AGAIN));
         // the computer lost its power: that says nothing about heimdalld
         assert!(!killed("boot-2", 50) && killed("boot-2", 60));
         // a mark that cannot be read is one that was left

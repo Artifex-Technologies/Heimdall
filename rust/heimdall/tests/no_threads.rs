@@ -1,6 +1,9 @@
 //! A computer that gives heimdalld no more threads (HEI-145). Each test does its work in a process of its own, this program
 //! started again, which then takes no more memory for itself: a thread needs a stack, so none can be started, for root neither.
 
+mod alone;
+
+use alone::alone;
 use heimdall::advisor::{Advisor, SarinaError};
 use heimdall::alert::{Alert, Sink};
 use heimdall::response::{Limbo, LimboError, QResult, Responder, Settings, CODE_NO_THREAD};
@@ -8,30 +11,18 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// True in the process of its own; the one that the tests run in starts it and looks how it ended.
-fn alone(test: &str) -> bool {
-    const MARK: &str = "HEIMDALL_TEST_NO_THREADS";
-    if std::env::var_os(MARK).is_some() {
-        // SAFETY: a clock of this process's own: what would wait for ever fails
-        unsafe { libc::alarm(120) };
-        return true;
-    }
-    let me = std::env::current_exe().unwrap();
-    let mut me = std::process::Command::new(me);
-    me.args(["--exact", test, "--nocapture"]).env(MARK, "1");
-    // (the C library keeps the stacks of threads that ended for the next ones)
-    let out = me.env("GLIBC_TUNABLES", "glibc.pthread.stack_cache_size=0").output().unwrap();
-    assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    false
-}
-
 /// Whether another thread can be started from now on.
 fn threads(more: bool) {
-    let starts = || std::thread::Builder::new().spawn(|| ()).map(|t| t.join().unwrap()).is_ok();
+    threads_of(2 << 20, more)
+}
+
+/// The same for threads with a stack of this size; half of it is left for everything else.
+fn threads_of(stack: usize, more: bool) {
+    let starts = || std::thread::Builder::new().stack_size(stack).spawn(|| ()).map(|t| t.join().unwrap()).is_ok();
     let calls = || {
         let all = std::fs::read_dir("/proc/self/task").unwrap().flatten();
         let names = all.filter_map(|t| std::fs::read_to_string(t.path().join("comm")).ok());
-        names.filter(|n| ["limbo-call", "limbo-explain", "sarina-advice"].contains(&n.trim())).count()
+        names.filter(|n| ["limbo-call", "limbo-explain", "sarina-advice", "api-call"].contains(&n.trim())).count()
     };
     // (one that is about to end leaves room for another)
     while !more && calls() > 0 {
@@ -44,7 +35,7 @@ fn threads(more: bool) {
         unsafe {
             assert_eq!(libc::getrlimit(libc::RLIMIT_AS, &mut limit), 0);
             let now = pages * libc::sysconf(libc::_SC_PAGESIZE) as u64;
-            limit.rlim_cur = if more { limit.rlim_max } else { now + (1 << 20) };
+            limit.rlim_cur = if more { limit.rlim_max } else { now + stack as u64 / 2 };
             assert_eq!(libc::setrlimit(libc::RLIMIT_AS, &limit), 0);
         }
         if starts() == more {
@@ -188,14 +179,14 @@ fn a_mesh_that_gets_no_threads_does_not_say_that_it_listens() {
     let peer = format!(r#"[{{"name":"lab","fingerprint":"hm1-{}","address":"127.0.0.1:9"}}]"#, "a".repeat(32));
     std::fs::write(&peers, peer).unwrap();
     std::fs::set_permissions(&peers, std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
-    let log = Lines::default();
-    let l = log.clone();
+    let (log, alerts) = (Lines::default(), Lines::default());
+    let (l, a) = (log.clone(), alerts.clone());
     let node = heimdall::mesh::Node {
         id,
         peers_path: peers.to_str().unwrap().into(),
         listen: "127.0.0.1:0".into(),
         min_severity: "warning".into(),
-        out: Arc::new(|_| ()),
+        out: Arc::new(move |x: Alert| a.lock().unwrap().push(x.to_json())),
         log: Arc::new(move |x: &str| l.lock().unwrap().push(x.into())),
     };
     threads(false);
@@ -204,5 +195,64 @@ fn a_mesh_that_gets_no_threads_does_not_say_that_it_listens() {
     let said = log.lock().unwrap().clone();
     assert!(said.len() == 2 && said[0].starts_with("mesh: nothing is sent to lab "), "{said:?}");
     assert!(said[1].starts_with("mesh: not listening on 127.0.0.1:0 "), "{said:?}");
+    assert_eq!(told(&alerts, r#""error_code":"daemon_part_off""#), 2, "{alerts:?}");
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_caller_of_the_api_that_gets_no_thread_is_told_so() {
+    use std::io::{Read, Write};
+    if !alone("a_caller_of_the_api_that_gets_no_thread_is_told_so") {
+        return;
+    }
+    let alerts = Lines::default();
+    let a = alerts.clone();
+    let api = heimdall::api::Api {
+        ring: Arc::new(Mutex::new(heimdall::alert::Ring::new(10))),
+        incidents: Default::default(),
+        reviewer: None,
+        grants: None,
+        access: None,
+        alerts: Box::new(move |x: Alert| a.lock().unwrap().push(x.to_json())),
+        files: Default::default(),
+        minutes: None,
+    };
+    let at = heimdall::api::serve("127.0.0.1:0", api).unwrap();
+    let ask = || {
+        let mut s = std::net::TcpStream::connect(at).unwrap();
+        let _ = s.write_all(b"GET /healthz HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        let mut answer = String::new();
+        let _ = s.read_to_string(&mut answer);
+        answer
+    };
+    let first = ask();
+    assert!(first.starts_with("HTTP/1.1 200 "), "{first:?}");
+    threads_of(512 << 10, false); // (as the API's)
+    for _ in 0..2 {
+        let answer = ask();
+        assert!(answer.starts_with("HTTP/1.1 503 ") && answer.ends_with("no thread for an answer; ask again in a moment\n"), "{answer:?}");
+    }
+    threads(true);
+    assert!(ask().starts_with("HTTP/1.1 200 "));
+    assert_eq!(told(&alerts, r#""error_code":"api_no_thread""#), 1, "{alerts:?}");
+}
+
+#[test]
+fn tailscale_is_asked_the_next_time_when_there_is_no_thread_for_it() {
+    use heimdall::sources::{tailscale, Msg, Source};
+    if !alone("tailscale_is_asked_the_next_time_when_there_is_no_thread_for_it") {
+        return;
+    }
+    let mut s = tailscale::TailscaleSource::new("/usr/bin/true", "/nonexistent/peers.json");
+    let (mut out, mut now) = (Vec::new(), Instant::now());
+    threads(false);
+    for _ in 0..2 {
+        now += tailscale::EVERY;
+        s.run(now, &mut out);
+        assert_eq!(s.due(), Some(now + tailscale::EVERY));
+    }
+    threads(true);
+    assert!(matches!(&out[..], [Msg::Issue(i)] if i.code == "daemon_part_off"), "told once: {out:?}");
+    s.run(now + tailscale::EVERY, &mut out);
+    assert!(out.len() == 1 && s.due() < Some(now + tailscale::EVERY * 2), "it is asked now");
 }

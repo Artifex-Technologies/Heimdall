@@ -33,6 +33,12 @@ pub fn kernel_text(path: impl AsRef<Path>) -> std::io::Result<String> {
     std::fs::read_to_string(path)
 }
 
+/// Whether it failed because something is used up (descriptors, threads, memory, inotify watches, disk space): it may work later.
+pub fn used_up(e: &std::io::Error) -> bool {
+    use libc::{EAGAIN, EDQUOT, EMFILE, ENFILE, ENOMEM, ENOSPC};
+    matches!(e.raw_os_error(), Some(EAGAIN | EDQUOT | EMFILE | ENFILE | ENOMEM | ENOSPC))
+}
+
 /// Writes `b` to `path` with mode 0600 (created or truncated).
 pub fn write_private(path: impl AsRef<Path>, b: &[u8]) -> std::io::Result<()> {
     write_mode(path, b, 0o600)

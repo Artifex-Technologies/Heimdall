@@ -790,6 +790,11 @@ pub struct Node {
 }
 
 impl Node {
+    fn off(&self, what: &str) {
+        (self.log)(&format!("mesh: {what}"));
+        (self.out)(crate::sources::later::off("the mesh", what));
+    }
+
     /// Starts one sender per enrolled peer and, with `listen`, the listener; returns the sink to put in front of `next`
     /// (Go: Start, and the node as the sink). Errors as Go's: the peers file refused, a listen address that is not one IP.
     pub fn start(self, next: Box<dyn Sink>) -> Result<(MeshSink, usize), (String, Box<dyn Sink>)> {
@@ -807,7 +812,7 @@ impl Node {
             let (to, log) = (p.clone(), self.log.clone());
             match std::thread::Builder::new().name("mesh-send".into()).spawn(move || send(cfg, to, rx, log)) {
                 Ok(_) => queues.push(tx),
-                Err(e) => (self.log)(&format!("mesh: nothing is sent to {} until heimdalld starts anew: {e}", p.name)),
+                Err(e) => self.off(&format!("nothing is sent to {} until heimdalld starts anew: {e}", p.name)),
             }
         }
         if !self.listen.is_empty() {
@@ -828,10 +833,10 @@ impl Node {
             };
             let (out, peers_path, log) = (self.out.clone(), self.peers_path.clone(), self.log.clone());
             let listens = std::thread::Builder::new().name("mesh-listen".into()).spawn(move || serve(ln, cfg, peers_path, out, log));
-            (self.log)(&match listens {
-                Ok(_) => format!("mesh: listening on {} for {} enrolled peer(s)", self.listen, peers.len()),
-                Err(e) => format!("mesh: not listening on {} until heimdalld starts anew: {e}", self.listen),
-            });
+            match listens {
+                Ok(_) => (self.log)(&format!("mesh: listening on {} for {} enrolled peer(s)", self.listen, peers.len())),
+                Err(e) => self.off(&format!("not listening on {} until heimdalld starts anew: {e}", self.listen)),
+            }
         }
         let min = rank(&self.min_severity);
         Ok((MeshSink { next, min, queues, dropped: Arc::default() }, peers.len()))
@@ -896,7 +901,11 @@ fn serve(
     let limits: Arc<Mutex<HashMap<String, Bucket>>> = Arc::default();
     let active = Arc::new(Mutex::new(0usize));
     for conn in ln.incoming() {
-        let Ok(tcp) = conn else { continue };
+        let Ok(tcp) = conn else {
+            // (no descriptor left for it: not again and again at full speed)
+            std::thread::sleep(Duration::from_millis(50));
+            continue;
+        };
         {
             let mut n = active.lock().unwrap_or_else(|p| p.into_inner());
             if *n >= MAX_CONNS {

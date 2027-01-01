@@ -1009,10 +1009,15 @@ impl RaSource {
         if mt == self.pkg_mtime {
             return Vec::new();
         }
+        // (a database that could not be listed is looked at again: no installed system has none)
+        let installed = Self::sorted_names(&self.pacman);
+        if installed.is_empty() {
+            return Vec::new();
+        }
         self.pkg_mtime = mt;
         let mut now = BTreeSet::new();
         let mut out = Vec::new();
-        for e in Self::sorted_names(&self.pacman) {
+        for e in installed {
             let name = package_name(&e);
             if name.is_empty() {
                 continue;
@@ -1057,7 +1062,11 @@ impl RaSource {
         }
         let mut now = BTreeSet::new();
         let mut out = Vec::new();
-        for name in Self::sorted_names(&self.net_dir) {
+        let there = Self::sorted_names(&self.net_dir);
+        if there.is_empty() {
+            return Vec::new(); // (it could not be listed, every computer has one: what was seen stays seen)
+        }
+        for name in there {
             now.insert(name.clone());
             if self.iface_seen.contains(&name) {
                 continue;

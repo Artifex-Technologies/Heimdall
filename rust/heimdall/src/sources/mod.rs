@@ -13,6 +13,7 @@ pub mod fim;
 pub mod footholds;
 pub mod inotify;
 pub mod journal;
+pub mod later;
 pub mod limbo;
 pub mod maintenance;
 pub mod net;

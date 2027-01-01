@@ -10,7 +10,7 @@
 //! Each is one `remote_access` event (provider tailscale) when it starts, and again only after it stopped and came back.
 //! Nothing is changed in Tailscale; nothing leaves this computer. The version against Tailscale's advisories is not read.
 
-use super::{Msg, Source};
+use super::{Issue, Msg, Source};
 use crate::event::{Event, Fields};
 use crate::gojson::{self, Value};
 use crate::gotime::Time;
@@ -165,6 +165,8 @@ pub struct TailscaleSource {
     /// What is on now (so each is said once while it lasts).
     on: BTreeSet<String>,
     known: Option<BTreeSet<String>>,
+    /// That it could not be asked was told, and it still cannot.
+    told: bool,
 }
 
 impl TailscaleSource {
@@ -176,6 +178,7 @@ impl TailscaleSource {
             pending: None,
             on: BTreeSet::new(),
             known: None,
+            told: false,
         }
     }
 
@@ -290,9 +293,23 @@ impl Source for TailscaleSource {
         }
         let (tx, rx) = channel();
         let program = self.program.clone();
-        std::thread::spawn(move || {
-            let _ = tx.send(ask(&program));
-        });
+        // (no thread for it: asked the next time, and nothing else ends for it)
+        if let Err(e) = std::thread::Builder::new().name("tailscale".into()).spawn(move || drop(tx.send(ask(&program)))) {
+            if !std::mem::replace(&mut self.told, true) {
+                out.push(Msg::Issue(Issue {
+                    code: super::later::CODE_OFF.into(),
+                    path: "the watch over Tailscale's settings".into(),
+                    detail: format!(
+                        "Tailscale could not be asked ({}): a change of its settings or a new device is not seen",
+                        super::go_errno(&e)
+                    ),
+                    remedy: "it is tried again every five minutes; find what uses up the threads or the memory: systemctl status heimdall"
+                        .into(),
+                }));
+            }
+            return;
+        }
+        self.told = false;
         self.pending = Some(rx);
         self.next = now + Duration::from_secs(2);
     }

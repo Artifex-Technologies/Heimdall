@@ -631,3 +631,163 @@ fn an_end_nobody_asked_for_is_told_at_the_next_start() {
     stop(run());
     assert_eq!(told(), 2, "and the first one's own end is told");
 }
+
+/// Starts it with `files` descriptors at most, its log in a file.
+fn start_limited(dir: &str, files: u64, log: &str) -> Daemon {
+    use std::os::unix::process::CommandExt;
+    let mut c = Command::new(env!("CARGO_BIN_EXE_heimdalld-rs"));
+    c.args(["run", "--config", &format!("{dir}/config.json")]).env("HEIMDALL_IMMUNITY_DIR", format!("{dir}/immunity"));
+    c.stdout(Stdio::null()).stderr(std::fs::File::create(log).unwrap());
+    let limit = libc::rlimit { rlim_cur: files, rlim_max: files };
+    // SAFETY: one system call between fork and exec, with a value of its own
+    unsafe {
+        c.pre_exec(move || match libc::setrlimit(libc::RLIMIT_NOFILE, &limit) {
+            0 => Ok(()),
+            _ => Err(std::io::Error::last_os_error()),
+        })
+    };
+    Daemon(Some(c.spawn().unwrap()))
+}
+
+/// HEI-147: with too few descriptors for the responder heimdalld ends with 1, whatever else it had; it never runs on without it.
+/// The start that gets further tells of it.
+#[test]
+fn without_the_responder_it_ends_and_the_next_start_tells() {
+    let dir = std::env::temp_dir().join(format!("heimdall-few-files-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let d = dir.to_string_lossy().into_owned();
+    let mut cfg: serde_json::Value = serde_json::from_str(&config(&d, free_port())).unwrap();
+    for none in ["api_addr", "agent_session_dir", "limbo_event_log"] {
+        cfg[none] = "".into();
+    }
+    cfg["limbo_control_socket"] = format!("{d}/limbo.sock").into();
+    cfg["limbo_auto_quarantine"] = true.into();
+    std::fs::write(format!("{d}/config.json"), cfg.to_string()).unwrap();
+    let (log, mut ended) = (format!("{d}/log"), Vec::new());
+    let without = |said: &str| said.contains("the Limbo quarantine response could not start: ");
+    let mut told = false;
+    for files in 5.. {
+        assert!(files < 100, "it never starts: {ended:?}");
+        let mut c = start_limited(&d, files, &log);
+        let said = || std::fs::read_to_string(&log).unwrap();
+        let mut code = None;
+        wait_for("its end, or the responder", || {
+            code = c.0.as_mut().unwrap().try_wait().unwrap().map(|s| s.code());
+            code.is_some() || said().contains("Limbo quarantine response enabled")
+        });
+        match code {
+            None => break,
+            Some(code) => ended.push((code, said())),
+        }
+        // (at once: the last one of this loop is killed, and that is told too)
+        if !told && without(&said()) {
+            let c = start(&d, false);
+            let alerts = || std::fs::read_to_string(format!("{d}/alerts.jsonl")).unwrap_or_default();
+            wait_for("the word of it", || alerts().contains(r#""error_code":"daemon_ended_unasked""#));
+            assert_eq!(stop(c).0, 0);
+            told = true;
+        }
+    }
+    assert!(told && ended.iter().filter(|(_, said)| without(said)).all(|(code, _)| *code == Some(1)), "{ended:?}");
+    assert!(ended.iter().all(|(code, _)| *code != Some(0)), "{ended:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// HEI-147: heimdalld ends when the reader of the DNS cache's names stops, and the next start tells of it.
+#[test]
+fn an_end_for_the_reader_of_the_dns_names_is_told() {
+    let dir = std::env::temp_dir().join(format!("heimdall-dns-reader-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("sessions")).unwrap();
+    let d = dir.to_string_lossy().into_owned();
+    std::fs::write(format!("{d}/config.json"), config(&d, free_port())).unwrap();
+    std::fs::write(format!("{d}/events.jsonl"), "").unwrap();
+    // the FIFO as systemd hands it over, but one that has an end: once nobody writes to it any more
+    let fifo = format!("{d}/fifo");
+    assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+    let writes = std::fs::OpenOptions::new().read(true).write(true).open(&fifo).unwrap();
+    let mut c = Command::new("sh");
+    c.args(["-c", "export LISTEN_PID=$$; exec \"$@\" 3<\"$0\"", &fifo, env!("CARGO_BIN_EXE_heimdalld-rs"), "run", "--config"]);
+    c.arg(format!("{d}/config.json")).env("HEIMDALL_IMMUNITY_DIR", format!("{d}/immunity"));
+    c.envs([("LISTEN_FDS", "1"), ("LISTEN_FDNAMES", "dns-names")]).stdout(Stdio::null()).stderr(Stdio::null());
+    let mut c = Daemon(Some(c.spawn().unwrap()));
+    wait_for_the_first_look(&d);
+    drop(writes);
+    let mut code = None;
+    wait_for("its end", || {
+        code = c.0.as_mut().unwrap().try_wait().unwrap().map(|s| s.code());
+        code.is_some()
+    });
+    assert_eq!(code, Some(Some(1)));
+    let c = start(&d, false);
+    let alerts = || std::fs::read_to_string(format!("{d}/alerts.jsonl")).unwrap_or_default();
+    wait_for("the word of it", || alerts().contains(r#""error_code":"daemon_ended_unasked""#));
+    assert_eq!(stop(c).0, 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// HEI-147: a heimdalld that runs out of descriptors says so, where it could only find nothing before; and it gives systemd no word
+/// any more, which ends it after WatchdogSec and starts it again.
+#[test]
+fn running_out_of_descriptors_is_told() {
+    let dir = std::env::temp_dir().join(format!("heimdall-no-files-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("sessions")).unwrap();
+    let d = dir.to_string_lossy().into_owned();
+    let mut cfg: serde_json::Value = serde_json::from_str(&config(&d, free_port())).unwrap();
+    cfg["telemetry_interval_seconds"] = 1.into();
+    std::fs::write(format!("{d}/config.json"), cfg.to_string()).unwrap();
+    std::fs::write(format!("{d}/events.jsonl"), "").unwrap();
+    let systemd = std::os::unix::net::UnixDatagram::bind(format!("{d}/notify")).unwrap();
+    systemd.set_nonblocking(true).unwrap();
+    let words = || std::iter::from_fn(|| systemd.recv(&mut [0; 64]).ok()).count();
+    let c = start_with(&d, false, &[("NOTIFY_SOCKET", &format!("{d}/notify")), ("WATCHDOG_USEC", "400000")], Stdio::null());
+    wait_for_the_first_look(&d);
+    wait_for("its word", || words() > 0);
+
+    let pid = c.0.as_ref().unwrap().id();
+    let limit = |files: Option<u64>| {
+        let mut l = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        // SAFETY: the limit of a process this test started, and a structure of its own
+        unsafe {
+            assert_eq!(libc::prlimit(pid as i32, libc::RLIMIT_NOFILE, std::ptr::null(), &mut l), 0);
+            l.rlim_cur = files.unwrap_or(l.rlim_max);
+            assert_eq!(libc::prlimit(pid as i32, libc::RLIMIT_NOFILE, &l, std::ptr::null_mut()), 0);
+        }
+    };
+    // (the numbers below the limit are all taken)
+    limit((0..).find(|n| std::fs::symlink_metadata(format!("/proc/{pid}/fd/{n}")).is_err()));
+    let told = || {
+        std::fs::read_to_string(format!("{d}/alerts.jsonl")).unwrap_or_default().matches(r#""error_code":"daemon_no_descriptors""#).count()
+    };
+    wait_for("the word of it", || told() > 0);
+    words();
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!((words(), told()), (0, 1));
+    limit(None);
+    wait_for("its word again", || words() > 0);
+    assert_eq!(stop(c).0, 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// HEI-147: an API whose port is taken, and an alert log on a full disk: both are told by what is left (here the journal).
+#[test]
+fn an_api_or_an_alert_log_that_cannot_work_is_told() {
+    let dir = std::env::temp_dir().join(format!("heimdall-parts-off-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("sessions")).unwrap();
+    let d = dir.to_string_lossy().into_owned();
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    std::fs::write(format!("{d}/config.json"), config(&d, taken.local_addr().unwrap().port())).unwrap();
+    std::os::unix::fs::symlink("/dev/full", format!("{d}/alerts.jsonl")).unwrap();
+    let out = format!("{d}/stdout");
+    let c = start_with(&d, false, &[], std::fs::File::create(&out).unwrap().into());
+    let said = || std::fs::read_to_string(&out).unwrap();
+    wait_for("the word of both", || {
+        said().contains(r#""error_code":"daemon_part_off""#) && said().contains(r#""error_code":"alert_log_unwritable""#)
+    });
+    assert!(said().contains("(no space left on device): 1 alert(s) are missing in it"), "{}", said());
+    assert_eq!(stop(c).0, 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}

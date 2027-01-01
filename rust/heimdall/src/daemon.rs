@@ -16,18 +16,17 @@
 //! containment requests (`contain.rs`), the remote-access hold requests (`holds.rs`, only when switched on), and the mesh
 //! (`mesh.rs`). Trust (`trust.rs`) is watching, so it runs in both modes.
 
-use crate::alert::{Alert, MultiSink, Ring, Sink, WriterSink};
+use crate::alert::{Alert, LogSink, MultiSink, Ring, Sink, WriterSink};
 use crate::config::Config;
 use crate::detect::{self, Deps};
 use crate::engine::Engine;
 use crate::event::Fields;
 use crate::maintenance;
 use crate::pkgverify::Verifier;
-use crate::sources::{self, beside::Beside, Msg, Source};
+use crate::sources::{self, beside::Beside, later::Later, Msg, Source};
 use crate::toolrules;
 use crate::watchdog;
 use std::os::fd::{FromRawFd, OwnedFd};
-use std::os::unix::fs::OpenOptionsExt;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -129,6 +128,18 @@ impl std::io::Write for Stdout {
     }
 }
 
+/// Without this the computer would seem watched and is not, or not by what holds a guest: heimdalld ends, and systemd starts it again
+/// (Restart=on-failure, 5 seconds later). The next start that gets further tells of it (`daemon_ended_unasked`).
+fn cannot_start(what: &str, e: &std::io::Error, mark: Option<watchdog::Mark>) -> i32 {
+    log(&format!("{what} could not start: {e}"));
+    if let Some(m) = mark {
+        m.leave();
+    }
+    1
+}
+
+const RESPONSE: &str = "the Limbo quarantine response";
+
 /// Starts the API on its own thread (Go: api.NewServer with every Set... of cmdRun) and returns the loop's end of its
 /// messages and the address bound.
 fn serve_api(
@@ -169,6 +180,31 @@ fn serve_api(
     };
     let addr = crate::api::serve(&cfg.api_addr, api)?;
     Ok((inbox, addr))
+}
+
+/// The long audits that the config switches on.
+fn audits(cfg: &Config) -> crate::audit::Audits {
+    let every = Duration::from_secs(3600 * cfg.package_audit_interval_hours.max(1) as u64);
+    crate::audit::Audits {
+        packages: (!cfg.security_tracker.is_empty()).then(|| crate::audit::pkg::Watcher {
+            tracker_path: cfg.security_tracker.clone(),
+            pacman_db: cfg.pacman_db.clone(),
+            state_path: cfg.package_audit_state_path.clone(),
+        }),
+        kernel: (!cfg.kernel_vulns.is_empty()).then(|| crate::audit::kernel::Watcher {
+            list_path: cfg.kernel_vulns.clone(),
+            modules_dir: "/usr/lib/modules".into(),
+            state_path: cfg.kernel_audit_state_path.clone(),
+            running: String::new(),
+        }),
+        hardening: (!cfg.hardening_state_path.is_empty()).then(|| crate::audit::hardening::Watcher {
+            sys: crate::audit::hardening::System { root: String::new() },
+            state_path: cfg.hardening_state_path.clone(),
+        }),
+        every,
+        // the harness's made-up game-time tool
+        gate: crate::audit::gametime::Gate { path: std::env::var("HEIMDALL_GAMETIME").unwrap_or_default(), retry: Duration::ZERO },
+    }
 }
 
 /// Runs the daemon until SIGTERM or SIGINT. Exit code as the Go daemon's.
@@ -224,15 +260,11 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
     sinks.push(Box::new(ring.clone()));
     // the telemetry's last hour, minute by minute: the baseline detector marks it, GET /v1/telemetry answers it (HEI-80)
     let minutes: crate::anomaly::Shared = Default::default();
+    let mut unwritten = crate::alert::Unwritten::default();
     if !cfg.alert_log_path.is_empty() {
-        #[expect(clippy::disallowed_methods, reason = "in our own folder, or where root's config says, before the loop begins")]
-        let alert_log = std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(&cfg.alert_log_path);
-        match alert_log {
-            Ok(f) => sinks.push(Box::new(WriterSink::new(f))),
-            Err(e) => {
-                log(&format!("could not open alert_log_path {}: {} (continuing without it)", cfg.alert_log_path, sources::go_errno(&e)))
-            }
-        }
+        let alert_log = LogSink::open(&cfg.alert_log_path);
+        unwritten = alert_log.unwritten.clone();
+        sinks.push(Box::new(alert_log));
     }
     let approvals = detect::Approvals::new("/etc/heimdall/remote-access-approved.json");
     // the signed list of the AI agents' behaviour files (HEIMDALL_TRUST_DIR in tests); watching only, in both modes
@@ -261,8 +293,12 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
     if mesh_wanted && shadow {
         log("mesh: not in shadow mode (the Go daemon is the one in the mesh)");
     } else if mesh_wanted {
+        let mesh_off = |e: &str| {
+            log(&format!("mesh off: {e}"));
+            let _ = raw_outputs.clone().write(&sources::later::off("the mesh", &format!("it is off: {e}")));
+        };
         match crate::mesh::load_or_create(&cfg.mesh_dir) {
-            Err(e) => log(&format!("mesh off: {e}")),
+            Err(e) => mesh_off(&e),
             Ok(id) => {
                 let fp = id.fingerprint.clone();
                 let out = raw_outputs.clone();
@@ -283,7 +319,7 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
                     }
                     Err((e, next)) => {
                         base = next;
-                        log(&format!("mesh off: {e}"));
+                        mesh_off(&e);
                     }
                 }
             }
@@ -341,49 +377,42 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
         } else {
             None
         };
-        match sources::Inbox::new("limbo-responder") {
-            Ok((inbox, outbox)) => {
-                let settings = crate::response::Settings {
-                    delay: if cfg.limbo_quarantine_delay_seconds > 0 {
-                        Duration::from_secs(cfg.limbo_quarantine_delay_seconds as u64)
-                    } else {
-                        crate::response::Settings::default().delay
-                    },
-                    backlog_threshold: if cfg.limbo_backlog_threshold > 0 {
-                        cfg.limbo_backlog_threshold as usize
-                    } else {
-                        crate::response::Settings::default().backlog_threshold
-                    },
-                    conversations,
-                    ..Default::default()
-                };
-                let started = crate::response::Responder::new(
-                    engine_sink,
-                    Box::new(crate::response::Client { socket: cfg.limbo_control_socket.clone() }),
-                    advisor,
-                    settings,
-                    Box::new(move |a| {
-                        outbox.send(Msg::Alert(a));
-                    }),
-                    Box::new(log),
-                );
-                let (r, h) = match started {
-                    Ok(both) => both,
-                    Err(e) => {
-                        log(&format!("the Limbo quarantine response could not start: {e}"));
-                        return 1; // (systemd starts heimdalld again: without it no guest would be held)
-                    }
-                };
-                engine_sink = Box::new(r);
-                responder = Some(h);
-                responder_inbox = Some(inbox);
-                log(&format!(
-                    "Limbo quarantine response enabled (control socket {}, Sarina advisories: {advising})",
-                    cfg.limbo_control_socket
-                ));
-            }
-            Err(e) => log(&format!("Limbo quarantine response off: {e}")),
-        }
+        let (inbox, outbox) = match sources::Inbox::new("limbo-responder") {
+            Ok(both) => both,
+            Err(e) => return cannot_start(RESPONSE, &e, mark),
+        };
+        let settings = crate::response::Settings {
+            delay: if cfg.limbo_quarantine_delay_seconds > 0 {
+                Duration::from_secs(cfg.limbo_quarantine_delay_seconds as u64)
+            } else {
+                crate::response::Settings::default().delay
+            },
+            backlog_threshold: if cfg.limbo_backlog_threshold > 0 {
+                cfg.limbo_backlog_threshold as usize
+            } else {
+                crate::response::Settings::default().backlog_threshold
+            },
+            conversations,
+            ..Default::default()
+        };
+        let started = crate::response::Responder::new(
+            engine_sink,
+            Box::new(crate::response::Client { socket: cfg.limbo_control_socket.clone() }),
+            advisor,
+            settings,
+            Box::new(move |a| {
+                outbox.send(Msg::Alert(a));
+            }),
+            Box::new(log),
+        );
+        let (r, h) = match started {
+            Ok(both) => both,
+            Err(e) => return cannot_start(RESPONSE, &e, mark),
+        };
+        engine_sink = Box::new(r);
+        responder = Some(h);
+        responder_inbox = Some(inbox);
+        log(&format!("Limbo quarantine response enabled (control socket {}, Sarina advisories: {advising})", cfg.limbo_control_socket));
     }
     if !shadow {
         // a file Limbo held as malware is copied into immunity's store by the root unit (Go: takeHeld, outside the responder)
@@ -423,7 +452,7 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
     }
 
     let secs = |ns: i64| Duration::from_nanos(ns.max(1_000_000_000) as u64);
-    let mut srcs: Vec<Box<dyn Source>> = vec![Box::new(sources::maintenance::MaintenanceSource::new(&cfg.maintenance_path))];
+    let mut srcs: Vec<Box<dyn Source + '_>> = vec![Box::new(sources::maintenance::MaintenanceSource::new(&cfg.maintenance_path))];
     srcs.push(Box::new(sources::telemetry::TelemetrySource::new(Default::default(), secs(cfg.telemetry_interval()))));
     if !cfg.fim_paths.is_empty() || tw_files.len() + tw_dirs.len() > 0 {
         log(&format!(
@@ -434,10 +463,7 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
         let w = sources::fim::Watcher::new(&cfg.fim_paths, &cfg.fim_state_path).with_trust(&tw_files, &tw_dirs, 2 * 60 * 1_000_000_000);
         match sources::fim::FimSource::start(w, secs(cfg.fim_poll_interval())) {
             Ok(s) => srcs.push(Box::new(s)),
-            Err(e) => {
-                log(&format!("the file watch could not start: {e}"));
-                return 1; // (systemd starts heimdalld again: without it nothing would tell of a changed file)
-            }
+            Err(e) => return cannot_start("the file watch", &e, mark),
         }
     }
     // what lies where an account or the config put it: a drive that does not answer there holds up its own thread only
@@ -474,10 +500,7 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
     for b in beside {
         match b {
             Ok(b) => srcs.push(Box::new(b)),
-            Err(e) => {
-                log(&format!("a watch could not start: {e}"));
-                return 1; // (as for the file watch)
-            }
+            Err(e) => return cannot_start("a watch", &e, mark),
         }
     }
     // one read of /proc/net/tcp{,6} per interval, shared by the port, connection and listener watchers
@@ -509,10 +532,7 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
                 names = n;
                 log("reading the DNS cache's query log: names beside addresses, in memory only (heimdalld dns-names)");
             }
-            Err(e) => {
-                log(&format!("cannot read the DNS cache's query log: {e}"));
-                return 1;
-            }
+            Err(e) => return cannot_start("the reader of the DNS cache's query log", &e, mark),
         }
     }
     if cfg.conn_watch {
@@ -587,38 +607,16 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
         srcs.push(Box::new(j));
     }
     // the long audits, on a thread of their own; they wait while a game runs (Yggdrasil's game time), watching never does
-    let every = Duration::from_secs(3600 * cfg.package_audit_interval_hours.max(1) as u64);
-    let audits = crate::audit::Audits {
-        packages: (!cfg.security_tracker.is_empty()).then(|| crate::audit::pkg::Watcher {
-            tracker_path: cfg.security_tracker.clone(),
-            pacman_db: cfg.pacman_db.clone(),
-            state_path: cfg.package_audit_state_path.clone(),
-        }),
-        kernel: (!cfg.kernel_vulns.is_empty()).then(|| crate::audit::kernel::Watcher {
-            list_path: cfg.kernel_vulns.clone(),
-            modules_dir: "/usr/lib/modules".into(),
-            state_path: cfg.kernel_audit_state_path.clone(),
-            running: String::new(),
-        }),
-        hardening: (!cfg.hardening_state_path.is_empty()).then(|| crate::audit::hardening::Watcher {
-            sys: crate::audit::hardening::System { root: String::new() },
-            state_path: cfg.hardening_state_path.clone(),
-        }),
-        every,
-        // the harness's made-up game-time tool
-        gate: crate::audit::gametime::Gate { path: std::env::var("HEIMDALL_GAMETIME").unwrap_or_default(), retry: Duration::ZERO },
-    };
-    if audits.packages.is_some() {
+    if !cfg.security_tracker.is_empty() {
         log(&format!(
             "matching installed packages against the security tracker (every {})",
-            crate::gotext::duration(every.as_nanos() as i64)
+            crate::gotext::duration(audits(&cfg).every.as_nanos() as i64)
         ));
     }
-    if !audits.is_empty() {
-        match crate::audit::AuditSource::start(audits) {
-            Ok(a) => srcs.push(Box::new(a)),
-            Err(e) => log(&format!("the audits could not start: {e}")),
-        }
+    if !audits(&cfg).is_empty() {
+        let without = "packages with known holes, old kernels and weak settings are not looked for";
+        let start = Box::new(|| Ok(Box::new(crate::audit::AuditSource::start(audits(&cfg))?) as Box<dyn Source>));
+        srcs.push(Box::new(Later::start("the audits", without, start)));
     }
 
     if let Some(inbox) = responder_inbox.take() {
@@ -626,13 +624,14 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
     }
     // the API, in charge only (Go: cmdRun's api block): its own thread; the alerts it raises come to this loop as messages
     if !shadow && !cfg.api_addr.is_empty() {
-        match serve_api(&cfg, ring.clone(), incidents.clone(), minutes.clone()) {
-            Ok((inbox, addr)) => {
-                srcs.push(Box::new(inbox));
-                log(&format!("status API listening on {addr}"));
-            }
-            Err(e) => log(&format!("status API stopped: {e}")),
-        }
+        let (ring, incidents, cfg) = (ring.clone(), incidents.clone(), &cfg);
+        let start = Box::new(move || {
+            let (inbox, addr) = serve_api(cfg, ring.clone(), incidents.clone(), minutes.clone())?;
+            log(&format!("status API listening on {addr}"));
+            Ok(Box::new(inbox) as Box<dyn Source>)
+        });
+        let without = "the desktop shows no alerts, and Sarina's memory and requests are not checked";
+        srcs.push(Box::new(Later::start("the status API", without, start)));
     }
 
     let session_dir = cfg.agent_session_dir.clone();
@@ -683,18 +682,34 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
         }
     };
 
-    if mark.as_ref().is_some_and(|m| m.tell) {
-        let detail = "heimdalld's last run ended without being told to (it crashed, was killed, or stood still until systemd ended \
-                      it), and until this start nothing was watched";
+    if let Some(m) = mark.as_ref().filter(|m| m.tell) {
+        let detail = "heimdalld's last run ended without being told to (it crashed, was killed, could not start or keep one of its \
+                      watches, or stood still until systemd ended it), and until this start nothing was watched";
         let remedy = "journalctl -u heimdall -b says which; if it happens again, report it with those lines";
         log(&format!("{}: {detail}", watchdog::CODE_ENDED));
         write_out(&mut outputs.clone(), &Alert::integration(watchdog::CODE_ENDED, detail, remedy, &Fields::new()));
+        m.told();
     }
 
     // the first trim right after the first looks (the state files read, thousands of sessions looked at)
     let mut trimmed = Instant::now().checked_sub(Duration::from_secs(61)).unwrap_or_else(Instant::now);
+    let mut log_told = LogOnce::default();
     loop {
         let now = Instant::now();
+        // an alert log that cannot be written is told by the outputs that are left (the API, the journal), once an hour at most
+        let missing = || unwritten.lock().unwrap_or_else(|p| p.into_inner());
+        if missing().is_some() && log_told.first(crate::alert::CODE_UNWRITTEN, now) {
+            let (why, n) = missing().take().unwrap_or_default();
+            let issue = sources::Issue {
+                code: crate::alert::CODE_UNWRITTEN.into(),
+                path: cfg.alert_log_path.clone(),
+                detail: format!("the alert log could not be written ({why}): {n} alert(s) are missing in it"),
+                remedy: "make room on the disk, or let heimdalld's user write there; the missing alerts are in: journalctl -u heimdall"
+                    .into(),
+            };
+            dispatch(&mut eng, vec![Msg::Issue(issue)]);
+            *missing() = None; // (this one may be missing there too)
+        }
         for s in srcs.iter_mut() {
             watchdog::alive();
             if s.due().is_some_and(|d| d <= now) {
@@ -762,7 +777,11 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
     }
     drop((ring, incidents)); // for the API
     if sources::dnsnames::failed() {
-        return 1; // the DNS log's reader stopped: systemd starts heimdalld again (Restart=on-failure)
+        // the DNS log's reader stopped: systemd starts heimdalld again (Restart=on-failure), and the next start tells of it
+        if let Some(m) = mark {
+            m.leave();
+        }
+        return 1;
     }
     0
 }

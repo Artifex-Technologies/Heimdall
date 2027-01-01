@@ -30,7 +30,16 @@ crate::go_struct!(Switch { auto_hold: "auto_hold" });
 
 /// Whether automatic holds are switched on.
 pub fn switched_on(path: &str) -> bool {
-    crate::state::read(path).ok().and_then(|b| gojson::unmarshal(&b, Switch::default()).ok()).is_some_and(|s| s.auto_hold)
+    switch(path).unwrap_or(false)
+}
+
+/// The same; an error when it cannot be known now, for want of descriptors or memory.
+fn switch(path: &str) -> std::io::Result<bool> {
+    match crate::state::read(path) {
+        Ok(b) => Ok(gojson::unmarshal(&b, Switch::default()).is_ok_and(|s| s.auto_hold)),
+        Err(e) if crate::state::used_up(&e) => Err(e),
+        Err(_) => Ok(false),
+    }
 }
 
 /// The switch's text: `{"auto_hold": true}` or `false`, one line.
@@ -224,10 +233,16 @@ impl Sink for HoldTrigger {
     fn write(&mut self, a: &Alert) -> std::io::Result<()> {
         let r = self.next.write(a);
         if let Some(req) = wants_hold(a, &self.catalog) {
-            if switched_on(&self.switch_path) {
-                match queue(&self.dir, &req) {
+            let on = switch(&self.switch_path).map_err(|e| crate::sources::go_path_error("open", &self.switch_path, &e));
+            if on != Ok(false) {
+                match on.and_then(|_| queue(&self.dir, &req)) {
                     Ok(()) => (self.log)(&format!("asked the root unit to hold {} ({})", req.provider, req.signal)),
-                    Err(e) => (self.log)(&format!("could not ask for a hold of {}: {e}", req.provider)),
+                    Err(e) => {
+                        let what = format!("{} is not held, root's unit could not be asked for it", req.provider);
+                        (self.log)(&format!("{what}: {e}"));
+                        let _ =
+                            self.next.write(&Alert::not_asked("hold", &what, &e, "stop or remove the tool by hand if you did not want it"));
+                    }
                 }
             }
         }

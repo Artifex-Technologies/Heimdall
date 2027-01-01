@@ -11,6 +11,10 @@ use std::collections::VecDeque;
 use std::io::Write;
 use std::sync::Arc;
 
+/// The `error_code`s of the alerts when root's unit could not be asked for something, and when the alert log is not written.
+pub const CODE_NOT_ASKED: &str = "root_request_failed";
+pub const CODE_UNWRITTEN: &str = "alert_log_unwritable";
+
 /// A finding plus the time Heimdall raised it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Alert {
@@ -79,6 +83,12 @@ impl Alert {
             attack: Vec::new(),
             explain: None,
         })
+    }
+
+    /// The alert when root's unit could not be asked for what heimdalld may not do itself (`request`: contain, hold or copy).
+    pub fn not_asked(request: &str, what: &str, why: &str, remedy: &str) -> Alert {
+        let fields = Fields::from([("request".to_string(), request.to_string())]);
+        Alert::integration(CODE_NOT_ASKED, &format!("{what}: {why}"), remedy, &fields)
     }
 
     /// One line of the alert log, as Go's json.Encoder writes it (without the newline).
@@ -237,6 +247,87 @@ impl<W: Write + Send> Sink for WriterSink<W> {
         // one write per line, so a reader following the file never sees half an alert
         self.w.write_all(line.as_bytes())?;
         self.w.flush()
+    }
+}
+
+/// The alert log could not be written: why, and how many alerts are not in it since that was last asked. None: it works.
+pub type Unwritten = Arc<std::sync::Mutex<Option<(String, usize)>>>;
+
+/// The alert log: a line for each alert. One that cannot be written is missing there, and `unwritten` says so; the next is tried
+/// again, with the log opened anew when it is not open (HEI-147).
+pub struct LogSink {
+    path: String,
+    log: Option<std::fs::File>,
+    /// The last line was cut off (a full disk): the next one begins on a line of its own.
+    torn: bool,
+    pub unwritten: Unwritten,
+}
+
+impl LogSink {
+    pub fn open(path: &str) -> LogSink {
+        let mut s = LogSink { path: path.into(), log: None, torn: false, unwritten: Unwritten::default() };
+        if let Err(e) = s.ready() {
+            s.failed(&e, 0);
+        }
+        s
+    }
+
+    fn ready(&mut self) -> std::io::Result<&mut std::fs::File> {
+        use std::os::unix::fs::OpenOptionsExt;
+        if self.log.is_none() {
+            #[expect(clippy::disallowed_methods, reason = "in our own folder, or where root's config says")]
+            let log = std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(&self.path)?;
+            self.log = Some(log);
+            self.torn |= cut_off(&self.path);
+        }
+        Ok(self.log.as_mut().expect("just opened"))
+    }
+
+    fn failed(&self, e: &std::io::Error, more: usize) {
+        let mut u = self.unwritten.lock().unwrap_or_else(|p| p.into_inner());
+        let missing = u.take().map_or(0, |(_, n)| n);
+        *u = Some((crate::sources::go_errno(e), missing + more));
+    }
+
+    fn append(&mut self, line: &str) -> std::io::Result<()> {
+        let torn = self.torn;
+        let log = self.ready()?;
+        let whole = if torn { format!("\n{line}") } else { line.to_string() };
+        let mut left = whole.as_bytes();
+        while !left.is_empty() {
+            match log.write(left) {
+                Ok(0) => return Err(std::io::ErrorKind::WriteZero.into()),
+                Ok(n) => left = &left[n..],
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => {
+                    self.torn = torn || left.len() < whole.len();
+                    return Err(e);
+                }
+            }
+        }
+        self.torn = false;
+        Ok(())
+    }
+}
+
+/// Whether the log's last line has no end: the run before could not write it whole.
+fn cut_off(path: &str) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut last = *b"\n";
+    let _ = crate::safefs::open_file(path).and_then(|(mut f, _)| {
+        f.seek(SeekFrom::End(-1))?; // (an empty one has none)
+        f.read_exact(&mut last)
+    });
+    last != *b"\n"
+}
+
+impl Sink for LogSink {
+    fn write(&mut self, a: &Alert) -> std::io::Result<()> {
+        let done = self.append(&(a.to_json() + "\n"));
+        if let Err(e) = &done {
+            self.failed(e, 1);
+        }
+        done
     }
 }
 

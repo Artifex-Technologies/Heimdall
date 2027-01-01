@@ -2,7 +2,7 @@
 //! whose output the daemon's loop reads when the kernel says there is some; the cursor kept in the Go daemon's cursor file
 //! (written a second after it moved, and on the way out), so a restart neither reads entries twice nor skips any.
 
-use super::{Msg, Source};
+use super::{Issue, Msg, Source};
 use crate::event::{Event, Fields};
 use crate::gojson::{self, FromGo};
 use crate::gotime::Time;
@@ -13,6 +13,11 @@ use std::os::fd::{AsFd, BorrowedFd};
 use std::process::{Child, Command, Stdio};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
+
+pub const CODE_UNFOLLOWED: &str = "journal_unfollowed";
+
+/// A journalctl that ran this long did follow the journal, also when there was no line for it.
+const STAYED: Duration = Duration::from_secs(60);
 
 const MAX_LINE: usize = 1 << 20;
 
@@ -198,6 +203,9 @@ pub struct JournalSource {
     start_at: Option<Instant>,
     read: usize,
     last_err: String,
+    /// When journalctl was started last, and how often in a row it could not start, or ended soon and without a line.
+    started: Instant,
+    failed: u32,
     off: bool,
 }
 
@@ -221,6 +229,8 @@ impl JournalSource {
             start_at: Some(Instant::now()),
             read: 0,
             last_err: String::new(),
+            started: Instant::now(),
+            failed: 0,
             off: false,
         }
     }
@@ -264,8 +274,9 @@ impl JournalSource {
         }
     }
 
-    fn start(&mut self, out: &mut Vec<Msg>) {
+    fn start(&mut self, now: Instant, out: &mut Vec<Msg>) {
         self.start_at = None;
+        self.started = now;
         self.read = 0;
         let spawned = Command::new(&self.journalctl)
             .args(self.args())
@@ -284,12 +295,12 @@ impl JournalSource {
                 self.child = Some(c);
             }
             Err(e) => {
-                self.ended(super::go_errno(&e), String::new(), out);
+                self.ended(super::go_errno(&e), String::new(), now, out);
             }
         }
     }
 
-    fn ended(&mut self, status: String, stderr: String, out: &mut Vec<Msg>) {
+    fn ended(&mut self, status: String, stderr: String, now: Instant, out: &mut Vec<Msg>) {
         self.save(out);
         if self.read == 0 && (stderr.contains("No journal files were opened") || stderr.contains("ermission")) {
             self.off = true;
@@ -307,11 +318,30 @@ impl JournalSource {
             out.push(Msg::Log(format!("firewall watch error: {msg}")));
             self.last_err = msg;
         }
+        if now.saturating_duration_since(self.started) >= STAYED {
+            self.failed = 0;
+        } else if self.read == 0 {
+            self.failed += 1;
+            // (once may be a moment's want, and nothing is lost by it: the next one goes on where this one was)
+            if self.failed == 2 {
+                out.push(Msg::Issue(Issue {
+                    code: CODE_UNFOLLOWED.into(),
+                    path: "the system journal".into(),
+                    detail: format!(
+                        "journalctl does not stay ({status}): until it does, what the firewall blocks and who fails to sign in over SSH is \
+                         not seen"
+                    ),
+                    remedy: "it is started again and again; see what journalctl says: journalctl -u heimdall | grep 'firewall watch'"
+                        .into(),
+                }));
+            }
+        }
         self.start_at = Some(Instant::now() + self.restart);
     }
 
     fn line(&mut self, line: &[u8], now: Instant, out: &mut Vec<Msg>) {
         self.read += 1;
+        self.failed = 0;
         let (ev, cursor) = self.parser.entry(line);
         if let Some(e) = ev {
             out.push(Msg::Event(e));
@@ -346,7 +376,7 @@ impl Source for JournalSource {
             self.save(out);
         }
         if self.child.is_none() && self.start_at.is_some_and(|t| now >= t) {
-            self.start(out);
+            self.start(now, out);
         }
     }
     fn ready(&mut self, now: Instant, out: &mut Vec<Msg>) {
@@ -385,7 +415,7 @@ impl Source for JournalSource {
             }
             let status = c.wait().map(|s| s.to_string()).unwrap_or_default();
             self.buf.clear();
-            self.ended(status, err, out);
+            self.ended(status, err, now, out);
         }
     }
     fn stop(&mut self, out: &mut Vec<Msg>) {

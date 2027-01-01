@@ -26,7 +26,8 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   (`429` for the next) and 48 in all (`503`), each at once and with a line of text; ask again in a moment. A whole request
   has 10 seconds to arrive, its answer 10 to be taken. An account that may not use the API is refused without a wait; it
   gets `/healthz` answered too, from 4 places that all these accounts share, each for 2 seconds: when they are taken, a check
-  from such an account is told `403`. Draft rules: one of an account at a time and two in all (`503`). An answer of more than
+  from such an account is told `403`. Since HEI-147 (2027-01-01) a caller also gets `503` when the computer has no thread for the
+  answer; the connection was closed without one before. Draft rules: one of an account at a time and two in all (`503`). An answer of more than
   1 MiB (many alerts with long texts), and one made from a file of more than 128 KiB (held files, draft rules, the network's
   devices), goes out one at a time for an account and two at a time in all; the next one waits up to 10 seconds for its turn
   and is then told `503`: ask again, or for fewer alerts (`n=10`). Somebody who opens connections as fast as they can may
@@ -81,7 +82,12 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   file, and `new_hash` is that file's. Both are absent otherwise. New `error_code`s of `integration` alerts: `fim_unreadable`,
   `fim_too_many`, `fim_look_hangs`, `daemon_ended_unasked` ([INTEGRATION-FAILURES.md](INTEGRATION-FAILURES.md)). Since HEI-136
   also `source_look_hangs`, with the place as its path; since HEI-145 (2027-01-01) `limbo_quarantine_no_thread`, with the `guest`:
-  no thread could be started to quarantine it, and it is quarantined all the same unless another alert says otherwise. Files
+  no thread could be started to quarantine it, and it is quarantined all the same unless another alert says otherwise. Since
+  HEI-147 (2027-01-01), for what is missing when threads, descriptors, memory, inotify watches or disk space are used up:
+  `daemon_part_off`, `daemon_no_descriptors`, `alert_log_unwritable`, `vault_watch_incomplete` and `journal_unfollowed`, each with
+  what it is about as its `path` (words or a path, for people); `api_no_thread`; and `root_request_failed` with `request`
+  (`contain`, `hold` or `copy`). `daemon_ended_unasked` also follows a start that ended because a watch or the response to Limbo's
+  guests could not start, or the reader of the DNS cache's names stopped. Files
   whose names are no UTF-8 and read the same each have an alert of their own, with the same `path`.
 - **What a program is built from** (HEI-136, the Rust heimdalld): a `remote-access` alert with `ra_signal` `gomod` or `gomod-dep` is about
   the program that runs, also in a container or when its file was deleted. `exe` is its path as the kernel gives it: in a
