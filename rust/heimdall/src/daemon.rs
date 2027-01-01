@@ -357,7 +357,7 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
                     conversations,
                     ..Default::default()
                 };
-                let (r, h) = crate::response::Responder::new(
+                let started = crate::response::Responder::new(
                     engine_sink,
                     Box::new(crate::response::Client { socket: cfg.limbo_control_socket.clone() }),
                     advisor,
@@ -367,6 +367,13 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
                     }),
                     Box::new(log),
                 );
+                let (r, h) = match started {
+                    Ok(both) => both,
+                    Err(e) => {
+                        log(&format!("the Limbo quarantine response could not start: {e}"));
+                        return 1; // (systemd starts heimdalld again: without it no guest would be held)
+                    }
+                };
                 engine_sink = Box::new(r);
                 responder = Some(h);
                 responder_inbox = Some(inbox);

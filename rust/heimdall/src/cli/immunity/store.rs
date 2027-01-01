@@ -1858,6 +1858,8 @@ pub struct Limbo {
     pub command: String,
     pub wait: std::time::Duration,
     pub poll: std::time::Duration,
+    /// How long a request may wait to be let in, and then for each part of the answer.
+    pub answers: std::time::Duration,
 }
 
 impl Limbo {
@@ -1870,18 +1872,17 @@ impl Limbo {
             command: "limbo-decompile triage sample; echo; echo '== functions'; limbo-decompile functions sample".into(),
             wait: std::time::Duration::from_secs(25 * 60),
             poll: std::time::Duration::from_secs(3),
+            answers: std::time::Duration::from_secs(30),
         }
     }
 
     /// One HTTP request over Limbo's admin socket; Go's error text when it does not answer.
     fn call(&self, method: &str, path: &str, body: Option<&str>) -> Result<(u16, Vec<u8>), String> {
-        use std::os::unix::net::UnixStream;
         let verb = format!("{}{}", &method[..1], method[1..].to_ascii_lowercase());
         let wrap = |what: String| format!("{verb} \"http://limbo{path}\": {what}");
-        let mut c =
-            UnixStream::connect(&self.socket).map_err(|e| wrap(format!("dial unix {}: connect: {}", self.socket, goerr::text(&e))))?;
-        let _ = c.set_read_timeout(Some(std::time::Duration::from_secs(30)));
-        let _ = c.set_write_timeout(Some(std::time::Duration::from_secs(30)));
+        let mut c = crate::response::connect(&self.socket, self.answers)
+            .map_err(|e| wrap(format!("dial unix {}: connect: {}", self.socket, goerr::text(&e))))?;
+        let _ = c.set_read_timeout(Some(self.answers));
         let mut req = format!("{method} {path} HTTP/1.1\r\nHost: limbo\r\nUser-Agent: Go-http-client/1.1\r\nConnection: close\r\n");
         match body {
             Some(b) => req.push_str(&format!("Content-Length: {}\r\nContent-Type: application/json\r\n\r\n{b}", b.len())),
@@ -2072,6 +2073,24 @@ pub fn analysis_fields(a: &Val) -> (String, String, String, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// HEI-145: while as many wait at Limbo's socket as it lets wait, the kernel holds a connect back for as long as it takes.
+    #[test]
+    fn a_limbo_that_takes_nobody_in_is_not_waited_for() {
+        use std::os::fd::AsRawFd;
+        let socket = std::env::temp_dir().join(format!("hd-adm-{}.sock", std::process::id())).to_str().unwrap().to_string();
+        let _ = std::fs::remove_file(&socket);
+        let l = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        // SAFETY: the listener's own descriptor; asked again, it lets fewer wait
+        assert_eq!(unsafe { libc::listen(l.as_raw_fd(), 0) }, 0);
+        let _waits = std::os::unix::net::UnixStream::connect(&socket).unwrap();
+        let limbo = Limbo { socket: socket.clone(), answers: Duration::from_millis(300), ..Limbo::default_limbo() };
+        let (tell, told) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tell.send(limbo.call("GET", "/v1/sample-runs/1", None).map(|(status, _)| status)));
+        let got = told.recv_timeout(Duration::from_secs(20)).expect("the call came back");
+        assert_eq!(got, Err(format!("Get \"http://limbo/v1/sample-runs/1\": dial unix {socket}: connect: connection timed out")));
+        let _ = std::fs::remove_file(&socket);
+    }
 
     /// HEI-132: two thousand folders in one another, which an account can lay, on a stack that has no room for a function calling itself
     /// that often.

@@ -231,7 +231,8 @@ fn the_responder_asks_limbo_and_reports_as_go() {
             settings,
             Box::new(move |a| o2.clone().write(&a).unwrap()),
             Box::new(|_| {}),
-        );
+        )
+        .unwrap();
         for (k, st) in c["steps"].as_array().unwrap().iter().enumerate() {
             for input in st["inputs"].as_array().unwrap() {
                 std::thread::sleep(Duration::from_millis(input.get("pause_ms").and_then(Value::as_u64).unwrap_or(0)));
@@ -405,7 +406,8 @@ fn advisories_wait_while_a_conversation_with_sarina_is_open() {
             Settings { conversations: Some(Arc::new(conv)), ..cfg },
             Box::new(move |a| o2.clone().write(&a).unwrap()),
             Box::new(|_| {}),
-        );
+        )
+        .unwrap();
         (r, h, limbo_seen, sarina_seen, out)
     };
     let asked = |seen: &Seen| seen.lock().unwrap().iter().filter(|l| l.starts_with("POST /v1/sessions ")).count();

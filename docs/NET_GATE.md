@@ -116,6 +116,13 @@ loopback, and what NetworkManager is told to leave alone, stays as it is.
 - **In rescue mode itself** the addresses stay until the way back: the gate runs when the normal system starts. Going
   to rescue mode stops the ordinary services, and its shell asks for root's password.
 
+**A soft reboot is held too.** `systemctl soft-reboot` ends every program and starts the system anew under the same kernel. The
+interfaces keep their addresses, and `/run` keeps its files, so to the gate this start is another way back: what
+NetworkManager had in hand is switched off. The gate could tell the two apart (systemd counts soft reboots:
+`SoftRebootsCount`, since version 256), but it does not: counted as a first start, a soft reboot would leave the computer
+on every network it was on, with nobody signed in, which is what the setting is there to prevent (measured below). The price is paid by a computer whose disk is on the network: it loses its disk there. But that one cannot live
+with the setting off anyway: NetworkManager's own "off" takes the same address at every sign-out.
+
 **The word alone holds nothing.** The power can go after the gate wrote `gated` and before NetworkManager's file said off. The
 next start puts that right, unless it is cut off too (systemd stopped it, say): then networks came up, and `get` said they
 were held. Now a start that fails is followed by `heimdall-net-gate sync` as soon as NetworkManager is there
@@ -137,7 +144,10 @@ I tried what there is with the real NetworkManager (1.58.1) in a container, on a
 
 ## Known limitations
 
-- A computer whose start needs the network for its disk keeps that address at the first start, with the setting off too.
+- **A computer whose disk is on the network needs the setting on.** With it off, the address the start itself brought up
+  stays only until the first sign-out, the way back from rescue mode or a soft reboot; and NetworkManager may replace it at
+  the sign-in already, when no saved network has the same address. The gate does not see that the disk needs it, and says
+  nothing.
 - It is NetworkManager's switch: a network that something else brings up (another network manager, a hand-made interface)
   is not held.
 - Removing Heimdall while the gate holds networking off leaves it off: `nmcli networking on` (any signed-in account may).
@@ -279,3 +289,20 @@ NetworkManager killed. Only with `strict`, and NetworkManager started while the 
 was not saved until NetworkManager started again. Nothing was changed for that.
 
 The session records were made by hand, and I did not try Wi-Fi hardware or a computer whose disk is on the network.
+
+## A soft reboot (HEI-145, 2027-01-01, in a container)
+
+The same versions, the setting off. `disk0` had its address before systemd started, as on a computer whose disk is on the
+network, `lan1` is an ordinary saved network; a second network namespace is the outside.
+
+| | `disk0` | `lan1` |
+| --- | --- | --- |
+| power-on, nobody signed in | on, reached | off |
+| signed in, `disk0` saved with the same address | on, reached | on, reached |
+| signed in, `disk0` not saved | on, its address gone | on, reached |
+| after `systemctl soft-reboot` out of that session, nobody signed in | off, not reached | off, not reached |
+| the same, the soft reboot made to count as a first start | on, reached | **on, reached** |
+| an ordinary sign-out, NetworkManager running (its own "off") | off, not reached | off, not reached |
+| the setting on: all of these, and rescue mode and back | on, reached | on, reached |
+
+No disk was on the network there: the address stood in for it.
