@@ -11,11 +11,11 @@
 //! - Off by default: no listener without `mesh_listen`, nothing sent without an enrolled peer. In charge only.
 //!
 //! Threads: one sender per enrolled peer (asleep until an alert is queued) and, with `mesh_listen`, one listener (a short
-//! thread per connection). A panic ends the one connection and gives its place back, or loses the alerts a sender had in hand;
-//! it is told, and the mesh goes on.
+//! thread per connection, so many for each address). A panic ends the one connection and gives its place back, or loses the alerts
+//! a sender had in hand; it is told, and the mesh goes on.
 
 use crate::alert::{Alert, Sink};
-use crate::api::Until;
+use crate::api::{Full, Place, Places, Until};
 use crate::daemon::LogOnce;
 use crate::detect::{self, Peer};
 use crate::event::{Event, Fields, Finding, Severity};
@@ -32,7 +32,7 @@ use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
 use rustls::{DigitallySignedStruct, DistinguishedName, SignatureScheme};
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -48,8 +48,13 @@ const QUEUE_LEN: usize = 256;
 const RATE_PER_MIN: f64 = 120.0;
 const BACKOFF_FIRST: Duration = Duration::from_secs(5);
 const BACKOFF_MAX: Duration = Duration::from_secs(300);
-/// At most this many connections are served at once; more are closed (Go has no cap; one owner has a handful of peers).
-const MAX_CONNS: usize = 16;
+/// So many connections are served at once, and so many from one address; more are closed (Go has no cap). A peer sends one at a time,
+/// but several may stand behind one address.
+const PLACES: usize = 12;
+const PLACES_EACH: usize = 6;
+/// More of them, for the enrolled peers' addresses alone: whoever takes all the others, from many addresses, does not keep these out.
+const KEPT: usize = 4;
+const KEPT_EACH: usize = 2;
 /// What one of them may take, from its start to the end of the answer (a peer's `post` gives up after the same time).
 const CONN_TIME: Duration = Duration::from_secs(10);
 
@@ -528,6 +533,18 @@ impl PeersFile {
     fn find(&self, fp: &str) -> Option<Peer> {
         self.read(Instant::now()).into_iter().find(|p| p.fingerprint == fp)
     }
+
+    /// As whom a caller from `ip` has one of the places kept for the peers: its address when a peer is enrolled with that, or the
+    /// network they share (`counted`), which a peer calls from that changes its IPv6 address. Apart from each other, so that
+    /// another computer in that network does not take the places of the address itself.
+    fn at(&self, ip: IpAddr) -> Option<IpAddr> {
+        let peers = self.read(Instant::now());
+        let at: Vec<IpAddr> = peers.iter().filter_map(|p| Some(p.address.parse::<SocketAddr>().ok()?.ip().to_canonical())).collect();
+        if at.contains(&ip) {
+            return Some(ip);
+        }
+        at.iter().any(|a| counted(*a) == counted(ip)).then(|| counted(ip))
+    }
 }
 
 // ---- the verifiers: the key itself, against the owner's list ----
@@ -924,7 +941,7 @@ impl Node {
                 Ok(c) => c,
                 Err(e) => return Err((e, next)),
             };
-            let sh = Listener { cfg, peers: file, out: self.out.clone(), limits: Mutex::default(), faults: Faults::new(&self.out) };
+            let sh = Listener::new(cfg, file, &self.out);
             let log = self.log.clone();
             let listens = std::thread::Builder::new().name("mesh-listen".into()).spawn(move || serve(ln, sh, log));
             match listens {
@@ -941,7 +958,15 @@ fn gonet_one_ip(hp: &str) -> bool {
     crate::gonet::split_host_port(hp).and_then(|(h, _)| crate::gonet::parse_ip(h)).is_some_and(|ip| !crate::gonet::is_unspecified(&ip))
 }
 
-/// What a panic ends in the mesh: one connection, or one turn of a sender.
+/// What one computer has of addresses: one of IPv4, a whole /64 of IPv6.
+fn counted(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V4(_) => ip,
+        IpAddr::V6(v6) => Ipv6Addr::from_bits(v6.to_bits() >> 64 << 64).into(),
+    }
+}
+
+/// What goes wrong while the mesh runs. A panic ends one connection, or one turn of a sender.
 struct Faults {
     out: Out,
     told: Mutex<LogOnce>,
@@ -952,11 +977,18 @@ impl Faults {
         Faults { out: out.clone(), told: Mutex::default() }
     }
 
-    /// Does `f`. A fault in it is told once an hour at most, whoever causes it and however often. True when there was none.
+    /// An alert about `what` (always the same words for the same thing), once an hour at most, whoever causes it and however often.
+    fn tell(&self, code: &str, what: &str, why: &str, remedy: &str) {
+        if self.told.lock().unwrap_or_else(|p| p.into_inner()).first(what, Instant::now()) {
+            (self.out)(about(code, &format!("{what}{why}"), remedy));
+        }
+    }
+
+    /// Does `f`. A fault in it is told. True when there was none.
     fn apart(&self, lost: &str, f: impl FnOnce()) -> bool {
         let went = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).is_ok();
-        if !went && self.told.lock().unwrap_or_else(|p| p.into_inner()).first(CODE_FAULT, Instant::now()) {
-            (self.out)(about(CODE_FAULT, &format!("a fault in heimdalld {lost}; the mesh goes on"), FAULT_REMEDY));
+        if !went {
+            self.tell(CODE_FAULT, &format!("a fault in heimdalld {lost}; the mesh goes on"), "", FAULT_REMEDY);
         }
         went
     }
@@ -1019,30 +1051,65 @@ struct Listener {
     out: Out,
     limits: Mutex<HashMap<String, Bucket>>,
     faults: Faults,
+    places: Arc<Places<IpAddr>>,
+    kept: Arc<Places<IpAddr>>,
+}
+
+impl Listener {
+    fn new(cfg: Arc<rustls::ServerConfig>, peers: Arc<PeersFile>, out: &Out) -> Listener {
+        let (places, kept) = (Places::new(PLACES, PLACES_EACH), Places::new(KEPT, KEPT_EACH));
+        Listener { cfg, peers, out: out.clone(), limits: Mutex::default(), faults: Faults::new(out), places, kept }
+    }
+
+    /// The place of a connection from `ip`. None is told when it may keep a peer out, and not when one address, which is no peer's,
+    /// has as many as it may.
+    fn place(&self, ip: IpAddr) -> Option<Place<IpAddr>> {
+        let ip = ip.to_canonical();
+        let full = match self.places.take(counted(ip)) {
+            Ok(place) => return Some(place),
+            Err(full) => full,
+        };
+        let peer = self.peers.at(ip);
+        let place = peer.and_then(|who| self.kept.take(who).ok());
+        if place.is_none() && (peer.is_some() || full == Full::All) {
+            let what = "the mesh: too many connections at once, so a peer may be kept out for now";
+            let remedy = "let only your peers' addresses reach the port of mesh_listen (the firewall rule in docs/MESH.md); who is \
+                          connected: sudo ss -tnp | grep heimdalld";
+            self.faults.tell(CODE_OFF, what, "", remedy);
+        }
+        place
+    }
 }
 
 fn serve(ln: TcpListener, sh: Listener, log: Log) {
     let sh = Arc::new(sh);
-    // each connection's thread has one of these, and so gives its place back however it ends
-    let place = Arc::new(());
     for conn in ln.incoming() {
         let Ok(tcp) = conn else {
             // (no descriptor left for it: not again and again at full speed)
             std::thread::sleep(Duration::from_millis(50));
             continue;
         };
-        if Arc::strong_count(&place) > MAX_CONNS {
-            continue; // dropped: closed
-        }
-        let (sh, its) = (sh.clone(), place.clone());
-        // (without a thread for it, the connection and its place go at once)
-        let _ = std::thread::Builder::new().name("mesh-conn".into()).spawn(move || {
-            let _its = its;
-            let lost = "ended a connection of the mesh without an answer: what a peer sent with it may be missing";
-            sh.faults.apart(lost, || serve_one(tcp, &sh, Instant::now() + CONN_TIME));
-        });
+        sh.faults.apart(LOST, || take_in(&sh, tcp));
     }
     log("mesh: listener stopped");
+}
+
+const LOST: &str = "ended a connection of the mesh without an answer: what a peer sent with it may be missing";
+
+/// Gives a new connection its place and its thread. Without one of them it is closed (a peer tries again by itself).
+fn take_in(sh: &Arc<Listener>, tcp: TcpStream) {
+    let Ok(from) = tcp.peer_addr() else { return }; // (gone already)
+    let Some(place) = sh.place(from.ip()) else { return };
+    let its = sh.clone();
+    let call = move || {
+        let _place = place; // given back however this ends
+        its.faults.apart(LOST, || serve_one(tcp, &its, Instant::now() + CONN_TIME));
+    };
+    if let Err(e) = std::thread::Builder::new().name("mesh-conn".into()).spawn(call) {
+        let what = "the mesh: a connection was turned away, no thread could be started for it";
+        let remedy = "find what uses up the threads or the memory (systemctl status heimdall, ps -eLf); a peer tries again by itself";
+        sh.faults.tell(CODE_OFF, what, &format!(": {e}"), remedy);
+    }
 }
 
 /// One connection, over by `end`: who sends a byte now and then, for which no key is needed, would keep its place for good.
@@ -1267,7 +1334,7 @@ mod tests {
         let (out, log): (Out, Log) = (Arc::new(|_| ()), Arc::new(|_| ()));
         let peers = Arc::new(PeersFile::new("/nonexistent/mesh-peers.json", 0, out.clone(), log));
         let cfg = server_config(&id, peers.clone()).unwrap();
-        let sh = Listener { cfg, peers, out: out.clone(), limits: Mutex::default(), faults: Faults::new(&out) };
+        let sh = Listener::new(cfg, peers, &out);
         let ln = TcpListener::bind("127.0.0.1:0").unwrap();
         let mut slow = TcpStream::connect(ln.local_addr().unwrap()).unwrap();
         let (tcp, _) = ln.accept().unwrap();
@@ -1285,6 +1352,61 @@ mod tests {
             }
         }
         panic!("it still has its place");
+    }
+
+    /// HEI-152: one address has its share of the places, an IPv6 /64 counts as one, and the peers' addresses have some of their own.
+    /// That a peer may be kept out is told once.
+    #[test]
+    fn an_address_has_its_share_of_the_places() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = std::env::temp_dir().join(format!("heimdall-mesh-places-{}.json", std::process::id())).display().to_string();
+        let peer = |n: usize, at: &str| {
+            format!(r#"{{"name":"p{n}","fingerprint":"hm1-{}","address":"{at}"}}"#, char::from(b'a' + n as u8).to_string().repeat(32))
+        };
+        let text = [peer(0, "192.0.2.1:9"), peer(1, "[2001:db8:0:1::1]:9"), peer(2, "[2001:db8:0:1::2]:9")].join(",");
+        std::fs::write(&path, format!("[{text}]")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let said: Arc<Mutex<Vec<String>>> = Arc::default();
+        let o = said.clone();
+        let out: Out = Arc::new(move |a| o.lock().unwrap().push(format!("{} {}", a.fields["path"], a.summary)));
+        let peers = Arc::new(PeersFile::new(&path, 0, out.clone(), Arc::new(|_| ())));
+        let cfg = server_config(&identity(pkcs8_v1(&[7; 32])).unwrap(), peers.clone()).unwrap();
+        let sh = Listener::new(cfg, peers, &out);
+        let from = |ip: &str| sh.place(ip.parse().unwrap());
+        // as many as it gets of 20
+        let many = |ip: &str| (0..20).filter_map(|_| from(ip)).collect::<Vec<_>>();
+
+        let a = many("198.51.100.1");
+        assert_eq!((a.len(), many("::ffff:198.51.100.1").len()), (PLACES_EACH, 0), "the same address, written in two ways");
+        assert!(said.lock().unwrap().is_empty(), "it keeps nobody else out");
+        let mut b: Vec<_> = (0..20).filter_map(|i| from(&format!("2001:db8:0:2::{i:x}"))).collect();
+        assert_eq!(b.len(), PLACES - PLACES_EACH, "one computer, whatever address of its network it takes");
+        assert!(said.lock().unwrap().is_empty());
+
+        // every open place is taken: another address gets none, which may be a peer's that changed
+        assert!(from("198.51.100.2").is_none() && from("2001:db8:0:3::1").is_none());
+        let told = std::mem::take(&mut *said.lock().unwrap());
+        assert!(told.len() == 1 && told[0].starts_with("the mesh daemon_part_off: the mesh: too many connections at once"), "{told:?}");
+        assert!(told[0].contains("; who is connected: "), "{told:?}");
+        // a peer's own address gets one; others in its network have a share apart from it
+        assert_eq!(many("2001:db8:0:1::77").len(), KEPT_EACH);
+        let c = (many("2001:db8:0:1:5::7"), from("2001:db8:0:1::1").unwrap(), from("192.0.2.1").unwrap());
+        assert_eq!(c.0.len(), KEPT_EACH);
+        assert!(from("2001:db8:0:1::2").is_none(), "all that are kept are taken");
+        drop(c);
+        // what is given back is there for the next
+        b.pop();
+        assert!(from("198.51.100.2").is_some() && from("198.51.100.1").is_none());
+        drop((a, b));
+        assert!(said.lock().unwrap().is_empty(), "within the hour");
+        // a peer's own address has both shares; only when those are taken may the peer be kept out, though others still get a place
+        let sh = Listener::new(sh.cfg.clone(), sh.peers.clone(), &out);
+        let from = |ip: &str| sh.place(ip.parse().unwrap());
+        let d: Vec<_> = (0..PLACES_EACH + KEPT_EACH).map_while(|_| from("192.0.2.1")).collect();
+        assert!(d.len() == PLACES_EACH + KEPT_EACH && said.lock().unwrap().is_empty());
+        assert!(from("192.0.2.1").is_none() && from("192.0.2.1").is_none() && from("198.51.100.1").is_some());
+        assert_eq!(said.lock().unwrap().len(), 1);
+        std::fs::remove_file(&path).unwrap();
     }
 
     /// The Kani claim, over every input of up to 3 bytes without Kani.

@@ -88,8 +88,17 @@ less), `mesh_dir`, `mesh_peers_path`.
 
 - Alerts that cannot be delivered wait in memory (at most 256 per peer) while the peer is unreachable, retried after 5
   seconds, doubling to 5 minutes. A restart loses them; the alert log on the computer that raised them keeps them all.
-- A connection that is not done after 10 seconds is closed, so one that sends slowly does not keep its place (at most 16
-  are served at once).
+- A connection that is not done after 10 seconds is closed, so one that sends slowly does not keep its place.
+- 12 connections are served at once, 6 from one address (an IPv6 network of the size /64 counts as one address), so nobody can
+  take all the places from a single address. Another 4 are kept for the addresses in the peers file, 2 for each, and for their
+  /64 networks (also 2 each, apart from the address itself). A connection more is closed, and a peer tries again after 5
+  seconds.
+- Somebody with two addresses or more can still take the 12 (a computer in your home network can give itself more). Then a
+  peer gets in only from the address it is enrolled with, or from that /64. And whoever shares a peer's address (behind the
+  same router or VPN, or on the same computer) can take all the places of that address. Neither needs a key, so let only your
+  peers' addresses through the firewall. An alert says when a peer may be kept out (`daemon_part_off`, once an hour at most).
+  It misses one case: a peer that calls from an address it is not enrolled with, when somebody else at that address has its 6
+  places.
 - A peer added with `enroll` receives alerts after a restart; `forget` takes effect at once.
 - If the peers file is damaged or writable by others while the mesh runs, no peer gets in until it is corrected. An alert says so
   when the next one tries (`daemon_part_off`, [INTEGRATION-FAILURES.md](INTEGRATION-FAILURES.md)).

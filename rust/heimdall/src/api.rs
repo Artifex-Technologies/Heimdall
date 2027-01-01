@@ -27,7 +27,7 @@ mod peer;
 mod serve;
 pub use peer::Sockets;
 pub use serve::serve;
-pub(crate) use serve::Until;
+pub(crate) use serve::{Full, Place, Places, Until};
 
 /// One request, as far as the handlers need it.
 #[derive(Clone, Debug, Default)]

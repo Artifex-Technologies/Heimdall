@@ -412,7 +412,8 @@ round fragmented the same heap and 16.6 MB stayed; the audit thread keeps its ow
 - `POST /v1/quarantine/requests` (HEI-113, 2026-12-22) is the port's alone, in no fixture: `an_account_asks_for_a_release_
   through_the_api` (tests/step3.rs). An alert about a file Limbo held is passed on before the request for its copy is left
   (HEI-119); Go leaves the request first.
-- The mesh listener answers one request per connection and serves at most 16 connections at once (Go: keep-alive, no cap);
+- The mesh listener answers one request per connection and serves at most 16 connections at once, with a limit for each address
+  ([MESH.md](MESH.md), "Limits"; Go: keep-alive, no cap);
   its request head may be 16 KiB (Go: 8 KiB). A peer's handshake is refused when its certificate's key is not ed25519 or not
   enrolled, as in Go; the certificate's other contents are not checked by either (Go's x509 parser refuses some malformed
   certificates Rust's reader ignores beyond the key).

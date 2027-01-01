@@ -90,7 +90,8 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   `daemon_fault`, with the audit or `the status API`; and `daemon_part_off` also tells of a refused mesh peers file without
   `mesh_listen`, and of entries in it that are left out. Since HEI-149 (2027-01-01) the `path` of a `daemon_fault` may also be
   `the detector ID` (one event was not checked by it) or `the mesh` (one connection was cut off, or alerts for a
-  peer were lost), and `daemon_part_off` with `the mesh` also comes while heimdalld runs, when the peers file is refused then.
+  peer were lost), and `daemon_part_off` with `the mesh` also comes while heimdalld runs, when the peers file is refused then;
+  since HEI-152 (2027-01-01) also when a connection of the mesh gets no thread, or no place because too many are open.
   `daemon_ended_unasked` also follows a start that ended because a watch or the response to Limbo's guests could not start, or the
   reader of the DNS cache's names stopped. Files
   whose names are no UTF-8 and read the same each have an alert of their own, with the same `path`.
