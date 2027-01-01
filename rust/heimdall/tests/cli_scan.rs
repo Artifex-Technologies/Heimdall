@@ -3,7 +3,9 @@
 //! way and printed as the same alert lines (times aside) with the same warnings and exit codes; then the incomplete and
 //! broken cases (an unreadable session, a missing vault, a missing or unreadable Limbo log, a bad config, flag errors).
 
+mod alone;
 mod common;
+use alone::held;
 use common::*;
 
 /// A config for the scan; the host's own load never trips the resource checks (its numbers differ between two runs).
@@ -192,4 +194,55 @@ fn scan_waits_for_nobody() {
         again.code,
         again.stderr
     );
+}
+
+/// HEI-147, HEI-148: a scan that could not read a note, or not say what changed in a watched file, is no clean one.
+#[test]
+fn a_scan_that_was_kept_from_something_says_so() {
+    let d = std::env::temp_dir().join(format!("heimdall-scan-kept-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(d.join("vault")).unwrap();
+    let at = |p: &str| format!("{}/{p}", d.display());
+    let text = |fim: &str, vault: &str| {
+        format!(
+            r#"{{"agent_session_dir":"","limbo_event_log":"","vault_dirs":["{vault}"],"fim_paths":[{fim}],"fim_state_path":"{}","net_ports":[],
+                "resource_mem_threshold_percent":101,"resource_load_threshold_per_cpu":100000,"mesh_peers_path":"{}"}}"#,
+            at("fim.json"),
+            at("peers.json")
+        )
+    };
+    let scan = |text: String| {
+        std::fs::write(at("config.json"), text).unwrap();
+        let o = std::process::Command::new(env!("CARGO_BIN_EXE_heimdalld-rs")).args(["scan", "--config", &at("config.json")]).output();
+        let o = o.unwrap();
+        (o.status.code(), String::from_utf8(o.stdout).unwrap(), String::from_utf8(o.stderr).unwrap())
+    };
+    for (file, text) in [("vault/a.md", "a note"), ("watched", "as it was"), ("fim.json", "{}")] {
+        std::fs::write(at(file), text).unwrap();
+    }
+    let watched = format!("\"{}\"", at("watched"));
+    let clean = scan(text(&watched, &at("vault")));
+    assert!(clean.0 == Some(0) && !clean.2.contains("warning"), "{clean:?}");
+
+    let Some(note) = held(&at("vault/a.md")) else {
+        eprintln!("skipped: no leases on this disk");
+        return;
+    };
+    let (code, out, err) = scan(text("", &at("vault")));
+    assert!(code == Some(2) && out == "heimdalld: no findings\n", "{code:?} {out}");
+    assert!(err.contains("heimdalld: warning: vault: not every note was read: resource temporarily unavailable\n"), "{err}");
+    drop(note);
+    let state = held(&at("fim.json")).unwrap();
+    let (code, out, err) = scan(text(&watched, &at("vault")));
+    assert!(code == Some(2) && out == "heimdalld: no findings\n" && !err.contains("vault"), "{code:?} {out}{err}");
+    assert!(err.contains("(the watched files are looked at once it can be read)"), "{err}");
+    drop(state);
+    // a link in the vault's place is not followed, so nothing was looked at there
+    std::os::unix::fs::symlink(at("vault"), at("link")).unwrap();
+    let (code, _, err) = scan(text("", &at("link")));
+    assert!(
+        code == Some(2) && err.contains(&format!("heimdalld: warning: vault: open {}: not a directory\n", at("link"))),
+        "{code:?} {err}"
+    );
+    std::fs::remove_dir_all(&d).unwrap();
 }

@@ -9,6 +9,10 @@ use std::os::fd::BorrowedFd;
 use std::time::{Duration, Instant};
 
 pub const CODE_OFF: &str = "daemon_part_off";
+/// A fault in the program itself, in a part that goes on after it (HEI-148).
+pub const CODE_FAULT: &str = "daemon_fault";
+/// Where the fault is: the library writes the place of each there.
+pub const FAULT_REMEDY: &str = "report it with the lines that say \"panicked\" in: journalctl -u heimdall -b";
 
 const AGAIN: Duration = Duration::from_secs(60);
 

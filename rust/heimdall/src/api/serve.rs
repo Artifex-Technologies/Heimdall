@@ -14,11 +14,13 @@
 //!   the memory has a limit, whatever is in them.
 //! - `TIME` is for a whole request, however its bytes trickle, and again for its answer. Nothing is written to a caller while
 //!   a lock is held that the daemon's own loop takes.
-//! - A panic ends the one connection: its place is given back, the locks' content stays usable.
+//! - A panic ends the one connection, also in the thread that accepts them, and is told: its place is given back, the locks' content
+//!   stays usable.
 
 use super::{read_request, seq_json, text, write_response, Api, Response};
 use crate::alert::Alert;
 use crate::event::Fields;
+use crate::sources::later::{CODE_FAULT, FAULT_REMEDY};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
@@ -160,7 +162,7 @@ pub fn serve(addr: &str, api: Api) -> std::io::Result<SocketAddr> {
     }
     let l = listen(addr)?;
     let bound = l.local_addr()?;
-    std::thread::Builder::new().name("api".into()).stack_size(STACK).spawn(move || accept(&l, &Arc::new(api)))?;
+    std::thread::Builder::new().name("api".into()).stack_size(STACK).spawn(move || accept(&l, api))?;
     Ok(bound)
 }
 
@@ -173,53 +175,89 @@ fn listen(addr: &str) -> std::io::Result<TcpListener> {
     Ok(l)
 }
 
-fn accept(l: &TcpListener, api: &Arc<Api>) {
-    let (places, others) = (Places::new(PLACES, PLACES_EACH), Places::new(OTHERS, OTHERS));
-    let (waiting, large) = (Places::new(WAITING, WAITING_EACH), Places::new(LARGE_ANSWERS, 1));
-    let mut told = crate::daemon::LogOnce::default();
+/// What the connections have together.
+struct Shared {
+    api: Api,
+    places: Arc<Places>,
+    others: Arc<Places>,
+    waiting: Arc<Places>,
+    large: Arc<Places>,
+    told: Mutex<crate::daemon::LogOnce>,
+}
+
+impl Shared {
+    /// An alert about the API itself, one of a kind an hour at most.
+    fn tell(&self, code: &str, what: &str, remedy: &str, fields: Fields) {
+        if self.told.lock().unwrap_or_else(|p| p.into_inner()).first(code, Instant::now()) {
+            (self.api.alerts)(Alert::integration(code, what, remedy, &fields));
+        }
+    }
+
+    /// Does `f` for one connection. A fault ends that one and is told, and the API goes on. (Another start of it, or of heimdalld,
+    /// would meet the same fault with the next such caller, and everybody else would have to wait for it.) True when there was none.
+    fn apart(&self, f: impl FnOnce()) -> bool {
+        let went = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).is_ok();
+        if !went {
+            let what = "a fault in heimdalld ended a connection of the API without an answer; the API goes on";
+            self.tell(CODE_FAULT, what, FAULT_REMEDY, Fields::from([("path".to_string(), "the status API".to_string())]));
+        }
+        went
+    }
+}
+
+fn accept(l: &TcpListener, api: Api) {
+    let sh = Arc::new(Shared {
+        api,
+        places: Places::new(PLACES, PLACES_EACH),
+        others: Places::new(OTHERS, OTHERS),
+        waiting: Places::new(WAITING, WAITING_EACH),
+        large: Places::new(LARGE_ANSWERS, 1),
+        told: Mutex::default(),
+    });
     for s in l.incoming() {
-        let Ok(s) = s else {
-            // no descriptor or no memory left for it: not again and again at full speed
+        if !s.is_ok_and(|s| sh.apart(|| take_in(&sh, s))) {
+            // no descriptor or no memory left for it, or a fault: not again and again at full speed
             std::thread::sleep(Duration::from_millis(50));
-            continue;
-        };
-        let came = Instant::now();
-        let peer = match &api.access {
-            Some(a) => a.caller(&s),
-            None => Err("no address".into()),
-        };
-        // one that is gone already gets no answer and takes no place: whoever connects and closes as fast as they can would have
-        // everybody else wait for theirs
-        if peer.is_err() && super::peer::hung_up(&s) {
-            continue;
         }
-        let may = api.access.as_ref().is_none_or(|a| peer.as_ref().is_ok_and(|u| a.allowed(*u)));
-        let (room, who, time) = if may { (&places, peer.clone().ok(), TIME) } else { (&others, None, TIME_OTHERS) };
-        let place = match room.take(who) {
-            Ok(place) => place,
-            Err(full) => {
-                turn_away(
-                    &s,
-                    &match full {
-                        _ if !may => super::not_allowed(),
-                        Full::Own => text(429, "too many connections of this account at once; ask again in a moment"),
-                        Full::All => text(503, "too many connections at once; ask again in a moment"),
-                    },
-                );
-                continue;
-            }
-        };
-        let (its, s) = ((api.clone(), waiting.clone(), large.clone()), Arc::new(s));
-        let conn = s.clone();
-        let call = move || answer(&its.0, &conn, peer, place, [&its.1, &its.2], came + time);
-        if let Err(e) = std::thread::Builder::new().name("api-call".into()).stack_size(STACK).spawn(call) {
-            turn_away(&s, &text(503, "no thread for an answer; ask again in a moment"));
-            if told.first(CODE_NO_THREAD, came) {
-                let what = format!("the API cannot answer, no thread could be started for it: {e}");
-                let remedy = "find what uses up the threads or the memory (systemctl status heimdall, ps -eLf)";
-                (api.alerts)(Alert::integration(CODE_NO_THREAD, &what, remedy, &Fields::new()));
-            }
+    }
+}
+
+/// Finds out whose a new connection is, and gives it a thread or a refusal.
+fn take_in(sh: &Arc<Shared>, s: TcpStream) {
+    let came = Instant::now();
+    let access = sh.api.access.as_ref();
+    let peer = access.map_or_else(|| Err("no address".into()), |a| a.caller(&s));
+    // one that is gone already gets no answer and takes no place: whoever connects and closes as fast as they can would have
+    // everybody else wait for theirs
+    if peer.is_err() && super::peer::hung_up(&s) {
+        return;
+    }
+    let may = access.is_none_or(|a| peer.as_ref().is_ok_and(|u| a.allowed(*u)));
+    let (room, who, time) = if may { (&sh.places, peer.clone().ok(), TIME) } else { (&sh.others, None, TIME_OTHERS) };
+    let place = match room.take(who) {
+        Ok(place) => place,
+        Err(full) => {
+            let refused = match full {
+                _ if !may => super::not_allowed(),
+                Full::Own => text(429, "too many connections of this account at once; ask again in a moment"),
+                Full::All => text(503, "too many connections at once; ask again in a moment"),
+            };
+            return turn_away(&s, &refused);
         }
+    };
+    let (its, s) = (sh.clone(), Arc::new(s));
+    let conn = s.clone();
+    let call = move || {
+        its.apart(|| answer(&its.api, &conn, peer, place, [&its.waiting, &its.large], came + time));
+    };
+    if let Err(e) = std::thread::Builder::new().name("api-call".into()).stack_size(STACK).spawn(call) {
+        turn_away(&s, &text(503, "no thread for an answer; ask again in a moment"));
+        sh.tell(
+            CODE_NO_THREAD,
+            &format!("the API cannot answer, no thread could be started for it: {e}"),
+            "find what uses up the threads or the memory (systemctl status heimdall, ps -eLf)",
+            Fields::new(),
+        );
     }
 }
 

@@ -97,10 +97,15 @@ pub fn valid_peer(p: &Peer) -> bool {
 /// The enrolled mesh peers (Go: mesh.LoadPeers): root's file (or the reading account's), writable by nobody else; a missing
 /// file is no peers; invalid entries skipped, never guessed.
 pub fn load_peers_checked(path: &str) -> Result<Vec<Peer>, String> {
+    Ok(peers_and_skipped(path)?.0)
+}
+
+/// The same, and how many entries were skipped.
+pub fn peers_and_skipped(path: &str) -> Result<(Vec<Peer>, usize), String> {
     use std::os::unix::fs::MetadataExt;
     let f = match crate::safefs::open_plain(path) {
         Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((Vec::new(), 0)),
         Err(e) => return Err(crate::sources::go_path_error("open", path, &e)),
     };
     let md = f.metadata().map_err(|e| crate::sources::go_path_error("stat", path, &e))?;
@@ -113,7 +118,10 @@ pub fn load_peers_checked(path: &str) -> Result<Vec<Peer>, String> {
     let v = gojson::parse_first(b.as_bytes()).map_err(|e| format!("{path}: {e}"))?;
     let mut ps: Vec<Peer> = Vec::new();
     ps.read_into(&v, "").map_err(|e| format!("{path}: {e}"))?;
-    Ok(ps.into_iter().filter(valid_peer).collect())
+    let all = ps.len();
+    ps.retain(valid_peer);
+    let skipped = all - ps.len();
+    Ok((ps, skipped))
 }
 
 fn load_peers(path: &str) -> Vec<Peer> {

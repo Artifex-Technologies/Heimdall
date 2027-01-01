@@ -711,7 +711,9 @@ list's type ("cannot unmarshal string into Config.net_ports.1 of type int"); the
 Config.net_ports of type int" ("of type slice" for the list). Only the message of a broken config differs. And (HEI-130) no file
 is waited for: a pipe or a folder in the place of Limbo's log ends the scan with exit 2 and `not a regular file`, where Go waits or
 names the read error; a watched file or folder that cannot be read is a warning and exit 2 (Go: no word); what is no plain file any
-more, and links in a watched folder, are findings as in the daemon (`scan_waits_for_nobody`).
+more, and links in a watched folder, are findings as in the daemon (`scan_waits_for_nobody`). A vault's folder that is a link or may
+not be read, and a note that cannot be read for want of descriptors or memory, are a warning and exit 2 too (Go: no word;
+`a_scan_that_was_kept_from_something_says_so`).
 
 **mesh** (`src/cli/mesh.rs`, the owner's side added to `src/mesh.rs`): `id`, `init`, `list`, `enroll`, `forget`, with Go's
 `flagsFirst` (flags after the words), texts and exit codes. `init` makes the key Go makes (PKCS#8 in PEM, 0600; the
