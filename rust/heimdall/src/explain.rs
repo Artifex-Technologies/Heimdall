@@ -544,6 +544,7 @@ pub fn for_alert(detector: &str, kind: &str, severity: &str, fields: &Fields) ->
         "integration" => {
             t.what = match get(fields, "error_code") {
                 crate::watchdog::CODE_ENDED => "Heimdall itself had stopped although nobody told it to, and was started again. In between nothing was watched. A fault does that, and so does somebody who wants it out of the way.".into(),
+                crate::sources::later::CODE_FAULT => "A part of Heimdall itself failed on something it was given. What it was doing then was not done; the rest of Heimdall goes on.".into(),
                 _ => format!("Heimdall could not use one of the things it works with ({}).", or_unknown(c("error_code", 40), "a component")),
             };
             t.r#do = or_unknown(c("remedy", 200), "See Heimdall's log (journalctl -u heimdall).");

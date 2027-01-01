@@ -120,9 +120,9 @@ impl Drop for Place {
 }
 
 /// A connection whose reads and writes all together end at one time.
-struct Until<'a> {
-    s: &'a TcpStream,
-    end: Instant,
+pub(crate) struct Until<'a> {
+    pub s: &'a TcpStream,
+    pub end: Instant,
 }
 
 impl Until<'_> {

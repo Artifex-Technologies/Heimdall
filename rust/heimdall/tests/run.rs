@@ -319,9 +319,9 @@ fn the_mesh_runs_only_in_charge() {
     wait_for("the mesh listener", || TcpStream::connect(("127.0.0.1", port)).is_ok());
     let me = mesh::load_or_create(&format!("{d}/mesh")).unwrap();
     let body = br#"{"alerts":[{"time":"2026-11-10T09:00:00Z","detector_id":"remote-access","severity":"critical","summary":"made-up alert","source":"host"}]}"#;
-    let as_lab = mesh::client_config(&lab, &me.fingerprint, &peers).unwrap();
+    let as_lab = mesh::client_config(&lab, &me.fingerprint).unwrap();
     assert_eq!(mesh::post(&as_lab, &format!("127.0.0.1:{port}"), "POST", mesh::PATH, body), Ok(204));
-    let as_stranger = mesh::client_config(&stranger, &me.fingerprint, &peers).unwrap();
+    let as_stranger = mesh::client_config(&stranger, &me.fingerprint).unwrap();
     assert!(mesh::post(&as_stranger, &format!("127.0.0.1:{port}"), "POST", mesh::PATH, body).is_err());
     let log = format!("{d}/alerts.jsonl");
     wait_for("the received alert in the log", || {
@@ -330,8 +330,23 @@ fn the_mesh_runs_only_in_charge() {
             .lines()
             .any(|l| l.contains(r#""detector_id":"mesh""#) && l.contains("[lab] made-up alert"))
     });
+    // HEI-149: a peers file that is refused only now keeps the peer out, and that is told once
+    std::fs::set_permissions(&peers, std::fs::Permissions::from_mode(0o666)).unwrap();
+    for _ in 0..3 {
+        let to = format!("127.0.0.1:{port}");
+        // (a client that was let in before goes on with the keys of that connection and hears 403; a new one is cut off in the handshake)
+        assert_eq!(mesh::post(&as_lab, &to, "POST", mesh::PATH, body), Ok(403));
+        let anew = mesh::client_config(&lab, &me.fingerprint).unwrap();
+        assert!(mesh::post(&anew, &to, "POST", mesh::PATH, body).is_err());
+    }
+    let text = std::fs::read_to_string(&log).unwrap();
+    let told: Vec<&str> = text.lines().filter(|l| l.contains(r#""error_code":"daemon_part_off""#)).collect();
+    assert!(told.len() == 1 && told[0].contains("no peer gets in: ") && told[0].contains("must be root's"), "{told:?}");
+    std::fs::set_permissions(&peers, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(mesh::post(&as_lab, &format!("127.0.0.1:{port}"), "POST", mesh::PATH, body), Ok(204));
     let (code, err) = stop(c);
     assert_eq!(code, 0, "{err}");
+    assert!(err.contains("mesh-peers.json is in order again"), "{err}");
     assert!(err.contains(&format!("mesh on as {}: 1 peer(s)", me.fingerprint)), "{err}");
     let _ = std::fs::remove_dir_all(&dir);
 }

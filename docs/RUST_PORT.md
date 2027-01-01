@@ -365,8 +365,8 @@ round fragmented the same heap and 16.6 MB stayed; the audit thread keeps its ow
 
 ## Differences from Go, on purpose
 
-- A detector that panics on some input loses that event (logged), not the daemon (`engine.rs`). In Go a panic in a detector
-  ends the process.
+- A detector that panics on some input loses that event (an alert says so, `daemon_fault`), not the daemon (`engine.rs`). In Go a
+  panic in a detector ends the process.
 - `limbo-exchange`: with both `path` and `guest_path` in Limbo's detail, Go's map order decides which value ends up in
   `guest_path` (it varies from run to run); the port always takes `path`, the guest's own (what the Go code means).
 - A damaged `agent-baseline.json` (one that is valid JSON but holds a bad value) is read as far as Go would read it in most

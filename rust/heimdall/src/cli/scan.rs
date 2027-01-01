@@ -2,14 +2,14 @@
 //! be looked at once (Sarina's sessions, Limbo's whole log, the vaults, the watched files, the host's load, the ecosystem's
 //! ports) through the daemon's detectors, the findings printed oldest first as alert lines. Exit 0 when nothing above info
 //! was found, 1 when something was, 2 when the scan could not run or was incomplete (an unreadable session, vault or watched
-//! file), so an audit that missed something never reads as clean.
+//! file, a fault in a detector), so an audit that missed something never reads as clean.
 
 // looks as root at what others may have left: no open that can wait (clippy.toml)
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use super::goflag::FlagSet;
 use super::golog::Logger;
-use crate::alert::{Ring, Sink, WriterSink};
+use crate::alert::{Alert, Ring, Sink, WriterSink};
 use crate::config::Config;
 use crate::detect::{self, Deps};
 use crate::engine::Engine;
@@ -177,6 +177,7 @@ fn run(args: &[String]) -> i32 {
             }
         }
     }
+    incomplete |= eng.faulty; // (its alert says which detector)
     drop(eng);
 
     let found = ring.lock().map(|r| r.recent(0)).unwrap_or_default();
@@ -185,19 +186,19 @@ fn run(args: &[String]) -> i32 {
         return if incomplete { 2 } else { 0 };
     }
     let mut out = WriterSink::new(std::io::stdout());
-    let mut worst = Severity::Info;
     for a in found.iter().rev() {
         let _ = out.write(a);
-        if a.severity == Severity::Critical {
-            worst = Severity::Critical;
-        } else if a.severity == Severity::Warning && worst != Severity::Critical {
-            worst = Severity::Warning;
-        }
     }
-    if worst == Severity::Info {
-        return if incomplete { 2 } else { 0 };
+    verdict(found.iter().map(|a| &**a), incomplete)
+}
+
+/// What a scan ends with. A fault in heimdalld itself is no finding: it makes the scan incomplete.
+fn verdict<'a>(mut found: impl Iterator<Item = &'a Alert>, incomplete: bool) -> i32 {
+    match found.any(|a| a.severity > Severity::Info && a.detector_id != "integration") {
+        true => 1,
+        false if incomplete => 2,
+        false => 0,
     }
-    1
 }
 
 /// Go's text for the Limbo log's read error (its open, stat, seek or read: Go names the operation and the path).
@@ -213,5 +214,28 @@ fn save_error(state: &str, e: &std::io::Error) -> String {
         crate::goerr::link("rename", &tmp, state, e)
     } else {
         crate::goerr::path("open", &tmp, e)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::event::{Event, Fields, Finding};
+
+    /// HEI-149: a scan in which a detector failed does not read as clean, nor as a finding.
+    #[test]
+    fn a_fault_makes_a_scan_incomplete() {
+        let fault = Alert::integration("daemon_fault", "x", "y", &Fields::new());
+        let of = |severity| Alert::from_finding(&Finding::new("d", severity, "s".into(), &Event::default()));
+        let (info, warning) = (of(Severity::Info), of(Severity::Warning));
+        for (found, incomplete, code) in [
+            (vec![&info], false, 0),
+            (vec![&info], true, 2),
+            (vec![&info, &fault], true, 2),
+            (vec![&fault, &warning], true, 1),
+            (vec![&warning], false, 1),
+        ] {
+            assert_eq!(verdict(found.into_iter(), incomplete), code);
+        }
     }
 }
