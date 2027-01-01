@@ -485,3 +485,27 @@ fn advisories_wait_while_a_conversation_with_sarina_is_open() {
     assert_eq!(asked(&sarina_seen), 0, "the backlog note was asked during a conversation");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// HEI-136: a Limbo that takes nobody in, with as many waiting as it lets wait: the kernel holds a connect back then, for as long
+/// as it takes. The call is over when its time is.
+#[test]
+fn a_limbo_that_takes_nobody_in_holds_a_call_no_longer_than_its_time() {
+    use heimdall::response::{ErrKind, Limbo};
+    use std::os::fd::AsRawFd;
+    use std::time::Instant;
+    let socket = std::env::temp_dir().join(format!("hd-full-{}.sock", std::process::id())).to_str().unwrap().to_string();
+    let _ = std::fs::remove_file(&socket);
+    let l = UnixListener::bind(&socket).unwrap();
+    // SAFETY: the listener's own descriptor; asked again, it lets fewer wait
+    assert_eq!(unsafe { libc::listen(l.as_raw_fd(), 0) }, 0);
+    let _waits = std::os::unix::net::UnixStream::connect(&socket).unwrap();
+    let (tell, told) = std::sync::mpsc::channel();
+    let client = Client { socket: socket.clone() };
+    std::thread::spawn(move || {
+        let _ = tell.send(client.quarantine("g", "r", "s", &Default::default(), Instant::now() + Duration::from_millis(300)));
+    });
+    let got = told.recv_timeout(Duration::from_secs(20)).expect("the call came back").unwrap_err();
+    assert_eq!(got.kind, ErrKind::Timeout, "{got}");
+    assert!(got.msg.ends_with(": context deadline exceeded"), "{got}");
+    let _ = std::fs::remove_file(&socket);
+}

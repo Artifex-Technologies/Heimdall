@@ -41,7 +41,8 @@ updates, no remote shell.
   a start with the setting on lets go of what the gate held when the computer was switched off; a first run with no word
   and someone signed in switches networking on; and session records that cannot be read change nothing (a fault must
   not look like "everyone signed out").
-- **When NetworkManager does not run**, its state file is switched instead, for its next start.
+- **When NetworkManager does not run**, its state file is switched instead, for its next start, and what it left on the
+  interfaces is taken away ("Rescue mode and back", below).
 - The units are part of the package (wanted by `multi-user.target`), not of the first-install hook, so an upgrade has them.
 - **The watch never gives up.** A sign-in writes the session records several times within a second and each write starts
   `sync`; the job has no start limit and the path unit no trigger limit, because systemd's usual limit (five starts in ten
@@ -94,6 +95,33 @@ Whoever should know is told in three places:
 The copy is mounted through `nsenter --mount=/proc/1/ns/mnt`: the gate's units look at the mounts from a view of their own
 (`ProtectSystem=` and the rest), and NetworkManager would not see a mount made in there. I tried it: networking came up on.
 
+## Rescue mode and back (HEI-135)
+
+NetworkManager leaves the interfaces up, with their addresses, when it stops, and a NetworkManager that comes up with
+networking off does not touch them. So the computer stayed on the network in two cases the gate had called held: after
+`systemctl isolate rescue.target` and back to the normal system, with nobody signed in, and when the last person signed out
+while NetworkManager was stopped. Now the gate does what NetworkManager's own "off" does: each interface that
+NetworkManager had in hand (`managed=true` in `/run/NetworkManager/devices`) is switched off and loses its addresses. The
+loopback, and what NetworkManager is told to leave alone, stays as it is.
+
+- **Bridges and tunnels of other programs** (Docker's, libvirt's, a VPN's) are in NetworkManager's hand too, as "connected
+  (externally)", unless it is told to leave them alone. Its own "off" takes their addresses at every sign-out with the
+  setting off, and no sign-in brings them back: the program that made them has to (seen in
+  the container with made-up ones: a bridge, a WireGuard interface). The gate takes them in the same way and
+  switches the interface off besides, as NetworkManager's files do not tell them apart.
+- **The first start after power-on takes no address away.** NetworkManager has not run yet, so an address there is the
+  start's own: on a computer whose disk is on the network, without it nothing would go on.
+- **Addresses that cannot be taken away** (no `ip`, no `nsenter`) are an error in the journal and `"nowhere"` in `get`, and
+  the next run tries again.
+- **In rescue mode itself** the addresses stay until the way back: the gate runs when the normal system starts. Going
+  to rescue mode stops the ordinary services, and its shell asks for root's password.
+
+**The word alone holds nothing.** The power can go after the gate wrote `gated` and before NetworkManager's file said off. The
+next start puts that right, unless it is cut off too (systemd stopped it, say): then networks came up, and `get` said they
+were held. Now a start that fails is followed by `heimdall-net-gate sync` as soon as NetworkManager is there
+(`OnFailure=`), on a text console too. A run that finds the word `gated` beside a file that says on switches networking off,
+and says so: an error in the journal, `"nowhere"` in `get`, and the notification at the next sign-in.
+
 ### Why a copy of the folder
 
 I tried what there is with the real NetworkManager (1.58.1) in a container, on a full disk and on a read-only one:
@@ -109,6 +137,7 @@ I tried what there is with the real NetworkManager (1.58.1) in a container, on a
 
 ## Known limitations
 
+- A computer whose start needs the network for its disk keeps that address at the first start, with the setting off too.
 - It is NetworkManager's switch: a network that something else brings up (another network manager, a hand-made interface)
   is not held.
 - Removing Heimdall while the gate holds networking off leaves it off: `nmcli networking on` (any signed-in account may).
@@ -133,7 +162,8 @@ I tried what there is with the real NetworkManager (1.58.1) in a container, on a
   both ways; no NetworkManager; the first run; unreadable session records; `get`; and that only root changes anything. The
   second half runs whole evenings on a small disk that is full, has no room for new files or is read-only (a tmpfs; the
   copy is really mounted, in the fake root): every step above, the disk with room again, each run cut off before and after
-  everything it asks of others, the power-off, the copy's contents, and what the journal and `get` say.
+  everything it asks of others, the power-off, the copy's contents, and what the journal and `get` say. The addresses
+  NetworkManager leaves behind are real ones, on interfaces in a network namespace of the test's own.
 - `how_networking_was_held_off_before_the_sign_in_is_shown_once` and `on_a_full_home_disk_each_notice_is_shown_once` in
   `rust/heimdall/tests/cli_wifitools.rs`: the notification.
 - `python3 -m unittest discover -s packaging/tests -p test_install_layout.py`: the link, the units, that they are on with
@@ -227,3 +257,25 @@ signing in nothing happened for the 40 seconds I watched. I also tried, with the
 
 Not tried: Wi-Fi hardware on such a disk (a container has none; the switch is the one that was proven with Wi-Fi above),
 and a real disk that is full.
+
+## The proof of HEI-135 (2027-01-01, in a container)
+
+The same kind of container (systemd 263, NetworkManager 1.58.1, no connection to the outside), the gate's units as the
+package installs them, the setting off, two wired networks (one set by hand, one with DHCP) and a second network namespace as
+the outside. I went to rescue mode with `systemctl isolate` and back:
+
+| | Before | Now |
+| --- | --- | --- |
+| back from rescue mode, nobody signed in | both interfaces up with their addresses, reached from outside on both | both off, no address, not reached |
+| the sign-in after it | not looked at | both networks back |
+| the same a second time | not looked at | the same |
+| the last sign-out while NetworkManager is stopped | reached from outside | not reached |
+| the word `gated`, the file saying on, the boot unit killed, a text console | networks up, and `get` said held (`disk`) | networking off once NetworkManager was there, `get` says `nowhere` and why |
+
+**A NetworkManager with mounts of its own.** I also gave its unit `ReadWritePaths=`, and `ProtectSystem=strict` with it, as a
+drop-in could, and looked whether it goes on writing into the copy after that was taken away. It does not: systemd
+passes the mounts on to the service, so the copy went there too, and networking was held in every case, also with
+NetworkManager killed. Only with `strict`, and NetworkManager started while the copy was there, a Wi-Fi switch of my own
+was not saved until NetworkManager started again. Nothing was changed for that.
+
+The session records were made by hand, and I did not try Wi-Fi hardware or a computer whose disk is on the network.

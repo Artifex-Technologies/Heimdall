@@ -162,6 +162,34 @@ pub(crate) struct Reply {
     pub(crate) body: Vec<u8>,
 }
 
+/// A connection to the socket at `path`. While as many wait there as the service lets wait, the kernel holds a connect back, for
+/// as long as it takes: not longer than `limit` here (the time a socket has for sending counts for its connect too).
+fn connect(path: &str, limit: Duration) -> std::io::Result<UnixStream> {
+    use std::os::fd::{AsRawFd, FromRawFd};
+    // SAFETY: a socket of our own, which the stream closes; the address is a plain structure, zeroed, and the path fits into it
+    // with a zero behind it
+    unsafe {
+        let mut at: libc::sockaddr_un = std::mem::zeroed();
+        at.sun_family = libc::AF_UNIX as libc::sa_family_t;
+        if path.len() >= at.sun_path.len() || path.contains('\0') {
+            return Err(std::io::Error::from_raw_os_error(libc::EINVAL));
+        }
+        for (to, b) in at.sun_path.iter_mut().zip(path.bytes()) {
+            *to = b as libc::c_char;
+        }
+        let fd = libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0);
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let s = UnixStream::from_raw_fd(fd);
+        s.set_write_timeout(Some(limit))?;
+        match libc::connect(s.as_raw_fd(), (&raw const at).cast(), std::mem::size_of_val(&at) as libc::socklen_t) {
+            0 => Ok(s),
+            _ => Err(std::io::Error::last_os_error()),
+        }
+    }
+}
+
 impl Client {
     fn call(&self, method: &str, path: &str, body: Option<&str>, by: Instant, limit: usize) -> Result<Reply, LimboError> {
         // Go's url.Error: `Post "http://limbo/v1/quarantine": ...`
@@ -173,8 +201,10 @@ impl Client {
         if left.is_zero() {
             return Err(deadline());
         }
-        let mut s = UnixStream::connect(&self.socket)
-            .map_err(|e| wrap(ErrKind::Dial, format!("dial unix {}: connect: {}", self.socket, crate::sources::go_errno(&e))))?;
+        let mut s = connect(&self.socket, left).map_err(|e| match e.kind() {
+            std::io::ErrorKind::WouldBlock => deadline(),
+            _ => wrap(ErrKind::Dial, format!("dial unix {}: connect: {}", self.socket, crate::sources::go_errno(&e))),
+        })?;
         let mut req = format!("{method} {path} HTTP/1.1\r\nHost: limbo\r\nConnection: close\r\n");
         if let Some(b) = body {
             req.push_str(&format!("Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{b}", b.len()));

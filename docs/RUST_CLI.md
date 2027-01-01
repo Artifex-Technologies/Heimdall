@@ -743,7 +743,11 @@ Not 1:1: a `key.pem` holding a PRIVATE KEY block whose DER is damaged or not ed2
 - The file watch (HEI-130, HEI-132) tells what Go passes over: a watched path that is no plain file any more, links and other things
   laid into a watched folder, a folder it cannot look into. `fim.json` has a field more for those (`now`), and a watched folder's
   entry says `dir2` instead of `dir`; Go reads the file all the same. A path of `fim_paths` stays the file or the folder it is known
-  as, where Go looks anew at each start.
+  as, where Go looks anew at each start. A name that is no UTF-8 stands in `fim.json` with each such byte as `//\xHH`, where Go has
+  U+FFFD and takes two such files for one; a file's time past the year 9999 or before the year 0 is taken into that year, where Go
+  cannot save the file any more (HEI-136).
+- `heimdalld grant approve|deny` and the mesh's commands for a person refuse when they cannot learn within 5 seconds who started them
+  (HEI-136): a program on the way up can keep its command line to itself, and Go waits for it.
 - `__write-as-owner` (safefs): the child started as a file's owner has no supplementary groups; Go's kept root's
   (`NoSetGroups`). The file written is the same. It has one argument more, the size (HEI-131): when more or less comes it writes nothing,
   so nothing is left of a file whose writer was killed. It takes a file of any size; Go's stops at 256 MiB.

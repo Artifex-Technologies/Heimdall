@@ -104,10 +104,9 @@ pub fn base(p: &str) -> &str {
 
 /// The Go module paths in an ELF program's build info (Go 1.18+ format): (main: [main module, main package path], deps).
 /// None when it is not a Go program (or not one this reader understands), as Go's debug/buildinfo reports an error.
-pub fn go_modules(path: &str) -> Option<(Vec<String>, Vec<String>)> {
+fn go_modules(f: &mut std::fs::File) -> Option<(Vec<String>, Vec<String>)> {
     // (the largest table read of one: whoever runs a program can write any number into it)
     const MAX_TABLE: u64 = 1 << 20;
-    let (mut f, _) = crate::safefs::open_file(path).ok()?;
     let mut h = [0u8; 64];
     f.read_exact(&mut h).ok()?;
     if &h[..4] != b"\x7fELF" || h[4] != 2 || h[5] != 1 {
@@ -128,10 +127,10 @@ pub fn go_modules(path: &str) -> Option<(Vec<String>, Vec<String>)> {
     // the .go.buildinfo section, else the first writable loaded segment (as Go's reader looks)
     let mut start: Option<u64> = None;
     if shnum > 0 && shentsize >= 64 && shnum * shentsize <= MAX_TABLE {
-        let sh = read(&mut f, shoff, (shnum * shentsize) as usize)?;
+        let sh = read(f, shoff, (shnum * shentsize) as usize)?;
         if sh.len() == (shnum * shentsize) as usize && shstrndx < shnum {
             let s = &sh[(shstrndx * shentsize) as usize..];
-            let names = read(&mut f, u64_at(s, 24), u64_at(s, 32).min(MAX_TABLE) as usize)?;
+            let names = read(f, u64_at(s, 24), u64_at(s, 32).min(MAX_TABLE) as usize)?;
             for i in 0..shnum {
                 let s = &sh[(i * shentsize) as usize..];
                 let n = u32_at(s, 0) as usize;
@@ -142,7 +141,7 @@ pub fn go_modules(path: &str) -> Option<(Vec<String>, Vec<String>)> {
         }
     }
     if start.is_none() && phnum > 0 && phentsize >= 56 && phnum * phentsize <= MAX_TABLE {
-        let ph = read(&mut f, phoff, (phnum * phentsize) as usize)?;
+        let ph = read(f, phoff, (phnum * phentsize) as usize)?;
         for i in 0..phnum as usize {
             let p = &ph[i * phentsize as usize..];
             if p.len() >= 56 && u32_at(p, 0) == 1 && u32_at(p, 4) & 2 != 0 {
@@ -151,7 +150,7 @@ pub fn go_modules(path: &str) -> Option<(Vec<String>, Vec<String>)> {
             }
         }
     }
-    let data = read(&mut f, start?, 64 << 10)?;
+    let data = read(f, start?, 64 << 10)?;
     const MAGIC: &[u8] = b"\xff Go buildinf:";
     let at = (0..data.len().saturating_sub(32)).step_by(16).find(|&i| data[i..].starts_with(MAGIC))?;
     let hdr = &data[at..];
@@ -195,8 +194,8 @@ pub fn go_modules(path: &str) -> Option<(Vec<String>, Vec<String>)> {
     Some((vec![main, path_], deps))
 }
 
-/// A file's size, and when it was written.
-type Stamp = (u64, i128);
+/// Which file it is (its file system and number), its size, and when it was written.
+type Stamp = (u64, u64, u64, i128);
 
 /// What a look at a program's file finds: the modules it is built from, unless it is the file that was looked at before.
 struct Looked {
@@ -204,15 +203,23 @@ struct Looked {
     modules: Option<(Vec<String>, Vec<String>)>,
 }
 
-fn look_at(path: &str, known: Option<Stamp>) -> Option<Looked> {
+/// A look at the program `exe` (as the kernel names it) of the process `pid`.
+fn look_at(exe: &str, pid: Option<i64>, known: Option<Stamp>) -> Option<Looked> {
+    use std::os::unix::fs::MetadataExt;
+    // What the process runs, by the kernel's own link to it: in a container another file lies at that path, or none, and so it does
+    // where a program was deleted or replaced (HEI-136). As long as it is that process, and runs that program still.
+    let link = pid.map(|pid| format!("/proc/{pid}/exe"));
+    let runs = |link: &String| std::fs::read_link(link).is_ok_and(|to| crate::gotext::lossy(to.as_os_str().as_encoded_bytes()) == exe);
+    let at = link.filter(runs).unwrap_or_else(|| path_of(exe).to_owned());
     // The kernel starts no program out of /proc. One in a mount namespace of its own can lie at such a path all the same, and what
     // lies there for us is the command line of a process, which that process can keep to itself for ever.
-    if path.starts_with("/proc/") {
+    if at == path_of(exe) && at.starts_with("/proc/") {
         return None;
     }
-    let md = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
-    let stamp = (md.len(), crate::sources::mtime(&md).unix_nanos());
-    Some(Looked { stamp, modules: (known != Some(stamp)).then(|| go_modules(path).unwrap_or_default()) })
+    let (mut f, _) = crate::safefs::open_file(at).ok()?;
+    let md = f.metadata().ok()?;
+    let stamp = (md.dev(), md.ino(), md.len(), crate::sources::mtime(&md).unix_nanos());
+    Some(Looked { stamp, modules: (known != Some(stamp)).then(|| go_modules(&mut f).unwrap_or_default()) })
 }
 
 /// The program's path as the kernel gives it, without its word that the file is gone.
@@ -226,26 +233,26 @@ pub type Tool = (Provider, &'static str);
 /// The answer for a program's file as it was then: the provider's place in the catalog, and what told it.
 type Kept = (Stamp, Option<(usize, &'static str)>);
 
-/// Recognises the remote-access tool a program is, by name or build info (kept by path while size and time stay the same).
+/// Recognises the remote-access tool a program is, by name or build info (kept by path while it is the same file, of the same size and time).
 pub struct Identifier {
     pub catalog: Catalog,
     cache: HashMap<String, Kept>,
     /// The look at a program's file, for the daemon's loop: it may lie on a drive that does not answer.
     aside: Aside<Option<Looked>>,
-    /// The file that was looked at last: a late answer is about this one and no other.
-    asked: String,
-    look: fn(&str, Option<Stamp>) -> Option<Looked>,
+    /// The program that was looked at last, and its process: a late answer is about this one and no other.
+    asked: (String, Option<i64>),
+    look: fn(&str, Option<i64>, Option<Stamp>) -> Option<Looked>,
 }
 
 impl Identifier {
     pub fn new(catalog: Catalog) -> Identifier {
-        Identifier { catalog, cache: HashMap::new(), aside: Aside::default(), asked: String::new(), look: look_at }
+        Identifier { catalog, cache: HashMap::new(), aside: Aside::default(), asked: Default::default(), look: look_at }
     }
 
-    /// For a command: its file is waited for.
-    pub fn identify(&mut self, exe: &str, comm: &str) -> Option<Tool> {
+    /// For a command: its file is waited for. `pid`: the process that runs it; None for the file at that path.
+    pub fn identify(&mut self, exe: &str, comm: &str, pid: Option<i64>) -> Option<Tool> {
         self.by_name(exe, comm).or_else(|| {
-            let looked = (self.look)(path_of(exe), self.known(exe));
+            let looked = (self.look)(exe, pid, self.known(exe));
             self.keep(exe, looked)
         })
     }
@@ -254,15 +261,16 @@ impl Identifier {
         self.catalog.match_exe(exe, comm).map(|p| (p.clone(), "exe"))
     }
 
-    /// The tool that a program is built from, for the daemon's loop. None while its file does not answer: whoever asked for this
+    /// The tool that the program of the process `pid` is built from, for the daemon's loop. None while its file does not answer: whoever asked for this
     /// one asks for it again later, and for no other before.
-    pub fn by_file(&mut self, exe: &str) -> Option<Option<Tool>> {
+    pub fn by_file(&mut self, exe: &str, pid: Option<i64>) -> Option<Option<Tool>> {
+        let this = (exe.to_owned(), pid);
         let looked = if self.aside.is_away() {
-            (self.asked == path_of(exe)).then(|| self.aside.back()).flatten()?
+            (self.asked == this).then(|| self.aside.back()).flatten()?
         } else {
-            let (look, path, known) = (self.look, path_of(exe).to_owned(), self.known(exe));
-            self.asked.clone_from(&path);
-            self.aside.ask("program", move || look(&path, known))?
+            let (look, known) = (self.look, self.known(exe));
+            self.asked.clone_from(&this);
+            self.aside.ask("program", move || look(&this.0, this.1, known))?
         };
         Some(self.keep(exe, looked))
     }
@@ -292,10 +300,10 @@ impl Identifier {
     /// Tests: `path` is a program that is built from ngrok's modules, once somebody writes into the named pipe that lies there.
     #[cfg(test)]
     pub(crate) fn of_a_drive_that_does_not_answer() -> Identifier {
-        let look = |path: &str, _: Option<Stamp>| {
+        let look = |exe: &str, _: Option<i64>, _: Option<Stamp>| {
             #[expect(clippy::disallowed_methods, reason = "a test: it waits here on purpose")]
-            let said = std::fs::read_to_string(path).unwrap();
-            Some(Looked { stamp: (1, 1), modules: Some((vec![said], Vec::new())) })
+            let said = std::fs::read_to_string(exe).unwrap();
+            Some(Looked { stamp: (1, 1, 1, 1), modules: Some((vec![said], Vec::new())) })
         };
         Identifier { look, ..Identifier::new(Catalog::builtin()) }
     }
@@ -318,16 +326,20 @@ mod tests {
         assert!(glob(b"zt*", b"ztabc") && !glob(b"zt*", b"xzt"));
     }
 
+    fn modules_of(path: &str) -> Option<(Vec<String>, Vec<String>)> {
+        go_modules(&mut crate::safefs::open_file(path).ok()?.0)
+    }
+
     #[test]
     fn reads_a_go_programs_modules() {
         // the Go toolchain itself is a Go program: its main module is cmd
         if let Ok(go) = std::process::Command::new("go").args(["env", "GOROOT"]).output() {
             let root = String::from_utf8_lossy(&go.stdout).trim().to_string();
-            if let Some((main, _)) = go_modules(&format!("{root}/bin/go")) {
+            if let Some((main, _)) = modules_of(&format!("{root}/bin/go")) {
                 assert!(main.iter().any(|m| m.starts_with("cmd")), "{main:?}");
             }
         }
-        assert!(go_modules("/bin/sh").is_none() || go_modules("/bin/sh").is_some_and(|(m, _)| m.iter().all(String::is_empty)));
+        assert!(modules_of("/bin/sh").is_none() || modules_of("/bin/sh").is_some_and(|(m, _)| m.iter().all(String::is_empty)));
     }
 
     /// The answer that was late is told of the program it was asked for (HEI-130).
@@ -340,19 +352,19 @@ mod tests {
         rustix::fs::mknodat(rustix::fs::CWD, &held, rustix::fs::FileType::Fifo, rustix::fs::Mode::RWXU, 0).unwrap();
         std::fs::write(&other, "example.com/harmless").unwrap();
         let mut id = Identifier::of_a_drive_that_does_not_answer();
-        assert!(id.by_file(&held).is_none() && id.was_late());
+        assert!(id.by_file(&held, None).is_none() && id.was_late());
         std::fs::write(&held, "golang.ngrok.com/ngrok").unwrap();
         let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
         let tool = loop {
-            assert!(id.by_file(&other).is_none(), "it got the other's answer, or was asked beside it");
-            if let Some(tool) = id.by_file(&held) {
+            assert!(id.by_file(&other, None).is_none(), "it got the other's answer, or was asked beside it");
+            if let Some(tool) = id.by_file(&held, None) {
                 break tool;
             }
             assert!(std::time::Instant::now() < until, "it never came back");
             std::thread::sleep(std::time::Duration::from_millis(5));
         };
         assert_eq!(tool.map(|(p, signal)| (p.id, signal)), Some(("ngrok".to_string(), "gomod")));
-        assert!(id.by_file(&other).is_some_and(|tool| tool.is_none()));
+        assert!(id.by_file(&other, None).is_some_and(|tool| tool.is_none()));
         std::fs::remove_dir_all(&d).unwrap();
     }
 
@@ -360,9 +372,105 @@ mod tests {
     #[test]
     fn no_program_is_looked_at_in_proc() {
         let mine = std::env::current_exe().unwrap().to_str().unwrap().to_string();
-        let looked = look_at(&mine, None).expect("this test is a program");
-        assert!(looked.modules.is_some() && look_at(&mine, Some(looked.stamp)).is_some_and(|l| l.modules.is_none()));
-        assert!(look_at(&format!("/proc/{}/cmdline", std::process::id()), None).is_none());
+        let looked = look_at(&mine, None, None).expect("this test is a program");
+        assert!(looked.modules.is_some() && look_at(&mine, None, Some(looked.stamp)).is_some_and(|l| l.modules.is_none()));
+        let line = format!("/proc/{}/cmdline", std::process::id());
+        assert!(look_at(&line, None, None).is_none());
+        assert!(look_at(&line, Some(std::process::id().into()), None).is_none(), "nor where a process's word is another");
+    }
+
+    /// A program of a few bytes that says it is built from ngrok's main module, and waits for ever.
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    fn a_tool_that_waits() -> Vec<u8> {
+        #[cfg(target_arch = "x86_64")]
+        let (machine, code) = (62u16, b"\xb8\x22\0\0\0\x0f\x05\xeb\xf7"); // pause(), again and again
+        #[cfg(target_arch = "aarch64")]
+        let (machine, code) = (183u16, b"\x28\x09\x80\xd2\x01\0\0\xd4\xfe\xff\xff\x17"); // ppoll() of nothing
+        let info = b"path\tx\nmod\tgolang.ngrok.com/ngrok\tv1\n";
+        let (code_at, info_at, base) = (120u64, 144usize, 0x40_0000u64);
+        let mut elf = b"\x7fELF\x02\x01\x01".to_vec();
+        elf.resize(16, 0);
+        elf.extend([2u16.to_le_bytes(), machine.to_le_bytes()].concat());
+        elf.extend(1u32.to_le_bytes());
+        elf.extend([base + code_at, 64, 0].map(u64::to_le_bytes).concat()); // where it begins, and its one segment's entry
+        elf.extend(0u32.to_le_bytes());
+        elf.extend([64u16, 56, 1, 0, 0, 0].map(u16::to_le_bytes).concat());
+        elf.extend([1u32, 7].map(u32::to_le_bytes).concat());
+        elf.extend([0u64, base, base, 4096, 4096, 4096].map(u64::to_le_bytes).concat());
+        elf.extend(code);
+        elf.resize(info_at, 0);
+        elf.extend(b"\xff Go buildinf:\x08\x02");
+        elf.resize(info_at + 32, 0);
+        elf.extend(b"\x06go1.99");
+        elf.push(info.len() as u8 + 32);
+        elf.extend([&[b'-'; 16][..], info, &[b'-'; 16]].concat());
+        elf.resize(4096, 0);
+        elf
+    }
+
+    /// HEI-136: what a process runs is looked at, and not what lies at that path for us: in a container that is another file, and
+    /// where a program deleted itself, or laid a harmless one in its place, it is not there any more.
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    #[test]
+    fn a_program_in_a_container_or_deleted_is_known_by_what_it_is_built_from() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::time::{Duration, Instant};
+        struct Ends(std::process::Child);
+        impl Drop for Ends {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let d = std::env::temp_dir().join(format!("heimdall-tool-runs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("inside")).unwrap();
+        let at = |name: &str| d.join(name).to_str().unwrap().to_string();
+        std::fs::write(d.join("tool"), a_tool_that_waits()).unwrap();
+        std::fs::set_permissions(d.join("tool"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        for app in ["app", "inside/app"] {
+            std::fs::write(d.join(app), "a harmless file").unwrap();
+        }
+        // (a shell starts each: this program is starting others meanwhile, which hold what it writes open for a moment)
+        let script = "cp \"$0/tool\" \"$1\" && exec \"$1\"";
+        let shown = format!("mount -t tmpfs none \"$0/inside\" && {script}");
+        let start = |by: &[&str], script: &str, app: &str| {
+            let app_at = at(app);
+            let words = [by, &["sh", "-c", script, d.to_str().unwrap(), &app_at]].concat();
+            let c = Ends(std::process::Command::new(words[0]).args(&words[1..]).spawn().unwrap());
+            let (pid, until) = (i64::from(c.0.id()), Instant::now() + Duration::from_secs(20));
+            while std::fs::read_link(format!("/proc/{pid}/exe")).ok() != Some(d.join(app)) {
+                assert!(Instant::now() < until, "{app} does not run");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            (c, pid)
+        };
+        let apart = ["unshare", "--user", "--map-root-user", "--mount", "--propagation", "private"];
+        let (_boxed, boxed) = start(&apart, &shown, "inside/app");
+        let (_here, here) = start(&[], script, "gone");
+        std::fs::rename(d.join("app"), d.join("gone")).unwrap();
+        let inside = at("inside/app");
+        let gone = format!("{} (deleted)", at("gone"));
+        let mut id = Identifier::new(Catalog::builtin());
+        // (the same path twice, for two files: one answer is not the other's)
+        for (exe, pid, want) in
+            [(&inside, None, None), (&inside, Some(boxed), Some("ngrok")), (&inside, None, None), (&gone, Some(here), Some("ngrok"))]
+        {
+            let of = |t: Option<Tool>| t.map(|(p, signal)| format!("{} {signal}", p.id));
+            let want = want.map(|w| format!("{w} gomod"));
+            assert_eq!(of(id.identify(exe, "app", pid)), want, "{exe}, {pid:?}");
+            let until = Instant::now() + Duration::from_secs(20);
+            let found = loop {
+                match id.by_file(exe, pid) {
+                    Some(found) => break found,
+                    None => assert!(Instant::now() < until, "no answer"), // (a busy computer)
+                }
+            };
+            assert_eq!(of(found), want, "{exe}, {pid:?}, for the loop");
+        }
+        // a process that is another by now, or ended: what lies at the path, as before
+        assert!(id.identify(&gone, "app", Some(boxed)).is_none());
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     /// What a program's file says of itself is its author's word, and what is in its place by now may be no file (HEI-130).
@@ -384,7 +492,7 @@ mod tests {
         for p in [at("pipe"), at("tables")] {
             let tell = tell.clone();
             std::thread::spawn(move || {
-                let found = go_modules(&p);
+                let found = modules_of(&p);
                 // what this thread has read so far ("rchar: BYTES")
                 let io = std::fs::read_to_string("/proc/thread-self/io").unwrap_or_default();
                 let read: u64 = io.split_whitespace().nth(1).map_or(0, |n| n.parse().unwrap());

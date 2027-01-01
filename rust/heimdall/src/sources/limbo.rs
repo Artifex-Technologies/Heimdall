@@ -47,7 +47,9 @@ pub struct Watcher {
     started: bool,
     from_start: bool,
     pub skipped: usize,
-    /// The last failure to write the offset file, reported after the events of the same look.
+    /// The offset file does not have the offset yet.
+    dirty: bool,
+    /// The last failure to write the offset file, reported after the events of the next look.
     pub save_error: Option<std::io::Error>,
 }
 
@@ -60,6 +62,7 @@ impl Watcher {
             started: false,
             from_start,
             skipped: 0,
+            dirty: false,
             save_error: None,
         };
         if !state_path.is_empty() {
@@ -77,8 +80,8 @@ impl Watcher {
         self.offset
     }
 
-    fn save(&self) -> std::io::Result<()> {
-        if self.state_path.is_empty() {
+    fn save(&mut self) -> std::io::Result<()> {
+        if !std::mem::take(&mut self.dirty) || self.state_path.is_empty() {
             return Ok(());
         }
         if let Some(dir) = std::path::Path::new(&self.state_path).parent() {
@@ -88,6 +91,20 @@ impl Watcher {
     }
 
     pub fn poll(&mut self) -> std::io::Result<Vec<Event>> {
+        let found = self.look();
+        self.keep();
+        found
+    }
+
+    /// Writes how far it was read. As in Go, what was read counts even when that could not be written.
+    fn keep(&mut self) {
+        if let Err(e) = self.save() {
+            self.save_error = Some(e);
+        }
+    }
+
+    /// As `poll`, and how far it came is not kept yet.
+    fn look(&mut self) -> std::io::Result<Vec<Event>> {
         let (mut f, size) = match crate::safefs::open_file(&self.path) {
             Ok(f) => f,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -97,7 +114,7 @@ impl Watcher {
             self.started = true;
             if !self.from_start {
                 self.offset = size;
-                self.save()?;
+                self.dirty = true;
                 return Ok(Vec::new());
             }
         }
@@ -117,7 +134,7 @@ impl Watcher {
             None if buf.len() as u64 == MAX_LOOK => {
                 self.skipped += 1;
                 self.offset += MAX_LOOK;
-                self.save_error = self.save().err();
+                self.dirty = true;
                 return Ok(events);
             }
             None => return Ok(events),
@@ -132,10 +149,7 @@ impl Watcher {
             }
         }
         self.offset += end as u64 + 1;
-        // as in Go, the events are delivered even when the offset could not be written
-        if let Err(e) = self.save() {
-            self.save_error = Some(e);
-        }
+        self.dirty = true;
         Ok(events)
     }
 }
@@ -162,7 +176,7 @@ impl Source for LimboSource {
     }
     fn run(&mut self, now: Instant, out: &mut Vec<Msg>) {
         self.next = now + self.interval;
-        match self.w.poll() {
+        match self.w.look() {
             Ok(events) => {
                 out.extend(events.into_iter().map(Msg::LimboEvent));
                 if let Some(e) = self.w.save_error.take() {
@@ -171,5 +185,8 @@ impl Source for LimboSource {
             }
             Err(e) => out.push(Msg::Log(format!("limbo event log poll error: {}", super::go_errno(&e)))),
         }
+    }
+    fn taken(&mut self) {
+        self.w.keep();
     }
 }

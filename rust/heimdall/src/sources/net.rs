@@ -404,9 +404,9 @@ pub struct ConnWatcher {
     pub names: Option<super::dnsnames::Names>,
     owned: HashMap<u64, Option<Owner>>,
     lines: CommandLines,
-    /// Connections that were told before it was known what their program (the first word) is built from, as its file did not
-    /// answer in time. The first one's is being looked at.
-    unsure: VecDeque<(String, Event)>,
+    /// Connections that were told before it was known what their program (the first two: its path and its process) is
+    /// built from, as its file did not answer in time. The first one's is being looked at.
+    unsure: VecDeque<(String, i64, Event)>,
 }
 
 /// systemd's app slice name of a cgroup line (Settings' per-app network policy), sanitised as Go does.
@@ -447,9 +447,9 @@ impl ConnWatcher {
     /// Tells the connections of `unsure` once more whose program turns out to be a remote-access tool.
     fn sure_by_now(&mut self, events: &mut Vec<Event>) {
         let Some(id) = &mut self.remote_access else { return };
-        while let Some((exe, _)) = self.unsure.front() {
-            let Some(found) = id.by_file(exe) else { return };
-            let Some((exe, mut e)) = self.unsure.pop_front() else { return };
+        while let Some((exe, pid, _)) = self.unsure.front() {
+            let Some(found) = id.by_file(exe, Some(*pid)) else { return };
+            let Some((exe, _, mut e)) = self.unsure.pop_front() else { return };
             if let Some(tool) = found {
                 tag(&mut e.fields, tool, &exe);
                 e.time = Time::now();
@@ -651,15 +651,15 @@ impl ConnWatcher {
             if let (Some(id), Some(o)) = (&mut self.remote_access, o) {
                 let found = id.by_name(&o.exe, &o.comm).map(Some);
                 // (while one is away no other is asked for)
-                match found.or_else(|| self.unsure.is_empty().then(|| id.by_file(&o.exe)).flatten()) {
+                match found.or_else(|| self.unsure.is_empty().then(|| id.by_file(&o.exe, Some(o.pid))).flatten()) {
                     Some(Some(tool)) => tag(&mut f, tool, &o.exe),
                     Some(None) => {}
-                    None => unsure = Some(o.exe.clone()),
+                    None => unsure = Some((o.exe.clone(), o.pid)),
                 }
             }
             let e = net_event("new_connection", text, f);
-            if let Some(exe) = unsure.filter(|_| self.unsure.len() < MAX_UNSURE) {
-                self.unsure.push_back((exe, e.clone()));
+            if let Some((exe, pid)) = unsure.filter(|_| self.unsure.len() < MAX_UNSURE) {
+                self.unsure.push_back((exe, pid, e.clone()));
             }
             events.push(e);
         }

@@ -27,13 +27,15 @@ pub struct Watcher {
     pub roots: Vec<String>,
     pub state_path: String,
     seen: Option<BTreeMap<String, String>>,
+    /// The state file does not have all of `seen` yet.
+    dirty: bool,
     /// Problems to log (the Go daemon logs them, "vault watch: ...").
     pub issues: Vec<String>,
 }
 
 impl Watcher {
     pub fn new(roots: Vec<String>, state_path: &str) -> Watcher {
-        Watcher { roots, state_path: state_path.into(), seen: None, issues: Vec::new() }
+        Watcher { roots, state_path: state_path.into(), seen: None, dirty: false, issues: Vec::new() }
     }
 
     fn seen(&mut self) -> &mut BTreeMap<String, String> {
@@ -56,7 +58,7 @@ impl Watcher {
     }
 
     fn save(&mut self) {
-        if self.state_path.is_empty() {
+        if !std::mem::take(&mut self.dirty) || self.state_path.is_empty() {
             return;
         }
         let mut out = String::from("{");
@@ -76,13 +78,13 @@ impl Watcher {
     }
 
     fn check(&mut self, root: &str, path: &str) -> Option<Event> {
-        crate::watchdog::alive(); // (as in `agent`: thousands of notes)
         let b = read_note(path)?;
         let h = crate::state::hex(&Sha256::digest(&b));
         if self.seen().get(path) == Some(&h) {
             return None;
         }
         self.seen().insert(path.to_owned(), h);
+        self.dirty = true;
         let rel = path.strip_prefix(root).map(|r| r.trim_start_matches('/')).unwrap_or(path).to_owned();
         let rel = if rel.is_empty() { ".".to_owned() } else { rel };
         Some(Event {
@@ -102,6 +104,13 @@ impl Watcher {
 
     /// Every note of every vault (and every folder, for the watches), in Go's walk order.
     pub fn scan(&mut self) -> (Vec<Event>, Vec<String>) {
+        let found = self.look();
+        self.save();
+        found
+    }
+
+    /// The same, and that the notes were read is not kept yet.
+    fn look(&mut self) -> (Vec<Event>, Vec<String>) {
         let mut events = Vec::new();
         let mut dirs = Vec::new();
         for root in self.roots.clone() {
@@ -111,7 +120,7 @@ impl Watcher {
                 self.issues.push(super::go_path_error("stat", &root, &e));
             }
         }
-        self.save();
+        self.dirty = true;
         (events, dirs)
     }
 
@@ -217,7 +226,7 @@ impl Source for VaultSource {
     }
     fn run(&mut self, _now: Instant, out: &mut Vec<Msg>) {
         self.started = true;
-        let (events, dirs) = self.w.scan();
+        let (events, dirs) = self.w.look();
         self.issues(out);
         out.extend(events.into_iter().map(Msg::Event));
         if dirs.is_empty() {
@@ -264,7 +273,6 @@ impl Source for VaultSource {
                         e.fields.insert("note".into(), path.strip_prefix(&format!("{root}/")).unwrap_or(&path).to_owned());
                         out.push(Msg::Event(e));
                     }
-                    self.w.save();
                 }
                 continue;
             }
@@ -272,9 +280,11 @@ impl Source for VaultSource {
                 continue;
             }
             if let Some(e) = self.w.check(&root, &p) {
-                self.w.save();
                 out.push(Msg::Event(e));
             }
         }
+    }
+    fn taken(&mut self) {
+        self.w.save();
     }
 }

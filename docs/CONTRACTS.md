@@ -79,7 +79,12 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   may carry `now`, what lies there instead, in plain words for people (`a named pipe`, `a folder`, `a link to X, where nothing
   is`, `a file larger than 1 GiB`): it has no `new_hash` then. `link` says where a link at the path leads when that is a plain
   file, and `new_hash` is that file's. Both are absent otherwise. New `error_code`s of `integration` alerts: `fim_unreadable`,
-  `fim_too_many`, `fim_look_hangs`, `daemon_ended_unasked` ([INTEGRATION-FAILURES.md](INTEGRATION-FAILURES.md)).
+  `fim_too_many`, `fim_look_hangs`, `daemon_ended_unasked` ([INTEGRATION-FAILURES.md](INTEGRATION-FAILURES.md)). Since HEI-136
+  also `source_look_hangs`, with the place as its path. Files whose names are no UTF-8 and read the same each have an alert of
+  their own, with the same `path`.
+- **What a program is built from** (HEI-136, the Rust heimdalld): a `remote-access` alert with `ra_signal` `gomod` or `gomod-dep` is about
+  the program that runs, also in a container or when its file was deleted. `exe` is its path as the kernel gives it: in a
+  container's own file system that is not the file at this path outside.
 - **A connection told twice** (since 2026-12-24, HEI-130, the Rust heimdalld): when the file of a connection's program does not
   answer within half a second (a drive that does not), the alert comes without what the file would tell. If the program turns out
   to be a remote-access tool later, the same connection is told again, with the `remote-access` alert and a new `time`.
@@ -540,7 +545,8 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   gate holds networking off; null before its first run) and, since 2026-12-24 (HEI-134), `held`: how networking is held off,
   `{"in": "disk"|"memory"|"nowhere", "why": text or null}`. `disk` is the usual way (`why` null); `memory`: the disk took
   nothing, for the reason in `why`, and it is held off all the same; `nowhere`: it could not be held off, and networks may
-  have connected. While `gated` is false, `held` is null, or how it was before the sign-in when that was not the usual way.
+  have connected (since HEI-135 also when the gate's word said held and NetworkManager's file did not, or when the
+  addresses NetworkManager left behind could not be taken away: `why` need not be about the disk). While `gated` is false, `held` is null, or how it was before the sign-in when that was not the usual way.
   The change: `pkexec /usr/bin/heimdall-net-gate set yes|no` (the administrator's password; exit 0 done, 1 failed, with the
   reason on stderr, 2 not `yes` or `no`; `set yes` that cannot be saved still switches networking on, and ends with 1). The
   setting is `/etc/heimdall/net-before-signin` (`yes`/`no`); an operating system's default is

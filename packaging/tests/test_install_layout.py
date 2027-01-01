@@ -344,7 +344,9 @@ class Layout(unittest.TestCase):
             boot = fh.read()
         self.assertRegex(boot, r"(?m)^Before=NetworkManager\.service\b")
         for line in ("RemainAfterExit=yes", "ExecStop=/usr/bin/heimdall-net-gate shutdown", "Conflicts=shutdown.target",
-                     "RefuseManualStart=yes", "RefuseManualStop=yes"):
+                     "RefuseManualStart=yes", "RefuseManualStop=yes",
+                     # (what it could not do is done by the other run, also where no login screen starts that one: HEI-135)
+                     "OnFailure=heimdall-net-gate.service"):
             self.assertIn("\n" + line + "\n", boot)
         # a burst of sign-in writes must never stop the watch: no start limit on the job, no trigger limit on the watch
         # (found in a virtual machine: five session writes in a second failed both units until the next restart)

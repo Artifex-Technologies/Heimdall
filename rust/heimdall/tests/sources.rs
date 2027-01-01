@@ -136,6 +136,57 @@ fn limbos_log_is_not_waited_for_and_read_in_pieces() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
+/// HEI-136: what Sarina's sessions, a vault and Limbo's log had to tell is not lost when the daemon ends before its loop took it
+/// (killed, or ended by systemd as the loop stood still): the next start finds it again, and the one after that does not.
+#[test]
+fn what_the_loop_did_not_take_is_found_again_at_the_next_start() {
+    use heimdall::sources::{beside::Beside, Msg, Source};
+    use std::time::{Duration, Instant};
+    let d = tmp("beside");
+    let at = |p: &str| format!("{d}/{p}");
+    for p in ["s", "v"] {
+        std::fs::create_dir(at(p)).unwrap();
+    }
+    std::fs::write(at("s/one.json"), r#"{"messages":["a"]}"#).unwrap();
+    std::fs::write(at("v/note.md"), "a note").unwrap();
+    std::fs::write(at("log"), "{\"time\":\"2026-11-09T08:00:00Z\",\"kind\":\"guest.start\",\"guest\":\"g\"}\n").unwrap();
+    std::fs::write(at("sessions.json"), "{}").unwrap();
+    std::fs::write(at("offset"), "0").unwrap();
+    let start = |which: &str| {
+        let hour = Duration::from_secs(3600);
+        match which {
+            "sessions" => Beside::start(agent::AgentSource::new(agent::Watcher::with_state(&at("s"), &at("sessions.json")), hour), "", ""),
+            "vault" => Beside::start(vault::VaultSource::new(vault::Watcher::new(vec![at("v")], &at("vault.json"))), "", ""),
+            _ => Beside::start(limbo::LimboSource::new(limbo::Watcher::new(&at("log"), &at("offset"), false), hour), "", ""),
+        }
+        .unwrap()
+    };
+    let wakes = |b: &Beside| {
+        let mut fds = [rustix::event::PollFd::from_borrowed_fd(b.fd().unwrap(), rustix::event::PollFlags::IN)];
+        rustix::event::poll(&mut fds, Some(&rustix::event::Timespec { tv_sec: 20, tv_nsec: 0 })).unwrap() == 1
+    };
+    for (which, events) in [("sessions", 2), ("vault", 1), ("limbo", 1)] {
+        let killed = start(which);
+        assert!(wakes(&killed), "{which}");
+        std::thread::sleep(Duration::from_millis(50)); // (long enough to keep what it should not)
+        drop(killed);
+        let mut told = Vec::new();
+        for _ in 0..2 {
+            let (mut b, mut out) = (start(which), Vec::new());
+            if told.is_empty() {
+                assert!(wakes(&b), "{which}: lost");
+                b.ready(Instant::now(), &mut out);
+            } else {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            b.stop(&mut out);
+            told.push(out.iter().filter(|m| matches!(m, Msg::Event(_) | Msg::LimboEvent(_))).count());
+        }
+        assert_eq!(told, [events, 0], "{which}");
+    }
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
 #[test]
 fn vault_and_fim_state() {
     let d = tmp("vault");

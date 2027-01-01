@@ -513,23 +513,49 @@ fn a_drive_that_never_answers() {
     panic!("{}", Command::new(env!("CARGO_BIN_EXE_heimdalld-rs")).args(["run", "--config", &config]).exec());
 }
 
-/// HEI-130: a look at a watched file that does not come back holds up the file watch and nothing else, the end included.
-#[test]
-fn a_look_that_hangs_holds_up_nothing_else() {
-    let w = Watched::new("hang");
-    let (cfg, drive) = (format!("{}/config.json", w.d), format!("{}/drive", w.d));
-    std::fs::create_dir(&drive).unwrap();
-    w.watch(&format!("{drive}/file"));
+/// heimdalld for `w`, with such a drive at `drive`.
+fn start_beside_a_mute_drive(w: &Watched, drive: &str) -> Daemon {
+    std::fs::create_dir(drive).unwrap();
+    let (cfg, store) = (format!("{}/config.json", w.d), format!("{}/immunity", w.d));
     let c = Command::new("unshare")
         .args(["--user", "--map-root-user", "--mount", "--propagation", "private"])
         .arg(std::env::current_exe().unwrap())
         .args(["--ignored", "--exact", "a_drive_that_never_answers"])
-        .envs([("MUTE_AT", &drive), ("MUTE_CONFIG", &cfg), ("HEIMDALL_IMMUNITY_DIR", &format!("{}/immunity", w.d))])
+        .envs([("MUTE_AT", drive), ("MUTE_CONFIG", &cfg), ("HEIMDALL_IMMUNITY_DIR", &store)])
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let c = Daemon(Some(c));
+    Daemon(Some(c))
+}
+
+/// HEI-136: nor do Sarina's sessions, a vault and Limbo's log on such a drive, each by itself.
+#[test]
+fn a_source_on_a_drive_that_does_not_answer_holds_up_nothing_else() {
+    for (field, on_it) in [("agent_session_dir", "sessions"), ("vault_dirs", "vault"), ("limbo_event_log", "events.jsonl")] {
+        let w = Watched::new(&format!("hang-{on_it}"));
+        let (cfg, drive) = (format!("{}/config.json", w.d), format!("{}/drive", w.d));
+        let mut text: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
+        let place = format!("{drive}/{on_it}");
+        text[field] = if field == "vault_dirs" { [place].as_slice().into() } else { place.into() };
+        std::fs::write(&cfg, text.to_string()).unwrap();
+        let c = start_beside_a_mute_drive(&w, &drive);
+        wait_for(&format!("the first look at the watched file ({field})"), || w.has("fim.json"));
+        std::fs::write(format!("{}/watched", w.d), "changed meanwhile").unwrap();
+        wait_for("the alert of the watched file", || w.alerts(r#""detector_id":"file-integrity""#) > 0);
+        let began = Instant::now();
+        let (code, err) = stop(c);
+        assert!(code == 0 && began.elapsed() < Duration::from_secs(10), "{field}: {code} after {:?}: {err}", began.elapsed());
+    }
+}
+
+/// HEI-130: a look at a watched file that does not come back holds up the file watch and nothing else, the end included.
+#[test]
+fn a_look_that_hangs_holds_up_nothing_else() {
+    let w = Watched::new("hang");
+    let drive = format!("{}/drive", w.d);
+    w.watch(&format!("{drive}/file"));
+    let c = start_beside_a_mute_drive(&w, &drive);
     wait_for_the_first_look(&w.d);
     std::thread::sleep(Duration::from_millis(2500)); // (the first look at the files is a second after the start)
     w.starts_guest("meanwhile");
@@ -595,4 +621,13 @@ fn an_end_nobody_asked_for_is_told_at_the_next_start() {
     assert!(told() == 1 && err.contains("daemon_ended_unasked: heimdalld's last run ended without being told to"), "{err}");
     stop(run());
     assert_eq!(told(), 1, "after an ordinary end");
+    // a second one beside it, by hand, that writes to the same log: the first has not ended, and keeps its mark (HEI-136)
+    let first = run();
+    let mark = || std::fs::read_to_string(format!("{}/running", w.d)).unwrap_or_default();
+    let its = mark();
+    let (code, err) = stop(start(&w.d, true));
+    assert!(code == 0 && told() == 1 && mark() == its, "{} told, {:?} for {its:?}: {err}", told(), mark());
+    drop(first); // (killed)
+    stop(run());
+    assert_eq!(told(), 2, "and the first one's own end is told");
 }

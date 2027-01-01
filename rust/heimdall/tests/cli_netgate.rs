@@ -1,7 +1,7 @@
 //! `heimdall-net-gate` in fake roots: whole boots, sign-ins and sign-outs with made-up session records, a stand-in `nmcli`
 //! that records what it was asked, and NetworkManager's state file; the same on a disk that is full or read-only (HEI-134,
 //! the second half). Nothing here reaches this computer's network or its NetworkManager (`nmcli`, `nsenter` and `systemctl`
-//! are stand-ins in every fake root).
+//! are stand-ins in every fake root, and `ip` works on a network namespace of its own).
 
 mod common;
 use common::*;
@@ -346,6 +346,7 @@ cut_off nmcli-after
 exit 0
 "#;
 const NSENTER: &str = r#"
+[ "$1" != --net=/proc/1/ns/net ] || { shift; exec "$@"; }
 [ "$1" = --mount=/proc/1/ns/mnt ] || exit 9
 shift
 cut_off "$1-before"
@@ -357,6 +358,7 @@ cut_off "$1-after"
 fn small_disk(tag: &str, nm: &str, word: &str) -> Root {
     let r = Root::new(tag);
     r.tool("nmcli", &format!("{CUT}{NMCLI}")).tool("nsenter", &format!("{CUT}{NSENTER}")).tool("heimdall-net-gate", "");
+    r.tool("ip", "exec /opt/real/ip \"$@\"\n"); // (in a network namespace of its own)
     r.write(NM_STATE, nm).write(WORD, word).write(SETTING, "no\n");
     r.mkdir("/run/systemd/sessions", 0o755).mkdir("/disk", 0o755).mkdir("/opt/real", 0o755);
     r
@@ -367,10 +369,10 @@ fn evening(r: &Root, disk: &str, steps: &str) -> Vec<String> {
     let setup = format!(
         "D=\"$R/disk\"\nmount -t tmpfs -o size=64k,nr_inodes=40,mode=755 none \"$D\"\ncp -a \"$R/var/lib/.\" \"$D/\"\n\
          cp -a \"$R/etc/heimdall\" \"$D/etc\"\nmount --bind \"$D\" \"$R/var/lib\"\nmount --bind \"$D/etc\" \"$R/etc/heimdall\"\n\
-         cp /usr/bin/mount /usr/bin/umount \"$R/opt/real/\"\nmount --bind '{}' \"$R{GATE}\"\n{disk}\n",
+         cp /usr/bin/mount /usr/bin/umount \"$(command -v ip)\" \"$R/opt/real/\"\nmount --bind '{}' \"$R{GATE}\"\n{disk}\n",
         rust_bin().display()
     );
-    let o = opts(Opts { setup, ..Opts::default() });
+    let o = opts(Opts { setup, net: true, ..Opts::default() });
     let out = r.run_as("/usr/bin/evening", Path::new("/usr/bin/bash"), &["-c", &format!("{STEPS}\n{steps}")], &o);
     assert_eq!(out.code, 0, "{out:?}");
     out.stdout.lines().map(str::to_string).collect()
@@ -749,6 +751,105 @@ fn a_run_cut_off_half_way_is_put_right_by_the_next_one() {
         }
     });
     assert_eq!(reached.into_inner().unwrap().len(), points.len(), "every point was one of a run's");
+}
+
+/// NetworkManager stops and leaves its interfaces as they are, with their addresses (HEI-135). `lan` and `lan.7`, which lies on
+/// it, are its own, `mine` is not; `where` says which of them are on and have one.
+const LEFT: &str = r#"
+ip link add lan type veth peer name far; ip link add link lan name lan.7 type vlan id 7; ip link add mine type bridge; ip link set far up
+n=1; for i in lan lan.7 mine; do ip link set $i up; ip address add 192.0.2.$n/32 dev $i; n=$((n+1)); done
+mkdir -p /run/NetworkManager/devices
+for i in lan lan.7 mine lo; do
+  { echo '[device]'; [ $i = mine ] || echo managed=true; echo nm-owned=false; } > /run/NetworkManager/devices/$(ip -o link show dev $i | cut -d: -f1)
+done
+where() { for i in lan lan.7 mine; do
+  ip -o link show dev $i up | grep -q . && printf '%s on ' $i; ip -o address show dev $i | grep -q 'inet ' && printf '%s has one ' $i; done; echo; }
+rescue() { rm -f /run/nm $sessions/*; gate 'NetworkManager has stopped' shutdown; where; }
+"#;
+const ALL_LEFT: &str = "lan on lan has one lan.7 on lan.7 has one mine on mine has one ";
+const TAKEN: &str = "mine on mine has one ";
+
+/// Into rescue mode and back (`systemctl isolate`): NetworkManager comes up with networking off and touches nothing, so the gate
+/// takes away what the last one left. Otherwise the computer is reached from outside with nobody signed in.
+#[test]
+fn no_address_is_left_when_networkmanager_starts_gated() {
+    for disk in [GOOD, FULL, READ_ONLY] {
+        let r = small_disk("gate-rescue", NM_OFF, "gated\n");
+        let got = evening(&r, disk, &format!("power_on; nm_starts; sign_in; {LEFT} rescue; gate back boot; where; nm_starts; sign_in"));
+        assert_eq!(got[3..6], [got[3].as_str(), ALL_LEFT, "back: - | off | off gated | -"], "{disk}");
+        assert_eq!(got[6], TAKEN, "{disk}");
+        assert!(got[8].starts_with("sign-in: on | on"), "{disk}: {got:?}");
+    }
+    // with the setting on nothing is taken away, there or at any other time
+    let r = small_disk("gate-rescue-on", NM_ON, "open\n");
+    r.write(SETTING, "yes\n");
+    let got = evening(&r, GOOD, &format!("power_on; nm_starts; {LEFT} sign_in; sign_out; where; rescue; gate back boot; where"));
+    assert_eq!([got[4].as_str(), &got[6], &got[8]], [ALL_LEFT; 3], "{got:?}");
+}
+
+/// What has an address before the gate ran for the first time was brought up for the start itself (a disk on the network).
+#[test]
+fn the_first_start_takes_no_address_away() {
+    let r = small_disk("gate-first-start", NM_ON, "open\n");
+    assert_eq!(evening(&r, GOOD, &format!("{LEFT} power_on; where")), ["power-on: - | off | off gated | -", ALL_LEFT]);
+}
+
+/// The last person signs out while NetworkManager does not run: nobody else takes its addresses away.
+#[test]
+fn a_sign_out_without_networkmanager_leaves_no_address_either() {
+    let r = small_disk("gate-stopped", NM_OFF, "gated\n");
+    let got = evening(&r, GOOD, &format!("power_on; nm_starts; sign_in; {LEFT} rm /run/nm; lock; where; sign_out; where"));
+    assert_eq!(got[3..], ["lock: - | on | on open | -", ALL_LEFT, "sign-out: - | off | off gated | -", TAKEN]);
+    // one that runs takes them away itself: it is asked, and nothing else is done
+    let r = small_disk("gate-runs", NM_OFF, "gated\n");
+    let got = evening(&r, GOOD, &format!("power_on; nm_starts; sign_in; {LEFT} sign_out; where"));
+    assert_eq!(got[3..], ["sign-out: off | off | off gated | -", ALL_LEFT]);
+    assert!(!r.calls().contains("nsenter"), "{}", r.calls());
+}
+
+#[test]
+fn addresses_that_cannot_be_taken_away_are_said_and_tried_again() {
+    let r = small_disk("gate-addresses", NM_OFF, "gated\n");
+    r.tool("nsenter", &format!("[ ! -e /run/broken ] || {{ echo 'nsenter: not today' >&2; exit 1; }}\n{NSENTER}"));
+    let held = "heimdall-net-gate get | grep -o '\"gated.*'";
+    let steps = format!(
+        "power_on; nm_starts; sign_in; {LEFT} rescue; : > /run/broken; gate back boot; {held}; nm_starts; rm /run/broken\n\
+         login_screen; where; {held}"
+    );
+    assert_eq!(
+        evening(&r, GOOD, &steps)[5..],
+        [
+            "back (exit 1): - | off | off gated | open?",
+            r#""gated":false,"held":{"in":"nowhere","why":"nsenter: not today"}}"#,
+            "NetworkManager starts: off | off | off gated | open?",
+            "login screen: off | off | off gated | -",
+            TAKEN,
+            r#""gated":true,"held":{"in":"nowhere","why":"nsenter: not today"}}"#,
+        ]
+    );
+    assert!(said(&r).contains("the addresses NetworkManager left behind could not be taken away: nsenter: not today\n"), "{}", said(&r));
+}
+
+/// The power goes between the gate's word and NetworkManager's file, and the run at the next start is ended before it does
+/// anything: the word says that networking is held off, and it is not.
+#[test]
+fn the_word_alone_holds_nothing_off() {
+    let r = small_disk("gate-word-alone", NM_ON, "gated\n");
+    let held = "heimdall-net-gate get | grep -o '\"gated.*'";
+    let why = "NetworkManager's state file said that networking is on";
+    assert_eq!(
+        evening(&r, GOOD, &format!("nm_starts; login_screen; {held}; login_screen; sign_in; sign_out; {held}")),
+        [
+            "NetworkManager starts: on | on | on gated | -",
+            "login screen: off | off | off gated | -",
+            &format!(r#""gated":true,"held":{{"in":"nowhere","why":"{why}"}}}}"#),
+            "login screen: off | off | off gated | -",
+            "sign-in: on | on | on open | -",
+            "sign-out: off | off | off gated | -",
+            r#""gated":true,"held":{"in":"disk","why":null}}"#,
+        ]
+    );
+    assert_eq!(asked(&r), ["networking off", "networking on", "networking off"]);
 }
 
 /// Switched off out of a session, a computer leaves a disk that says on and open. Marked at power-off, its next start writes
