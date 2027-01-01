@@ -80,8 +80,9 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   is`, `a file larger than 1 GiB`): it has no `new_hash` then. `link` says where a link at the path leads when that is a plain
   file, and `new_hash` is that file's. Both are absent otherwise. New `error_code`s of `integration` alerts: `fim_unreadable`,
   `fim_too_many`, `fim_look_hangs`, `daemon_ended_unasked` ([INTEGRATION-FAILURES.md](INTEGRATION-FAILURES.md)). Since HEI-136
-  also `source_look_hangs`, with the place as its path. Files whose names are no UTF-8 and read the same each have an alert of
-  their own, with the same `path`.
+  also `source_look_hangs`, with the place as its path; since HEI-145 (2027-01-01) `limbo_quarantine_no_thread`, with the `guest`:
+  no thread could be started to quarantine it, and it is quarantined all the same unless another alert says otherwise. Files
+  whose names are no UTF-8 and read the same each have an alert of their own, with the same `path`.
 - **What a program is built from** (HEI-136, the Rust heimdalld): a `remote-access` alert with `ra_signal` `gomod` or `gomod-dep` is about
   the program that runs, also in a container or when its file was deleted. `exe` is its path as the kernel gives it: in a
   container's own file system that is not the file at this path outside.

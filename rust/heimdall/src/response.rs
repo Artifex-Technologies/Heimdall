@@ -5,6 +5,8 @@
 //! - Every alert is passed on first; the request is queued and the loop never waits for Limbo.
 //! - At most 8 calls run at once, each on a thread of its own (started only when there is a request); more wait, most
 //!   severe first, then oldest. Triggers for one guest merge into one request; none is dropped (1024 guests at most).
+//! - A computer that gives no thread for a call loses none either (HEI-145): the queue's own thread, there from the start, tries
+//!   again after a moment and, when there is still none, makes the call itself and says so (`limbo_quarantine_no_thread`).
 //! - Just before a call, the re-check: a later Limbo event that cleared the cause (policy applied again, guest stopped), a
 //!   guest Limbo no longer has, or a hold already as strict since the trigger means nothing is sent (`quarantine_skipped`).
 //!   Anything it cannot tell means send.
@@ -37,6 +39,7 @@ pub const CODE_UNREACHABLE: &str = "limbo_unreachable";
 pub const CODE_DELAYED: &str = "limbo_quarantine_delayed";
 pub const CODE_BACKLOG: &str = "limbo_quarantine_backlog";
 pub const CODE_OVERFLOW: &str = "limbo_quarantine_overflow";
+pub const CODE_NO_THREAD: &str = "limbo_quarantine_no_thread";
 pub const CODE_SKIPPED: &str = "quarantine_skipped";
 pub const CODE_NOT_COMPLETED: &str = "quarantine_not_completed_at_shutdown";
 pub const CODE_BACKLOG_ADVISORY: &str = "quarantine_backlog_advisory";
@@ -163,8 +166,9 @@ pub(crate) struct Reply {
 }
 
 /// A connection to the socket at `path`. While as many wait there as the service lets wait, the kernel holds a connect back, for
-/// as long as it takes: not longer than `limit` here (the time a socket has for sending counts for its connect too).
-fn connect(path: &str, limit: Duration) -> std::io::Result<UnixStream> {
+/// as long as it takes: not longer than `limit` here, then it has timed out (the time a socket has for sending counts for its
+/// connect too).
+pub(crate) fn connect(path: &str, limit: Duration) -> std::io::Result<UnixStream> {
     use std::os::fd::{AsRawFd, FromRawFd};
     // SAFETY: a socket of our own, which the stream closes; the address is a plain structure, zeroed, and the path fits into it
     // with a zero behind it
@@ -185,7 +189,10 @@ fn connect(path: &str, limit: Duration) -> std::io::Result<UnixStream> {
         s.set_write_timeout(Some(limit))?;
         match libc::connect(s.as_raw_fd(), (&raw const at).cast(), std::mem::size_of_val(&at) as libc::socklen_t) {
             0 => Ok(s),
-            _ => Err(std::io::Error::last_os_error()),
+            _ => Err(match std::io::Error::last_os_error() {
+                e if e.kind() == std::io::ErrorKind::WouldBlock => std::io::Error::from_raw_os_error(libc::ETIMEDOUT),
+                e => e,
+            }),
         }
     }
 }
@@ -202,7 +209,7 @@ impl Client {
             return Err(deadline());
         }
         let mut s = connect(&self.socket, left).map_err(|e| match e.kind() {
-            std::io::ErrorKind::WouldBlock => deadline(),
+            std::io::ErrorKind::TimedOut => deadline(),
             _ => wrap(ErrKind::Dial, format!("dial unix {}: connect: {}", self.socket, crate::sources::go_errno(&e))),
         })?;
         let mut req = format!("{method} {path} HTTP/1.1\r\nHost: limbo\r\nConnection: close\r\n");
@@ -482,7 +489,6 @@ struct State {
     cancelled: bool,
     /// running threads (calls, explanations): Go's WaitGroup
     busy: usize,
-    monitor: bool,
     /// Sarina consultations running (Go: slots, at most 2)
     advising: usize,
     /// advisories waiting for a conversation with Sarina to end (HEI-42)
@@ -521,7 +527,8 @@ fn round_ms(d: Duration) -> String {
 }
 
 impl Responder {
-    /// `out` receives the alerts the responder raises itself (to the outputs, never back through the responder).
+    /// `out` receives the alerts the responder raises itself (to the outputs, never back through the responder). An error: the
+    /// queue's own thread could not be started.
     pub fn new(
         next: Box<dyn Sink>,
         limbo: Box<dyn Limbo>,
@@ -529,9 +536,11 @@ impl Responder {
         cfg: Settings,
         out: Box<dyn Fn(Alert) + Send + Sync>,
         log: Box<dyn Fn(&str) + Send + Sync>,
-    ) -> (Responder, Handle) {
+    ) -> std::io::Result<(Responder, Handle)> {
         let sh = Arc::new(Shared { st: Mutex::new(State::default()), cv: Condvar::new(), limbo, advisor, out, log, cfg });
-        (Responder { next, sh: sh.clone() }, Handle(sh))
+        let s2 = sh.clone();
+        std::thread::Builder::new().name("limbo-queue".into()).spawn(move || monitor(&s2))?;
+        Ok((Responder { next, sh: sh.clone() }, Handle(sh)))
     }
 }
 
@@ -558,19 +567,9 @@ fn failure(sh: &Shared, guest: &str, code: &str, msg: &str, remedy: &str, extra:
     (sh.out)(Alert::integration(code, msg, remedy, &f));
 }
 
-fn start_monitor(sh: &Arc<Shared>, st: &mut State) {
-    if st.monitor {
-        return;
-    }
-    st.monitor = true;
-    let s2 = sh.clone();
-    let _ = std::thread::Builder::new().name("limbo-queue".into()).spawn(move || monitor(&s2));
-}
-
 fn enqueue(sh: &Arc<Shared>, a: &Alert) {
     let guest = a.fields.get("guest").cloned().unwrap_or_default();
     let mut st = lock(sh);
-    start_monitor(sh, &mut st);
     if st.closing {
         drop(st);
         (sh.log)(&format!("guest {}: not quarantined, Heimdall is shutting down", gotext::quote(&guest)));
@@ -639,39 +638,44 @@ fn enqueue(sh: &Arc<Shared>, a: &Alert) {
     sh.cv.notify_all();
 }
 
-/// Starts queued requests while call slots are free (the caller holds the lock).
-fn dispatch(sh: &Arc<Shared>, st: &mut State) {
-    while st.inflight.len() < MAX_QUARANTINES && !st.pending.is_empty() && !st.cancelled {
-        let best = st
-            .pending
-            .values()
-            .fold(None::<&Req>, |b, q| if b.is_none_or(|b| before(q, b)) { Some(q) } else { b })
-            .map(|q| q.guest.clone());
-        let Some(g) = best else { break };
-        let q = st.pending.remove(&g).expect("present");
-        st.inflight.insert(g);
-        st.busy += 1;
-        let s2 = sh.clone();
-        let spawned = std::thread::Builder::new().name("limbo-call".into()).spawn(move || {
-            let guest = q.guest.clone();
-            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| call(&s2, q)));
-            if let Err(p) = r {
-                let what =
-                    p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_default();
-                failure(&s2, &guest, CODE_FAILED, &format!("quarantine call panicked: {what}"), "report this as a Heimdall bug", &[]);
-            }
-            let mut st = lock(&s2);
-            st.inflight.remove(&guest);
-            dispatch(&s2, &mut st);
+/// Takes the next request out of the queue; from here on its guest is in flight.
+fn take_next(st: &mut State) -> Option<Req> {
+    let guest = st.pending.values().reduce(|b, q| if before(q, b) { q } else { b })?.guest.clone();
+    let q = st.pending.remove(&guest)?;
+    st.inflight.insert(guest);
+    st.busy += 1;
+    Some(q)
+}
+
+/// Starts queued requests while call slots are free (the caller holds the lock). The answer is why there was no thread for the
+/// next one: it is back in the queue then, and the monitor sees to it.
+fn dispatch(sh: &Arc<Shared>, st: &mut State) -> Option<std::io::Error> {
+    while st.inflight.len() < MAX_QUARANTINES && !st.cancelled {
+        let q = take_next(st)?;
+        let (s2, its) = (sh.clone(), q.clone());
+        if let Err(e) = std::thread::Builder::new().name("limbo-call".into()).spawn(move || carry_out(&s2, q)) {
+            (sh.log)(&format!("guest {}: no thread for the quarantine call ({e}), trying again", gotext::quote(&its.guest)));
+            st.inflight.remove(&its.guest);
             st.busy -= 1;
-            s2.cv.notify_all();
-        });
-        if spawned.is_err() {
-            // no thread: the request waits for the next free slot (never dropped)
-            st.busy -= 1;
-            break;
+            st.pending.insert(its.guest.clone(), its);
+            return Some(e);
         }
     }
+    None
+}
+
+/// One request that [`take_next`] gave, to its end.
+fn carry_out(sh: &Arc<Shared>, q: Req) {
+    let guest = q.guest.clone();
+    if let Err(p) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| call(sh, q))) {
+        let what = panic_text(&*p);
+        failure(sh, &guest, CODE_FAILED, &format!("quarantine call panicked: {what}"), "report this as a Heimdall bug", &[]);
+    }
+    let mut st = lock(sh);
+    st.inflight.remove(&guest);
+    dispatch(sh, &mut st);
+    st.busy -= 1;
+    sh.cv.notify_all();
 }
 
 impl Handle {
@@ -687,7 +691,6 @@ impl Handle {
         }
         let sh = &self.0;
         let mut st = lock(sh);
-        start_monitor(sh, &mut st);
         st.seq += 1;
         let seq = st.seq;
         match e.kind.as_str() {
@@ -866,8 +869,9 @@ fn call(sh: &Arc<Shared>, q: Req) {
             st.busy -= 1;
             s2.cv.notify_all();
         });
-        if spawned.is_err() {
+        if let Err(e) = spawned {
             lock(sh).busy -= 1;
+            (sh.log)(&format!("could not attach Heimdall's explanation to {}: {e}", res.id));
         }
     }
     // only the first alert for an incident asks Sarina; repeats just re-assert the hold
@@ -887,18 +891,20 @@ fn advise_now(sh: &Arc<Shared>, id: &str, guest: &str, a: &Alert) {
         st.advising += 1;
         st.busy += 1;
         drop(st);
-        let (s2, id, a) = (sh.clone(), id.to_string(), a.clone());
+        let (s2, its, a) = (sh.clone(), id.to_string(), a.clone());
         let spawned = std::thread::Builder::new().name("sarina-advice".into()).spawn(move || {
-            advise(&s2, &id, &a);
+            advise(&s2, &its, &a);
             let mut st = lock(&s2);
             st.advising -= 1;
             st.busy -= 1;
             s2.cv.notify_all();
         });
-        if spawned.is_err() {
+        if let Err(e) = spawned {
             let mut st = lock(sh);
             st.advising -= 1;
             st.busy -= 1;
+            drop(st);
+            no_thread_to_ask(sh, id, guest, &e);
         }
     } else {
         drop(st);
@@ -915,6 +921,17 @@ fn busy(sh: &Shared, id: &str, guest: &str) {
         advisor::CODE_BUSY,
         "skipped the Sarina advisory: other advisories are still running",
         "wait for them to finish; the quarantine itself is unaffected",
+    );
+}
+
+fn no_thread_to_ask(sh: &Shared, id: &str, guest: &str, why: &std::io::Error) {
+    sarina_failed(
+        sh,
+        id,
+        guest,
+        advisor::CODE_BUSY,
+        &format!("skipped the Sarina advisory: no thread could be started for it: {why}"),
+        "the quarantine itself is unaffected; read its evidence in Settings > Security",
     );
 }
 
@@ -939,8 +956,9 @@ fn advise_after_conversation(sh: &Arc<Shared>, conv: Arc<advisor::Conversations>
     st.busy += 1;
     drop(st);
     (sh.log)(&format!("sarina advisory for {id} waits: a conversation with Sarina is open"));
-    let (s2, id, guest, a) = (sh.clone(), id.to_string(), guest.to_string(), a.clone());
+    let (s2, whose, a) = (sh.clone(), (id.to_string(), guest.to_string()), a.clone());
     let spawned = std::thread::Builder::new().name("sarina-wait".into()).spawn(move || {
+        let (id, guest) = whose;
         let since = Instant::now();
         let waited = conv.wait();
         let mut st = lock(&s2);
@@ -970,10 +988,12 @@ fn advise_after_conversation(sh: &Arc<Shared>, conv: Arc<advisor::Conversations>
         st.busy -= 1;
         s2.cv.notify_all();
     });
-    if spawned.is_err() {
+    if let Err(e) = spawned {
         let mut st = lock(sh);
         st.waiting -= 1;
         st.busy -= 1;
+        drop(st);
+        no_thread_to_ask(sh, id, guest, &e);
     }
 }
 
@@ -1055,20 +1075,40 @@ fn round_s(d: Duration) -> String {
     gotext::duration((s * 1_000_000_000) as i64)
 }
 
-/// Makes lateness visible while requests wait (Go: monitor and sweep). It sleeps while nothing waits.
+/// Makes lateness visible while requests wait (Go: monitor and sweep), and sees to those that got no thread. It sleeps while
+/// nothing waits.
 fn monitor(sh: &Arc<Shared>) {
     let mut st = lock(sh);
+    // it has just made a call itself: those that still wait have waited long enough
+    let mut at_once = false;
     loop {
         if st.cancelled {
             return;
         }
         if st.pending.is_empty() {
+            at_once = false;
             st = sh.cv.wait(st).unwrap_or_else(|p| p.into_inner());
             continue;
         }
-        st = sh.cv.wait_timeout(st, sh.cfg.tick).unwrap_or_else(|p| p.into_inner()).0;
+        if !std::mem::take(&mut at_once) {
+            st = sh.cv.wait_timeout(st, sh.cfg.tick).unwrap_or_else(|p| p.into_inner()).0;
+        }
         if st.cancelled || st.pending.is_empty() {
             continue;
+        }
+        if let Some((e, q)) = dispatch(sh, &mut st).and_then(|e| Some((e, take_next(&mut st)?))) {
+            drop(st);
+            failure(
+                sh,
+                &q.guest,
+                CODE_NO_THREAD,
+                &format!("no thread could be started to quarantine guest {} ({e}): it is done all the same, one guest at a time", gotext::quote(&q.guest)),
+                "something uses up the threads or the memory of this computer (systemctl status heimdall, ps -eLf); another alert says so if the guest could not be quarantined",
+                &[],
+            );
+            carry_out(sh, q);
+            at_once = true;
+            st = lock(sh);
         }
         let now = Instant::now();
         let (waiting, running) = (st.pending.len(), st.inflight.len());

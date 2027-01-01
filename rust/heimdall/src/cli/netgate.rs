@@ -507,8 +507,9 @@ fn complain(text: &str) {
     eprintln!("{}{ME}: {text}", if journal { "<3>" } else { "" });
 }
 
-/// `again`: the gate has run before since the computer started, so this is the way back from rescue mode, say. Otherwise nothing
-/// has an address yet, unless it is the start itself that needs the network for its disk.
+/// `again`: the gate has run before since the computer started, so this is the way back from rescue mode, say, or a soft reboot,
+/// which leaves the addresses there just the same. Otherwise nothing has an address yet, unless it is the start itself that
+/// needs the network for its disk.
 fn boot(again: bool) -> i32 {
     // (/run outlives a restart of the programs alone, systemctl soft-reboot: what is noted there was the last time)
     let _ = gone(HELD);

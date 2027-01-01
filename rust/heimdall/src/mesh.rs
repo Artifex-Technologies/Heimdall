@@ -804,9 +804,10 @@ impl Node {
                 Err(e) => return Err((e, next)),
             };
             let (tx, rx) = std::sync::mpsc::sync_channel::<String>(QUEUE_LEN);
-            let (p, log) = (p.clone(), self.log.clone());
-            if std::thread::Builder::new().name("mesh-send".into()).spawn(move || send(cfg, p, rx, log)).is_ok() {
-                queues.push(tx);
+            let (to, log) = (p.clone(), self.log.clone());
+            match std::thread::Builder::new().name("mesh-send".into()).spawn(move || send(cfg, to, rx, log)) {
+                Ok(_) => queues.push(tx),
+                Err(e) => (self.log)(&format!("mesh: nothing is sent to {} until heimdalld starts anew: {e}", p.name)),
             }
         }
         if !self.listen.is_empty() {
@@ -826,8 +827,11 @@ impl Node {
                 Err(e) => return Err((e, next)),
             };
             let (out, peers_path, log) = (self.out.clone(), self.peers_path.clone(), self.log.clone());
-            let _ = std::thread::Builder::new().name("mesh-listen".into()).spawn(move || serve(ln, cfg, peers_path, out, log));
-            (self.log)(&format!("mesh: listening on {} for {} enrolled peer(s)", self.listen, peers.len()));
+            let listens = std::thread::Builder::new().name("mesh-listen".into()).spawn(move || serve(ln, cfg, peers_path, out, log));
+            (self.log)(&match listens {
+                Ok(_) => format!("mesh: listening on {} for {} enrolled peer(s)", self.listen, peers.len()),
+                Err(e) => format!("mesh: not listening on {} until heimdalld starts anew: {e}", self.listen),
+            });
         }
         let min = rank(&self.min_severity);
         Ok((MeshSink { next, min, queues, dropped: Arc::default() }, peers.len()))

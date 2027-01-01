@@ -35,6 +35,12 @@ socket cannot stall the detection loop. Rules:
   while its call is in flight is logged), so the queue is bounded by the number
   of guests. A hard cap of 1024 distinct waiting guests exists as a sanity
   limit; beyond it the request is recorded as `limbo_quarantine_overflow`.
+- **No thread to be had.** Each call runs on a thread of its own. When the computer gives none (its limit, or no memory),
+  the request stays in the queue and is tried again, a second later at most; when there is still none, the queue's own
+  thread, there since heimdalld started, makes the calls itself, one guest after the other without a pause, and raises
+  `limbo_quarantine_no_thread` for each. Sarina's advisory is skipped then (`sarina_busy`, with the reason). Up to
+  2027-01-01 such a request was lost, its guest counted as in flight until the next restart, and every later alert about it
+  was put with a call that did not exist.
 - **Order** is deterministic and involves no model: highest alert severity first,
   then oldest first. A repeat trigger for a queued guest merges its event kinds
   into the request (Limbo's reason/evidence list them) and raises its priority if
@@ -73,6 +79,7 @@ A successful quarantine is only logged, as before.
 | A queued request has waited past `limbo_quarantine_delay_seconds` (default 15 s) | `limbo_quarantine_delayed` | guest alert stored, hold not yet requested (once per request; fields `guest`, `queue_wait`, `backlog`) | monitor tick over the pending queue | check `limbo_quarantine_timeout` / `limbo_unreachable` alerts and `systemctl status limbo`; restrict critical guests by hand |
 | More than `limbo_backlog_threshold` (default 4) requests waiting | `limbo_quarantine_backlog` | many guests unrestricted while Limbo is slow (at most once a minute; fields `backlog`, `guests`, `in_flight`) | monitor tick | as above; optional Sarina note arrives as `quarantine_backlog_advisory` (untrusted, `fields.advisory`) |
 | More than 1024 distinct guests waiting | `limbo_quarantine_overflow` | that guest was **not** queued | hard sanity cap | something is generating triggers for a huge number of guests; check Limbo; restrict the guest by hand |
+| No thread could be started for a call, and on the next try (a second later at most) neither | `limbo_quarantine_no_thread` | none for the guest: it is quarantined all the same, one guest at a time; without an explanation or an advisory on the hold | the start of the thread is refused; the message has the system's reason | find what uses up the threads or the memory (`systemctl status heimdall`, `ps -eLf`); another alert says so if the guest could not be quarantined |
 | Re-check found the request unnecessary | `quarantine_skipped` | no Limbo call; `fields.reason` says why (guest stopped, policy re-applied, already held at `isolate`, or at `restrict` after the trigger) | Limbo events seen after the trigger, plus a read-only `GET /v1/quarantine` | none needed if the guest is as restricted as intended |
 | Heimdall shut down with requests still queued (or a trigger arrived during shutdown) | `quarantine_not_completed_at_shutdown` | guests never sent to Limbo (`fields.guests`) | pending queue non-empty after the 3 s grace | restrict those guests by hand with the Limbo CLI; Heimdall does not retry after restart |
 
@@ -101,7 +108,7 @@ a 3 minute budget and the HTTP client a 150 s timeout.
 | Sarina internal error | `sarina_server_error` | no advisory | HTTP 5xx; the service's `detail` is quoted in the message | `journalctl -u sarina-service`; the message holds the reason |
 | Malformed, truncated, empty or oversize reply; request rejected (4xx, e.g. `sarina_cwd` missing); unusable `session_id` | `sarina_bad_response` | no advisory | JSON decode error, empty `final_output`, body over 1 MiB, HTTP 4xx other than 401/403/404, `session_id` not `[A-Za-z0-9_-]{1,64}` | the message says which; check `sarina_cwd` exists, and that `sarina_url` is `sarina-service` and not another server |
 | Model backend failed (HTTP 200 with `stop_reason: backend_error`) | `sarina_backend_error` | no advisory | `stop_reason` field | check `OPENAI_BASE_URL` and the model server |
-| Too many advisories in flight | `sarina_busy` | advisory skipped | concurrency slot unavailable | wait; quarantine unaffected |
+| Too many advisories in flight, or no thread to be had for one | `sarina_busy` | advisory skipped | concurrency slot unavailable, or the start of the thread refused (the message says which) | wait; quarantine unaffected |
 | Anything else in advisory code (including a panic) | `sarina_error` | no advisory | recovered panic | report as a Heimdall bug |
 
 Replies longer than 16 KiB are truncated (valid UTF-8 boundary) and stored as an
