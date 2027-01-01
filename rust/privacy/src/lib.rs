@@ -17,5 +17,8 @@ pub mod samples;
 pub mod sandbox;
 pub mod scan;
 pub mod strip;
+#[cfg(test)]
+#[path = "../../testing/program.rs"]
+mod testing;
 pub mod watch;
 pub mod zip;

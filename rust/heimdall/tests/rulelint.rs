@@ -1,7 +1,11 @@
 //! The lint of rule drafts against Go's answers (internal/immunity, `go test ./internal/immunity -run TestRuleLintFixtures
 //! -update` writes testdata/parity/rulelint.json): for every case the same rule name, hard error and warnings.
 
+#[path = "../../testing/program.rs"]
+mod testing;
+
 use serde_json::Value;
+use testing::program;
 
 fn cases() -> Vec<Value> {
     let p = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/parity/rulelint.json");
@@ -49,8 +53,7 @@ fn the_checker_is_read_as_go_reads_it() {
     std::fs::create_dir_all(&d).unwrap();
     let check = |name: &str, out: &str, code: i32| -> Result<Option<heimdall::rulelint::Verdict>, String> {
         let p = d.join(name);
-        std::fs::write(&p, format!("#!/bin/sh\ncat >/dev/null\nprintf '%s' '{out}'\nexit {code}\n")).unwrap();
-        std::fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        program(&p, format!("#!/bin/sh\ncat >/dev/null\nprintf '%s' '{out}'\nexit {code}\n"));
         heimdall::rulelint::yara_check(p.to_str().unwrap(), "rule Heimdall_x { strings: $a = \"abcd\" condition: $a }")
     };
     let no = Err(heimdall::rulelint::NO_YARA_VERDICT.to_string());
