@@ -88,7 +88,11 @@ less), `mesh_dir`, `mesh_peers_path`.
 
 - Alerts that cannot be delivered wait in memory (at most 256 per peer) while the peer is unreachable, retried after 5
   seconds, doubling to 5 minutes. A restart loses them; the alert log on the computer that raised them keeps them all.
+- A connection that is not done after 10 seconds is closed, so one that sends slowly does not keep its place (at most 16
+  are served at once).
 - A peer added with `enroll` receives alerts after a restart; `forget` takes effect at once.
+- If the peers file is damaged or writable by others while the mesh runs, no peer gets in until it is corrected. An alert says so
+  when the next one tries (`daemon_part_off`, [INTEGRATION-FAILURES.md](INTEGRATION-FAILURES.md)).
 - Both computers must be able to reach each other's address directly; there is no relay.
 
 ## Tested so far

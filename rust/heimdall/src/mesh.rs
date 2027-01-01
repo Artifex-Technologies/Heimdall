@@ -11,15 +11,19 @@
 //! - Off by default: no listener without `mesh_listen`, nothing sent without an enrolled peer. In charge only.
 //!
 //! Threads: one sender per enrolled peer (asleep until an alert is queued) and, with `mesh_listen`, one listener (a short
-//! thread per connection).
+//! thread per connection). A panic ends the one connection and gives its place back, or loses the alerts a sender had in hand;
+//! it is told, and the mesh goes on.
 
 use crate::alert::{Alert, Sink};
+use crate::api::Until;
+use crate::daemon::LogOnce;
 use crate::detect::{self, Peer};
 use crate::event::{Event, Fields, Finding, Severity};
 use crate::gojson;
 use crate::gostruct::{self, Field, Ty, Val};
 use crate::gotext;
 use crate::gotime::Time;
+use crate::sources::later::{CODE_FAULT, CODE_OFF, FAULT_REMEDY};
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::CryptoProvider;
@@ -46,6 +50,8 @@ const BACKOFF_FIRST: Duration = Duration::from_secs(5);
 const BACKOFF_MAX: Duration = Duration::from_secs(300);
 /// At most this many connections are served at once; more are closed (Go has no cap; one owner has a handful of peers).
 const MAX_CONNS: usize = 16;
+/// What one of them may take, from its start to the end of the answer (a peer's `post` gives up after the same time).
+const CONN_TIME: Duration = Duration::from_secs(10);
 
 // ---- the identity ----
 
@@ -439,14 +445,104 @@ pub fn cert_fingerprint(cert: &[u8]) -> Option<String> {
     }
 }
 
+// ---- the peers file while the mesh runs ----
+
+type Out = Arc<dyn Fn(Alert) + Send + Sync>;
+type Log = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// An alert about the mesh itself.
+fn about(code: &str, what: &str, remedy: &str) -> Alert {
+    Alert::integration(code, what, remedy, &Fields::from([("path".to_string(), "the mesh".to_string())]))
+}
+
+/// The entries of the peers file that are no peer.
+pub fn left_out(n: usize, path: &str) -> String {
+    format!("{n} of the peers in {path} left out: no valid name, fingerprint or address")
+}
+
+/// The peers file as the listener reads it, for every connection. One that is refused after the start keeps every peer out, and only
+/// they would notice: it is told (HEI-149).
+struct PeersFile {
+    path: String,
+    state: Mutex<Trouble>,
+    out: Out,
+    log: Log,
+}
+
+/// What is wrong with the file now, and whether that was told. Each cause is told once while it lasts, and once an hour at most if it
+/// comes and goes (anybody who reaches the port can have the file read, and use up the descriptors for it); one that came back within
+/// the hour and is still there after it is told then.
+#[derive(Default)]
+struct Trouble {
+    why: Option<String>,
+    told: bool,
+    /// Something was told since the file was last in order: the log says when it is again.
+    open: bool,
+    once: LogOnce,
+}
+
+impl std::fmt::Debug for PeersFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.path)
+    }
+}
+
+impl PeersFile {
+    /// `skipped`: the entries left out at the start, which is told already.
+    fn new(path: &str, skipped: usize, out: Out, log: Log) -> PeersFile {
+        let mut state = Trouble::default();
+        if skipped > 0 {
+            let why = left_out(skipped, path);
+            state.once.first(&why, Instant::now());
+            (state.why, state.told, state.open) = (Some(why), true, true);
+        }
+        PeersFile { path: path.into(), state: Mutex::new(state), out, log }
+    }
+
+    fn read(&self, now: Instant) -> Vec<Peer> {
+        let (peers, why) = match detect::peers_and_skipped(&self.path) {
+            Ok((p, 0)) => (p, None),
+            Ok((p, n)) => (p, Some(left_out(n, &self.path))),
+            Err(e) => (Vec::new(), Some(format!("no peer gets in: {e}"))),
+        };
+        let mut t = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        let over = why.is_none() && std::mem::take(&mut t.open);
+        if t.why != why {
+            (t.why, t.told) = (why.clone(), false);
+        }
+        let tell = why.filter(|w| !t.told && t.once.first(w, now));
+        t.told |= tell.is_some();
+        t.open |= tell.is_some();
+        drop(t);
+        if over {
+            (self.log)(&format!("mesh: {} is in order again", self.path));
+        }
+        if let Some(w) = tell {
+            let remedy = "correct the file (sudo heimdalld mesh list shows who is in it): it is read again at the next connection, \
+                          without a restart";
+            (self.out)(about(CODE_OFF, &format!("the mesh: {w}"), remedy));
+        }
+        peers
+    }
+
+    fn find(&self, fp: &str) -> Option<Peer> {
+        self.read(Instant::now()).into_iter().find(|p| p.fingerprint == fp)
+    }
+}
+
 // ---- the verifiers: the key itself, against the owner's list ----
 
 #[derive(Debug)]
 struct PeerCheck {
-    /// a client checks one peer's key; a server any enrolled key
-    want: Option<String>,
-    peers_path: String,
+    want: Want,
     provider: Arc<CryptoProvider>,
+}
+
+/// A client checks one peer's key; a server any enrolled key.
+#[derive(Debug)]
+enum Want {
+    Key(String),
+    Enrolled(Arc<PeersFile>),
 }
 
 fn general(m: String) -> rustls::Error {
@@ -457,9 +553,9 @@ impl PeerCheck {
     fn check(&self, end_entity: &CertificateDer<'_>) -> Result<(), rustls::Error> {
         let fp = cert_fingerprint(end_entity.as_ref()).ok_or_else(|| general("not an ed25519 key".into()))?;
         match &self.want {
-            Some(w) if *w != fp => Err(general(format!("peer key {fp} is not the enrolled {w}"))),
-            Some(_) => Ok(()),
-            None => peer_by_fingerprint(&self.peers_path, &fp).map(|_| ()).ok_or_else(|| general(format!("key {fp} is not enrolled"))),
+            Want::Key(w) if *w != fp => Err(general(format!("peer key {fp} is not the enrolled {w}"))),
+            Want::Key(_) => Ok(()),
+            Want::Enrolled(peers) => peers.find(&fp).map(|_| ()).ok_or_else(|| general(format!("key {fp} is not enrolled"))),
         }
     }
 
@@ -541,10 +637,6 @@ impl ClientCertVerifier for PeerCheck {
     }
 }
 
-fn peer_by_fingerprint(peers_path: &str, fp: &str) -> Option<Peer> {
-    detect::load_peers_checked(peers_path).ok()?.into_iter().find(|p| p.fingerprint == fp)
-}
-
 fn provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
@@ -554,25 +646,25 @@ fn key_der(id: &Identity) -> PrivateKeyDer<'static> {
 }
 
 /// The client settings for one peer: TLS 1.3, this instance's certificate, the server's key must be `want`.
-pub fn client_config(id: &Identity, want: &str, peers_path: &str) -> Result<Arc<rustls::ClientConfig>, String> {
+pub fn client_config(id: &Identity, want: &str) -> Result<Arc<rustls::ClientConfig>, String> {
     let p = provider();
     let c = rustls::ClientConfig::builder_with_provider(p.clone())
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(|e| e.to_string())?
         .dangerous()
-        .with_custom_certificate_verifier(Arc::new(PeerCheck { want: Some(want.into()), peers_path: peers_path.into(), provider: p }))
+        .with_custom_certificate_verifier(Arc::new(PeerCheck { want: Want::Key(want.into()), provider: p }))
         .with_client_auth_cert(vec![CertificateDer::from(id.cert.clone())], key_der(id))
         .map_err(|e| e.to_string())?;
     Ok(Arc::new(c))
 }
 
 /// The server settings: TLS 1.3, a client certificate required, its key must be enrolled.
-pub fn server_config(id: &Identity, peers_path: &str) -> Result<Arc<rustls::ServerConfig>, String> {
+fn server_config(id: &Identity, peers: Arc<PeersFile>) -> Result<Arc<rustls::ServerConfig>, String> {
     let p = provider();
     let c = rustls::ServerConfig::builder_with_provider(p.clone())
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(|e| e.to_string())?
-        .with_client_cert_verifier(Arc::new(PeerCheck { want: None, peers_path: peers_path.into(), provider: p }))
+        .with_client_cert_verifier(Arc::new(PeerCheck { want: Want::Enrolled(peers), provider: p }))
         .with_single_cert(vec![CertificateDer::from(id.cert.clone())], key_der(id))
         .map_err(|e| e.to_string())?;
     Ok(Arc::new(c))
@@ -785,8 +877,8 @@ pub struct Node {
     pub listen: String,
     pub min_severity: String,
     /// received alerts go here (the outputs only)
-    pub out: Arc<dyn Fn(Alert) + Send + Sync>,
-    pub log: Arc<dyn Fn(&str) + Send + Sync>,
+    pub out: Out,
+    pub log: Log,
 }
 
 impl Node {
@@ -798,19 +890,19 @@ impl Node {
     /// Starts one sender per enrolled peer and, with `listen`, the listener; returns the sink to put in front of `next`
     /// (Go: Start, and the node as the sink). Errors as Go's: the peers file refused, a listen address that is not one IP.
     pub fn start(self, next: Box<dyn Sink>) -> Result<(MeshSink, usize), (String, Box<dyn Sink>)> {
-        let peers = match detect::load_peers_checked(&self.peers_path) {
+        let (peers, skipped) = match detect::peers_and_skipped(&self.peers_path) {
             Ok(p) => p,
             Err(e) => return Err((e, next)),
         };
         let mut queues = Vec::new();
         for p in peers.iter().filter(|p| p.fingerprint != self.id.fingerprint) {
-            let cfg = match client_config(&self.id, &p.fingerprint, &self.peers_path) {
+            let cfg = match client_config(&self.id, &p.fingerprint) {
                 Ok(c) => c,
                 Err(e) => return Err((e, next)),
             };
             let (tx, rx) = std::sync::mpsc::sync_channel::<String>(QUEUE_LEN);
-            let (to, log) = (p.clone(), self.log.clone());
-            match std::thread::Builder::new().name("mesh-send".into()).spawn(move || send(cfg, to, rx, log)) {
+            let (to, log, faults) = (p.clone(), self.log.clone(), Faults::new(&self.out));
+            match std::thread::Builder::new().name("mesh-send".into()).spawn(move || send_on(cfg, to, rx, log, faults)) {
                 Ok(_) => queues.push(tx),
                 Err(e) => self.off(&format!("nothing is sent to {} until heimdalld starts anew: {e}", p.name)),
             }
@@ -827,12 +919,14 @@ impl Node {
                 Ok(l) => l,
                 Err(e) => return Err((format!("listen tcp {}: bind: {}", self.listen, crate::sources::go_errno(&e)), next)),
             };
-            let cfg = match server_config(&self.id, &self.peers_path) {
+            let file = Arc::new(PeersFile::new(&self.peers_path, skipped, self.out.clone(), self.log.clone()));
+            let cfg = match server_config(&self.id, file.clone()) {
                 Ok(c) => c,
                 Err(e) => return Err((e, next)),
             };
-            let (out, peers_path, log) = (self.out.clone(), self.peers_path.clone(), self.log.clone());
-            let listens = std::thread::Builder::new().name("mesh-listen".into()).spawn(move || serve(ln, cfg, peers_path, out, log));
+            let sh = Listener { cfg, peers: file, out: self.out.clone(), limits: Mutex::default(), faults: Faults::new(&self.out) };
+            let log = self.log.clone();
+            let listens = std::thread::Builder::new().name("mesh-listen".into()).spawn(move || serve(ln, sh, log));
             match listens {
                 Ok(_) => (self.log)(&format!("mesh: listening on {} for {} enrolled peer(s)", self.listen, peers.len())),
                 Err(e) => self.off(&format!("not listening on {} until heimdalld starts anew: {e}", self.listen)),
@@ -847,8 +941,35 @@ fn gonet_one_ip(hp: &str) -> bool {
     crate::gonet::split_host_port(hp).and_then(|(h, _)| crate::gonet::parse_ip(h)).is_some_and(|ip| !crate::gonet::is_unspecified(&ip))
 }
 
-/// One peer's sender (Go: send): waits for alerts, sends up to 50 at once, backs off while the peer is unreachable.
-fn send(cfg: Arc<rustls::ClientConfig>, p: Peer, rx: Receiver<String>, log: Arc<dyn Fn(&str) + Send + Sync>) {
+/// What a panic ends in the mesh: one connection, or one turn of a sender.
+struct Faults {
+    out: Out,
+    told: Mutex<LogOnce>,
+}
+
+impl Faults {
+    fn new(out: &Out) -> Faults {
+        Faults { out: out.clone(), told: Mutex::default() }
+    }
+
+    /// Does `f`. A fault in it is told once an hour at most, whoever causes it and however often. True when there was none.
+    fn apart(&self, lost: &str, f: impl FnOnce()) -> bool {
+        let went = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).is_ok();
+        if !went && self.told.lock().unwrap_or_else(|p| p.into_inner()).first(CODE_FAULT, Instant::now()) {
+            (self.out)(about(CODE_FAULT, &format!("a fault in heimdalld {lost}; the mesh goes on"), FAULT_REMEDY));
+        }
+        went
+    }
+}
+
+/// One peer's sender for as long as heimdalld runs: a fault loses the alerts it had in hand, and the next ones are sent.
+fn send_on(cfg: Arc<rustls::ClientConfig>, p: Peer, rx: Receiver<String>, log: Log, faults: Faults) {
+    let lost = format!("kept alerts from being sent to {} (at most {MAX_BATCH} each time)", p.name);
+    while !faults.apart(&lost, || send(&cfg, &p, &rx, &log)) {}
+}
+
+/// Waits for alerts, sends up to 50 at once, backs off while the peer is unreachable (Go: send).
+fn send(cfg: &Arc<rustls::ClientConfig>, p: &Peer, rx: &Receiver<String>, log: &Log) {
     let mut backoff = BACKOFF_FIRST;
     let mut pending: Vec<String> = Vec::new();
     loop {
@@ -865,7 +986,7 @@ fn send(cfg: Arc<rustls::ClientConfig>, p: Peer, rx: Receiver<String>, log: Arc<
             }
         }
         let body = format!("{{\"alerts\":[{}]}}", pending.join(","));
-        let r = match post(&cfg, &p.address, "POST", PATH, body.as_bytes()) {
+        let r = match post(cfg, &p.address, "POST", PATH, body.as_bytes()) {
             Ok(code) if code < 300 => Ok(()),
             Ok(code) => Err(format!("answered {code}")),
             Err(e) => Err(e),
@@ -891,51 +1012,43 @@ fn send(cfg: Arc<rustls::ClientConfig>, p: Peer, rx: Receiver<String>, log: Arc<
     }
 }
 
-fn serve(
-    ln: TcpListener,
+/// What the listener's connections have together.
+struct Listener {
     cfg: Arc<rustls::ServerConfig>,
-    peers_path: String,
-    out: Arc<dyn Fn(Alert) + Send + Sync>,
-    log: Arc<dyn Fn(&str) + Send + Sync>,
-) {
-    let limits: Arc<Mutex<HashMap<String, Bucket>>> = Arc::default();
-    let active = Arc::new(Mutex::new(0usize));
+    peers: Arc<PeersFile>,
+    out: Out,
+    limits: Mutex<HashMap<String, Bucket>>,
+    faults: Faults,
+}
+
+fn serve(ln: TcpListener, sh: Listener, log: Log) {
+    let sh = Arc::new(sh);
+    // each connection's thread has one of these, and so gives its place back however it ends
+    let place = Arc::new(());
     for conn in ln.incoming() {
         let Ok(tcp) = conn else {
             // (no descriptor left for it: not again and again at full speed)
             std::thread::sleep(Duration::from_millis(50));
             continue;
         };
-        {
-            let mut n = active.lock().unwrap_or_else(|p| p.into_inner());
-            if *n >= MAX_CONNS {
-                continue; // dropped: closed
-            }
-            *n += 1;
+        if Arc::strong_count(&place) > MAX_CONNS {
+            continue; // dropped: closed
         }
-        let (cfg, peers_path, out, limits, a2) = (cfg.clone(), peers_path.clone(), out.clone(), limits.clone(), active.clone());
-        let spawned = std::thread::Builder::new().name("mesh-conn".into()).spawn(move || {
-            serve_one(tcp, cfg, &peers_path, &*out, &limits);
-            *a2.lock().unwrap_or_else(|p| p.into_inner()) -= 1;
+        let (sh, its) = (sh.clone(), place.clone());
+        // (without a thread for it, the connection and its place go at once)
+        let _ = std::thread::Builder::new().name("mesh-conn".into()).spawn(move || {
+            let _its = its;
+            let lost = "ended a connection of the mesh without an answer: what a peer sent with it may be missing";
+            sh.faults.apart(lost, || serve_one(tcp, &sh, Instant::now() + CONN_TIME));
         });
-        if spawned.is_err() {
-            *active.lock().unwrap_or_else(|p| p.into_inner()) -= 1;
-        }
     }
     log("mesh: listener stopped");
 }
 
-fn serve_one(
-    tcp: TcpStream,
-    cfg: Arc<rustls::ServerConfig>,
-    peers_path: &str,
-    out: &(dyn Fn(Alert) + Send + Sync),
-    limits: &Mutex<HashMap<String, Bucket>>,
-) {
-    let _ = tcp.set_read_timeout(Some(Duration::from_secs(10)));
-    let _ = tcp.set_write_timeout(Some(Duration::from_secs(10)));
-    let Ok(conn) = rustls::ServerConnection::new(cfg) else { return };
-    let mut s = rustls::StreamOwned::new(conn, tcp);
+/// One connection, over by `end`: who sends a byte now and then, for which no key is needed, would keep its place for good.
+fn serve_one(tcp: TcpStream, sh: &Listener, end: Instant) {
+    let Ok(conn) = rustls::ServerConnection::new(sh.cfg.clone()) else { return };
+    let mut s = rustls::StreamOwned::new(conn, Until { s: &tcp, end });
     let req = crate::api::read_request(&mut s);
     let (status, alerts) = match req {
         Err((code, _)) => (code, Vec::new()),
@@ -945,9 +1058,9 @@ fn serve_one(
                 .peer_certificates()
                 .and_then(|c| c.first())
                 .and_then(|c| cert_fingerprint(c.as_ref()))
-                .and_then(|fp| peer_by_fingerprint(peers_path, &fp));
+                .and_then(|fp| sh.peers.find(&fp));
             let now = Instant::now();
-            let mut lim = limits.lock().unwrap_or_else(|p| p.into_inner());
+            let mut lim = sh.limits.lock().unwrap_or_else(|p| p.into_inner());
             let b = peer.as_ref().map(|p| *lim.entry(p.name.clone()).or_insert_with(|| Bucket::new(now)));
             let mut b = b.unwrap_or_else(|| Bucket::new(now));
             let res = receive(&r.method, &r.path, &r.body, peer.as_ref(), &mut b, now);
@@ -958,7 +1071,7 @@ fn serve_one(
         }
     };
     for a in alerts {
-        out(a);
+        (sh.out)(a);
     }
     let text = match status {
         204 => "No Content",
@@ -1084,6 +1197,94 @@ mod tests {
         let fp = fingerprint(&[0u8; 32]);
         assert!(fp.len() == 36 && fp.starts_with("hm1-") && fp[4..].bytes().all(|c| c.is_ascii_lowercase() || (b'2'..=b'7').contains(&c)));
         assert_eq!(b64_decode(&b64_encode(b"any bytes \x00\xff")).unwrap(), b"any bytes \x00\xff");
+    }
+
+    /// HEI-149: what is wrong with the peers file is told once for each cause, however often the file is read, and once an hour at most
+    /// when it comes and goes.
+    #[test]
+    fn a_peers_file_in_trouble_is_told_once_for_each_cause() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = std::env::temp_dir().join(format!("heimdall-mesh-trouble-{}.json", std::process::id())).display().to_string();
+        let peer = format!(r#"{{"name":"lab","fingerprint":"hm1-{}","address":"127.0.0.1:9"}}"#, "a".repeat(32));
+        let (good, odd) = (format!("[{peer}]"), format!(r#"[{{"name":"x"}},{peer}]"#));
+        let put = |text: &str, mode| {
+            std::fs::write(&path, text).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let said: Arc<Mutex<Vec<String>>> = Arc::default();
+        let (o, l) = (said.clone(), said.clone());
+        let out: Out = Arc::new(move |a| o.lock().unwrap().push(format!("{} {}", a.fields["error_code"], a.summary)));
+        let log: Log = Arc::new(move |m| l.lock().unwrap().push(m.into()));
+        let f = PeersFile::new(&path, 0, out.clone(), log.clone());
+        let start = Instant::now();
+        // how many peers ten reads find at that minute, and what was said of it
+        let read = |f: &PeersFile, minute: u64| {
+            let now = start + Duration::from_secs(60 * minute);
+            let n = (0..10).map(|_| f.read(now).len()).max().unwrap();
+            (n, std::mem::take(&mut *said.lock().unwrap()))
+        };
+        let once = |(n, said): (usize, Vec<String>), peers: usize, words: &str| {
+            assert!(n == peers && said.len() == 1 && said[0].contains(words), "{words}: {n} {said:?}");
+        };
+        put(&good, 0o644);
+        assert_eq!(read(&f, 0), (1, vec![]));
+        put(&good, 0o666);
+        once(read(&f, 1), 0, "daemon_part_off daemon_part_off: the mesh: no peer gets in: ");
+        assert_eq!(read(&f, 300), (0, vec![]), "the same still");
+        put("{", 0o644);
+        once(read(&f, 301), 0, &format!("no peer gets in: {path}: "));
+        put(&good, 0o644);
+        once(read(&f, 302), 1, "is in order again");
+        // again within the hour: not told, nor that it is over; still there after the hour: told
+        put("{", 0o644);
+        assert_eq!(read(&f, 303), (0, vec![]));
+        put(&good, 0o644);
+        assert_eq!(read(&f, 304), (1, vec![]));
+        put("{", 0o644);
+        assert_eq!(read(&f, 305), (0, vec![]));
+        once(read(&f, 362), 0, "daemon_part_off");
+        // one entry is no peer: the other gets in
+        put(&odd, 0o644);
+        once(read(&f, 363), 1, "1 of the peers in ");
+        // another trouble, told within the hour already, in place of the one just told: the log still says that it is over
+        put("{", 0o644);
+        assert_eq!(read(&f, 364), (0, vec![]));
+        put(&good, 0o644);
+        once(read(&f, 365), 1, "is in order again");
+        // as it was at the start, when the daemon told it
+        put(&odd, 0o644);
+        let f = PeersFile::new(&path, 1, out, log);
+        assert_eq!(read(&f, 0), (1, vec![]));
+        put(&good, 0o666);
+        once(read(&f, 1), 0, "must be root's");
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    /// HEI-149: a connection that sends a byte now and then gives its place back when its time is over.
+    #[test]
+    fn a_connection_that_dawdles_is_ended() {
+        let id = identity(pkcs8_v1(&[7; 32])).unwrap();
+        let (out, log): (Out, Log) = (Arc::new(|_| ()), Arc::new(|_| ()));
+        let peers = Arc::new(PeersFile::new("/nonexistent/mesh-peers.json", 0, out.clone(), log));
+        let cfg = server_config(&id, peers.clone()).unwrap();
+        let sh = Listener { cfg, peers, out: out.clone(), limits: Mutex::default(), faults: Faults::new(&out) };
+        let ln = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut slow = TcpStream::connect(ln.local_addr().unwrap()).unwrap();
+        let (tcp, _) = ln.accept().unwrap();
+        let (over, ended) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            serve_one(tcp, &sh, Instant::now() + Duration::from_millis(300));
+            over.send(()).unwrap();
+        });
+        // the head of a TLS record of 16 KiB, and then its bytes, one at a time
+        slow.write_all(&[22, 3, 1, 0x40, 0]).unwrap();
+        for _ in 0..400 {
+            let _ = slow.write_all(&[1]);
+            if ended.recv_timeout(Duration::from_millis(50)).is_ok() {
+                return;
+            }
+        }
+        panic!("it still has its place");
     }
 
     /// The Kani claim, over every input of up to 3 bytes without Kani.

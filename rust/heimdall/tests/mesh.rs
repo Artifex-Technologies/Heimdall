@@ -187,12 +187,12 @@ fn a_go_node_and_a_rust_node_exchange_alerts() {
     // refused both ways: a key that is not enrolled, a server whose key is not the enrolled one, no certificate
     let r = go_post(&bin, &d("stranger-go"), &id_rs.fingerprint, &addr_rs, &[], &[r#"{"alerts":[]}"#.into()], &tmp);
     assert!(r[0].starts_with("error:"), "a Go stranger got in: {r:?}");
-    let cfg = mesh::client_config(&stranger_rs, &fp_go, &d("peers-rs.json")).unwrap();
+    let cfg = mesh::client_config(&stranger_rs, &fp_go).unwrap();
     let e = mesh::post(&cfg, &addr_go, "POST", mesh::PATH, br#"{"alerts":[]}"#);
     assert!(e.is_err(), "a Rust stranger got in: {e:?}");
     let r = go_post(&bin, &d("go"), &fp_stranger_go, &addr_rs, &[], &[r#"{"alerts":[]}"#.into()], &tmp);
     assert!(r[0].contains("is not the enrolled"), "the Go client took the wrong server key: {r:?}");
-    let cfg = mesh::client_config(&id_rs, &stranger_rs.fingerprint, &d("peers-rs.json")).unwrap();
+    let cfg = mesh::client_config(&id_rs, &stranger_rs.fingerprint).unwrap();
     let e = mesh::post(&cfg, &addr_go, "POST", mesh::PATH, br#"{"alerts":[]}"#).unwrap_err();
     assert!(e.contains("is not the enrolled"), "the Rust client took the wrong server key: {e}");
     let none = Arc::new(
@@ -360,4 +360,77 @@ proptest! {
             prop_assert!(taken as f64 <= allowed + 1e-9, "{} > {}", taken, allowed);
         }
     }
+}
+
+/// HEI-149: more connections that end in a fault than there are places, and the next one is still taken in. It is told once.
+#[test]
+fn a_fault_in_a_connection_gives_its_place_back() {
+    let tmp = std::env::temp_dir().join(format!("heimdall-mesh-fault-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let d = |n: &str| tmp.join(n).to_string_lossy().into_owned();
+    let (me, lab) = (mesh::load_or_create(&d("me")).unwrap(), mesh::load_or_create(&d("lab")).unwrap());
+    let (port, nobody) = free_ports();
+    peers_file(&d("peers.json"), &lab.fingerprint, nobody);
+    let got: Arc<Mutex<Vec<String>>> = Arc::default();
+    let g = got.clone();
+    let node = Node {
+        id: me.clone(),
+        peers_path: d("peers.json"),
+        listen: format!("127.0.0.1:{port}"),
+        min_severity: "warning".into(),
+        out: Arc::new(move |a: Alert| {
+            assert!(!a.summary.contains("bad"), "a fault, on purpose");
+            g.lock().unwrap().push(a.fields.get("error_code").cloned().unwrap_or(a.summary));
+        }),
+        log: Arc::new(|_| ()),
+    };
+    assert!(node.start(Box::new(Null)).is_ok());
+    let cfg = mesh::client_config(&lab, &me.fingerprint).unwrap();
+    let post = |word: &str| {
+        let body = format!(r#"{{"alerts":[{{"detector_id":"x","severity":"warning","summary":"{word}","source":"y"}}]}}"#);
+        mesh::post(&cfg, &format!("127.0.0.1:{port}"), "POST", mesh::PATH, body.as_bytes())
+    };
+    for _ in 0..20 {
+        assert!(post("bad").is_err(), "no answer: the alert's way panicked");
+    }
+    assert_eq!(post("good"), Ok(204));
+    assert_eq!(*got.lock().unwrap(), ["daemon_fault", "[peer] good"]);
+    std::fs::remove_dir_all(&tmp).unwrap();
+}
+
+/// HEI-149: a fault in the thread that sends to a peer loses the alerts it had in hand, is told once, and the next ones are tried.
+#[test]
+fn a_fault_while_sending_does_not_end_the_sender() {
+    let tmp = std::env::temp_dir().join(format!("heimdall-mesh-sender-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let d = |n: &str| tmp.join(n).to_string_lossy().into_owned();
+    let (me, lab) = (mesh::load_or_create(&d("me")).unwrap(), mesh::load_or_create(&d("lab")).unwrap());
+    peers_file(&d("peers.json"), &lab.fingerprint, free_ports().0);
+    let (told, tries): (Arc<Mutex<Vec<Alert>>>, Arc<Mutex<usize>>) = Default::default();
+    let (o, n) = (told.clone(), tries.clone());
+    let node = Node {
+        id: me,
+        peers_path: d("peers.json"),
+        listen: String::new(),
+        min_severity: "warning".into(),
+        out: Arc::new(move |a| o.lock().unwrap().push(a)),
+        log: Arc::new(move |m: &str| {
+            assert!(m.starts_with("mesh: could not send 1 alert(s) to peer"), "{m}");
+            *n.lock().unwrap() += 1;
+            panic!("a fault, on purpose");
+        }),
+    };
+    let Ok((mut sink, 1)) = node.start(Box::new(Null)) else { panic!("it did not start") };
+    let a = alert(r#"{"time":"2026-11-10T09:00:00Z","detector_id":"x","severity":"warning","summary":"made up","source":"host"}"#);
+    for i in 1..=3 {
+        sink.write(&a).unwrap();
+        wait_for("the next try", 30, || *tries.lock().unwrap() == i);
+    }
+    let told = told.lock().unwrap();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!((told[0].fields["error_code"].as_str(), told[0].fields["path"].as_str()), ("daemon_fault", "the mesh"));
+    assert!(told[0].summary.contains("kept alerts from being sent to peer "), "{}", told[0].summary);
+    std::fs::remove_dir_all(&tmp).unwrap();
 }
