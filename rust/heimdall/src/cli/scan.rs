@@ -146,7 +146,7 @@ fn run(args: &[String]) -> i32 {
             logger.print(&crate::gotext::escaped(n));
         }
         for (path, why) in fw.unread() {
-            eprintln!("heimdalld: warning: watched files: {} is {why}: not looked into", crate::gotext::escaped(path));
+            eprintln!("heimdalld: warning: watched files: {} is {why}: not looked into", crate::gotext::escaped(&path));
             incomplete = true;
         }
         found.events.iter().for_each(|e| eng.handle(e));

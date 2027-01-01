@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -141,8 +142,8 @@ impl Watcher {
     }
 
     /// What the last look could not read, told before or not, and why.
-    pub fn unread(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.baselines.iter().filter(|(_, b)| b.unread).map(|(p, b)| (p.strip_prefix(DIR_MARKER).unwrap_or(p), b.now.as_str()))
+    pub fn unread(&self) -> impl Iterator<Item = (Cow<'_, str>, &str)> {
+        self.baselines.iter().filter(|(_, b)| b.unread).map(|(p, b)| (shown(p.strip_prefix(DIR_MARKER).unwrap_or(p)), b.now.as_str()))
     }
 
     /// One look, and what it found kept at once (the daemon tells it first: `FimSource`).
@@ -179,7 +180,7 @@ impl Watcher {
         let unmet = |(p, b): &(&String, &Baseline)| b.seen != self.round && !p.starts_with(DIR_MARKER) && dirs.iter().any(|d| within(d, p));
         let unmet: Vec<String> = self.baselines.iter().filter(unmet).map(|(p, _)| p.clone()).collect();
         for p in &unmet {
-            self.look_at(p.as_bytes(), Via::Known, &mut out);
+            self.look_at(&bytes(p), Via::Known, &mut out);
         }
         for p in names {
             self.look_at(p.as_bytes(), Via::Name, &mut out);
@@ -267,7 +268,7 @@ impl Watcher {
                 }
                 Found::Unread(e) => {
                     n += 1; // (told and remembered, as a file is)
-                    self.closed(CODE_UNREADABLE, &text(path), cannot_be_read("folder", e), old, out);
+                    self.closed(CODE_UNREADABLE, &known_as(path), cannot_be_read("folder", e), old, out);
                 }
                 Found::File | Found::Link | Found::Other => {
                     n += 1;
@@ -289,9 +290,10 @@ impl Watcher {
         }
     }
 
-    /// A folder that cannot be looked into, or not to its end: told once (`quiet`: in the log only).
-    fn closed(&mut self, code: &str, folder: &str, what: String, quiet: bool, out: &mut Look) {
-        let b = self.baselines.entry(format!("{DIR_MARKER}{folder}")).or_default();
+    /// A folder that cannot be looked into, or not to its end: told once (`quiet`: in the log only). `key`: as `known_as` has it.
+    fn closed(&mut self, code: &str, key: &str, what: String, quiet: bool, out: &mut Look) {
+        let folder = shown(key);
+        let b = self.baselines.entry(format!("{DIR_MARKER}{key}")).or_default();
         // (what several files in it say of it can differ: the first counts)
         let told = b.now == what || (b.seen == self.round && !b.now.is_empty());
         (b.seen, b.unread) = (self.round, true);
@@ -310,7 +312,7 @@ impl Watcher {
         };
         out.issues.push(Issue {
             code: code.into(),
-            path: folder.into(),
+            path: folder.into_owned(),
             detail: format!("it is {what}: what is in it is not watched, or not all of it"),
             remedy: remedy.into(),
         });
@@ -318,13 +320,20 @@ impl Watcher {
 
     /// One path: what lies there, against what is known of it.
     fn look_at(&mut self, path: &[u8], via: Via, out: &mut Look) {
-        let name = text(path);
+        let (name, key) = (text(path), known_as(path));
         self.go_to(&name);
         let at = OsStr::from_bytes(path);
         let lies = safefs::lies_at(at);
         let mut prior = None;
-        if let Some(b) = self.baselines.get_mut(&*name) {
-            // met in this look already: watched twice, or a second name that reads like the first
+        if name != key && !self.baselines.contains_key(&*key) && matches!(safefs::lies_at(&*name), Lies::Nothing) {
+            // (the versions before knew it by what its name reads like)
+            if let Some(b) = self.baselines.remove(&*name) {
+                self.baselines.insert(key.clone().into_owned(), b);
+                self.dirty = true;
+            }
+        }
+        if let Some(b) = self.baselines.get_mut(&*key) {
+            // met in this look already: watched twice
             if b.seen == self.round {
                 return;
             }
@@ -341,24 +350,24 @@ impl Watcher {
             prior = Some(b.clone());
         }
         let mut now = match lies {
-            Lies::File(md) => match self.content(at, &name, md.len()) {
+            Lies::File(md) => match self.content(at, &key, md.len()) {
                 None => return,
                 Some(Ok(hash)) => Baseline { mod_time: mtime(&md), size: md.len() as i64, hash, ..Default::default() },
                 Some(Err(what)) => Baseline { now: what, unread: true, ..Default::default() },
             },
             Lies::Thing(what) => Baseline { now: what, ..Default::default() },
-            Lies::Nothing => return self.gone(&name, prior, via, out),
+            Lies::Nothing => return self.gone(at, prior, via, out),
             Lies::Hidden(e) => {
                 // (never seen: whether that is new nobody can say, unless there is no state at all)
                 let quiet = prior.is_none() && self.round == 1 && !self.fresh;
-                let (place, what) = in_the_way(&name, &e);
+                let (place, what) = in_the_way(at.as_ref(), &e);
                 return self.closed(CODE_UNREADABLE, &place, what, quiet, out);
             }
         };
         now.seen = self.round;
         let thing = !now.now.is_empty();
         let told = thing && prior.as_ref().is_some_and(|p| p.now == now.now);
-        let lost = if via == Via::Name && prior.is_none() { self.lost.remove(&*name) } else { None };
+        let lost = if via == Via::Name && prior.is_none() { self.lost.remove(&*key) } else { None };
         let before = prior.as_ref().map(|p| p.hash.clone()).or(lost);
         if thing {
             // what is known of the plain file stays, for when one is back
@@ -390,15 +399,15 @@ impl Watcher {
         if let Some(kind) = kind {
             let time = if thing { Time::now() } else { now.mod_time };
             let mut e = fim_event(time, kind, &name, &before.unwrap_or_default());
-            set_content(&mut e, &now);
-            self.tell(&name, e, prior, out);
+            set_content(&mut e, at, &now);
+            self.tell(&key, e, prior, out);
         }
         self.dirty |= !told;
-        self.baselines.insert(name.into_owned(), now);
+        self.baselines.insert(key.into_owned(), now);
     }
 
     /// The hash of a plain file, or what is to be said of one that is not read; None: the next look will know.
-    fn content(&mut self, path: &OsStr, name: &str, size: u64) -> Option<Result<String, String>> {
+    fn content(&mut self, path: &OsStr, key: &str, size: u64) -> Option<Result<String, String>> {
         let read = if size > MAX_HASHED { Ok(None) } else { safefs::open_file(path).and_then(|(f, _)| safefs::hash(f, MAX_HASHED)) };
         let what = match read {
             Ok(Some(hash)) => return Some(Ok(hash)),
@@ -407,7 +416,7 @@ impl Watcher {
                 // another program has it for itself (a lease): that ends, or it is still so at the next look
                 Lies::File(_)
                     if e.kind() == std::io::ErrorKind::WouldBlock
-                        && self.busy.insert(name.into(), self.round).is_none_or(|before| before + 1 != self.round) =>
+                        && self.busy.insert(key.into(), self.round).is_none_or(|before| before + 1 != self.round) =>
                 {
                     return None
                 }
@@ -423,23 +432,24 @@ impl Watcher {
         }))
     }
 
-    fn gone(&mut self, name: &str, prior: Option<Baseline>, via: Via, out: &mut Look) {
+    fn gone(&mut self, path: &OsStr, prior: Option<Baseline>, via: Via, out: &mut Look) {
         let Some(prior) = prior else { return };
-        self.baselines.remove(name);
+        let key = known_as(path.as_bytes());
+        self.baselines.remove(&*key);
         self.dirty = true;
         if via == Via::Name {
-            self.lost.insert(name.into(), prior.hash.clone());
+            self.lost.insert(key.clone().into_owned(), prior.hash.clone());
         }
         // (no hash: there never was a plain file, and what there was has been told)
         if !prior.hash.is_empty() {
-            let e = fim_event(Time::now(), "file_deleted", name, &prior.hash);
-            self.tell(name, e, Some(prior), out);
+            let e = fim_event(Time::now(), "file_deleted", &text(path.as_bytes()), &prior.hash);
+            self.tell(&key, e, Some(prior), out);
         }
     }
 
-    fn tell(&mut self, name: &str, e: Event, prior: Option<Baseline>, out: &mut Look) {
-        if self.watched.files.contains(name) || self.watched.dirs.iter().any(|d| within(d, name)) {
-            self.pending.entry(name.to_owned()).or_insert(Pending { seen: Time::now(), event: e, prior });
+    fn tell(&mut self, key: &str, e: Event, prior: Option<Baseline>, out: &mut Look) {
+        if self.watched.files.contains(key) || self.watched.dirs.iter().any(|d| within(d, key)) {
+            self.pending.entry(key.to_owned()).or_insert(Pending { seen: Time::now(), event: e, prior });
         } else {
             out.events.push(e);
         }
@@ -449,13 +459,15 @@ impl Watcher {
     fn settle(&mut self, out: &mut Look) {
         let now = Time::now();
         let due: Vec<String> = self.pending.iter().filter(|(_, p)| now.sub(&p.seen) >= self.grace).map(|(k, _)| k.clone()).collect();
-        for path in due {
-            let mut e = self.pending.remove(&path).expect("listed").event;
+        for key in due {
+            let mut e = self.pending.remove(&key).expect("listed").event;
+            let path = bytes(&key);
+            let at = OsStr::from_bytes(&path);
             self.dirty = true;
-            match self.baselines.get(&path) {
+            match self.baselines.get(&key) {
                 None => {
                     e.kind = "file_deleted".into();
-                    set_content(&mut e, &Baseline::default());
+                    set_content(&mut e, at, &Baseline::default());
                 }
                 // deleted, and by now the same file is back: that it was away is told all the same
                 Some(b) if e.kind == "file_deleted" && b.now.is_empty() && b.hash == e.f("prior_hash") => {}
@@ -463,7 +475,7 @@ impl Watcher {
                     if e.kind == "file_deleted" {
                         e.kind = "file_modified".into();
                     }
-                    set_content(&mut e, b);
+                    set_content(&mut e, at, b);
                 }
             }
             out.events.push(e);
@@ -524,17 +536,17 @@ fn cannot_be_read(what: &str, e: &std::io::Error) -> String {
     format!("a {what} that cannot be read ({})", crate::goerr::text(e))
 }
 
-/// What keeps the watch from looking at `path`, and what it is: the last folder on the way that shows itself, if that may not be
-/// entered, or the first place that does not (a drive that is gone).
-fn in_the_way(path: &str, e: &std::io::Error) -> (String, String) {
-    let (mut hidden, mut at) = (path.to_string(), crate::gopath::dir(path));
-    while at.len() > 1 && std::fs::metadata(&at).is_err() {
-        let above = crate::gopath::dir(&at);
-        hidden = std::mem::replace(&mut at, above);
+/// What keeps the watch from looking at `path`, and what it is: the last folder on the way that shows itself, if that
+/// may not be entered, or the first place that does not (a drive that is gone).
+fn in_the_way(path: &Path, e: &std::io::Error) -> (String, String) {
+    let (mut hidden, mut at) = (path, path.parent().unwrap_or(path));
+    while let Some(above) = at.parent().filter(|_| std::fs::metadata(at).is_err()) {
+        (hidden, at) = (at, above);
     }
+    let place = |p: &Path| known_as(p.as_os_str().as_bytes()).into_owned();
     match e.kind() {
-        std::io::ErrorKind::PermissionDenied => (at, cannot_be_read("folder", e)),
-        _ => (hidden, format!("a place that cannot be looked at ({})", crate::goerr::text(e))),
+        std::io::ErrorKind::PermissionDenied => (place(at), cannot_be_read("folder", e)),
+        _ => (place(hidden), format!("a place that cannot be looked at ({})", crate::goerr::text(e))),
     }
 }
 
@@ -550,6 +562,47 @@ fn text(path: &[u8]) -> Cow<'_, str> {
     }
 }
 
+/// What stands before a byte of a name that is no UTF-8, in what it is known by. (No path has two slashes in a row: no name can pass for it.)
+const BROKEN: &str = "//\\x";
+
+/// What a path is known by, here and in fim.json: itself, with the bytes that are no UTF-8 written out. `text` reads the same for
+/// many of those.
+fn known_as(path: &[u8]) -> Cow<'_, str> {
+    if let Ok(s) = std::str::from_utf8(path) {
+        return Cow::Borrowed(s);
+    }
+    let mut out = String::new();
+    for part in path.utf8_chunks() {
+        out.push_str(part.valid());
+        part.invalid().iter().for_each(|b| out.push_str(&format!("{BROKEN}{b:02x}")));
+    }
+    Cow::Owned(out)
+}
+
+/// The path that is known by `key`.
+fn bytes(key: &str) -> Cow<'_, [u8]> {
+    let mut parts = key.split(BROKEN);
+    let mut out = Cow::Borrowed(parts.next().unwrap_or_default().as_bytes());
+    for part in parts {
+        match part.get(..2).and_then(|hex| u8::from_str_radix(hex, 16).ok()) {
+            Some(b) => {
+                out.to_mut().push(b);
+                out.to_mut().extend_from_slice(&part.as_bytes()[2..]);
+            }
+            None => out.to_mut().extend_from_slice(format!("{BROKEN}{part}").as_bytes()),
+        }
+    }
+    out
+}
+
+/// The path that is known by `key`, as it is told.
+fn shown(key: &str) -> Cow<'_, str> {
+    match bytes(key) {
+        Cow::Borrowed(_) => Cow::Borrowed(key),
+        Cow::Owned(path) => Cow::Owned(crate::gotext::lossy(&path)),
+    }
+}
+
 fn fim_event(time: Time, kind: &str, path: &str, prior_hash: &str) -> Event {
     let mut fields = Fields::from([("path".to_string(), path.to_string())]);
     if !prior_hash.is_empty() {
@@ -558,11 +611,11 @@ fn fim_event(time: Time, kind: &str, path: &str, prior_hash: &str) -> Event {
     Event { source: "host-fim".into(), session_id: String::new(), time, kind: kind.into(), text: path.into(), fields }
 }
 
-/// Puts into an event what lies at its path: the hash of a plain file and where a link to it leads, or what else it is. (What
+/// Puts into an event what lies at its path, `at`: the hash of a plain file and where a link to it leads, or what else it is. (What
 /// is no plain file gets no `new_hash`: no signature can then match it.)
-fn set_content(e: &mut Event, b: &Baseline) {
+fn set_content(e: &mut Event, at: &OsStr, b: &Baseline) {
     let plain = b.now.is_empty();
-    let link = if plain { safefs::link_at(e.f("path")) } else { None };
+    let link = if plain { safefs::link_at(at) } else { None };
     let hash = if plain { b.hash.clone() } else { String::new() };
     for (field, value) in [("new_hash", hash), ("now", b.now.clone()), ("link", link.unwrap_or_default())] {
         if value.is_empty() {
@@ -574,9 +627,9 @@ fn set_content(e: &mut Event, b: &Baseline) {
 }
 
 /// How long a look may take before it is told that it has not come back.
-const HANGS: Duration = Duration::from_secs(5 * 60);
+pub(super) const HANGS: Duration = Duration::from_secs(5 * 60);
 /// It is told at most this often: a disk too slow for what is watched on it is late every time.
-const HANGS_AGAIN: Duration = Duration::from_secs(3600);
+pub(super) const HANGS_AGAIN: Duration = Duration::from_secs(3600);
 
 /// What the loop asks of the file watch's thread.
 #[derive(PartialEq)]

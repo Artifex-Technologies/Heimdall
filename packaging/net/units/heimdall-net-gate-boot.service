@@ -12,6 +12,9 @@ RequiresMountsFor=/var/lib/NetworkManager /var/lib/heimdall-net-gate
 # never by hand in between (`heimdall-net-gate sync` is for then).
 RefuseManualStart=yes
 RefuseManualStop=yes
+# What it could not do, or was stopped at, the other run does once NetworkManager is there: on a text console nothing else would
+# start that one before somebody signs in.
+OnFailure=heimdall-net-gate.service
 
 [Service]
 Type=oneshot

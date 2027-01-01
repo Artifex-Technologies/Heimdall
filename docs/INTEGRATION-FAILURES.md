@@ -29,7 +29,7 @@ The alert that triggers a quarantine is always stored first. The request is then
 queued and run in the background: `Write` never waits for Limbo, so a hung Limbo
 socket cannot stall the detection loop. Rules:
 
-- **Queue, not drop.** Each call has a 10 s budget. At most 8 Limbo calls run at once; further requests wait
+- **Queue, not drop.** Each call has a 10 s budget, the connect included (Limbo may have more callers waiting than it takes). At most 8 Limbo calls run at once; further requests wait
   in a pending queue and are all eventually sent. Triggers are coalesced per
   guest (one pending request per guest; a repeat while queued is merged, a repeat
   while its call is in flight is logged), so the queue is bounded by the number
@@ -156,7 +156,8 @@ heimdalld scan --config /etc/heimdall/config.json                          # exi
 ## The file watch, and heimdalld itself
 
 The watched files (`fim_paths`, and the agents' behaviour files while trust is on, [TRUST.md](TRUST.md)) are looked at every
-30 s on a thread of their own, so nothing there holds up the rest of heimdalld. A watched file that changed is an alert of the
+30 s on a thread of their own, so nothing there holds up the rest of heimdalld. So are Sarina's sessions, the vaults and
+Limbo's log, each on its own. A watched file that changed is an alert of the
 detector `file-integrity`, and so is one that is no plain file any more. What the watch cannot do is an alert of these, each once
 while it lasts (`fim.json` remembers it over a restart):
 
@@ -165,7 +166,8 @@ while it lasts (`fim.json` remembers it over a restart):
 | A watched folder, one in it, or one on the way to a watched file cannot be read; or something else lies in a watched folder's place | `fim_unreadable` | what is in it is not watched | listing it fails, or it is no folder | let heimdalld's user read it, or take it off the list; if nobody meant to change it, find out who did |
 | More than 5,000 files in a watched folder | `fim_too_many` | those past the limit are not watched, unless they were known before | counted, with links, pipes and folders that cannot be read | watch the files that matter by name, or a folder with fewer |
 | A file or folder does not answer (a network drive, a dying disk) | `fim_look_hangs` | no change of a watched file is seen until it does; everything else goes on | the look has not come back after 5 minutes; told once an hour at most (another one within that hour is told at its end, if it still hangs), and the log says when it is back | see whether that drive answers; take what lies on it off the list |
-| heimdalld crashed, was killed, or its loop stood still for 15 minutes and systemd ended it | `daemon_ended_unasked` | nothing was watched until systemd started it again | the file `running` beside the alert log is still there at the next start (not after a start of the computer; once an hour at most) | `journalctl -u heimdall -b`: `Failed with result 'watchdog'` means it stood still |
+| Sarina's sessions, a vault or Limbo's log lie on something that does not answer | `source_look_hangs` | nothing new from there is seen until it does; everything else goes on | as for the watched files: after 5 minutes, once an hour at most, and the log says when it is back | see whether that drive answers |
+| heimdalld crashed, was killed, or its loop stood still for 15 minutes and systemd ended it | `daemon_ended_unasked` | nothing was watched until systemd started it again | the file `running` beside the alert log is still there at the next start, and the heimdalld it names runs no more (not after a start of the computer; once an hour at most) | `journalctl -u heimdall -b`: `Failed with result 'watchdog'` means it stood still |
 
 `heimdalld scan` prints `heimdalld: warning: watched files: ...` for a watched file or folder it cannot read and exits 2, unless
 it found something (1).

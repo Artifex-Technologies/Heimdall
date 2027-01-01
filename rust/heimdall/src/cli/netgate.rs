@@ -48,6 +48,8 @@ const SESSIONS: &str = "/run/systemd/sessions";
 /// What NetworkManager remembers, and its own switches among it, read at its start and written by it on every change.
 const NM_DIR: &str = "/var/lib/NetworkManager";
 const NM_STATE: &str = "/var/lib/NetworkManager/NetworkManager.state";
+/// What NetworkManager writes about each interface, a file named by its index; there until the computer restarts.
+const NM_DEVICES: &str = "/run/NetworkManager/devices";
 /// The gate's one word. Kept across restarts: a computer switched off while gated starts gated.
 const RECORD: &str = "/var/lib/heimdall-net-gate/state";
 /// What the gate keeps in memory; a restart takes it away.
@@ -345,12 +347,45 @@ fn bring_back() {
 /// A mount made or taken away where NetworkManager sees it. The gate's units look at the mounts from a view of their own
 /// (ProtectSystem= gives them one), and nothing outside sees what is mounted in there.
 fn outside(args: &[&str]) -> Result<(), String> {
-    let out = Command::new("nsenter").arg("--mount=/proc/1/ns/mnt").args(args).stdin(Stdio::null()).output();
+    entered("--mount=/proc/1/ns/mnt", args).map(drop)
+}
+
+/// A program run in one of the computer's own namespaces: what it says, or the first line of why not.
+fn entered(namespace: &str, args: &[&str]) -> Result<String, String> {
+    let out = Command::new("nsenter").arg(namespace).args(args).stdin(Stdio::null()).output();
     let out = out.map_err(|e| format!("nsenter: {e}"))?;
     if out.status.success() {
+        return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+    }
+    let failed = || format!("{} failed", args.first().unwrap_or(&"nsenter"));
+    Err(String::from_utf8_lossy(&out.stderr).lines().next().map_or_else(failed, str::to_string))
+}
+
+/// The interfaces NetworkManager had in hand switched off, and their addresses taken away. It leaves both as they are when it
+/// stops, and started anew with networking off it does not touch them: the computer stays on the network (HEI-135). This is
+/// what its own "off" does.
+fn take_addresses() -> Result<(), String> {
+    let managed = |index: &str| small(&Path::new(NM_DEVICES).join(index)).is_some_and(|t| t.lines().any(|l| l.trim() == "managed=true"));
+    if !std::fs::read_dir(NM_DEVICES).is_ok_and(|mut files| files.next().is_some()) {
         return Ok(());
     }
-    Err(String::from_utf8_lossy(&out.stderr).lines().next().unwrap_or("the mount failed").to_string())
+    // (the boot unit has a network of its own, PrivateNetwork=)
+    let ip = |args: &[&str]| entered("--net=/proc/1/ns/net", &[&["ip"], args].concat());
+    let mut failed = None;
+    for line in ip(&["-o", "link", "show"])?.lines() {
+        // "3: lan0: <UP,...", and "4: lan0.7@lan0: <UP,..." for one that lies on another
+        let Some((index, rest)) = line.split_once(": ") else { continue };
+        let Some((name, flags)) = rest.split_once(": ") else { continue };
+        if flags.starts_with("<LOOPBACK") || !managed(index) {
+            continue;
+        }
+        let name = name.split('@').next().unwrap_or(name);
+        // (off first: IPv6 would take the next address a router offers)
+        for args in [["link", "set", "dev", name, "down"].as_slice(), &["address", "flush", "dev", name]] {
+            failed = ip(args).err().or(failed);
+        }
+    }
+    failed.map_or(Ok(()), Err)
 }
 
 /// A program run for its exit status alone.
@@ -358,6 +393,9 @@ fn quiet(program: &str, args: &[&str]) -> bool {
     let mut c = Command::new(program);
     c.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
 }
+
+/// What [`switch`] says when NetworkManager was there and did it.
+const NM: &str = "NetworkManager";
 
 /// Networking switched: NetworkManager is asked when it runs (it then writes its own state file, and says nothing when it
 /// cannot), and its file is made to say the same for its next start. Says which of the two it was, and what [`tell`] says.
@@ -367,11 +405,17 @@ fn switch(on: bool, running: bool) -> (&'static str, Result<Option<String>, Stri
     if let Err(e) = uncover() {
         complain(&e);
     }
-    (if asked { "NetworkManager" } else { "NetworkManager's state file" }, tell(on))
+    (if asked { NM } else { "NetworkManager's state file" }, tell(on))
 }
 
-/// The gate shut. Says how, when that was the usual way; any other way is an error to tell, and told here.
-fn shut(running: bool) -> Result<Option<&'static str>, String> {
+/// What a message says when it is the disk that keeps networking from being held off in the usual way.
+const DISK: &str = "Make room on the disk, or find out why it is read-only.";
+
+const NOT_HELD: &str = "Networking could not be held off while nobody was signed in: this computer may have been on a network.";
+
+/// The gate shut. Says how, when that was the usual way; any other way is an error to tell, and told here. `left`: whether
+/// NetworkManager can have left addresses behind when it stopped.
+fn shut(running: bool, left: bool) -> Result<Option<&'static str>, String> {
     // what is noted is about this time; a run that takes up one that did not finish leaves what that one had to say
     let first = !unfinished();
     if first {
@@ -386,15 +430,22 @@ fn shut(running: bool) -> Result<Option<&'static str>, String> {
         Ok(Some(why)) => {
             complain(&format!("the disk takes nothing ({why}): networking is held off in memory until someone signs in"));
             if first || !Path::new(HELD).exists() {
-                note("memory", &why, "Networking was held off in memory until someone signed in.");
+                note("memory", &why, &format!("Networking was held off in memory until someone signed in. {DISK}"));
             }
             None
         }
         Err(e) => {
-            note("nowhere", &e, "Networking could not be held off while nobody was signed in: this computer may have been on a network.");
+            note("nowhere", &e, &format!("{NOT_HELD} {DISK}"));
             return Err(format!("networking could not be held off for NetworkManager's next start: {e}"));
         }
     };
+    // (one that runs takes them away itself, unless a run before this one was cut off after NetworkManager had stopped)
+    if left && (how != NM || !first) {
+        take_addresses().map_err(|e| {
+            note("nowhere", &e, NOT_HELD);
+            format!("the addresses NetworkManager left behind could not be taken away: {e}")
+        })?;
+    }
     keep(true)?;
     Ok(usual)
 }
@@ -407,7 +458,7 @@ fn let_go(running: bool) -> Result<&'static str, String> {
         Ok(None) => {}
         Ok(Some(why)) => say(&format!("the disk takes nothing ({why}): NetworkManager works on a copy of its folder in memory")),
         // networking is on; it would only be off again if NetworkManager were started anew
-        Err(e) if how == "NetworkManager" => complain(&e),
+        Err(e) if how == NM => complain(&e),
         Err(e) => return Err(e),
     }
     keep(false)?;
@@ -434,7 +485,7 @@ fn retry(gated: bool) -> Result<(), String> {
 fn note(held: &str, why: &str, message: &str) {
     // (with its fractions: a computer without a clock starts at the same second again and again, and each time is a new one)
     let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
-    let message = format!("{message} Make room on the disk, or find out why it is read-only. ({why})");
+    let message = format!("{message} ({why})");
     let mut d = py::Dict::new();
     d.set("time", py::Val::Float(time));
     for (key, value) in [("in", held), ("why", why), ("message", &message)] {
@@ -456,11 +507,13 @@ fn complain(text: &str) {
     eprintln!("{}{ME}: {text}", if journal { "<3>" } else { "" });
 }
 
-fn boot() -> i32 {
+/// `again`: the gate has run before since the computer started, so this is the way back from rescue mode, say. Otherwise nothing
+/// has an address yet, unless it is the start itself that needs the network for its disk.
+fn boot(again: bool) -> i32 {
     // (/run outlives a restart of the programs alone, systemctl soft-reboot: what is noted there was the last time)
     let _ = gone(HELD);
     let done = if !setting().0 {
-        shut(false).map(|usual| usual.map_or("", |_| "nothing connects until someone signs in"))
+        shut(false, again).map(|usual| usual.map_or("", |_| "nothing connects until someone signs in"))
     } else if word(RECORD) == Some(true) {
         // the gate held networking off when the computer was switched off, and the setting is on now
         let_go(false).map(|_| "the setting is on again: networking is back on")
@@ -493,11 +546,19 @@ fn sync() -> i32 {
             }
         };
         let (act, gated) = decide(before, signed, record());
+        // held off, by the gate's word, and NetworkManager's file says that it is not: the power went between the two, and the
+        // next start was cut off before it could do anything
+        if act.is_none() && gated && !file_says(false) {
+            let why = "NetworkManager's state file said that networking is on";
+            complain(&format!("networking was not held off: {why}"));
+            note("nowhere", why, NOT_HELD);
+            let _ = put(Path::new(RUN_RECORD), "open?\n", 0o644);
+        }
         // whatever a run that did not finish has left: switched again, the way that is right now
         let act = if unfinished() { Some(!gated) } else { act };
         let done = match act {
             Some(true) => let_go(true).map(|how| say(&format!("someone signed in: networking is on ({how})"))),
-            Some(false) => shut(true).map(|usual| {
+            Some(false) => shut(true, true).map(|usual| {
                 if let Some(how) = usual {
                     say(&format!("nobody is signed in: networking is off until someone is ({how})"));
                 }
@@ -614,7 +675,10 @@ pub fn main(args: &[String]) -> i32 {
             say("this changes the system's network switch: run it as root");
             1
         }
-        ["boot"] => alone(boot),
+        ["boot"] => {
+            let again = Path::new(RUN).exists();
+            alone(|| boot(again))
+        }
         ["sync"] => alone(sync),
         ["shutdown"] => alone(shutdown),
         ["set", value] => alone(|| set(value)),

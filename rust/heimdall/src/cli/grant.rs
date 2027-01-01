@@ -388,21 +388,37 @@ pub fn guard(proc_root: &str, terminal: bool) -> Result<(), String> {
         }
     }
     let agent_uids: Vec<String> = AGENT_ACCOUNTS.iter().filter_map(|a| lookup_uid(a)).collect();
+    ancestors(proc_root, &agent_uids)
+}
+
+/// How long the look at who started a command may take.
+const LOOK: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Whether this process and those it was started by are no agent's. A process's command line is read from its memory, and a
+/// program can keep that to itself for as long as it likes (HEI-136): so it is asked apart, and no answer is a refusal.
+pub(super) fn ancestors(proc_root: &str, agent_uids: &[String]) -> Result<(), String> {
     let mut pid = std::process::id() as i64;
-    let mut i = 0;
-    while i < 64 && pid > 1 {
-        let (ppid, uids) = status(proc_root, pid).map_err(|e| format!("cannot check who started this command ({e}); refusing"))?;
-        if uids.iter().any(|u| agent_uids.contains(u)) {
-            return Err(format!("process {pid} runs as an agent account: an agent never decides its own requests"));
+    let refusal = super::apart::within(LOOK, || {
+        let mut i = 0;
+        while i < 64 && pid > 1 {
+            let (ppid, uids) = status(proc_root, pid)?;
+            if uids.iter().any(|u| agent_uids.contains(u)) {
+                return Ok(format!("process {pid} runs as an agent account: an agent never decides its own requests"));
+            }
+            let name = program(proc_root, pid);
+            if AGENT_PROGRAMS.contains(&name.as_str()) {
+                return Ok(format!("this command was started (through process {pid}) by {name}: an agent never decides its own requests"));
+            }
+            pid = ppid;
+            i += 1;
         }
-        let name = program(proc_root, pid);
-        if !name.is_empty() && AGENT_PROGRAMS.contains(&name.as_str()) {
-            return Err(format!("this command was started (through process {pid}) by {name}: an agent never decides its own requests"));
-        }
-        pid = ppid;
-        i += 1;
+        Ok(String::new())
+    });
+    match refusal {
+        Ok(none) if none.is_empty() => Ok(()),
+        Ok(refusal) => Err(refusal),
+        Err(e) => Err(format!("cannot check who started this command ({e}); refusing")),
     }
-    Ok(())
 }
 
 /// The account's uid from /etc/passwd (Go's user.Lookup).
@@ -721,6 +737,31 @@ mod tests {
             assert_eq!(sscan_int(s), None, "{s}");
         }
         assert_eq!(sscan_int("1_0"), Some(10));
+    }
+
+    /// HEI-136: a program on the way up that keeps its command line to itself (a pipe nobody writes into, here) holds neither
+    /// command up, and without it nobody knows who asks.
+    #[test]
+    fn a_command_line_that_does_not_come_is_a_refusal() {
+        let _alone = crate::cli::apart::FORKS.write().unwrap_or_else(|p| p.into_inner());
+        let root = std::env::temp_dir().join(format!("heimdall-guard-mute-{}", std::process::id()));
+        let me = root.join(std::process::id().to_string());
+        std::fs::create_dir_all(&me).unwrap();
+        std::fs::write(me.join("status"), "PPid:\t1\nUid:\t1000\t1000\t1000\t1000\n").unwrap();
+        rustix::fs::mknodat(rustix::fs::CWD, me.join("cmdline"), rustix::fs::FileType::Fifo, rustix::fs::Mode::RWXU, 0).unwrap();
+        let (tell, told) = std::sync::mpsc::channel();
+        let proc_root = root.to_str().unwrap().to_string();
+        std::thread::spawn(move || {
+            for guard in [guard, crate::cli::mesh::guard] {
+                let _ = tell.send(guard(&proc_root, true));
+            }
+        });
+        for who in ["grant", "mesh"] {
+            let got = told.recv_timeout(std::time::Duration::from_secs(60)).unwrap_or_else(|_| panic!("{who}: it waits"));
+            let want = "cannot check who started this command (no answer within 5 seconds); refusing";
+            assert_eq!(got, Err(want.into()), "{who}");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

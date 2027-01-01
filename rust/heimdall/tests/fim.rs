@@ -550,3 +550,79 @@ fn a_folder_with_too_much_in_it_is_told_once() {
     assert!(got.issues.is_empty() && said(&d, &got).contains(&"folder/two file_modified [] hash".to_string()));
     two.iter().for_each(|f| open(f));
 }
+
+/// A file in the watched folder by a name that is no UTF-8.
+fn odd(d: &Dir, name: &[u8]) -> PathBuf {
+    Path::new(&d.at("folder")).join(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(name))
+}
+
+/// HEI-136: names that are no UTF-8 can read the same. Each of those files is watched, and known again after a restart.
+#[test]
+fn files_whose_broken_names_read_the_same_are_all_told() {
+    for behaviour in [false, true] {
+        let d = Dir::new(if behaviour { "broken-b" } else { "broken" });
+        let w = look(d.watcher(behaviour)).0;
+        let (one, other, plain) = (odd(&d, b"caf\xe9.md"), odd(&d, b"caf\xe8.md"), odd(&d, "caf\u{fffd}.md".as_bytes()));
+        for p in [&one, &other, &plain] {
+            std::fs::write(p, "x").unwrap();
+        }
+        let of = |kind: &str| format!("folder/caf\u{fffd}.md {kind} [] {}", if kind == "file_deleted" { "-" } else { "hash" });
+        let (w, got) = look(w);
+        assert_eq!(said(&d, &got), vec![of("file_created"); 3]);
+        drop(w);
+        let (w, got) = look(d.watcher(behaviour));
+        assert!(got.events.is_empty() && got.notes.is_empty(), "after a restart: {got:?}");
+        std::fs::write(&other, "another").unwrap();
+        let (w, got) = look(w);
+        assert_eq!(said(&d, &got), [of("file_modified")]);
+        std::fs::remove_file(&one).unwrap();
+        std::fs::remove_file(&other).unwrap();
+        std::os::unix::fs::symlink("two", &one).unwrap();
+        let (_, got) = look(w);
+        assert_eq!(said(&d, &got), [of("file_deleted"), of("file_modified")]);
+        assert!(got.events.iter().any(|e| e.f("link") == "two"), "{got:?}");
+    }
+}
+
+/// What the versions before wrote of such a file, by what its name reads like, is known to be of it.
+#[test]
+fn an_entry_by_what_a_broken_name_reads_like_is_taken_over() {
+    let d = Dir::new("broken-before");
+    std::fs::write(odd(&d, b"caf\xe9.md"), "x").unwrap();
+    drop(look(d.watcher(false)));
+    let state = std::fs::read_to_string(d.at("fim.json")).unwrap();
+    assert!(state.contains(r"/caf//\\xe9.md"), "{state}");
+    std::fs::write(d.at("fim.json"), state.replace(r"/caf//\\xe9.md", "/caf\u{fffd}.md")).unwrap();
+    let (w, got) = look(d.watcher(false));
+    assert!(got.events.is_empty() && got.notes.is_empty(), "{got:?}");
+    assert_eq!(std::fs::read_to_string(d.at("fim.json")).unwrap(), state);
+    std::fs::write(odd(&d, b"caf\xe9.md"), "other").unwrap();
+    assert_eq!(said(&d, &look(w).1), ["folder/caf\u{fffd}.md file_modified [] hash"]);
+}
+
+/// HEI-136: a time past the year 9999 on one watched file does not take what is known of all of them.
+#[test]
+fn a_file_from_a_far_year_leaves_what_is_known_readable() {
+    use std::os::unix::fs::MetadataExt;
+    use std::time::{Duration, SystemTime};
+    let year = |secs: u64| SystemTime::UNIX_EPOCH + Duration::from_secs(secs);
+    for secs in [300_000_000_000, 400_000_000_000] {
+        let d = Dir::new("far");
+        // (not every file system can keep such a time: ext4 ends in 2446. Then `sources::mtime`'s own test stands alone)
+        let far = |p: &str, secs: u64| {
+            std::fs::File::options().write(true).open(p).unwrap().set_modified(year(secs)).unwrap();
+            std::fs::metadata(p).unwrap().mtime() == secs as i64
+        };
+        if !far(&d.at("one"), secs) {
+            return eprintln!("this file system keeps no such time");
+        }
+        drop(look(d.watcher(false)));
+        std::fs::write(d.at("folder/two"), "changed while it was off").unwrap();
+        let (w, got) = look(d.watcher(false));
+        assert_eq!((said(&d, &got), got.notes.len()), (vec!["folder/two file_modified [] hash".to_string()], 0), "{got:?}");
+        // as long as before, and another far time: seen
+        std::fs::write(d.at("one"), "eno").unwrap();
+        far(&d.at("one"), secs + 1);
+        assert_eq!(said(&d, &look(w).1), ["one file_modified [] hash"]);
+    }
+}

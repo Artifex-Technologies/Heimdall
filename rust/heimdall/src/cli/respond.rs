@@ -332,7 +332,7 @@ fn processes() -> Vec<Proc> {
         }
         let Ok(exe) = std::fs::read_link(format!("/proc/{pid}/exe")) else { continue };
         let comm = crate::state::kernel_text(format!("/proc/{pid}/comm")).unwrap_or_default().trim_end_matches('\n').to_string();
-        out.push(Proc { pid, exe: exe.to_string_lossy().into_owned(), comm });
+        out.push(Proc { pid, exe: crate::gotext::lossy(exe.as_os_str().as_encoded_bytes()), comm });
     }
     out.sort_by_key(|p| p.pid);
     out
@@ -365,9 +365,9 @@ impl Evidence {
 }
 
 /// Whether a program is this tool: by its name, or by the Go modules it is built from; code it merely contains (a warning
-/// only) is not enough.
-fn is_tool(id: &mut Identifier, exe: &str, comm: &str, tool: &str) -> bool {
-    matches!(id.identify(exe, comm), Some((p, sig)) if p.id == tool && sig != "gomod-dep")
+/// only) is not enough. `pid`: the process that runs it; None for the file at that path.
+fn is_tool(id: &mut Identifier, exe: &str, comm: &str, pid: Option<i32>, tool: &str) -> bool {
+    matches!(id.identify(exe, comm, pid.map(i64::from)), Some((p, sig)) if p.id == tool && sig != "gomod-dep")
 }
 
 /// The service a process runs in, from its cgroup (`0::/system.slice/NAME.service/...`).
@@ -510,14 +510,14 @@ fn find(p: &Provider, ev: &Evidence, ident: &mut Identifier) -> Found {
     // the programs and processes seen (a renamed tool, an implant): only those that really are this tool
     let mut verified: BTreeSet<String> = BTreeSet::new();
     for path in &ev.paths {
-        if is_tool(ident, path, "", &p.id) {
+        if is_tool(ident, path, "", None, &p.id) {
             verified.insert(path.clone());
         }
     }
     let mut f = Found::default();
     for pr in &all {
         let by_name = ident.catalog.match_exe(&pr.exe, &pr.comm).is_some_and(|c| c.id == p.id);
-        let seen = ev.pids.contains(&pr.pid) && is_tool(ident, &pr.exe, &pr.comm, &p.id);
+        let seen = ev.pids.contains(&pr.pid) && is_tool(ident, &pr.exe, &pr.comm, Some(pr.pid), &p.id);
         if by_name || seen || verified.contains(plain(&pr.exe)) {
             f.procs.push((pr.pid, pr.exe.clone()));
         }
@@ -559,7 +559,7 @@ fn find(p: &Provider, ev: &Evidence, ident: &mut Identifier) -> Found {
     // is not the tool (its sockets are still closed)
     let mut programs: BTreeSet<String> = verified;
     for (_, exe) in &f.procs {
-        if !exe.ends_with(" (deleted)") && !programs.contains(exe) && is_tool(ident, exe, "", &p.id) {
+        if !exe.ends_with(" (deleted)") && !programs.contains(exe) && is_tool(ident, exe, "", None, &p.id) {
             programs.insert(exe.clone());
         }
     }

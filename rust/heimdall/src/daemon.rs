@@ -1,5 +1,6 @@
 //! `heimdalld-rs run [--shadow]`: the daemon on one thread (and one more for the 6-hourly audits, `audit`, one for the looks at
-//! the watched files, `sources::fim`, and one for the API). Every source, the engine, the correlator and the alert writers
+//! the watched files, `sources::fim`, one each for the AI agents' sessions, the vaults and Limbo's log, `sources::beside`, and
+//! one for the API). Every other source, the engine, the correlator and the alert writers
 //! share one loop that sleeps in poll(2) until a source's descriptor is readable, a source's time comes, or SIGTERM/SIGINT
 //! arrives (a signalfd). The API's alerts reach the loop as `Msg::Alert` through an `Inbox` (a channel and a pipe).
 //!
@@ -22,7 +23,7 @@ use crate::engine::Engine;
 use crate::event::Fields;
 use crate::maintenance;
 use crate::pkgverify::Verifier;
-use crate::sources::{self, Msg, Source};
+use crate::sources::{self, beside::Beside, Msg, Source};
 use crate::toolrules;
 use crate::watchdog;
 use std::os::fd::{FromRawFd, OwnedFd};
@@ -432,6 +433,8 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
             }
         }
     }
+    // what lies where an account or the config put it: a drive that does not answer there holds up its own thread only
+    let mut beside = Vec::new();
     if !cfg.limbo_event_log.is_empty() {
         log(&format!(
             "watching Limbo event log {} (poll every {})",
@@ -439,11 +442,13 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
             crate::gotext::duration(cfg.limbo_poll_interval())
         ));
         let w = sources::limbo::Watcher::new(&cfg.limbo_event_log, &cfg.limbo_state_path, false);
-        srcs.push(Box::new(sources::limbo::LimboSource::new(w, secs(cfg.limbo_poll_interval()))));
+        let s = sources::limbo::LimboSource::new(w, secs(cfg.limbo_poll_interval()));
+        beside.push(Beside::start(s, "Limbo's log", &cfg.limbo_event_log));
     }
     if !cfg.vault_dirs.is_empty() {
         log(&format!("checking the notes of {} AI agent vault(s) when they change", cfg.vault_dirs.len()));
-        srcs.push(Box::new(sources::vault::VaultSource::new(sources::vault::Watcher::new(cfg.vault_dirs.clone(), &cfg.vault_state_path))));
+        let s = sources::vault::VaultSource::new(sources::vault::Watcher::new(cfg.vault_dirs.clone(), &cfg.vault_state_path));
+        beside.push(Beside::start(s, "the AI agents' vaults", &cfg.vault_dirs.join(", ")));
     }
     if !cfg.agent_session_dir.is_empty() {
         log(&format!(
@@ -456,7 +461,17 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
         } else {
             sources::agent::Watcher::with_state(&cfg.agent_session_dir, &cfg.agent_state_path)
         };
-        srcs.push(Box::new(sources::agent::AgentSource::new(w, secs(cfg.poll_interval()))));
+        let s = sources::agent::AgentSource::new(w, secs(cfg.poll_interval()));
+        beside.push(Beside::start(s, "the AI agent's sessions", &cfg.agent_session_dir));
+    }
+    for b in beside {
+        match b {
+            Ok(b) => srcs.push(Box::new(b)),
+            Err(e) => {
+                log(&format!("a watch could not start: {e}"));
+                return 1; // (as for the file watch)
+            }
+        }
     }
     // one read of /proc/net/tcp{,6} per interval, shared by the port, connection and listener watchers
     let mut tables = sources::net::Tables::new("/proc");
@@ -643,7 +658,7 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
                     if quiet_missing_dir
                         && i.code == sources::agent::CODE_UNREADABLE
                         && i.path == session_dir
-                        && !std::path::Path::new(&session_dir).exists()
+                        && i.detail.ends_with("no such file or directory")
                     {
                         continue;
                     }

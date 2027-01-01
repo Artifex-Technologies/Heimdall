@@ -722,8 +722,8 @@ lay a pipe over one of the agents' behaviour files, and Heimdall stood still wit
   such a tool. No program is looked at below `/proc`. The kernel starts none from there, but one with a view of the file system
   of its own can give itself such a path, and what lies there for heimdalld is a process's command line.
 - **If the loop stands still nevertheless, systemd ends heimdalld and starts it again** (`WatchdogSec=15min` in
-  `heimdall.service`). The loop gives the word that systemd waits for by going on: between its sources, messages and alerts, and at
-  each file of a look that can take long. No thread does, as it would go on while the loop stands still. The next start tells that
+  `heimdall.service`). The loop gives the word that systemd waits for by going on: between its sources, messages and
+  alerts. No thread does, as it would go on while the loop stands still. The next start tells that
   the last run ended without being asked to (`daemon_ended_unasked`), also after a crash or a kill. The core dump that systemd
   would ask for is off: heimdalld's memory holds what it read of sessions and notes.
 
@@ -732,11 +732,23 @@ lay a pipe over one of the agents' behaviour files, and Heimdall stood still wit
   threat lists and 5,000 changed files stay under half a second. I count on a small Raspberry Pi being ten times slower than my PC
   (I have not measured one). The time does not pass while a laptop sleeps.
 
-Not covered: Sarina's sessions, the vaults and Limbo's log are read by the loop itself. A pipe or an endless file there holds up
-nothing, a drive that does not answer does, until systemd ends heimdalld. A heimdalld that is started by hand beside the service
-and writes to the same alert log takes the service's mark for its own: it tells a `daemon_ended_unasked` that did not happen. And
-clippy's list is long, not complete: a few ways to open a file that nobody uses here (`libc::open64`, `creat`, `fopen`, some of
-memmap2's maps) pass it.
+**What was left, and is done (HEI-136).**
+
+- Sarina's sessions, the vaults and Limbo's log were read by the loop itself. Each is looked at on a thread of its own now
+  (`src/sources/beside.rs`), which sleeps until the kernel says something changed, as before. That something was read is kept
+  only once the loop has taken what was found: when the loop stands still, or the end leaves a look behind, the next start
+  finds it again. A look that does not come
+  back is told after five minutes (`source_look_hangs`). With 3,000 sessions and 300 notes the three cost 1.4 MB together (a
+  debug build), and nothing while nothing happens but the look at Limbo's log. The connect to Limbo's socket ends with the
+  call's time: the kernel holds it back while Limbo has more callers waiting than it takes.
+- The mark that tells of an end nobody asked for says whose it is. A heimdalld started by hand beside the service, with the
+  same alert log, leaves it alone, and has none itself.
+- clippy's list has every way to open or map a file that the crates in use offer, and a test (`tests/opens.rs`) finds an `allow`
+  that would turn it off anywhere in the sources.
+- The program of a connection is opened through the kernel's own link to what runs (`/proc/PID/exe`). Its path is another
+  file in a container, or none, and after a program deleted itself.
+
+Not covered: the commands that end by themselves open files as they like, except those that look as root at what others left.
 
 ## The Rust port (2026-11-10, in progress)
 
@@ -746,7 +758,7 @@ leniency, Go's `%q`, Unicode tables generated from Go and Go's ASCII meaning of 
 tests are exported as fixtures both languages run (`internal/parity`, `testdata/parity`), and the regex and engine
 differentials compare the two on hundreds of thousands of inputs. The text detectors' patterns are a typed rule file there
 (`rust/heimdall/rules/text.json`), checked at load, kept equal to the patterns here by a Go test. Step 1 (detectors, engine,
-alerts, config) and step 2 (every source on one thread but the watched files' looks, which have their own; the 6-hourly audits on
+alerts, config) and step 2 (every source on one thread but the looks at files others can move, which have their own; the 6-hourly audits on
 another, behind game time) are done, and of
 step 3 the correlator, governance, the API with its caller check and grants; the shadow week beside this daemon runs on my
 PC (`docs/RUST_SHADOW.md`). Next: the last API endpoints and the Limbo responder, then mesh and trust. Plan, decisions and

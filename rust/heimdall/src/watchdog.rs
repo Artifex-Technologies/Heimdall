@@ -5,6 +5,7 @@
 //! again. And a mark in the daemon's folder, there while it runs: the next start finds it when nobody had told the last one to
 //! end.
 
+use crate::cli::respond::parse_stat;
 use std::cell::RefCell;
 use std::ffi::{OsStr, OsString};
 use std::os::linux::net::SocketAddrExt;
@@ -58,8 +59,7 @@ fn listen_to(socket: &str, usec: u64) -> Option<Duration> {
     (usec > 0).then_some(every)
 }
 
-/// The loop goes on: systemd is told, when that is due. Said once a turn, between two alerts, and at each file of a look that
-/// can take minutes.
+/// The loop goes on: systemd is told, when that is due. Said once a turn, before each source and between two alerts.
 pub fn alive() {
     WORD.with_borrow_mut(|w| {
         let Some(w) = w else { return };
@@ -77,10 +77,11 @@ pub const CODE_ENDED: &str = "daemon_ended_unasked";
 /// It is raised at most this often (seconds): something that ends heimdalld again and again fills no log.
 const AGAIN: u64 = 3600;
 
-/// A file in the daemon's folder while it runs: which start of the computer it belongs to, and how many seconds after that an
-/// unasked end was told last ("never").
+/// A file in the daemon's folder while it runs: which start of the computer it belongs to, how many seconds after that an
+/// unasked end was told last ("never"), and whose it is (a process's id and its start). One that is started by hand beside the
+/// service, and writes to the same folder, leaves the service's alone and has none (HEI-136).
 pub struct Mark {
-    path: String,
+    path: Option<String>,
     /// The last run left its own behind, and that is to be told.
     pub tell: bool,
 }
@@ -95,21 +96,46 @@ impl Mark {
     fn set_at(dir: &str, boot: &str, up: u64) -> Mark {
         let path = format!("{dir}/running");
         let left = crate::state::read_text(&path).unwrap_or_default();
+        let mut words = left.split_whitespace();
+        let (left_boot, left_told) = (words.next(), words.next());
+        let mut number = || words.next().and_then(|w| w.parse::<u64>().ok());
+        let (me, whose) = (u64::from(std::process::id()), number().zip(number()));
+        if left_boot == Some(boot) && whose.is_some_and(|(pid, start)| pid != me && goes_on(pid, start)) {
+            return Mark { path: None, tell: false };
+        }
         // (one from before the computer started again says nothing: it may have lost its power)
-        let told = left.trim().split_once(' ').filter(|(b, _)| *b == boot).map(|(_, told)| told.parse::<u64>().ok());
+        let told = left_told.filter(|_| left_boot == Some(boot)).map(|told| told.parse::<u64>().ok());
         let tell = told.is_some_and(|t| t.is_none_or(|t| up.saturating_sub(t) >= AGAIN));
         let told = if tell { Some(up) } else { told.flatten() };
         let told = told.map_or("never".to_string(), |t| t.to_string());
-        let _ = crate::state::write_atomic(&path, format!("{boot} {told}\n").as_bytes(), 0o600);
-        Mark { path, tell }
+        let start = process(me, "stat").and_then(|s| parse_stat(&s)).map_or(0, |(_, start)| start);
+        let _ = crate::state::write_atomic(&path, format!("{boot} {told} {me} {start}\n").as_bytes(), 0o600);
+        Mark { path: Some(path), tell }
     }
+}
+
+fn process(pid: u64, file: &str) -> Option<String> {
+    Some(crate::gotext::lossy(&crate::state::kernel(format!("/proc/{pid}/{file}")).ok()?))
+}
+
+/// Whether the process that began at `start` still runs, and is not at its end: one that was killed while it waits for a drive
+/// stays until that answers, but does nothing more.
+fn goes_on(pid: u64, start: u64) -> bool {
+    let now = process(pid, "stat").and_then(|s| parse_stat(&s));
+    now.is_some_and(|(state, began)| began == start && !matches!(state, 'Z' | 'X')) && !killed(&process(pid, "status").unwrap_or_default())
+}
+
+/// Whether a SIGKILL waits for the process with this /proc/PID/status (signals as bits, the first is 1).
+fn killed(status: &str) -> bool {
+    let waiting = status.lines().filter_map(|l| l.strip_prefix("SigPnd:").or(l.strip_prefix("ShdPnd:")));
+    waiting.filter_map(|set| u64::from_str_radix(set.trim(), 16).ok()).any(|set| set & (1 << (libc::SIGKILL - 1)) != 0)
 }
 
 impl Drop for Mark {
     fn drop(&mut self) {
         // (a fault in the program is no end anybody asked for)
-        if !std::thread::panicking() {
-            let _ = std::fs::remove_file(&self.path);
+        if let Some(path) = self.path.as_ref().filter(|_| !std::thread::panicking()) {
+            let _ = std::fs::remove_file(path);
         }
     }
 }
@@ -185,11 +211,17 @@ mod tests {
     fn an_end_nobody_asked_for_is_told_at_the_next_start() {
         let d = tmp("mark");
         let file = format!("{d}/running");
-        let content = || std::fs::read_to_string(&file).unwrap_or_default();
+        let me = std::process::id();
+        // (whose it is, is left out)
+        let read = |p: &str| {
+            let text = std::fs::read_to_string(p).unwrap_or_default();
+            text.split_once(&format!(" {me} ")).map_or(text.clone(), |(what, _)| what.to_string())
+        };
+        let content = || read(&file);
         // the mark is there while it runs, and gone after an end that was asked for
         for _ in 0..2 {
             let m = Mark::set_at(&d, "boot-1", 100);
-            assert!(!m.tell && content() == "boot-1 never\n", "{}", content());
+            assert!(!m.tell && content() == "boot-1 never", "{}", content());
             drop(m);
             assert_eq!(content(), "");
         }
@@ -205,7 +237,7 @@ mod tests {
         let old = format!("{d}/old");
         std::fs::hard_link(&file, &old).unwrap();
         assert!(killed("boot-1", 200));
-        assert_eq!((content().as_str(), std::fs::read_to_string(old).unwrap().as_str()), ("boot-1 200\n", "boot-1 never\n"));
+        assert_eq!((content(), read(&old)), ("boot-1 200".to_string(), "boot-1 never".to_string()));
         // again and again: once an hour
         assert!(!killed("boot-1", 210) && !killed("boot-1", 200 + AGAIN - 1));
         assert!(killed("boot-1", 200 + AGAIN) && !killed("boot-1", 300 + AGAIN));
@@ -224,6 +256,43 @@ mod tests {
         .join()
         .is_err());
         assert!(killed("boot-2", 90));
+        // (and so did the versions that did not write whose it is)
+        std::fs::write(&file, "boot-3 never\n").unwrap();
+        assert!(killed("boot-3", 10));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// HEI-136: one started by hand beside the service leaves the service's mark alone, as long as the service runs.
+    #[test]
+    fn a_second_one_leaves_the_mark_of_the_first_alone() {
+        let d = tmp("second");
+        let file = format!("{d}/running");
+        let mut first = std::process::Command::new("sleep").arg("300").spawn().unwrap();
+        let (_, start) = parse_stat(&process(first.id().into(), "stat").unwrap()).unwrap();
+        let its = format!("boot-1 never {} {start}\n", first.id());
+        std::fs::write(&file, &its).unwrap();
+        let second = Mark::set_at(&d, "boot-1", 100);
+        assert!(!second.tell);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), its);
+        drop(second);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), its, "its end takes nothing away");
+        // another process by the same number is not the first
+        std::fs::write(&file, format!("boot-1 never {} {}\n", first.id(), start + 1)).unwrap();
+        assert!(Mark::set_at(&d, "boot-1", 100).tell);
+        // killed, and nobody has asked for its end yet: it is there, and runs no more
+        std::fs::write(&file, &its).unwrap();
+        first.kill().unwrap();
+        let until = Instant::now() + Duration::from_secs(20);
+        while goes_on(first.id().into(), start) {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(Mark::set_at(&d, "boot-1", 100).tell);
+        first.wait().unwrap();
+        let status =
+            |one: &str, all: &str| format!("Name:\tx\nState:\tD (disk sleep)\nSigPnd:\t{one}\nShdPnd:\t{all}\nSigCgt:\tffffffffffffffff\n");
+        let (none, kill) = ("0000000000000000", "0000000000000100");
+        assert!(!killed(&status(none, "0000000000000002")) && killed(&status(kill, none)) && killed(&status(none, kill)));
         std::fs::remove_dir_all(&d).unwrap();
     }
 }

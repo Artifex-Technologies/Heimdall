@@ -329,6 +329,13 @@ impl Watcher {
     /// Looks at every session file once: a session_created event for a file seen for the first time, a message event for
     /// each message beyond what was already read.
     pub fn poll(&mut self) -> Result<Vec<Event>, Issue> {
+        let found = self.look();
+        self.save_state();
+        found
+    }
+
+    /// The same, and how far it came is not kept yet.
+    fn look(&mut self) -> Result<Vec<Event>, Issue> {
         if let Err(e) = std::fs::metadata(&self.dir) {
             return Err(Issue {
                 code: CODE_UNREADABLE.into(),
@@ -349,8 +356,8 @@ impl Watcher {
         Ok(self.finish(events))
     }
 
-    /// Looks at the given files only (the ones the kernel said changed).
-    pub fn check_files(&mut self, paths: &[String]) -> Vec<Event> {
+    /// Looks at the given files only (the ones the kernel said changed); how far it came is not kept yet.
+    fn check_files(&mut self, paths: &[String]) -> Vec<Event> {
         let mut events = Vec::new();
         for p in paths {
             events.extend(self.check_file(p));
@@ -359,18 +366,13 @@ impl Watcher {
     }
 
     fn finish(&mut self, events: Vec<Event>) -> Vec<Event> {
-        let events = if self.baseline {
-            self.baseline = false;
-            Vec::new()
-        } else {
-            events
-        };
-        self.save_state();
+        if std::mem::take(&mut self.baseline) {
+            return Vec::new();
+        }
         events
     }
 
     fn check_file(&mut self, path: &str) -> Vec<Event> {
-        crate::watchdog::alive(); // (a look at thousands of sessions takes minutes on a small or busy computer)
         self.unsettled.remove(path);
         let Ok(md) = std::fs::metadata(path) else { return Vec::new() };
         let mod_time = mtime(&md);
@@ -619,7 +621,7 @@ impl AgentSource {
     }
 
     fn full(&mut self, now: Instant, out: &mut Vec<Msg>) {
-        let r = self.w.poll();
+        let r = self.w.look();
         self.deliver(r, out);
         self.again();
         self.rescan_at = now + RESCAN;
@@ -641,7 +643,7 @@ impl AgentSource {
             }
             Err(e) => {
                 self.watch = None;
-                let r = self.w.poll();
+                let r = self.w.look();
                 self.deliver(r, out);
                 let text = super::go_errno(&e);
                 if std::fs::metadata(&self.w.dir).is_ok() && text != self.last_watch_err {
@@ -738,5 +740,9 @@ impl Source for AgentSource {
             self.again();
             self.arm(now);
         }
+    }
+
+    fn taken(&mut self) {
+        self.w.save_state();
     }
 }

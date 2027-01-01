@@ -1,8 +1,10 @@
-//! The sources: what turns the system into events (Go: internal/sources). The daemon runs them all on one thread: each says
+//! The sources: what turns the system into events (Go: internal/sources). The daemon runs them on one thread (but for those that
+//! look where a drive may not answer: `beside`, `fim`): each says
 //! when it next wants to look (a poll interval) and which file descriptor the kernel will wake it on (inotify, a journal
 //! pipe), and the loop sleeps in one poll(2) until the first of them. Nothing runs while nothing happens.
 
 pub mod agent;
+pub mod beside;
 pub mod bpfnet;
 pub mod crossview;
 pub mod dnsnames;
@@ -124,6 +126,8 @@ pub trait Source {
     fn ready(&mut self, _now: Instant, _out: &mut Vec<Msg>) {}
     /// Its time came.
     fn run(&mut self, now: Instant, out: &mut Vec<Msg>);
+    /// The loop has taken what it found: now it may keep that this was read (only a source on a thread of its own is told: `beside`).
+    fn taken(&mut self) {}
     /// The daemon is stopping: write what must be kept.
     fn stop(&mut self, _out: &mut Vec<Msg>) {}
 }
@@ -178,7 +182,21 @@ pub fn clean_path(p: &str) -> String {
 /// A file's modification time with its nanoseconds (Go's `ModTime`).
 pub fn mtime(md: &std::fs::Metadata) -> Time {
     use std::os::unix::fs::MetadataExt;
-    Time::from_unix(md.mtime(), md.mtime_nsec() as u32)
+    file_time(md.mtime(), md.mtime_nsec() as u32)
+}
+
+/// A time a file carries. Anybody can give his file one that no state file or alert can hold (they have four digits for a year):
+/// that is taken into the year 9999, or the year 0. Another one before stays another one, and a later one later than today.
+fn file_time(secs: i64, nanos: u32) -> Time {
+    /// From 9999-01-01 until before the year 10000, and the year 0 (Unix time).
+    const LAST: std::ops::Range<i64> = 253_370_764_800..253_402_300_800;
+    const FIRST: std::ops::Range<i64> = -62_167_219_200..-62_135_596_800;
+    let year = match secs {
+        s if s >= LAST.end => LAST,
+        s if s < FIRST.start => FIRST,
+        _ => return Time::from_unix(secs, nanos),
+    };
+    Time::from_unix(year.start + secs.rem_euclid(year.end - year.start), nanos)
 }
 
 /// Go's `filepath.Glob(dir/*SUFFIX)` for a simple suffix: the matching names in dir, sorted as Go sorts them (by bytes).
@@ -196,6 +214,20 @@ pub fn glob_suffix(dir: &str, suffix: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// HEI-136: whatever time a file carries, what is written of it can be read again, and another one is another one.
+    #[test]
+    fn a_time_past_the_year_9999_can_be_written_and_read() {
+        let (last, first) = (253_402_300_799, -62_167_219_200);
+        for (secs, year) in
+            [(last, 9999), (last + 1, 9999), (i64::MAX, 9999), (1_800_000_000, 2027), (0, 1970), (first, 0), (first - 1, 0), (i64::MIN, 0)]
+        {
+            let t = file_time(secs, 999_999_999);
+            assert_eq!((t.civil().0, Time::parse_rfc3339(&t.rfc3339_nano())), (year, Some(t)), "{secs}");
+            assert_ne!(t, file_time(if secs > 0 { secs - 1 } else { secs + 1 }, 999_999_999), "{secs}");
+        }
+        assert_eq!(file_time(last, 5), Time::from_unix(last, 5));
+    }
 
     #[test]
     fn clean_like_go() {
