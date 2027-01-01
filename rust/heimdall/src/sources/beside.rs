@@ -88,6 +88,7 @@ fn turn(
         let woken = {
             let mut fds = vec![PollFd::new(end, PollFlags::IN)];
             fds.extend(s.fd().map(|fd| PollFd::from_borrowed_fd(fd, PollFlags::IN)));
+            fds.extend(s.mounts().map(|fd| PollFd::from_borrowed_fd(fd, PollFlags::PRI)));
             if let Err(e) = poll(&mut fds, wait.as_ref()) {
                 if e != rustix::io::Errno::INTR {
                     std::thread::sleep(Duration::from_secs(1));
@@ -97,7 +98,7 @@ fn turn(
             if !fds[0].revents().is_empty() {
                 return;
             }
-            fds.get(1).is_some_and(|f| !f.revents().is_empty())
+            fds[1..].iter().any(|f| !f.revents().is_empty())
         };
         let now = Instant::now();
         let mut found = Vec::new();

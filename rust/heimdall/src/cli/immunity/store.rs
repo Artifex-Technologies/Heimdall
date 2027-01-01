@@ -902,7 +902,12 @@ impl Store {
     /// (HEI-137). Not for long, `SYNCS` in all for this program: an account can keep the disk busy, and what is taken away may be running.
     fn keep_sample(&self, sha: &str) -> bool {
         static SPENT: std::sync::Mutex<Duration> = std::sync::Mutex::new(Duration::ZERO);
-        let left = SYNCS.saturating_sub(*SPENT.lock().unwrap_or_else(|p| p.into_inner()));
+        self.keep_sample_within(&SPENT, sha)
+    }
+
+    /// The same with the time that was `spent` on it so far.
+    fn keep_sample_within(&self, spent: &std::sync::Mutex<Duration>, sha: &str) -> bool {
+        let left = SYNCS.saturating_sub(*spent.lock().unwrap_or_else(|p| p.into_inner()));
         if left.is_zero() {
             return false;
         }
@@ -911,7 +916,7 @@ impl Store {
         let keep = || files.iter().try_for_each(|f| crate::safefs::keep_there(f)).map(|()| String::new());
         // (the unit tests take files away on many threads, where a child would hold the locks of the others: `FORKS`)
         let done = if cfg!(test) { keep() } else { apart::within(left, keep) };
-        *SPENT.lock().unwrap_or_else(|p| p.into_inner()) += began.elapsed();
+        *spent.lock().unwrap_or_else(|p| p.into_inner()) += began.elapsed();
         done.is_ok()
     }
 
@@ -2572,7 +2577,11 @@ mod tests {
         let m = Made::new("synced");
         let refused = |f: &(dyn Fn() -> bool + Sync)| crate::safefs::tests::refused(&[(libc::SYS_fsync, 0)], f);
         let sha = s(&m.quarantine(None, &m.file("a", "one")).entry, "sha256");
-        assert!(m.1.keep_sample(&sha) && !refused(&|| m.1.keep_sample(&sha)) && !m.1.keep_sample("no such sample"));
+        // (the other tests spend the program's own time, and on a slow disk all of it)
+        let keep = |spent, sha: &str| m.1.keep_sample_within(&std::sync::Mutex::new(spent), sha);
+        let none = Duration::ZERO;
+        assert!(keep(none, &sha) && !refused(&|| keep(none, &sha)) && !keep(none, "no such sample"));
+        assert!(!keep(SYNCS, &sha), "nothing is waited for when the time is spent");
         let b = m.file("b", "another");
         assert!(refused(&|| m.quarantine(None, &b).fate == Fate::Moved) && !there(&b));
     }

@@ -86,8 +86,10 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   HEI-147 (2027-01-01), for what is missing when threads, descriptors, memory, inotify watches or disk space are used up:
   `daemon_part_off`, `daemon_no_descriptors`, `alert_log_unwritable`, `vault_watch_incomplete` and `journal_unfollowed`, each with
   what it is about as its `path` (words or a path, for people); `api_no_thread`; and `root_request_failed` with `request`
-  (`contain`, `hold` or `copy`). `daemon_ended_unasked` also follows a start that ended because a watch or the response to Limbo's
-  guests could not start, or the reader of the DNS cache's names stopped. Files
+  (`contain`, `hold` or `copy`). Since HEI-148 (2027-01-01) `vault_missing`, with the vault's folder as its `path`, and
+  `daemon_fault`, with the audit or `the status API`; and `daemon_part_off` also tells of a refused mesh peers file without
+  `mesh_listen`, and of entries in it that are left out. `daemon_ended_unasked` also follows a start that ended because a watch or
+  the response to Limbo's guests could not start, or the reader of the DNS cache's names stopped. Files
   whose names are no UTF-8 and read the same each have an alert of their own, with the same `path`.
 - **What a program is built from** (HEI-136, the Rust heimdalld): a `remote-access` alert with `ra_signal` `gomod` or `gomod-dep` is about
   the program that runs, also in a container or when its file was deleted. `exe` is its path as the kernel gives it: in a

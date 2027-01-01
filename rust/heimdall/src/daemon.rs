@@ -289,14 +289,24 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
     let mut base: Box<dyn Sink> = Box::new(raw_outputs.clone());
     // the owner's other computers (docs/MESH.md), in charge only: local alerts of at least mesh_min_severity go to the
     // enrolled peers, and theirs come in to the outputs only (never to the correlator, containment or quarantine)
-    let mesh_wanted = !cfg.mesh_listen.is_empty() || !detect::load_peers_checked(&cfg.mesh_peers_path).unwrap_or_default().is_empty();
-    if mesh_wanted && shadow {
-        log("mesh: not in shadow mode (the Go daemon is the one in the mesh)");
+    let mesh_says = |what: &str| {
+        log(&format!("mesh: {what}"));
+        let _ = raw_outputs.clone().write(&sources::later::off("the mesh", what));
+    };
+    let mesh_off = |e: &str| mesh_says(&format!("it is off: {e}"));
+    let peers = detect::peers_and_skipped(&cfg.mesh_peers_path);
+    let mesh_wanted = !cfg.mesh_listen.is_empty() || peers.as_ref().is_ok_and(|(p, _)| !p.is_empty());
+    if let (false, Ok((_, skipped @ 1..))) = (shadow, &peers) {
+        mesh_says(&format!("{skipped} of the peers in {} left out: no valid name, fingerprint or address", cfg.mesh_peers_path));
+    }
+    if shadow {
+        if mesh_wanted {
+            log("mesh: not in shadow mode (the Go daemon is the one in the mesh)");
+        }
+    } else if let Err(e) = &peers {
+        // (also without mesh_listen: whoever has such a file wants its peers to be told)
+        mesh_off(e);
     } else if mesh_wanted {
-        let mesh_off = |e: &str| {
-            log(&format!("mesh off: {e}"));
-            let _ = raw_outputs.clone().write(&sources::later::off("the mesh", &format!("it is off: {e}")));
-        };
         match crate::mesh::load_or_create(&cfg.mesh_dir) {
             Err(e) => mesh_off(&e),
             Ok(id) => {

@@ -175,9 +175,31 @@ while it lasts (`fim.json` remembers it over a restart):
 | A file or folder does not answer (a network drive, a dying disk) | `fim_look_hangs` | no change of a watched file is seen until it does; everything else goes on | the look has not come back after 5 minutes; told once an hour at most (another one within that hour is told at its end, if it still hangs), and the log says when it is back | see whether that drive answers; take what lies on it off the list |
 | Sarina's sessions, a vault or Limbo's log lie on something that does not answer | `source_look_hangs` | nothing new from there is seen until it does; everything else goes on | as for the watched files: after 5 minutes, once an hour at most, and the log says when it is back | see whether that drive answers |
 | heimdalld crashed, was killed, could not start one of its watches or the response to Limbo's guests, lost the reader of the DNS cache's names, or its loop stood still for 15 minutes and systemd ended it | `daemon_ended_unasked` | nothing was watched until systemd started it again | the file `running` beside the alert log is still there at the next start, and the heimdalld it names runs no more (not after a start of the computer; once an hour at most) | `journalctl -u heimdall -b`: `Failed with result 'watchdog'` means it stood still, `... could not start: ...` or `stopped reading ...` names what was missing |
+| A vault's folder is not there, or is no folder heimdalld may read (a link in its place is not followed) | `vault_missing` | no note in it is checked | opening it fails, at the start or after something changed above it; told once an hour at most, and the log says when it is back | put it back, or let heimdalld's user read it, or correct `vault_dirs`. If it is meant to be away (a disk that is not plugged in), nothing: see below |
+| The mesh's peers file is refused (not root's, writable by others, no valid JSON) or cannot be read, or an entry in it is no valid peer | `daemon_part_off` (`path` is `the mesh`) | nothing is sent to a peer and nothing received; of an invalid entry: that peer is left out | read at the start, also without `mesh_listen`. No such file is no error: there is no mesh | the alert names the file and the reason; `sudo heimdalld mesh list` shows who is in it. Then `sudo systemctl restart heimdall` |
+| A fault in heimdalld itself (a Rust panic) in one of the audits, or while the API answers somebody | `daemon_fault` (`path` says which) | that audit is missing until the next round (`package_audit_interval_hours`), or that one caller got no answer | the fault is caught; of the API told once an hour at most | report it, with the lines that say `panicked` in `journalctl -u heimdall -b` |
 
-`heimdalld scan` prints `heimdalld: warning: watched files: ...` for a watched file or folder it cannot read and exits 2, unless
-it found something (1).
+`heimdalld scan` prints `heimdalld: warning: watched files: ...` for a watched file or folder it cannot read, `... vault: ...` for a
+vault or a note it cannot read, and exits 2, unless it found something (1).
+
+### A vault that is missing (HEI-148, 2027-01-01)
+
+heimdalld does not ask again and again whether the folder is there. It watches the folders above it as far as they exist, and the
+kernel's list of what is mounted, and a second after a change there it looks at the vaults as at a start: every note that is new
+or changed since it was last read is checked. The same when a folder goes while heimdalld runs.
+
+- **A disk that is plugged in or mounted later**, also one on the network: the vault is found when it is mounted, wherever that is.
+  `vault_dirs` does not say that a vault lies on such a disk, so its absence is told like any other, and the alert names this
+  reason. If the disk is mounted right at the vault's own path, an empty folder is left there without it: that is a vault
+  without notes, and no alert.
+- **When the kernel cannot say it**, everything is looked at every 10 minutes instead: when heimdalld's user may not list the nearest
+  folder above (a home folder with mode 0711), or when a folder on the way is a link that leads nowhere yet.
+
+### Why a fault in the audits or the API does not end heimdalld
+
+A fault in the loop or in a watch ends heimdalld, and systemd starts it again: without them nothing would be watched. An audit
+that fails on a list would fail on it again at each start, and a caller of the API could end the whole watch again and again. So
+the fault ends the one audit or the one connection only: the other audits have their turn, and the next caller is answered.
 
 ### When threads, descriptors, memory, inotify watches or disk space are used up
 
