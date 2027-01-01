@@ -26,6 +26,7 @@ pub mod vault;
 use crate::event::Event;
 use crate::gotime::Time;
 use std::os::fd::BorrowedFd;
+use std::sync::mpsc::TryRecvError;
 use std::time::Instant;
 
 /// What a source hands the loop.
@@ -91,7 +92,16 @@ impl Source for Inbox {
     fn ready(&mut self, _now: Instant, out: &mut Vec<Msg>) {
         let mut buf = [0u8; 256];
         while matches!(rustix::io::read(&self.wake, &mut buf), Ok(n) if n > 0) {}
-        out.extend(self.rx.try_iter());
+        let before = out.len();
+        loop {
+            match self.rx.try_recv() {
+                Ok(m) => out.push(m),
+                // its thread is gone, by a fault that nobody caught: that ends the daemon as one on the loop does (systemd starts it
+                // again), where the closed pipe would wake the loop without a pause for ever
+                Err(TryRecvError::Disconnected) if out.len() == before => panic!("the thread of {} has ended", self.name),
+                Err(_) => return,
+            }
+        }
     }
     fn run(&mut self, _now: Instant, _out: &mut Vec<Msg>) {}
     fn stop(&mut self, out: &mut Vec<Msg>) {
@@ -119,6 +129,11 @@ pub trait Source {
     fn name(&self) -> &'static str;
     /// The descriptor the kernel wakes this source on, if any.
     fn fd(&self) -> Option<BorrowedFd<'_>> {
+        None
+    }
+    /// The kernel's list of what is mounted, when a change there is to wake this source too (only a source on a thread of its own
+    /// is asked: `beside`).
+    fn mounts(&self) -> Option<BorrowedFd<'_>> {
         None
     }
     /// When it next wants to run without being woken; None: only when woken.
@@ -228,6 +243,23 @@ mod tests {
             assert_ne!(t, file_time(if secs > 0 { secs - 1 } else { secs + 1 }, 999_999_999), "{secs}");
         }
         assert_eq!(file_time(last, 5), Time::from_unix(last, 5));
+    }
+
+    /// HEI-148: what it still sent comes first; then it is a fault, and no pipe that wakes the loop for ever.
+    #[test]
+    fn a_thread_that_is_gone_ends_the_daemon() {
+        let (mut inbox, to) = Inbox::new("made-up").unwrap();
+        let mut ready = || {
+            let mut out = Vec::new();
+            inbox.ready(Instant::now(), &mut out);
+            out.len()
+        };
+        assert_eq!(ready(), 0);
+        to.send(Msg::Log("the last word".into()));
+        drop(to);
+        assert_eq!(ready(), 1);
+        let fault = std::panic::catch_unwind(std::panic::AssertUnwindSafe(ready)).unwrap_err();
+        assert_eq!(fault.downcast_ref::<String>().unwrap(), "the thread of made-up has ended");
     }
 
     #[test]

@@ -127,9 +127,9 @@ fn run(args: &[String]) -> i32 {
     // an audit checks every note, remembering nothing
     if !cfg.vault_dirs.is_empty() {
         let mut vw = sources::vault::Watcher::new(cfg.vault_dirs.clone(), "");
-        let (events, _) = vw.scan();
-        for i in std::mem::take(&mut vw.issues) {
-            eprintln!("heimdalld: warning: vault: {i}");
+        let events = vw.scan();
+        for g in &vw.gone {
+            eprintln!("heimdalld: warning: vault: {}", sources::go_path_error(g.op, &g.root, &g.why));
             incomplete = true;
         }
         if let Some(e) = &vw.missed {

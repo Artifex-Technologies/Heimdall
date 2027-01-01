@@ -195,12 +195,11 @@ fn vault_and_fim_state() {
     std::fs::write(format!("{d}/v/notes/.obsidian/x.md"), "skipped").unwrap();
     let state = format!("{d}/vault.json");
     let mut w = vault::Watcher::new(vec![format!("{d}/v")], &state);
-    let (evs, dirs) = w.scan();
+    let evs = w.scan();
     assert_eq!(evs.len(), 1);
     assert_eq!(evs[0].f("note"), "notes/a.md");
-    assert_eq!(dirs.len(), 2);
     let mut again = vault::Watcher::new(vec![format!("{d}/v")], &state);
-    assert!(again.scan().0.is_empty(), "the hashes kept: nothing new");
+    assert!(again.scan().is_empty(), "the hashes kept: nothing new");
 
     let file = format!("{d}/watched");
     std::fs::write(&file, "x").unwrap();

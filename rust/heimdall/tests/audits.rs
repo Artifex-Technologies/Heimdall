@@ -5,7 +5,7 @@
 #[path = "../../testing/program.rs"]
 mod testing;
 
-use heimdall::audit::{gametime, hardening, kernel, pkg, vercmp};
+use heimdall::audit::{gametime, hardening, kernel, pkg, vercmp, Audits};
 use heimdall::event::Event;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -244,4 +244,38 @@ fn a_bulletin_is_reported_with_its_sentence() {
     assert!(w.poll().unwrap().is_empty(), "once");
     install("1.1.0-7");
     assert!(w.poll().unwrap().is_empty(), "quiet after the update");
+}
+
+/// HEI-148: a fault in one audit is told, the others have their turn, and the next round has all of them. (The made-up fault is in
+/// what takes the first word of the package audit.)
+#[test]
+fn a_fault_in_one_audit_is_told_and_keeps_none_of_the_others() {
+    use heimdall::sources::Msg;
+    let d = tmp("fault");
+    for list in ["tracker", "kernels"] {
+        std::fs::write(format!("{d}/{list}"), "no list").unwrap();
+    }
+    let all = Audits {
+        packages: Some(pkg::Watcher { tracker_path: format!("{d}/tracker"), pacman_db: d.clone(), state_path: String::new() }),
+        kernel: Some(kernel::Watcher {
+            list_path: format!("{d}/kernels"),
+            modules_dir: d.clone(),
+            state_path: String::new(),
+            running: String::new(),
+        }),
+        hardening: None,
+        every: std::time::Duration::from_secs(6 * 3600),
+        gate: gametime::Gate { path: "/nonexistent/gametime".into(), ..Default::default() },
+    };
+    let (_go_on, stop) = std::sync::mpsc::channel();
+    let (mut said, mut fault) = (Vec::new(), true);
+    let mut send = |m: Msg| match m {
+        Msg::Log(_) if std::mem::take(&mut fault) => panic!("a fault, on purpose"),
+        Msg::Log(l) => said.push(l.split(':').next().unwrap().to_string()),
+        Msg::Issue(i) => said.push(format!("{} {}, again in {}", i.code, i.path, i.detail.rsplit(' ').next().unwrap())),
+        m => panic!("{m:?}"),
+    };
+    assert!(all.round(&stop, &mut send) && all.round(&stop, &mut send));
+    assert_eq!(said, ["daemon_fault the package audit, again in 6h0m0s", "kernel audit", "package audit", "kernel audit"]);
+    std::fs::remove_dir_all(&d).unwrap();
 }

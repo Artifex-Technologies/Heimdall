@@ -24,6 +24,8 @@ struct Made {
     table: Mutex<String>,
     ring: Arc<Mutex<heimdall::alert::Ring>>,
     incidents: Arc<Mutex<heimdall::correlate::State>>,
+    /// The codes of the alerts about the API itself.
+    told: Arc<Mutex<Vec<String>>>,
 }
 
 impl Made {
@@ -43,18 +45,23 @@ impl Made {
         access.sockets = Sockets::Tables(vec![format!("{dir}/tcp")]);
         let ring = Arc::new(Mutex::new(heimdall::alert::Ring::new(500)));
         let incidents = Arc::default();
+        let told = Arc::<Mutex<Vec<String>>>::default();
+        let tells = told.clone();
         let api = Api {
             ring: ring.clone(),
             incidents: Arc::clone(&incidents),
             reviewer: Some(Mutex::new(Default::default())),
             grants: None,
             access: Some(access),
-            alerts: Box::new(|a| assert!(!a.summary.contains("instruction override"), "(meant to be) the end of one connection")),
+            alerts: Box::new(move |a| {
+                assert!(!a.summary.contains("instruction override"), "(meant to be) the end of one connection");
+                tells.lock().unwrap().extend(a.fields.get("error_code").cloned());
+            }),
             files: files(&dir),
             minutes: None,
         };
         let addr = serve("127.0.0.1:0", api).unwrap();
-        Made { dir, addr, table: Mutex::new("head\n".into()), ring, incidents }
+        Made { dir, addr, table: Mutex::new("head\n".into()), ring, incidents, told }
     }
 
     /// A connection that is `uid`'s by the table.
@@ -329,7 +336,7 @@ fn a_client_that_has_said_all_is_answered() {
     assert_eq!(status(&rest(&mut s)), "200");
 }
 
-/// A panic ends its own connection: the next caller is answered, and no place is lost.
+/// A panic ends its own connection: the next caller is answered, and no place is lost. It is told, once an hour (HEI-148).
 #[test]
 fn a_panic_ends_one_connection() {
     let m = Made::new("panic", |_| Files::default());
@@ -339,6 +346,7 @@ fn a_panic_ends_one_connection() {
     }
     let (r, _) = m.ask(OWNER, "POST", "/v1/review", r#"{"kind":"memory","text":"the owner likes tea"}"#);
     assert!(r.ends_with("{\"decision\":\"allow\"}\n"), "{r}");
+    assert_eq!(*m.told.lock().unwrap(), ["daemon_fault"]);
 }
 
 /// A draft may take YARA-X's checker half a minute: one of an account at a time, and everything else is answered meanwhile.

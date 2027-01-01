@@ -237,6 +237,49 @@ fn a_caller_of_the_api_that_gets_no_thread_is_told_so() {
     assert_eq!(told(&alerts, r#""error_code":"api_no_thread""#), 1, "{alerts:?}");
 }
 
+/// HEI-148: a fault in the thread that takes the connections in (here in what hears that there is no thread for one) ends that
+/// connection and is told; the next one is answered.
+#[test]
+fn a_fault_where_the_api_takes_connections_in_is_told_and_ends_one() {
+    use std::io::{Read, Write};
+    if !alone("a_fault_where_the_api_takes_connections_in_is_told_and_ends_one") {
+        return;
+    }
+    let alerts = Lines::default();
+    let a = alerts.clone();
+    let api = heimdall::api::Api {
+        ring: Arc::new(Mutex::new(heimdall::alert::Ring::new(10))),
+        incidents: Default::default(),
+        reviewer: None,
+        grants: None,
+        access: None,
+        alerts: Box::new(move |x: Alert| {
+            assert_ne!(x.fields["error_code"], "api_no_thread", "a fault, on purpose");
+            a.lock().unwrap().push(x.to_json());
+        }),
+        files: Default::default(),
+        minutes: None,
+    };
+    let at = heimdall::api::serve("127.0.0.1:0", api).unwrap();
+    let ask = || {
+        let mut answer = String::new();
+        if let Ok(mut s) = std::net::TcpStream::connect(at) {
+            let _ = s.write_all(b"GET /healthz HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+            let _ = s.read_to_string(&mut answer);
+        }
+        answer
+    };
+    threads_of(512 << 10, false); // (as the API's)
+    ask();
+    threads(true);
+    let until = Instant::now() + Duration::from_secs(20);
+    while told(&alerts, r#""error_code":"daemon_fault""#) == 0 && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(told(&alerts, r#""path":"the status API""#), 1, "{alerts:?}");
+    assert!(ask().starts_with("HTTP/1.1 200 "));
+}
+
 #[test]
 fn tailscale_is_asked_the_next_time_when_there_is_no_thread_for_it() {
     use heimdall::sources::{tailscale, Msg, Source};

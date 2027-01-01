@@ -14,9 +14,10 @@ pub mod pkg;
 pub mod report;
 pub mod vercmp;
 
-use crate::sources::{Msg, Source};
+use crate::sources::later::{CODE_FAULT, FAULT_REMEDY};
+use crate::sources::{Inbox, Issue, Msg, Source};
 use std::collections::{BTreeMap, BTreeSet};
-use std::os::fd::{AsFd, BorrowedFd, FromRawFd, OwnedFd};
+use std::os::fd::{BorrowedFd, FromRawFd, OwnedFd};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -88,35 +89,40 @@ impl Audits {
 
     /// One round: each audit after the game-time gate lets it go. False when told to stop while waiting.
     pub fn round(&self, stop: &mpsc::Receiver<()>, send: &mut dyn FnMut(Msg)) -> bool {
-        if let Some(w) = &self.packages {
-            if !self.gate.wait(stop, "the package audit", send) {
+        self.packages.as_ref().is_none_or(|w| self.one("the package audit", stop, send, &|| w.poll()))
+            && self.kernel.as_ref().is_none_or(|w| self.one("the kernel audit", stop, send, &|| w.poll()))
+            && self.hardening.as_ref().is_none_or(|w| self.one("the hardening checks", stop, send, &|| Ok(w.poll())))
+    }
+
+    /// One audit of a round. A fault in it is told, and the next round tries it again; the others have theirs all the same.
+    fn one(&self, job: &str, stop: &mpsc::Receiver<()>, send: &mut dyn FnMut(Msg), poll: &dyn Fn() -> Found) -> bool {
+        let went = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            if !self.gate.wait(stop, job, send) {
                 return false;
             }
-            match w.poll() {
+            match poll() {
                 Ok(evs) => evs.into_iter().for_each(|e| send(Msg::Event(e))),
-                Err(e) if !e.not_exist => send(Msg::Log(format!("package audit: {e}"))),
+                Err(e) if !e.not_exist => send(Msg::Log(format!("{}: {e}", job.trim_start_matches("the ")))),
                 Err(_) => {}
             }
-        }
-        if let Some(w) = &self.kernel {
-            if !self.gate.wait(stop, "the kernel audit", send) {
-                return false;
-            }
-            match w.poll() {
-                Ok(evs) => evs.into_iter().for_each(|e| send(Msg::Event(e))),
-                Err(e) if !e.not_exist => send(Msg::Log(format!("kernel audit: {e}"))),
-                Err(_) => {}
-            }
-        }
-        if let Some(w) = &self.hardening {
-            if !self.gate.wait(stop, "the hardening checks", send) {
-                return false;
-            }
-            w.poll().into_iter().for_each(|e| send(Msg::Event(e)));
-        }
-        true
+            true
+        }));
+        went.unwrap_or_else(|_| {
+            send(Msg::Issue(Issue {
+                code: CODE_FAULT.into(),
+                path: job.into(),
+                detail: format!(
+                    "a fault in heimdalld ended it before it was done: what it looks for may be missing until it is tried again in {}",
+                    crate::gotext::duration(self.every.as_nanos() as i64)
+                ),
+                remedy: FAULT_REMEDY.into(),
+            }));
+            true
+        })
     }
 }
+
+type Found = Result<Vec<crate::event::Event>, AuditError>;
 
 pub(crate) fn pipe() -> std::io::Result<(OwnedFd, OwnedFd)> {
     let mut fds = [0 as libc::c_int; 2];
@@ -129,24 +135,20 @@ pub(crate) fn pipe() -> std::io::Result<(OwnedFd, OwnedFd)> {
     }
 }
 
-/// The audit thread's end on the daemon's loop: woken by the pipe, it hands on what the thread sent.
+/// The audit thread's end on the daemon's loop.
 pub struct AuditSource {
-    rx: mpsc::Receiver<Msg>,
-    wake: OwnedFd,
+    inbox: Inbox,
     stop: Option<mpsc::Sender<()>>,
 }
 
 impl AuditSource {
     /// Starts the thread: a round at once, then one every `audits.every` after the last ended, until the daemon stops.
     pub fn start(audits: Audits) -> std::io::Result<AuditSource> {
-        let (r, w) = pipe()?;
-        let (tx, rx) = mpsc::channel::<Msg>();
+        let (inbox, outbox) = Inbox::new("audits")?;
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
         std::thread::Builder::new().name("audits".into()).spawn(move || {
             let mut send = |m: Msg| {
-                if tx.send(m).is_ok() {
-                    let _ = rustix::io::write(&w, &[1]); // a full pipe already wakes the loop
-                }
+                outbox.send(m);
             };
             loop {
                 if !audits.round(&stop_rx, &mut send) {
@@ -163,29 +165,27 @@ impl AuditSource {
                 }
             }
         })?;
-        Ok(AuditSource { rx, wake: r, stop: Some(stop_tx) })
+        Ok(AuditSource { inbox, stop: Some(stop_tx) })
     }
 }
 
 impl Source for AuditSource {
     fn name(&self) -> &'static str {
-        "audits"
+        self.inbox.name()
     }
     fn fd(&self) -> Option<BorrowedFd<'_>> {
-        Some(self.wake.as_fd())
+        self.inbox.fd()
     }
     fn due(&self) -> Option<Instant> {
         None
     }
-    fn ready(&mut self, _now: Instant, out: &mut Vec<Msg>) {
-        let mut buf = [0u8; 256];
-        while matches!(rustix::io::read(&self.wake, &mut buf), Ok(n) if n > 0) {}
-        out.extend(self.rx.try_iter());
+    fn ready(&mut self, now: Instant, out: &mut Vec<Msg>) {
+        self.inbox.ready(now, out);
     }
     fn run(&mut self, _now: Instant, _out: &mut Vec<Msg>) {}
     fn stop(&mut self, out: &mut Vec<Msg>) {
         // the thread ends at its next wait; an audit in the middle of a read is simply left (the process ends), as in Go
         self.stop.take();
-        out.extend(self.rx.try_iter());
+        self.inbox.stop(out);
     }
 }

@@ -653,9 +653,9 @@ I game and run a local AI model on the same computer, and want every bit of it f
 heimdalld's 0.95 % of a core and 71 MB went on my PC; these are the fixes in the Go code, and the design the Rust port keeps.
 
 - **Event-driven where the kernel can say what changed.** Sarina's sessions (inotify, a full look every 10 minutes), vault
-  notes (inotify), the journal (one `journalctl --follow`, `fwsource`). Polling is left only where nothing can tell
-  (`/proc/net`, `/proc/meminfo`, the FIM list), each at its interval, and `/proc/net/tcp{,6}` is read once for all three
-  network watchers (`netsource.Tables`).
+  notes (inotify, also for a vault whose folder comes later), the journal (one `journalctl --follow`, `fwsource`). Polling is
+  left only where nothing can tell (`/proc/net`, `/proc/meminfo`, the FIM list), each at its interval, and `/proc/net/tcp{,6}`
+  is read once for all three network watchers (`netsource.Tables`).
 - **Work only for what is new.** A socket's owner is looked for once (`ConnWatcher.owned`); a session file is read only when
   it changed; the state files are written only when something changed.
 - **Big read-only data is mapped, not copied.** The IP databases are `mmap`ed read-only (`ipintel.Open`): the pages a lookup
