@@ -1,8 +1,12 @@
 //! The two commands as Minos, Settings and a person run them: arguments, output, exit codes. Each runs in a made-up home.
 
+#[path = "../../testing/program.rs"]
+mod testing;
+
 use heimdall_privacy::samples;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use testing::program;
 
 fn home(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("heimdall-privacy-cli-{}-{name}", std::process::id()));
@@ -99,22 +103,19 @@ fn fileguard_command() {
 /// followed while it runs.
 #[test]
 fn fileguard_watch_notices_a_finished_download() {
-    use std::os::unix::fs::PermissionsExt;
     let h = home("watch");
     let stubs = h.join("stubs");
     std::fs::create_dir_all(&stubs).unwrap();
     let log = h.join("notices.log");
     let stub = stubs.join("notify-send");
-    std::fs::write(
+    program(
         &stub,
         format!(
             "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done >> '{}'\necho '--' >> '{}'\necho dismiss\n",
             log.display(),
             log.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let dl = h.join("Downloads");
     std::fs::create_dir_all(&dl).unwrap();
     let mut child = cmd(env!("CARGO_BIN_EXE_heimdall-fileguard"), &h)
@@ -175,16 +176,12 @@ fn eicar() -> Vec<u8> {
 /// A clamscan stand-in first on PATH: EICAR (put together at run time) is Eicar-Test-Signature, "STOP-AT-LIMIT" a file
 /// ClamAV did not read to its end, anything else OK.
 fn clam_stub(h: &Path) -> String {
-    use std::os::unix::fs::PermissionsExt;
     let stubs = h.join("stubs");
     std::fs::create_dir_all(&stubs).unwrap();
     let p = stubs.join("clamscan");
-    std::fs::write(
-        &p,
+    program(&p,
         "#!/bin/sh\nseen=\nfor a in \"$@\"; do\n  [ -n \"$seen\" ] || { [ \"$a\" = -- ] && seen=1; continue; }\n  if grep -q EICAR-STANDARD \"$a\"; then echo \"$a: Eicar-Test-Signature FOUND\"; elif grep -q STOP-AT-LIMIT \"$a\"; then echo \"$a: Heuristics.Limits.Exceeded.MaxFileSize FOUND\"; else echo \"$a: OK\"; fi\ndone\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     format!("{}:/usr/bin:/bin", stubs.display())
 }
 
@@ -812,15 +809,12 @@ fn a_disk_with_too_little_room() {
 /// is followed.
 #[test]
 fn fileguard_watch_checks_the_persons_folders() {
-    use std::os::unix::fs::PermissionsExt;
     let h = home("watch-folders");
     let stubs = h.join("stubs");
     std::fs::create_dir_all(&stubs).unwrap();
     let log = h.join("notices.log");
     let stub = stubs.join("notify-send");
-    std::fs::write(&stub, format!("#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done >> '{}'\necho dismiss\n", log.display()))
-        .unwrap();
-    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    program(&stub, format!("#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done >> '{}'\necho dismiss\n", log.display()));
     let docs = h.join("Documents");
     let dl = h.join("Downloads");
     std::fs::create_dir_all(&docs).unwrap();

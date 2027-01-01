@@ -14,6 +14,9 @@
 pub mod intel_data;
 pub mod wifi;
 
+#[path = "../../../testing/program.rs"]
+mod testing;
+
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -23,6 +26,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
+use testing::program;
 
 pub fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
@@ -320,8 +324,7 @@ impl Root {
     /// A fake tool in /usr/bin (over the real one, if any): the shell script given, after a line recording the call.
     pub fn tool(&self, name: &str, script: &str) -> &Root {
         let p = self.fakes.join(name);
-        std::fs::write(&p, format!("#!/bin/sh\nprintf '%s\\n' \"$(basename \"$0\") $*\" >> /.fake-calls\n{script}")).unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        program(&p, format!("#!/bin/sh\nprintf '%s\\n' \"$(basename \"$0\") $*\" >> /.fake-calls\n{script}"));
         self
     }
 

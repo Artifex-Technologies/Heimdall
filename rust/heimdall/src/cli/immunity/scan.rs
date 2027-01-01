@@ -538,13 +538,13 @@ pub fn run(c: &ClamAv, files: &[Vec<u8>], st: &mut State) -> Vec<ScanResult> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::program;
 
     /// A scanner that says `script`, asked about two files.
     fn answers(name: &str, script: &str) -> Vec<Result<String, String>> {
         let _open = crate::cli::apart::FORKS.write().unwrap_or_else(|p| p.into_inner());
         let bin = std::env::temp_dir().join(format!("heimdall-{name}-{}", std::process::id()));
-        std::fs::write(&bin, format!("#!/bin/sh\n{script}\n")).unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        program(&bin, format!("#!/bin/sh\n{script}\n"));
         let said = ClamAv { bin: bin.display().to_string() }.answers(&[b"/x/one".to_vec(), b"/x/two".to_vec()]);
         std::fs::remove_file(&bin).unwrap();
         said
@@ -597,8 +597,7 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         let bin = d.join("clamdscan");
         let script = "#!/bin/sh\nv=\nfor a in \"$@\"; do\n  case \"$a\" in --verbose) v=1 ;; --*) ;;\n    *excluded*) [ -z \"$v\" ] || echo \"$a: Excluded\"; echo \"$a: OK\" ;;\n    *) echo \"$a: OK\" ;;\n  esac\ndone\n";
-        std::fs::write(&bin, script).unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        program(&bin, script);
         for f in ["clean", "excluded"] {
             std::fs::write(d.join(f), "fine").unwrap();
         }

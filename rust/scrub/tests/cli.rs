@@ -1,8 +1,12 @@
 //! heimdall-scrub as Minos and Settings run it: the output lines, the exit codes, and never writing over a file.
 //! Needs ffmpeg and ffprobe for the scrubbing itself; without them those parts are skipped (the refusals still run).
 
+#[path = "../../testing/program.rs"]
+mod testing;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use testing::program;
 
 fn bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_heimdall-scrub"))
@@ -115,8 +119,7 @@ fn a_copy_is_made_where_there_are_no_hard_links() {
                 let ffmpeg = tools.join("ffmpeg");
                 // the last run of ffmpeg makes the copy; the name is taken while it works
                 let script = format!("#!/bin/sh\n: > '{}'\nPATH=/usr/bin:/bin exec ffmpeg \"$@\"\n", out.display());
-                std::fs::write(&ffmpeg, script).unwrap();
-                std::fs::set_permissions(&ffmpeg, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+                program(&ffmpeg, script);
                 cmd.env("PATH", format!("{}:/usr/bin:/bin", tools.display()));
             }
             let r = cmd.output().unwrap();

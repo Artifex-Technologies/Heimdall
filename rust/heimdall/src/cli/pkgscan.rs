@@ -984,6 +984,7 @@ pub fn list(dir: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::program;
 
     fn tmp(name: &str) -> String {
         let d = std::env::temp_dir().join(format!("heimdall-pkgscan-{name}-{}", std::process::id()));
@@ -1078,8 +1079,7 @@ mod tests {
         let script = format!(
             "#!/bin/sh\necho '/x/big: {limit}'\necho '/x/big: Virus(es) detected ERROR'\necho '/x/bad: Eicar-Signature FOUND'\necho '/x/bad: Virus(es) detected ERROR'\necho '/x/both: {limit}'\necho '/x/both: Eicar-Signature FOUND'\necho '/x/both: Virus(es) detected ERROR'\necho '/x/back: Eicar-Signature FOUND'\necho '/x/back: {limit}'\n"
         );
-        std::fs::write(&bin, script).unwrap();
-        std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        program(&bin, script);
         let known = ["/x/big", "/x/bad", "/x/both", "/x/back"].map(|p| (p.to_string(), 0));
         let (v, _, _) = scan_list(&bin, false, "/nonexistent", &BTreeMap::from(known), Duration::from_secs(60));
         let found = Verdict::Found("Eicar-Signature".into());
@@ -1097,8 +1097,7 @@ mod tests {
         let script = format!(
             "#!/bin/sh\ncase \"$*\" in *--verbose*) echo '/x/a: Excluded' ;; esac\necho '/x/a: OK'\necho '{link}: OK'\necho '/x/b: OK'\n"
         );
-        std::fs::write(&bin, script).unwrap();
-        std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        program(&bin, script);
         let known = ["/x/a", "/x/b", &link].map(|p| (p.to_string(), 0));
         let (v, _, _) = scan_list(&bin, true, "/nonexistent", &BTreeMap::from(known), Duration::from_secs(60));
         assert_eq!(v["/x/a"], Verdict::Error(EXCLUDED.into()));
@@ -1111,8 +1110,7 @@ mod tests {
     fn clamav_is_stopped_at_the_time_cap() {
         let d = tmp("cap");
         let bin = format!("{d}/clamscan");
-        std::fs::write(&bin, "#!/bin/sh\necho '/x/a: OK'\nexec sleep 30\n").unwrap();
-        std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        program(&bin, "#!/bin/sh\necho '/x/a: OK'\nexec sleep 30\n");
         let known = BTreeMap::from([("/x/a".to_string(), 0), ("/x/b".to_string(), 0)]);
         let t = Instant::now();
         let (v, finished, _) = scan_list(&bin, false, "/nonexistent", &known, Duration::from_millis(500));

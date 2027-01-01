@@ -42,16 +42,15 @@ pub fn playing() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::program;
 
     #[test]
     fn the_tool_decides() {
-        use std::os::unix::fs::PermissionsExt;
         let d = std::env::temp_dir().join(format!("heimdall-gametime-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         for (code, want) in [(0, true), (1, false), (3, false)] {
             let t = d.join(format!("tool{code}"));
-            std::fs::write(&t, format!("#!/bin/sh\n[ \"$1\" = status ] && exit {code}\nexit 9\n")).unwrap();
-            std::fs::set_permissions(&t, std::fs::Permissions::from_mode(0o755)).unwrap();
+            program(&t, format!("#!/bin/sh\n[ \"$1\" = status ] && exit {code}\nexit 9\n"));
             assert_eq!(playing_with(&t), want, "exit {code}");
         }
         assert!(!playing_with(&d.join("missing")), "no tool: no game");
