@@ -1,12 +1,16 @@
 //! The API's connections (HEI-122, HEI-123): whose each is, and that nobody keeps anybody else waiting. The accounts are
 //! made up: each client's row is written into a table laid out as the kernel's before it connects.
 
+#[path = "../../testing/program.rs"]
+mod testing;
+
 use heimdall::api::{serve, Access, Api, Files, Sockets};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::os::fd::FromRawFd;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use testing::program;
 
 const OWNER: u32 = 700_001;
 const SECOND: u32 = 700_002;
@@ -349,11 +353,9 @@ fn a_panic_ends_one_connection() {
 #[test]
 fn a_draft_that_is_checked_holds_nothing_up() {
     let m = Made::new("draft", |d| {
-        use std::os::unix::fs::PermissionsExt;
         std::fs::create_dir(format!("{d}/immunity")).unwrap();
         std::fs::write(format!("{d}/immunity/immunity.json"), format!("[{{\"sha256\":\"{}\"}}]", "ab".repeat(32))).unwrap();
-        std::fs::write(format!("{d}/check"), "#!/bin/sh\ncat >/dev/null\nsleep 2\necho '{\"ok\":true}'\n").unwrap();
-        std::fs::set_permissions(format!("{d}/check"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        program(format!("{d}/check"), "#!/bin/sh\ncat >/dev/null\nsleep 2\necho '{\"ok\":true}'\n");
         Files {
             immunity_dir: Some(format!("{d}/immunity")),
             rule_drafts: Some(format!("{d}/drafts.json")),

@@ -456,6 +456,7 @@ fn no_answer(out: &crate::intake::Output) -> Clam {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::program;
 
     #[test]
     fn answers_are_read() {
@@ -478,15 +479,13 @@ mod tests {
     /// which names a virus where none was found; a real find can come before or after either (HEI-117).
     #[test]
     fn two_answers_about_one_file_count_as_the_worse_one() {
-        use std::os::unix::fs::PermissionsExt;
         let d = std::env::temp_dir().join(format!("heimdall-clamav-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         // answers each file with the file's own lines
         let prog = d.join("clamscan");
         let script = "#!/bin/sh\nseen=\nfor a in \"$@\"; do\n  [ -n \"$seen\" ] || { [ \"$a\" = -- ] && seen=1; continue; }\n  while IFS= read -r l; do echo \"$a: $l\"; done < \"$a\"\ndone\n";
-        std::fs::write(&prog, script).unwrap();
-        std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+        program(&prog, script);
         let (limit, virus) = ("Heuristics.Limits.Exceeded.MaxFileSize FOUND", "Virus(es) detected ERROR");
         let ask = |lines: &[&str]| {
             let f = d.join("file");
@@ -520,7 +519,6 @@ mod tests {
     /// its standard input, which clamd scans and names "fd[N]". Before it reads, it moves the file `next` over `name`. A file
     /// `says` holds what it does instead.
     fn fake_clamdscan(d: &Path) -> Scanner {
-        use std::os::unix::fs::PermissionsExt;
         let prog = d.join("clamdscan");
         let script = r#"#!/bin/sh
 cd "${0%/*}" || exit 2
@@ -538,8 +536,7 @@ for a in "$@"; do
   esac
 done
 "#;
-        std::fs::write(&prog, script).unwrap();
-        std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+        program(&prog, script);
         Scanner { prog: Some(prog), daemon: true, limits: OURS }
     }
 
@@ -617,7 +614,6 @@ done
     /// 200 were handed over to a start (HEI-142).
     #[test]
     fn many_files_are_few_starts_and_one_it_breaks_on_costs_the_others_nothing() {
-        use std::os::unix::fs::PermissionsExt;
         let d = dir("many");
         let prog = d.join("clamscan");
         let script = r#"#!/bin/bash
@@ -628,8 +624,7 @@ for a in "$@"; do
   case "$w" in BREAK) kill -SEGV $$;; BAD) echo "$a: Win.Trojan.Agent-1 FOUND";; *) echo "$a: OK";; esac
 done
 "#;
-        std::fs::write(&prog, script).unwrap();
-        std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+        program(&prog, script);
         let files: Vec<PathBuf> = (0..900).map(|i| d.join(format!("{i}"))).collect();
         for (i, f) in files.iter().enumerate() {
             std::fs::write(f, if i == 700 { "BAD\n" } else { "fine\n" }).unwrap();

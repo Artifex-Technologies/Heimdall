@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::extract::tests::{build, Raw};
+use crate::testing::program;
 
 fn dir(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("heimdall-scan-{}-{name}", std::process::id()));
@@ -18,7 +19,6 @@ pub fn eicar() -> Vec<u8> {
 /// A clamscan stand-in: EICAR is Eicar-Test-Signature, "BIGBIG" stops at a limit, "PUAPUA" is a possibly unwanted program,
 /// anything else is OK. It writes its arguments to `log`.
 pub fn fake_clamscan(d: &Path) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let p = d.join("clamscan");
     let script = format!(
         r#"#!/bin/sh
@@ -35,8 +35,7 @@ exit 0
 "#,
         log = d.join("clamscan.log").display()
     );
-    std::fs::write(&p, script).unwrap();
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    program(&p, script);
     p
 }
 

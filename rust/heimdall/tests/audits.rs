@@ -2,11 +2,15 @@
 //! comparison, CVSS scores, kernel versions, the package, kernel and hardening watchers over the same file trees step by step
 //! (events and the state files byte for byte), and the game-time tool's answers.
 
+#[path = "../../testing/program.rs"]
+mod testing;
+
 use heimdall::audit::{gametime, hardening, kernel, pkg, vercmp, Audits};
 use heimdall::event::Event;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
+use testing::program;
 
 fn fixture() -> Value {
     let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/parity/audits.json");
@@ -197,8 +201,7 @@ fn the_game_time_answers_are_read_as_go_reads_them() {
     for (i, c) in fx["gametime"].as_array().unwrap().iter().enumerate() {
         let tool = format!("{dir}/tool{i}");
         std::fs::write(format!("{tool}.out"), base64(c["stdout"].as_str().unwrap_or(""))).unwrap();
-        std::fs::write(&tool, format!("#!/bin/sh\ncat \"$0.out\"\nexit {}\n", c["exit"])).unwrap();
-        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        program(&tool, format!("#!/bin/sh\ncat \"$0.out\"\nexit {}\n", c["exit"]));
         let g = gametime::Gate { path: tool, retry: std::time::Duration::ZERO };
         let (playing, reason) = g.playing();
         assert_eq!(playing, c["playing"].as_bool().unwrap(), "case {i}");

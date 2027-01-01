@@ -14,6 +14,9 @@ pub mod api;
 pub mod aside;
 pub mod attack;
 pub mod audit;
+#[cfg(test)]
+#[path = "../../testing/program.rs"]
+mod testing;
 // (commands of a few seconds; those that look as root at what others left switch it on again)
 #[allow(clippy::disallowed_methods)]
 pub mod cli;
