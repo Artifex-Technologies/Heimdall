@@ -639,11 +639,18 @@ fn start_limited(dir: &str, files: u64, log: &str) -> Daemon {
     c.args(["run", "--config", &format!("{dir}/config.json")]).env("HEIMDALL_IMMUNITY_DIR", format!("{dir}/immunity"));
     c.stdout(Stdio::null()).stderr(std::fs::File::create(log).unwrap());
     let limit = libc::rlimit { rlim_cur: files, rlim_max: files };
-    // SAFETY: one system call between fork and exec, with a value of its own
+    // What this test was started with stays out of it, or the limit would leave fewer: under `flock` the lock's file is open, and with
+    // only one left the daemon's SIGTERM descriptor takes that, so it cannot leave word that it ran (HEI-151).
+    // SAFETY: two system calls between fork and exec, with values of their own
     unsafe {
-        c.pre_exec(move || match libc::setrlimit(libc::RLIMIT_NOFILE, &limit) {
-            0 => Ok(()),
-            _ => Err(std::io::Error::last_os_error()),
+        c.pre_exec(move || {
+            let done = libc::close_range(3, libc::c_uint::MAX, libc::CLOSE_RANGE_CLOEXEC as libc::c_int) == 0
+                && libc::setrlimit(libc::RLIMIT_NOFILE, &limit) == 0;
+            if done {
+                Ok(())
+            } else {
+                Err(std::io::Error::last_os_error())
+            }
         })
     };
     Daemon(Some(c.spawn().unwrap()))
