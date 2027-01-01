@@ -434,3 +434,67 @@ fn a_fault_while_sending_does_not_end_the_sender() {
     assert!(told[0].summary.contains("kept alerts from being sent to peer "), "{}", told[0].summary);
     std::fs::remove_dir_all(&tmp).unwrap();
 }
+
+/// A connection to this port of 127.0.0.1 that comes from another address of this computer.
+fn connect_from(last: u8, port: u16) -> std::net::TcpStream {
+    use std::os::fd::{AsRawFd, FromRawFd};
+    let at = |ip: [u8; 4], port: u16| libc::sockaddr_in {
+        sin_family: libc::AF_INET as libc::sa_family_t,
+        sin_port: port.to_be(),
+        sin_addr: libc::in_addr { s_addr: u32::from_ne_bytes(ip) },
+        sin_zero: [0; 8],
+    };
+    let (from, to) = (at([127, 0, 0, last], 0), at([127, 0, 0, 1], port));
+    let len = std::mem::size_of_val(&from) as libc::socklen_t;
+    // SAFETY: a new socket of our own, and two addresses of the length given
+    unsafe {
+        let s = libc::socket(libc::AF_INET, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0);
+        assert!(s >= 0);
+        let s = std::net::TcpStream::from_raw_fd(s);
+        assert_eq!(libc::bind(s.as_raw_fd(), std::ptr::from_ref(&from).cast(), len), 0);
+        assert_eq!(libc::connect(s.as_raw_fd(), std::ptr::from_ref(&to).cast(), len), 0);
+        s
+    }
+}
+
+/// HEI-152: whoever connects again and again from one address does not keep a peer out, wherever that calls from; with many addresses,
+/// not one that calls from the address it is enrolled with.
+#[test]
+fn whoever_takes_the_places_does_not_keep_the_peers_out() {
+    let tmp = std::env::temp_dir().join(format!("heimdall-mesh-places-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let d = |n: &str| tmp.join(n).to_string_lossy().into_owned();
+    let (me, lab) = (mesh::load_or_create(&d("me")).unwrap(), mesh::load_or_create(&d("lab")).unwrap());
+    let (port, nobody) = free_ports();
+    let enrolled_at = |ip: &str| {
+        peers_file(&d("peers.json"), &lab.fingerprint, nobody);
+        let text = std::fs::read_to_string(d("peers.json")).unwrap();
+        std::fs::write(d("peers.json"), text.replace("127.0.0.1:", &format!("{ip}:"))).unwrap();
+    };
+    enrolled_at("127.0.0.99");
+    let node = Node {
+        id: me.clone(),
+        peers_path: d("peers.json"),
+        listen: format!("127.0.0.1:{port}"),
+        min_severity: "warning".into(),
+        out: Arc::new(|_| ()),
+        log: Arc::new(|_| ()),
+    };
+    assert!(node.start(Box::new(Null)).is_ok());
+    let cfg = mesh::client_config(&lab, &me.fingerprint).unwrap();
+    let post = || mesh::post(&cfg, &format!("127.0.0.1:{port}"), "POST", mesh::PATH, br#"{"alerts":[]}"#);
+    let one: Vec<_> = (0..40).map(|_| connect_from(2, port)).collect();
+    assert_eq!(post(), Ok(204), "one address has all the places");
+    // (none of them said a word, so what reads to an end was turned away)
+    let turned_away = one.iter().filter(|s| {
+        s.set_nonblocking(true).unwrap();
+        !std::io::Read::read(&mut &**s, &mut [0]).is_err_and(|e| e.kind() == std::io::ErrorKind::WouldBlock)
+    });
+    assert!(turned_away.count() >= 34, "it has more than its six places");
+    enrolled_at("127.0.0.1");
+    let more: Vec<_> = (3..43).map(|last| connect_from(last, port)).collect();
+    assert_eq!(post(), Ok(204), "the peer's address has no place of its own");
+    drop((one, more));
+    std::fs::remove_dir_all(&tmp).unwrap();
+}

@@ -22,7 +22,7 @@ fn threads_of(stack: usize, more: bool) {
     let calls = || {
         let all = std::fs::read_dir("/proc/self/task").unwrap().flatten();
         let names = all.filter_map(|t| std::fs::read_to_string(t.path().join("comm")).ok());
-        names.filter(|n| ["limbo-call", "limbo-explain", "sarina-advice", "api-call"].contains(&n.trim())).count()
+        names.filter(|n| ["limbo-call", "limbo-explain", "sarina-advice", "api-call", "mesh-conn"].contains(&n.trim())).count()
     };
     // (one that is about to end leaves room for another)
     while !more && calls() > 0 {
@@ -196,6 +196,56 @@ fn a_mesh_that_gets_no_threads_does_not_say_that_it_listens() {
     assert!(said.len() == 2 && said[0].starts_with("mesh: nothing is sent to lab "), "{said:?}");
     assert!(said[1].starts_with("mesh: not listening on 127.0.0.1:0 "), "{said:?}");
     assert_eq!(told(&alerts, r#""error_code":"daemon_part_off""#), 2, "{alerts:?}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// HEI-152: told once; and a fault in what hears it (the thread that takes the connections in) ends that connection, not the mesh.
+#[test]
+fn a_connection_of_the_mesh_that_gets_no_thread_is_told_of() {
+    use heimdall::mesh;
+    if !alone("a_connection_of_the_mesh_that_gets_no_thread_is_told_of") {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("heimdall-mesh-no-thread-{}", std::process::id()));
+    let key = |name: &str| mesh::load_or_create(dir.join(name).to_str().unwrap()).unwrap();
+    let (me, lab) = (key("me"), key("lab"));
+    let peers = dir.join("peers.json");
+    std::fs::write(&peers, format!(r#"[{{"name":"lab","fingerprint":"{}","address":"127.0.0.1:9"}}]"#, lab.fingerprint)).unwrap();
+    std::fs::set_permissions(&peers, std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
+    for faulty in [false, true] {
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let at = format!("127.0.0.1:{port}");
+        let alerts = Lines::default();
+        let a = alerts.clone();
+        let node = mesh::Node {
+            id: me.clone(),
+            peers_path: peers.to_str().unwrap().into(),
+            listen: at.clone(),
+            min_severity: "warning".into(),
+            out: Arc::new(move |x: Alert| {
+                assert!(!(faulty && x.fields["error_code"] == "daemon_part_off"), "a fault, on purpose");
+                a.lock().unwrap().push(x.to_json());
+            }),
+            log: Arc::new(|_| ()),
+        };
+        assert!(node.start(Box::new(Null)).is_ok());
+        let cfg = mesh::client_config(&lab, &me.fingerprint).unwrap();
+        let post = || mesh::post(&cfg, &at, "POST", mesh::PATH, br#"{"alerts":[]}"#);
+        assert_eq!(post(), Ok(204));
+        threads(false);
+        let without = (post(), post());
+        threads(true);
+        assert!(without.0.is_err() && without.1.is_err(), "{without:?}");
+        assert_eq!(post(), Ok(204));
+        let alerts = alerts.lock().unwrap();
+        let (code, says) = if faulty {
+            ("daemon_fault", "a fault in heimdalld ended a connection of the mesh ")
+        } else {
+            ("daemon_part_off", "a connection was turned away, no thread could be started for it: ")
+        };
+        assert!(alerts.len() == 1 && alerts[0].contains(says), "{alerts:?}");
+        assert!(alerts[0].contains(&format!(r#""error_code":"{code}""#)) && alerts[0].contains(r#""path":"the mesh""#), "{alerts:?}");
+    }
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

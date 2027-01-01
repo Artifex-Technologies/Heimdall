@@ -22,6 +22,7 @@ use crate::alert::Alert;
 use crate::event::Fields;
 use crate::sources::later::{CODE_FAULT, FAULT_REMEDY};
 use std::collections::HashMap;
+use std::hash::Hash;
 use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::os::fd::AsRawFd;
@@ -50,34 +51,34 @@ const QUEUE: libc::c_int = 4096;
 /// Enough for every handler; std's default is four times this.
 const STACK: usize = 512 << 10;
 
-/// Places that are taken and given back: so many in all, so many for one account.
-pub(super) struct Places {
+/// Places that are taken and given back: so many in all, so many for one account (of the mesh: for one address).
+pub(crate) struct Places<K: Eq + Hash = Option<u32>> {
     all: usize,
     each: usize,
-    taken: Mutex<HashMap<Option<u32>, usize>>,
+    taken: Mutex<HashMap<K, usize>>,
     freed: Condvar,
 }
 
 /// Why there is no place.
 #[derive(Debug, PartialEq)]
-pub(super) enum Full {
+pub(crate) enum Full {
     /// The account has as many as it may.
     Own,
     All,
 }
 
 /// A place, given back when this goes, also when the thread that has it panics.
-pub(super) struct Place {
-    of: Arc<Places>,
-    who: Option<u32>,
+pub(crate) struct Place<K: Eq + Hash = Option<u32>> {
+    of: Arc<Places<K>>,
+    who: K,
 }
 
-impl Places {
-    pub(super) fn new(all: usize, each: usize) -> Arc<Places> {
+impl<K: Eq + Hash + Copy> Places<K> {
+    pub(crate) fn new(all: usize, each: usize) -> Arc<Places<K>> {
         Arc::new(Places { all, each, taken: Mutex::default(), freed: Condvar::new() })
     }
 
-    pub(super) fn take(self: &Arc<Places>, who: Option<u32>) -> Result<Place, Full> {
+    pub(crate) fn take(self: &Arc<Places<K>>, who: K) -> Result<Place<K>, Full> {
         let mut taken = self.taken.lock().unwrap_or_else(|p| p.into_inner());
         if taken.get(&who).is_some_and(|n| *n >= self.each) {
             return Err(Full::Own);
@@ -90,7 +91,7 @@ impl Places {
     }
 
     /// `take`, waiting for a place until `end`.
-    fn wait(self: &Arc<Places>, who: Option<u32>, end: Instant) -> Option<Place> {
+    fn wait(self: &Arc<Places<K>>, who: K, end: Instant) -> Option<Place<K>> {
         loop {
             if let Ok(place) = self.take(who) {
                 return Some(place);
@@ -106,7 +107,7 @@ impl Places {
     }
 }
 
-impl Drop for Place {
+impl<K: Eq + Hash> Drop for Place<K> {
     fn drop(&mut self) {
         let mut taken = self.of.taken.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(n) = taken.get_mut(&self.who) {
