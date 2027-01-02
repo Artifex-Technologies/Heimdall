@@ -68,19 +68,19 @@ fn what_cannot_be_examined_is_said_in_a_line() {
     };
     let says =
         |(code, line): (i32, String), want: i32, words: &str| assert!(code == want && line.contains(words), "{words}: {code} {line}");
-    says(run(&["/home/owner/a.bin"], Opts::default()), 1, "not examined: unavailable: Limbo's inbox");
+    says(run(&["/home/owner/a.bin"], Opts::default()), 1, "couldn't examine it: unavailable: Limbo's inbox");
     let seen = limbo(&r, r#"{"status":"failed","error":"the guest did not start"}"#);
-    says(run(&["/home/owner/a.bin"], Opts::default()), 1, "not examined: failed: the guest did not start");
+    says(run(&["/home/owner/a.bin"], Opts::default()), 1, "couldn't examine it: failed: the guest did not start");
     seen.lock().unwrap().0.clear();
     for file in ["/home/owner/none", "/home/owner/link", "/home/owner"] {
         says(run(&[file], Opts::default()), 1, file);
     }
-    says(run(&["/home/owner/empty"], Opts::default()), 1, "it is empty");
+    says(run(&["/home/owner/empty"], Opts::default()), 1, "this file is empty");
     // through pkexec: the file is root's here, and another account asks
-    says(run(&["/etc/shadow"], Opts::default().env("PKEXEC_UID", "1000")), 1, "it belongs to another account");
-    says(run(&["/etc/shadow"], Opts::default().env("PKEXEC_UID", "x")), 1, "it belongs to another account");
+    says(run(&["/etc/shadow"], Opts::default().env("PKEXEC_UID", "1000")), 1, "this belongs to another account");
+    says(run(&["/etc/shadow"], Opts::default().env("PKEXEC_UID", "x")), 1, "this belongs to another account");
     says(run(&["a.bin"], Opts::default()), 2, "the whole path");
     says(run(&[], Opts::default()), 2, "usage: ");
-    says(run(&["/home/owner/a.bin"], Opts::user()), 2, "run this as root");
+    says(run(&["/home/owner/a.bin"], Opts::user()), 2, "this needs an administrator");
     assert!(seen.lock().unwrap().0.is_empty(), "Limbo was asked for none of them");
 }

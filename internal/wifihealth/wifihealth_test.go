@@ -107,7 +107,7 @@ func TestJudgeNamesTheCause(t *testing.T) {
 			r.Neighbourhood(crowd)
 		}, "A crowded channel is the likely cause", "bad"},
 		{"busy network", func(r *Report) { r.Router.MedianMs = 25 }, "Other devices using the network are the likely cause", "warn"},
-		{"past the router", func(r *Report) { r.Internet.MedianMs = 150 }, "Your Wi-Fi is fine; the problem is past the router (the internet provider or the router's connection)", "bad"},
+		{"past the router", func(r *Report) { r.Internet.MedianMs = 150 }, "Your Wi-Fi is fine. The problem is past the router (your internet provider or the router's connection)", "bad"},
 		{"not connected", func(r *Report) { r.Connected = false }, "Not connected to Wi-Fi", "bad"},
 	} {
 		r := good()
@@ -136,7 +136,7 @@ func TestJudgeNamesTheCause(t *testing.T) {
 	r = good()
 	r.Speed = &Speed{DownMbps: 300, Server: "mirror", Loaded: &Ping{OK: true, MedianMs: 180}}
 	r.Judge()
-	if r.Summary != "Slow answers while the line is full" || r.Verdict != "warn" {
+	if r.Summary != "Slow answers while the connection is full" || r.Verdict != "warn" {
 		t.Fatalf("%q %s", r.Summary, r.Verdict)
 	}
 }

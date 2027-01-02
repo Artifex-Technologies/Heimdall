@@ -153,7 +153,7 @@ fn a_hold_and_its_release_leave_the_service_and_the_program_as_they_were() {
         "  cloudflared.service: was enabled and active; stopped and disabled\n",
         ", outside any service): frozen (SIGSTOP); release continues it\n",
         "  /opt/cloudflared/cloudflared (pid ",
-        "connection(s) and listening socket(s) cut; that cannot be put back\n",
+        "connection(s) and listening socket(s) cut off; that can't be undone\n",
         "  /opt/cloudflared/cloudflared (mode 0750, owner 0:0): in quarantine (sha256 ",
         "  sudo heimdalld respond release 1 puts it back\n",
     ] {
@@ -167,7 +167,7 @@ fn a_hold_and_its_release_leave_the_service_and_the_program_as_they_were() {
     assert!(o.stdout.contains(": it has ended since it was frozen; nothing to continue\n"), "{}", o.stdout);
     assert!(o.stdout.contains("/opt/cloudflared/cloudflared: put back (mode 0750, owner 0:0)\n"), "{}", o.stdout);
     assert!(o.stdout.contains("cloudflared.service: enabled and started again\n"), "{}", o.stdout);
-    assert!(o.stdout.contains("the connections cut stay closed"), "{}", o.stdout);
+    assert!(o.stdout.contains("the connections that were cut off stay closed"), "{}", o.stdout);
     assert!(o.stdout.ends_with("released hold 1: Cloudflare Tunnel\n"), "{}", o.stdout);
     assert_eq!(r.read(TOOL).as_deref(), Some(&py[..]));
     let after = std::fs::metadata(r.host(TOOL)).unwrap();
@@ -252,7 +252,7 @@ fn an_approved_tool_the_kernel_and_unknown_requests_are_never_held() {
         "heimdalld respond: ignored an unreadable request (\"Bad Name.json\")\n\
          heimdalld respond: ignored an unreadable request (\"a-folder\")\n\
          heimdalld respond: ignored an unreadable request (\"broken.json\")\n\
-         heimdalld respond: not holding Cloudflare Tunnel: the owner approved it\n\
+         heimdalld respond: not holding Cloudflare Tunnel: you approved it\n\
          heimdalld respond: ignored a request to hold made-up: not a tool Heimdall knows\n\
          heimdalld respond: not holding nfsd, the kernel's NFS server: the kernel's own servers are never held\n"
     );
@@ -350,10 +350,13 @@ fn a_program_of_a_package_is_left_where_it_is() {
 fn release_of_an_unknown_hold_is_refused() {
     let r = root("respond-unknown");
     let o = r.run(&rust_bin(), &["respond", "release", "7"], &Opts::default());
-    assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (2, "", "heimdalld respond: no hold \"7\" (heimdalld respond list)\n"));
+    assert_eq!(
+        (o.code, o.stdout.as_str(), o.stderr.as_str()),
+        (2, "", "heimdalld respond: there's no hold \"7\" (heimdalld respond list)\n")
+    );
     r.write(HOLDS, "{\"holds\": [{\"id\": \"1\", \"provider\": \"ngrok\", \"name\": \"ngrok\", \"status\": \"released\", \"held\": \"2026-12-01T06:00:00Z\", \"released\": \"2026-12-01T07:00:00Z\", \"steps\": []}]}\n");
     let o = r.run(&rust_bin(), &["respond", "release", "2"], &Opts::default());
-    assert_eq!((o.code, o.stderr.as_str()), (2, "heimdalld respond: no hold \"2\" (heimdalld respond list)\n"));
+    assert_eq!((o.code, o.stderr.as_str()), (2, "heimdalld respond: there's no hold \"2\" (heimdalld respond list)\n"));
     for bad in [
         &["respond", "release"][..],
         &["respond", "hold", "ngrok"],
@@ -364,7 +367,7 @@ fn release_of_an_unknown_hold_is_refused() {
     ] {
         let o = r.run(&rust_bin(), bad, &Opts::default());
         assert_eq!(o.code, 2, "{bad:?}");
-        assert!(o.stderr.starts_with("heimdalld respond: hold a remote-access tool"), "{bad:?}: {}", o.stderr);
+        assert!(o.stderr.starts_with("heimdalld respond: hold remote access tools"), "{bad:?}: {}", o.stderr);
     }
     assert_eq!(r.calls(), "");
 }
@@ -377,14 +380,14 @@ fn only_root_switches_releases_or_carries_out_requests() {
     r.write("/fake-units/heimdall-respond.path", "disabled inactive\n");
     r.write(HOLDS, "{\"holds\": [{\"id\": \"1\", \"provider\": \"cloudflared\", \"name\": \"Cloudflare Tunnel\", \"status\": \"held\", \"held\": \"2026-12-01T06:00:00Z\", \"steps\": [{\"what\": \"unit\", \"unit\": \"cloudflared.service\", \"enabled\": \"enabled\", \"active\": \"active\", \"stop\": true, \"disable\": true, \"done\": true}]}]}\n");
     let o = r.run(&rust_bin(), &["respond", "release", "1"], &Opts::user());
-    assert_eq!((o.code, o.stderr.as_str()), (1, "heimdalld respond: releasing needs root (sudo)\n"));
+    assert_eq!((o.code, o.stderr.as_str()), (1, "heimdalld respond: this needs an administrator (use sudo)\n"));
     let o = r.run(&rust_bin(), &["respond", "run-requests"], &Opts::user());
     assert_eq!((o.code, o.stderr.as_str()), (1, "heimdalld respond: this needs root (heimdall-respond.service runs it)\n"));
     for w in ["on", "off"] {
         let o = r.run(&rust_bin(), &["respond", w], &Opts::user());
         assert_eq!(
             (o.code, o.stdout.as_str(), o.stderr.as_str()),
-            (1, "", "heimdalld respond: switching holds on or off needs root (sudo)\n"),
+            (1, "", "heimdalld respond: this needs an administrator (use sudo)\n"),
             "{w}"
         );
     }
@@ -498,7 +501,7 @@ fn switching_on_without_its_unit_leaves_the_switch_as_it_was() {
                 1,
                 "",
                 "heimdalld respond: systemctl enable heimdall-respond.path: Unit heimdall-respond.path not found.\n\
-                 heimdalld respond: the switch was not changed: heimdall-respond.path, which carries out the holds, does not run\n"
+                 heimdalld respond: nothing was changed, because heimdall-respond.path, which carries out the holds, isn't running\n"
             ),
             "{switch:?}"
         );
@@ -523,7 +526,7 @@ fn switching_off_writes_the_switch_and_leaves_the_unit_and_the_holds() {
             (o.code, o.stdout.as_str(), o.stderr.as_str()),
             (
                 0,
-                "automatic holds: off (/etc/heimdall/remote-access-holds.json); what is held stays held until released (heimdalld respond release)\n",
+                "automatic holds: off (/etc/heimdall/remote-access-holds.json); what's held stays held until you release it (heimdalld respond release)\n",
                 ""
             ),
             "{name}"
@@ -628,7 +631,7 @@ fn a_tool_outside_any_service_is_frozen_and_continued_on_release() {
     assert!(pid.parse::<u32>().is_ok_and(|p| p > 1), "{pid:?}");
 
     let (code, out) = outcome(&r, "approved");
-    assert_eq!((code.as_str(), out.as_str()), ("0", "heimdalld respond: not holding ngrok: the owner approved it\n"));
+    assert_eq!((code.as_str(), out.as_str()), ("0", "heimdalld respond: not holding ngrok: you approved it\n"));
     assert_eq!(state_of(&r, "approved"), "S", "an approved tool keeps running");
 
     let (code, out) = outcome(&r, "hold");
@@ -724,7 +727,7 @@ fn a_tool_in_a_user_service_is_frozen_and_continued_on_release() {
     assert!(user.parse::<u32>().is_ok_and(|p| p > 1) && other.parse::<u32>().is_ok_and(|p| p > 1), "{user:?} {other:?}");
 
     let (code, out) = outcome(&r, "approved");
-    assert_eq!((code.as_str(), out.as_str()), ("0", "heimdalld respond: not holding ngrok: the owner approved it\n"));
+    assert_eq!((code.as_str(), out.as_str()), ("0", "heimdalld respond: not holding ngrok: you approved it\n"));
     assert_eq!(state_of(&r, "approved"), "S", "an approved tool keeps running in its user service");
 
     let (code, out) = outcome(&r, "hold");
@@ -735,7 +738,7 @@ fn a_tool_in_a_user_service_is_frozen_and_continued_on_release() {
     );
     assert!(out.contains(&frozen), "{out}");
     let left = format!(
-        "heimdalld respond:   /opt/ngrok/ngrok (pid {other}) left running: it runs inside the system service backup-agent.service, which Heimdall does not stop\n"
+        "heimdalld respond:   /opt/ngrok/ngrok (pid {other}) left running: it runs inside the system service backup-agent.service, which Heimdall doesn't stop\n"
     );
     assert!(out.contains(&left), "{out}");
     assert_eq!(state_of(&r, "hold"), "T", "the copy in the user service is frozen");

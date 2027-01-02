@@ -20,16 +20,16 @@ fn content(path: &str, asker: Option<u32>) -> Result<Vec<u8>, String> {
     let f = crate::safefs::open_no_links(path, OFlags::RDONLY | OFlags::NONBLOCK, 0)?;
     let m = f.metadata().map_err(|e| crate::goerr::path("stat", path, &e))?;
     if !m.is_file() {
-        return Err(format!("{path}: not a regular file"));
+        return Err(format!("{path}: this isn't a regular file"));
     }
     if asker.is_some_and(|uid| uid != m.uid()) {
-        return Err(format!("{path}: it belongs to another account (as root: heimdalld examine)"));
+        return Err(format!("{path}: this belongs to another account (use sudo heimdalld examine)"));
     }
     let mut b = Vec::new();
     f.take(MOST + 1).read_to_end(&mut b).map_err(|e| crate::goerr::path("read", path, &e))?;
     match b.len() as u64 {
-        0 => Err(format!("{path}: it is empty")),
-        n if n > MOST => Err(format!("{path}: larger than {} MiB, the most Limbo takes", MOST >> 20)),
+        0 => Err(format!("{path}: this file is empty")),
+        n if n > MOST => Err(format!("{path}: this is larger than {} MiB, the most Limbo accepts", MOST >> 20)),
         _ => Ok(b),
     }
 }
@@ -40,11 +40,11 @@ pub fn main(args: &[String]) -> Option<i32> {
         return Some(2);
     };
     if !path.starts_with('/') {
-        eprintln!("heimdalld examine: {}: the whole path is needed, from / on", escaped(path));
+        eprintln!("heimdalld examine: {}: use the whole path, starting with /", escaped(path));
         return Some(2);
     }
     if !rustix::process::geteuid().is_root() {
-        eprintln!("heimdalld examine: run this as root: Limbo's sealed machines are root's");
+        eprintln!("heimdalld examine: this needs an administrator (use sudo), because Limbo's sealed machines belong to root");
         return Some(2);
     }
     // (pkexec says who asked; whatever else stands there asks for nobody's file)
@@ -62,7 +62,7 @@ pub fn main(args: &[String]) -> Option<i32> {
     let (status, run, error, output) = Limbo::default_limbo().examine(&sample, &name);
     if status != "done" {
         let why = if error.is_empty() { status } else { format!("{status}: {error}") };
-        eprintln!("heimdalld examine: not examined: {}", escaped(&why));
+        eprintln!("heimdalld examine: couldn't examine it: {}", escaped(&why));
         return Some(1);
     }
     println!("{}", escaped(path));

@@ -72,7 +72,7 @@ impl Detector for BurstDetector {
         self.last_finding = e.time;
         self.level = 0.0;
         let summary = format!(
-            "session creation rate exceeded {} per {} -- unusually high rate for single-operator use",
+            "An AI agent started more than {} sessions in {}. That's unusual when only one person uses it",
             self.threshold as i64,
             gotext::duration(self.window)
         );
@@ -118,8 +118,10 @@ impl Detector for ResourcePressureDetector {
                     self.id(),
                     Severity::Warning,
                     format!(
-                    "host memory usage is {}%, at or above the {}% threshold -- detection reliability may degrade under sustained pressure",
-                    fixed(m, 1), fixed(self.mem, 1)),
+                        "Your computer is using {}% of its memory (the alert is set to {}%). Heimdall may miss things if this goes on",
+                        fixed(m, 1),
+                        fixed(self.mem, 1)
+                    ),
                     e,
                 ));
             }
@@ -131,7 +133,7 @@ impl Detector for ResourcePressureDetector {
                 out.push(Finding::new(
                     self.id(),
                     Severity::Warning,
-                    format!("host load average is {} per core, at or above the {} threshold", fixed(l, 2), fixed(self.load, 2)),
+                    format!("Your computer is very busy: a load of {} per core (the alert is set to {})", fixed(l, 2), fixed(self.load, 2)),
                     e,
                 ));
             }
@@ -262,9 +264,18 @@ impl Detector for BaselineDriftDetector {
                     over = over && z > 0.0 && val >= fl.get(key).copied().unwrap_or(0.0);
                 }
                 if over && !self.flagged.get(key).copied().unwrap_or(false) {
-                    out.push(Finding::new("baseline-drift", Severity::Info, format!(
-                        "{key} is {}, {} standard deviations from this host's own learned baseline (mean {}, stddev {}) -- statistically unusual for this machine, not just over a fixed threshold",
-                        fixed(val, 2), fixed(z, 1), fixed(stats.mean(), 2), fixed(stats.std_dev(), 2)), e));
+                    out.push(Finding::new(
+                        "baseline-drift",
+                        Severity::Info,
+                        format!(
+                            "{key} is {}, {} standard deviations from what's usual for your computer (mean {}, stddev {})",
+                            fixed(val, 2),
+                            fixed(z, 1),
+                            fixed(stats.mean(), 2),
+                            fixed(stats.std_dev(), 2)
+                        ),
+                        e,
+                    ));
                 }
                 // cleared only once well inside the usual range (HEI-53): a value hovering at the threshold flags once
                 let mut hold = z >= self.z * BASELINE_CLEAR_FACTOR || z <= -self.z * BASELINE_CLEAR_FACTOR;
@@ -408,7 +419,7 @@ impl AgentBaselineDetector {
                     "agent-baseline",
                     Severity::Info,
                     format!(
-                        "the AI agent ran a sequence of tools it had not run before, one step from one it has ({}): {shown}",
+                        "The AI agent used a sequence of tools for the first time. It's one step away from a sequence it has used before ({}): {shown}",
                         p.join(", then ")
                     ),
                     e,
@@ -420,7 +431,7 @@ impl AgentBaselineDetector {
                 "agent-baseline",
                 Severity::Warning,
                 format!(
-                    "the AI agent ran a sequence of tools unlike any of the {} it has run: {shown}; {t} writes files or reaches the network",
+                    "The AI agent used a sequence of tools that's unlike any of the {} before it: {shown}. {t} writes files or uses the network",
                     self.st.gram_calls
                 ),
                 e,
@@ -429,7 +440,7 @@ impl AgentBaselineDetector {
         Some(Finding::new(
             "agent-baseline",
             Severity::Info,
-            format!("the AI agent ran a sequence of tools unlike any of the {} it has run: {shown}", self.st.gram_calls),
+            format!("The AI agent used a sequence of tools that's unlike any of the {} before it: {shown}", self.st.gram_calls),
             e,
         ))
     }
@@ -517,7 +528,7 @@ impl Detector for AgentBaselineDetector {
                             out.push(Finding::new(
                                 self.id(),
                                 Severity::Info,
-                                format!("the AI agent used a tool it has never used before in {} tool calls: {}", self.st.calls, quote(n)),
+                                format!("The AI agent used a tool for the first time in {} tool calls: {}", self.st.calls, quote(n)),
                                 e,
                             ));
                         }
@@ -560,7 +571,7 @@ impl Detector for AgentBaselineDetector {
                 if z >= self.z {
                     self.flagged.insert(sig);
                     out.push(Finding::new(self.id(), Severity::Info, format!(
-                        "the AI agent's {} in this {} window reached {}, {} standard deviations above its own usual (mean {}, stddev {} over {} active windows)",
+                        "The AI agent's {} in this {} window reached {}, {} standard deviations above what's usual for it (mean {}, stddev {} over {} active windows)",
                         sig.replace('_', " "), gotext::duration(w), fixed(v, 0), fixed(z, 1), fixed(s.mean(), 1), fixed(s.std_dev(), 1), s.count()), e));
                 }
             }
@@ -690,7 +701,7 @@ impl Detector for InboundDetector {
         if !e.f("origin").is_empty() {
             k.origin = e.f("origin").to_owned();
         }
-        let origin = if k.origin.is_empty() { "origin unknown".to_owned() } else { k.origin.clone() };
+        let origin = if k.origin.is_empty() { "unknown origin".to_owned() } else { k.origin.clone() };
         keep(&mut k.blocks, &since);
         keep(&mut k.logins, &since);
         k.ports.retain(|_, t| !t.before(&since));
@@ -725,13 +736,13 @@ impl Detector for InboundDetector {
             f.insert("attempts".into(), k.logins.len().to_string());
             let names = first5(k.users.iter().map(|u| quote(u)));
             (Severity::Warning, format!(
-                "{} failed {} logins in {win} from {src} ({origin}), as {names}. This address completed a connection, so it is real. To block it: {cmd}",
+                "{} failed {} logins in {win} from {src} ({origin}), as {names}. The address completed a connection, so it's real. To block it: {cmd}",
                 k.logins.len(), e.f("service")))
         } else if k.ports.len() >= self.scan_ports {
             f.insert("spoofable".into(), "1".into());
             f.insert("ports".into(), k.ports.len().to_string());
             (Severity::Warning, format!(
-                "port scan: {src} ({origin}) tried {} different ports in {win}; the firewall stopped every one. These packets never completed a connection, so the address may be forged: blocking it is not needed and could block an innocent one",
+                "Port scan: {src} ({origin}) tried {} different ports in {win}. The firewall blocked all of them. The address may be forged because these packets never completed a connection, so you don't need to block it (you might block someone innocent)",
                 k.ports.len()))
         } else if k.blocks.len() >= self.block_threshold {
             f.insert("spoofable".into(), "1".into());
@@ -739,7 +750,7 @@ impl Detector for InboundDetector {
             (
                 Severity::Info,
                 format!(
-                    "the firewall blocked {src} ({origin}) {} times in {win} (port {}); nothing got through",
+                    "The firewall blocked {src} ({origin}) {} times in {win} (port {}). Nothing got through",
                     k.blocks.len(),
                     first5(k.ports.keys().cloned())
                 ),
@@ -774,9 +785,9 @@ impl LimboGuestDetector {
 /// What the immunity store's status means, and how much it matters; None for a status that is no finding (released).
 fn sample_words(status: &str) -> Option<(Severity, &'static str)> {
     Some(match status {
-        "held" => (Severity::Critical, "a sample Heimdall holds (waiting for your judgement)"),
-        "immune" => (Severity::Critical, "malware Heimdall holds (ClamAV does not know it; Heimdall has its fingerprint)"),
-        "reference" => (Severity::Critical, "malware Heimdall holds (ClamAV knows it)"),
+        "held" => (Severity::Critical, "a file in Heimdall's quarantine that you haven't decided about"),
+        "immune" => (Severity::Critical, "malware in Heimdall's store (ClamAV doesn't detect it, but Heimdall has its fingerprint)"),
+        "reference" => (Severity::Critical, "malware in Heimdall's store (ClamAV detects it)"),
         "suspect" => (Severity::Warning, "a file you kept as a suspect"),
         _ => return None,
     })
@@ -801,12 +812,7 @@ impl Detector for LimboGuestDetector {
                 let up = self.policy_up.get(&g).copied().unwrap_or(false);
                 self.running.insert(g, true);
                 if !up {
-                    return vec![Finding::new(
-                        id,
-                        Severity::Critical,
-                        format!("guest {q} started with no firewall policy applied first"),
-                        e,
-                    )];
+                    return vec![Finding::new(id, Severity::Critical, format!("Limbo guest {q} started without a firewall policy"), e)];
                 }
             }
             "guest.stop" => {
@@ -819,29 +825,29 @@ impl Detector for LimboGuestDetector {
                     return vec![Finding::new(
                         id,
                         Severity::Critical,
-                        format!("firewall policy for guest {q} removed while it was still running"),
+                        format!("The firewall policy of Limbo guest {q} was removed while it was running"),
                         e,
                     )];
                 }
             }
             // something else on this computer took the guest's firewall table away, as `nft flush ruleset` does (HEI-143)
             "policy.restore" => {
-                let hold = if e.f("rules") == "hold" { ", which is held," } else { "" };
+                let hold = if e.f("rules") == "hold" { ", which is in quarantine," } else { "" };
                 let (sev, summary) = match e.f("result") {
                     // (Limbo takes the guest's network link down until the table is back)
                     "failed" => (
                         Severity::Critical,
                         format!(
-                            "something took away the firewall of guest {q}{hold} and Limbo could not load it again ({}); Limbo cuts its network until it can",
+                            "Something removed the firewall of Limbo guest {q}{hold} and Limbo couldn't load it again ({}). Limbo cuts off the guest's network until it can",
                             e.f("reason")
                         ),
                     ),
                     "loaded" => {
                         self.policy_up.insert(g, true);
-                        let to = format!("the firewall of guest {q}{hold} was taken away and loaded again: until then nothing held the guest back");
+                        let to = format!("The firewall of Limbo guest {q}{hold} was removed and loaded again. Nothing restricted the guest in between");
                         (Severity::Warning, to)
                     }
-                    other => (Severity::Warning, format!("the firewall of guest {q}{hold} was taken away; what came of it: {}", quote(other))),
+                    other => (Severity::Warning, format!("The firewall of Limbo guest {q}{hold} was removed. Result: {}", quote(other))),
                 };
                 return vec![Finding::new(id, sev, summary, e)];
             }
@@ -849,15 +855,19 @@ impl Detector for LimboGuestDetector {
                 // Limbo's own check of its images (the weekly one): no guest, the image's path and when it was checked
                 let summary = if g.is_empty() {
                     let during = if e.f("during").is_empty() { "check" } else { e.f("during") };
-                    format!("base image {} failed checksum verification in Limbo's {during}: {}", quote(e.f("path")), e.f("reason"))
+                    format!(
+                        "Limbo base image {} doesn't match its checksum (found in Limbo's {during}): {}",
+                        quote(e.f("path")),
+                        e.f("reason")
+                    )
                 } else {
-                    format!("guest {q} base image failed checksum verification: {}", e.f("reason"))
+                    format!("The base image of Limbo guest {q} doesn't match its checksum: {}", e.f("reason"))
                 };
                 return vec![Finding::new(id, Severity::Critical, summary, e)];
             }
             // (a license that is missing, a hold, a guest that runs already, no answer from libvirt: the reason says which)
             "gate.blocked" => {
-                return vec![Finding::new(id, Severity::Warning, format!("Limbo did not let guest {q} start: {}", e.f("reason")), e)];
+                return vec![Finding::new(id, Severity::Warning, format!("Limbo didn't let guest {q} start: {}", e.f("reason")), e)];
             }
             "wine.start" => {
                 // limbo wine runs as the person, in bubblewrap: Wine is no security boundary, and there is no guest to restrict
@@ -868,7 +878,7 @@ impl Detector for LimboGuestDetector {
                         id,
                         sev,
                         format!(
-                            "limbo wine started {} in the prefix {}: its content is {what} (SHA-256 {sha})",
+                            "limbo wine started {} in the prefix {}. It has the same content as {what} (SHA-256 {sha})",
                             quote(e.f("program")),
                             quote(e.f("prefix"))
                         ),
@@ -928,7 +938,7 @@ impl Detector for RemoteAccessDetector {
                 return vec![Finding::new(
                     id,
                     Severity::Critical,
-                    format!("{}: a shell that reads its commands from a network connection is a reverse shell, someone typing on this computer from elsewhere", e.text),
+                    format!("{}. That's a reverse shell: someone somewhere else is typing commands on your computer", e.text),
                     e,
                 )]
             }
@@ -936,7 +946,7 @@ impl Detector for RemoteAccessDetector {
                 return vec![Finding::new(
                     id,
                     Severity::Warning,
-                    format!("{}: a program reading raw packets can wait for a secret packet with no open port, as backdoors such as BPFDoor do; a packet capture or network tool you started does this too", e.text),
+                    format!("{}. An app that does this can wait for a secret packet without an open port, as backdoors like BPFDoor do. A packet capture or network tool you started does it too", e.text),
                     e,
                 )]
             }
@@ -945,7 +955,7 @@ impl Detector for RemoteAccessDetector {
                 return vec![Finding::new(
                     id,
                     Severity::Warning,
-                    format!("{}: a program attached to a network interface sees every packet before the firewall and can wait for a secret one with no open port, as some backdoors do; a firewall, traffic or monitoring tool you installed (XDP or tc) does this too", e.text),
+                    format!("{}. It sees every packet before the firewall does, and it can wait for a secret one without an open port, as some backdoors do. A firewall, traffic, or monitoring tool you installed (XDP or tc) does this too", e.text),
                     e,
                 )]
             }
@@ -955,7 +965,7 @@ impl Detector for RemoteAccessDetector {
                 return vec![Finding::new(
                     id,
                     Severity::Warning,
-                    format!("{}: anyone the tailnet's rules allow can open a shell on this computer, and October 2026's Tailscale flaws went through it; sudo tailscale set --ssh=false turns it off", e.text),
+                    format!("{}. Anyone your tailnet's rules allow can open a shell on your computer, and the Tailscale flaws of October 2026 used it. To turn it off: sudo tailscale set --ssh=false", e.text),
                     e,
                 )]
             }
@@ -963,18 +973,18 @@ impl Detector for RemoteAccessDetector {
                 return vec![Finding::new(
                     id,
                     Severity::Warning,
-                    format!("{}: anyone on the internet can reach it, not only your devices; sudo tailscale funnel reset turns it off if you did not mean that", e.text),
+                    format!("{}. Anyone on the internet can reach it, not just your devices. If you didn't mean to do that, turn it off: sudo tailscale funnel reset", e.text),
                     e,
                 )]
             }
             "tailscale-serve" => {
-                return vec![Finding::new(id, Severity::Info, format!("{}: the devices of your tailnet can reach it", e.text), e)]
+                return vec![Finding::new(id, Severity::Info, format!("{}. The devices on your tailnet can reach it", e.text), e)]
             }
             "tailscale-webclient" => {
                 return vec![Finding::new(
                     id,
                     Severity::Warning,
-                    format!("{}: the devices of your tailnet can open Tailscale's settings page here; sudo tailscale set --webclient=false turns it off", e.text),
+                    format!("{}. The devices on your tailnet can open Tailscale's settings page here. To turn it off: sudo tailscale set --webclient=false", e.text),
                     e,
                 )]
             }
@@ -982,7 +992,7 @@ impl Detector for RemoteAccessDetector {
                 return vec![Finding::new(
                     id,
                     Severity::Warning,
-                    format!("{}: if you did not add it, remove it in Tailscale's admin console and check who can sign in to your tailnet", e.text),
+                    format!("{}. If you didn't add it, remove it in Tailscale's admin console and check who can sign in to your tailnet", e.text),
                     e,
                 )]
             }
@@ -992,7 +1002,7 @@ impl Detector for RemoteAccessDetector {
                     return vec![Finding::new(
                         id,
                         Severity::Critical,
-                        format!("{}: something set to start by itself from a temporary folder is how malware stays on a computer; nothing a package installs lives there", e.text),
+                        format!("{}. Malware uses a temporary folder like this to start automatically and stay on a computer. Installed packages don't put anything there", e.text),
                         e,
                     )]
                 }
@@ -1000,7 +1010,7 @@ impl Detector for RemoteAccessDetector {
                     return vec![Finding::new(
                         id,
                         Severity::Warning,
-                        format!("{}: something set to start by itself from a hidden folder is unusual; malware hides there", e.text),
+                        format!("{}. It's unusual for something in a hidden folder to start automatically, and malware hides there", e.text),
                         e,
                     )]
                 }
@@ -1008,7 +1018,7 @@ impl Detector for RemoteAccessDetector {
                     return vec![Finding::new(
                         id,
                         Severity::Warning,
-                        format!("{}: every program then runs this library's code first; few computers need that", e.text),
+                        format!("{}. This library's code then runs first in every app. Few computers need that", e.text),
                         e,
                     )]
                 }
@@ -1017,20 +1027,25 @@ impl Detector for RemoteAccessDetector {
             _ => {}
         }
         if provider.is_empty() {
-            return vec![Finding::new(id, Severity::Warning, format!("{}: a tunnel no known tool explains", e.text), e)];
+            return vec![Finding::new(id, Severity::Warning, format!("{}. It isn't from any tunnel tool that Heimdall knows", e.text), e)];
         }
         let name = if e.f("provider_name").is_empty() { provider.clone() } else { e.f("provider_name").to_owned() };
         if kind != "c2" && self.approved.as_ref().is_some_and(|a| a(&provider)) {
-            return vec![Finding::new(id, Severity::Info, format!("{} ({name}, approved by the owner)", e.text), e)];
+            return vec![Finding::new(id, Severity::Info, format!("{} ({name}, which you approved)", e.text), e)];
         }
         if kind == "c2" {
-            return vec![Finding::new(id, Severity::Critical, format!("{}: {name} is a command-and-control implant", e.text), e)];
+            return vec![Finding::new(
+                id,
+                Severity::Critical,
+                format!("{}. {name} is malware that lets an attacker control your computer", e.text),
+                e,
+            )];
         }
         if kind == "kernel" {
             return vec![Finding::new(
                 id,
                 Severity::Critical,
-                format!("{}: the kernel itself now serves the network this way; if you did not set it up, find what loaded it (sudo heimdalld remote approve {provider} if you did)", e.text),
+                format!("{}. The kernel itself now shares something over the network this way. If you set it up, approve it: sudo heimdalld remote approve {provider}. If not, find out what loaded it", e.text),
                 e,
             )];
         }
@@ -1038,10 +1053,10 @@ impl Detector for RemoteAccessDetector {
             return vec![Finding::new(
                 id,
                 Severity::Warning,
-                format!("{}: the program contains code of {name} (it may open its own {kind})", e.text),
+                format!("{}. The app contains code from {name}, so it may open its own {kind}", e.text),
                 e,
             )];
         }
-        vec![Finding::new(id, Severity::Critical, format!("{}: {name} is a remote-access tool the owner has not approved", e.text), e)]
+        vec![Finding::new(id, Severity::Critical, format!("{}. {name} is a remote access tool you haven't approved", e.text), e)]
     }
 }

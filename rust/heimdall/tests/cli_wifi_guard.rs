@@ -274,9 +274,9 @@ fn status_names_levels_and_what_is_in_force() {
         "  Example-Phone: trusted (WPA3-Personal)",
         "  Example-Home: home, router 02:00:00:00:00:01",
         "now on: Example-Phone, trusted (WPA3-Personal)",
-        "the firewall drops connections in: yes",
+        "the firewall blocks connections in: yes",
         "the VPN: no",
-        "DNS is not encrypted",
+        "DNS isn't encrypted",
     ] {
         assert!(text.contains(want), "{want}: {text}");
     }
@@ -339,7 +339,7 @@ fn trusted_name_without_its_lock_is_untrusted() {
     no_vpn(&r);
     ok(&r, &["up", "wlan0", "phone-uuid"]);
     assert_eq!(state(&r)["level"], json!("untrusted"));
-    assert!(note(&r)["message"].as_str().unwrap().contains("not its lock (WPA2-Personal now)"), "{}", note(&r));
+    assert!(note(&r)["message"].as_str().unwrap().contains("not its security (it's WPA2-Personal now)"), "{}", note(&r));
 }
 
 #[test]
@@ -419,9 +419,9 @@ fn the_quiet_table_is_in_place_from_boot_and_avahi_keeps_running() {
     // not loaded: said, and the unit fails; not root: refused
     r.write("/srv/nft-fails", "");
     let out = guard(&r, &["boot"]);
-    assert_eq!((out.code, out.stderr.contains("could not be loaded")), (1, true), "{out:?}");
+    assert_eq!((out.code, out.stderr.contains("couldn't load the quiet table")), (1, true), "{out:?}");
     let out = r.run_as("/usr/bin/heimdall-wifi-guard", &rust_bin(), &["boot"], &Opts { root: false, ..guard_opts() });
-    assert_eq!((out.code, out.stderr.contains("this needs root")), (1, true), "{out:?}");
+    assert_eq!((out.code, out.stderr.contains("this needs an administrator")), (1, true), "{out:?}");
 }
 
 #[test]
@@ -584,7 +584,7 @@ fn a_trusted_profile_with_another_password_is_untrusted() {
     r.write("/srv/psk", "another password\n"); // the saved profile edited to join somebody else's network of the same name
     ok(&r, &["up", "wlan0", "phone-uuid"]);
     assert_eq!(state(&r)["level"], json!("untrusted"));
-    assert!(note(&r)["message"].as_str().unwrap().contains("its saved password changed since you trusted it"), "{}", note(&r));
+    assert!(note(&r)["message"].as_str().unwrap().contains("its saved password has changed since you trusted it"), "{}", note(&r));
     ok(&r, &["untrust", "Example-Phone"]);
     assert_eq!(json_file(&r, KEYS), json!({}));
 }
@@ -598,7 +598,7 @@ fn a_renamed_trusted_profile_is_untrusted_and_says_so() {
     ok(&r, &["up", "wlan0", "phone-uuid"]);
     assert_eq!(state(&r)["level"], json!("untrusted"));
     let msg = note(&r)["message"].as_str().unwrap().to_string();
-    assert!(msg.contains("now names another network (Example-Other)") && !msg.contains("lock"), "{msg}");
+    assert!(msg.contains("now has another network's name (Example-Other)") && !msg.contains("lock"), "{msg}");
 }
 
 #[test]
@@ -609,7 +609,7 @@ fn home_router_changed_is_told_once_a_day() {
     no_vpn(&r);
     router(&r, "06:00:00:00:00:02");
     ok(&r, &["up", "wlan0", "home-uuid"]);
-    assert!(note(&r)["message"].as_str().unwrap().contains("If it is a phone hotspot"), "{}", note(&r));
+    assert!(note(&r)["message"].as_str().unwrap().contains("If it's a phone hotspot"), "{}", note(&r));
     std::fs::remove_file(r.host(LAST)).unwrap();
     router(&r, "0A:00:00:00:00:03");
     ok(&r, &["up", "wlan0", "home-uuid"]);
@@ -621,11 +621,11 @@ fn status_says_whether_inbound_devices_are_reported() {
     let r = system("inbound");
     let watch = |r: &Root| {
         let out = ok(r, &["status"]).stdout;
-        out.lines().find_map(|l| l.strip_prefix("devices reaching this computer: ")).unwrap_or_default().to_string()
+        out.lines().find_map(|l| l.strip_prefix("devices reaching your computer: ")).unwrap_or_default().to_string()
     };
-    assert_eq!(watch(&r), "not reported: heimdalld is not running");
+    assert_eq!(watch(&r), "not reported: heimdalld isn't running");
     r.write("/srv/heimdalld-on", "");
-    assert!(watch(&r).contains("cannot read the kernel log"), "{}", watch(&r));
+    assert!(watch(&r).contains("can't read the kernel log"), "{}", watch(&r));
     r.write("/srv/heimdalld-groups", "limbo-heimdall systemd-journal\n");
     assert!(watch(&r).starts_with("reported"), "{}", watch(&r));
     r.write("/etc/heimdall/config.json", r#"{"firewall": false}"#);
@@ -728,7 +728,7 @@ fn discoverable_is_the_owners_choice_per_network() {
     ok(&r, &["up", "wlan0", "phone-uuid"]); // the next connection: still discoverable, still untrusted (the VPN, the notices)
     assert_eq!((quiet(&r), &state(&r)["level"]), (Some(true), &json!("untrusted")));
     let msg = note(&r)["message"].as_str().unwrap().to_string();
-    assert!(msg.contains("there is no VPN") && !msg.contains("not announcing"), "{msg}");
+    assert!(msg.contains("there's no VPN") && !msg.contains("not announcing"), "{msg}");
     ok(&r, &["trust"]); // trusting keeps the choice
     assert_eq!(json_file(&r, TRUSTED)["phone-uuid"]["discoverable"], json!(true));
     assert_eq!(quiet(&r), Some(true));
@@ -1341,7 +1341,7 @@ fn a_saved_hidden_network_is_told_once_per_profile() {
     let h = json_file(&r, HIDDEN);
     assert_eq!((&h["event"], &h["uuid"], &h["ssid"]), (&json!("hidden"), &json!("home-uuid"), &json!("Example Hidden")));
     let msg = h["message"].as_str().unwrap();
-    for part in ["wherever it goes", "pretend to be the network", "Let the router show its name", "forget it", "by hand"] {
+    for part in ["wherever it goes", "pretend to be the network", "let the router show its name", "forget it", "typing its name"] {
         assert!(msg.contains(part), "{part}: {msg}");
     }
     assert!(msg.len() <= 300, "the notifier shows 300 characters");
@@ -1355,7 +1355,7 @@ fn a_saved_hidden_network_is_told_once_per_profile() {
     let shown = |name: &str| r.read_str("/.fake-argv").matches(&format!("[Hidden network saved: {name}]")).count();
     notify();
     assert_eq!(shown("Example Hidden"), 1, "{}", r.read_str("/.fake-argv"));
-    assert!(r.read_str("/.fake-argv").contains("[--] [Hidden network saved: Example Hidden] [This computer now calls"));
+    assert!(r.read_str("/.fake-argv").contains("[--] [Hidden network saved: Example Hidden] [Your computer now sends"));
     ok(&r, &["up", "wlan0", "home-uuid"]);
     notify();
     assert_eq!(shown("Example Hidden"), 1, "once per profile");
@@ -1612,7 +1612,7 @@ fn networkmanagers_online_check_off_by_my_choice_or_not_answering() {
     assert_eq!(note(&r)["event"], json!("no-vpn"));
     // `online` is the dispatcher's, as root
     let out = r.run_as("/usr/bin/heimdall-wifi-guard", &rust_bin(), &["online"], &Opts { root: false, ..guard_opts() });
-    assert_eq!((out.code, out.stderr.contains("this needs root")), (1, true), "{out:?}");
+    assert_eq!((out.code, out.stderr.contains("this needs an administrator")), (1, true), "{out:?}");
 }
 
 #[test]
@@ -1761,16 +1761,20 @@ fn a_new_address_each_connection_is_the_owners_choice_per_network() {
     // a new one each connection, for the network connected now (root)
     on(&r, CAFE);
     let out = r.run_as("/usr/bin/heimdall-wifi-guard", &rust_bin(), &["address", "random"], &Opts { root: false, ..guard_opts() });
-    assert_eq!((out.code, out.stderr.contains("this needs root")), (1, true), "{out:?}");
+    assert_eq!((out.code, out.stderr.contains("this needs an administrator")), (1, true), "{out:?}");
     clear(&r);
     let out = ok(&r, &["address", "random"]);
-    assert!(out.stdout.starts_with("Cafe: a new made-up hardware address on each connection, from the next one on"), "{}", out.stdout);
+    assert!(
+        out.stdout.starts_with("Cafe: a new made-up hardware address for each connection, starting with the next one"),
+        "{}",
+        out.stdout
+    );
     let argv = r.read_str("/.fake-argv");
     let set = format!("nmcli [connection] [modify] [{CAFE}] [802-11-wireless.cloned-mac-address] [random] [802-11-wireless.generate-mac-address-mask] [] [connection.stable-id] [${{RANDOM}}]\n");
     assert!(argv.contains(&set), "the address, no maker's prefix kept, and a new identity each connection: {argv}");
     assert_eq!(modify(&r, CAFE).len(), 1, "{}", r.calls());
     let text = ok(&r, &["status"]).stdout;
-    assert!(text.contains("hardware address: random, a new made-up one each connection\n"), "{text}");
+    assert!(text.contains("hardware address: random, a new made-up one for each connection\n"), "{text}");
     let out = r.run_as("/usr/bin/heimdall-wifi-guard", &rust_bin(), &["address"], &Opts { root: false, ..guard_opts() });
     assert_eq!((out.code, out.stdout.as_str()), (0, "Cafe: address random\n"), "saying it needs no root: {out:?}");
     // two connections, two addresses: the hardware address and the IPv6 interface ID made from the profile's identity
@@ -1785,7 +1789,7 @@ fn a_new_address_each_connection_is_the_owners_choice_per_network() {
     // back to the same one each time, by UUID while another network is connected: the address it had before
     on(&r, LIBRARY);
     let out = ok(&r, &["address", "stable", "--uuid", CAFE]);
-    assert!(out.stdout.starts_with("Cafe: a made-up hardware address, the same on each connection to it"), "{}", out.stdout);
+    assert!(out.stdout.starts_with("Cafe: a made-up hardware address that's the same for each connection to it"), "{}", out.stdout);
     assert_eq!((cloned(&r, CAFE), setting(&r, CAFE, "connection.stable-id")), ("stable".into(), "".into()));
     assert_eq!(cloned(&r, LIBRARY), "stable", "the network connected now is left as it was");
     r.write("/srv/devices", "");
@@ -1813,7 +1817,7 @@ fn a_new_address_each_connection_is_the_owners_choice_per_network() {
     assert_eq!((cloned(&r, CAFE), setting(&r, CAFE, "connection.stable-id")), ("permanent".into(), "".into()));
     clear(&r);
     let out = refused(&r, &["address", "random"]);
-    assert!(out.stderr.contains("real hardware address") && out.stderr.contains("nothing changed"), "{}", out.stderr);
+    assert!(out.stderr.contains("real hardware address") && out.stderr.contains("nothing was changed"), "{}", out.stderr);
     assert!(modify(&r, CAFE).is_empty() && cloned(&r, CAFE) == "permanent");
     assert_eq!(ok(&r, &["address"]).stdout, "Cafe: address real\n");
     ok(&r, &["untrust", "Cafe"]);
@@ -1823,12 +1827,12 @@ fn a_new_address_each_connection_is_the_owners_choice_per_network() {
     let plugged = plug_in(&r);
     assert_eq!((wired(&r), plug_in(&r)), ("stable".into(), plugged.clone()), "the same on every network it joins, as before");
     let out = ok(&r, &["address", "random"]); // no Wi-Fi connected: the wired one
-    assert!(out.stdout.starts_with("Wired connection 1 (wired): a new made-up hardware address on each connection"), "{}", out.stdout);
+    assert!(out.stdout.starts_with("Wired connection 1 (wired): a new made-up hardware address for each connection"), "{}", out.stdout);
     assert_eq!((wired(&r), setting(&r, WIRED, "connection.stable-id")), ("random".into(), "${RANDOM}".into()));
     let (e, f) = (plug_in(&r), plug_in(&r));
     assert!(e.0 != f.0 && e.1 != f.1 && e.0 != plugged.0, "{e:?} {f:?}");
     let text = ok(&r, &["status"]).stdout;
-    assert!(text.contains("wired hardware address: random, a new made-up one each connection\n"), "{text}");
+    assert!(text.contains("wired hardware address: random, a new made-up one for each connection\n"), "{text}");
     ok(&r, &["address", "stable", "--uuid", WIRED]);
     assert_eq!([plug_in(&r), plug_in(&r)], [plugged.clone(), plugged.clone()]);
     let text = ok(&r, &["status"]).stdout;
@@ -1847,7 +1851,7 @@ fn a_new_address_each_connection_is_the_owners_choice_per_network() {
         &["address", "random", "--uuid", vpn],
     ] {
         let out = refused(&r, args);
-        assert!(out.stderr.contains("nothing changed"), "{args:?}: {}", out.stderr);
+        assert!(out.stderr.contains("nothing was changed"), "{args:?}: {}", out.stderr);
     }
     r.write("/srv/devices", "");
     assert!(refused(&r, &["address", "random"]).stderr.contains("not connected"));
@@ -1856,7 +1860,7 @@ fn a_new_address_each_connection_is_the_owners_choice_per_network() {
     r.symlink("/sys/bus/usb/drivers/ipheth", "/sys/devices/usb1/1-2/1-2:1.2/driver");
     r.symlink("/sys/devices/usb1/1-2/1-2:1.2", "/sys/class/net/eth0/device");
     r.write(&format!("/srv/nm/{WIRED}/connection.interface-name"), "eth0\n");
-    assert!(refused(&r, &["address", "random", "--uuid", WIRED]).stderr.contains("iPhone's USB link"));
+    assert!(refused(&r, &["address", "random", "--uuid", WIRED]).stderr.contains("iPhone's USB connection"));
     assert!(!called(&r, "modify"), "{}", r.calls());
     assert_eq!(wired(&r), "stable");
 }

@@ -263,8 +263,8 @@ func (r *Responder) enqueue(a alert.Alert) {
 		r.mu.Unlock()
 		r.logf("guest %q: not quarantined, Heimdall is shutting down", guest)
 		r.quarantineFailure(guest, CodeNotCompletedShutdown,
-			fmt.Sprintf("quarantine of guest %q was not requested: Heimdall is shutting down", guest),
-			"restrict the guest by hand with the Limbo CLI", map[string]string{"guests": guest})
+			fmt.Sprintf("quarantine of guest %q wasn't requested, because Heimdall is shutting down", guest),
+			"restrict the guest yourself with the Limbo CLI", map[string]string{"guests": guest})
 		return
 	}
 	r.seq++
@@ -293,8 +293,8 @@ func (r *Responder) enqueue(a alert.Alert) {
 	if len(r.pending) >= r.maxPending() {
 		r.mu.Unlock()
 		r.quarantineFailure(guest, CodeQuarantineOverflow,
-			fmt.Sprintf("quarantine of guest %q NOT queued: %d other guests are already waiting", guest, r.maxPending()),
-			"something is generating triggers for a very large number of guests; check Limbo (systemctl status limbo) and restrict the guest by hand", nil)
+			fmt.Sprintf("guest %q was NOT queued for quarantine, because %d other guests are already waiting", guest, r.maxPending()),
+			"something is causing alerts for a very large number of guests. Check Limbo (systemctl status limbo) and restrict the guest yourself", nil)
 		return
 	}
 	r.pending[guest] = &request{guest: guest, primary: a, enqueued: time.Now(), latest: a.Time, seq: r.seq, kinds: []string{a.EventKind}, count: 1}
@@ -428,8 +428,8 @@ func (r *Responder) quarantine(q *request) {
 	if skip, reason := r.recheck(q); skip {
 		r.logf("guest %q: quarantine skipped after %s in queue: %s", guest, wait, reason)
 		r.quarantineFailure(guest, CodeQuarantineSkipped,
-			fmt.Sprintf("quarantine of guest %q not sent: %s", guest, reason),
-			"none needed if the guest is as restricted as intended; check it with the Limbo CLI",
+			fmt.Sprintf("quarantine of guest %q wasn't sent: %s", guest, reason),
+			"you don't need to do anything if the guest is as restricted as you want. To check, use the Limbo CLI",
 			map[string]string{"queue_wait": wait.String(), "reason": reason})
 		return
 	}
@@ -455,6 +455,7 @@ func (r *Responder) quarantine(q *request) {
 			return
 		}
 		code, remedy := classifyQuarantineError(qerr)
+		// Limbo's scripts/integration-chain.sh looks for "could not quarantine": the words stay
 		r.quarantineFailure(guest, code, fmt.Sprintf("could not quarantine guest %q: %v (queue wait %s)", guest, qerr, wait), remedy, waitField)
 		return
 	}
@@ -480,7 +481,7 @@ func (r *Responder) quarantine(q *request) {
 			go r.advise(res.Record.ID, a)
 		default:
 			// Never queue behind slow model calls; the human still has the evidence.
-			r.integrationAlert(res.Record.ID, guest, CodeBusy, "skipped the Sarina advisory: other advisories are still running", "wait for them to finish; the quarantine itself is unaffected")
+			r.integrationAlert(res.Record.ID, guest, CodeBusy, "no advisory from Sarina, because other advisories are still running", "wait for them to finish. The quarantine itself isn't affected")
 		}
 	}
 }
@@ -532,8 +533,8 @@ func (r *Responder) sweep(now time.Time) {
 	sort.Slice(lates, func(i, j int) bool { return lates[i].guest < lates[j].guest })
 	for _, l := range lates {
 		r.quarantineFailure(l.guest, CodeQuarantineDelayed,
-			fmt.Sprintf("quarantine request for guest %q has waited %s in the queue (%d waiting, %d in flight)", l.guest, l.wait, waiting, running),
-			"Limbo is answering slower than detections arrive; check limbo_quarantine_timeout / limbo_unreachable alerts and 'systemctl status limbo'; restrict the guest by hand if it is critical",
+			fmt.Sprintf("the quarantine request for guest %q has waited %s in the queue (%d waiting, %d in progress)", l.guest, l.wait, waiting, running),
+			"Limbo answers more slowly than alerts arrive. Check the limbo_quarantine_timeout and limbo_unreachable alerts and 'systemctl status limbo'. If the guest is critical, restrict it yourself",
 			map[string]string{"queue_wait": l.wait.String(), "backlog": strconv.Itoa(waiting)})
 	}
 	if backlog != nil {
@@ -553,8 +554,8 @@ func (r *Responder) raiseBacklog(backlog []*request, running int, now time.Time)
 		}
 	}
 	r.quarantineFailure(strings.Join(guests, ","), CodeQuarantineBacklog,
-		fmt.Sprintf("%d quarantine requests are waiting for Limbo (%d in flight)", len(backlog), running),
-		"check that Limbo is responding (systemctl status limbo, limbo_quarantine_timeout alerts); restrict the most severe guests by hand",
+		fmt.Sprintf("%d quarantine requests are waiting for Limbo (%d in progress)", len(backlog), running),
+		"check that Limbo is responding (systemctl status limbo, limbo_quarantine_timeout alerts). Restrict the most severe guests yourself",
 		map[string]string{"backlog": strconv.Itoa(len(backlog)), "guests": strings.Join(guests, ","), "in_flight": strconv.Itoa(running)})
 
 	ba, ok := r.Advisor.(BacklogAdvisor)
@@ -605,8 +606,8 @@ func (r *Responder) adviseBacklog(ba BacklogAdvisor, summary string, at time.Tim
 		return
 	}
 	r.quarantineFailure("", CodeBacklogAdvisory,
-		"Sarina's note on the quarantine backlog raised at "+at.UTC().Format(time.RFC3339)+" (untrusted; it changed nothing)",
-		"read it as a hint only; the backlog alert has the facts",
+		"Sarina's note on the quarantine backlog from "+at.UTC().Format(time.RFC3339)+" (untrusted; it changed nothing)",
+		"treat it as a hint only. The facts are in the backlog alert",
 		map[string]string{"advisory": text, "untrusted": "true"})
 }
 
@@ -614,13 +615,13 @@ func (r *Responder) adviseBacklog(ba BacklogAdvisor, summary string, at time.Tim
 func classifyQuarantineError(err error) (code, remedy string) {
 	var ne net.Error
 	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()) {
-		return CodeLimboQuarantineTimeout, "Limbo's socket did not answer in time; check that limbod is not hung (systemctl status limbo) and restrict the guest by hand if it is still running"
+		return CodeLimboQuarantineTimeout, "Limbo's socket didn't answer in time. Check that limbod isn't stuck (systemctl status limbo), and restrict the guest yourself if it's still running"
 	}
 	var op *net.OpError
 	if errors.As(err, &op) && op.Op == "dial" {
-		return CodeLimboUnreachable, "start Limbo (systemctl start limbo) and check limbo_control_socket in Heimdall's config; restrict the guest by hand meanwhile"
+		return CodeLimboUnreachable, "start Limbo (systemctl start limbo) and check limbo_control_socket in Heimdall's config. Until then, restrict the guest yourself"
 	}
-	return CodeLimboQuarantineFailed, "read the message for Limbo's reason (journalctl -u limbo); restrict the guest by hand if it is still running"
+	return CodeLimboQuarantineFailed, "see the message for Limbo's reason (journalctl -u limbo). Restrict the guest yourself if it's still running"
 }
 
 // quarantineFailure records a failed, skipped, late or unfinished quarantine in
@@ -694,7 +695,7 @@ func (r *Responder) explain(id string, a alert.Alert) {
 	ctx, cancel := context.WithTimeout(r.ctx, 30*time.Second)
 	defer cancel()
 	if err := r.Limbo.Advise(ctx, id, "heimdall", text); err != nil {
-		r.logf("could not attach Heimdall's explanation to %s: %v", id, err)
+		r.logf("couldn't attach Heimdall's explanation to %s: %v", id, err)
 	}
 }
 
@@ -747,8 +748,8 @@ func (r *Responder) Shutdown(grace time.Duration) bool {
 		}
 		list := strings.Join(names, ",")
 		r.quarantineFailure(list, CodeNotCompletedShutdown,
-			fmt.Sprintf("%d queued quarantine request(s) were not sent before Heimdall shut down: %s", len(left), list),
-			"restrict these guests by hand with the Limbo CLI; Heimdall will not retry them after a restart",
+			fmt.Sprintf("%d queued quarantine request(s) weren't sent before Heimdall shut down: %s", len(left), list),
+			"restrict these guests yourself with the Limbo CLI. Heimdall doesn't try again after a restart",
 			map[string]string{"guests": list, "count": strconv.Itoa(len(left))})
 	}
 	if !finished {

@@ -199,7 +199,7 @@ impl Shared {
     fn apart(&self, f: impl FnOnce()) -> bool {
         let went = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).is_ok();
         if !went {
-            let what = "a fault in heimdalld ended a connection of the API without an answer; the API goes on";
+            let what = "a fault in heimdalld ended a connection to the API without an answer; the API keeps running";
             self.tell(CODE_FAULT, what, FAULT_REMEDY, Fields::from([("path".to_string(), "the status API".to_string())]));
         }
         went
@@ -240,8 +240,8 @@ fn take_in(sh: &Arc<Shared>, s: TcpStream) {
         Err(full) => {
             let refused = match full {
                 _ if !may => super::not_allowed(),
-                Full::Own => text(429, "too many connections of this account at once; ask again in a moment"),
-                Full::All => text(503, "too many connections at once; ask again in a moment"),
+                Full::Own => text(429, "this account has too many connections at once. Try again in a moment"),
+                Full::All => text(503, "there are too many connections at once. Try again in a moment"),
             };
             return turn_away(&s, &refused);
         }
@@ -252,11 +252,11 @@ fn take_in(sh: &Arc<Shared>, s: TcpStream) {
         its.apart(|| answer(&its.api, &conn, peer, place, [&its.waiting, &its.large], came + time));
     };
     if let Err(e) = std::thread::Builder::new().name("api-call".into()).stack_size(STACK).spawn(call) {
-        turn_away(&s, &text(503, "no thread for an answer; ask again in a moment"));
+        turn_away(&s, &text(503, "no thread is free for an answer. Try again in a moment"));
         sh.tell(
             CODE_NO_THREAD,
-            &format!("the API cannot answer, no thread could be started for it: {e}"),
-            "find what uses up the threads or the memory (systemctl status heimdall, ps -eLf)",
+            &format!("the API can't answer because no thread could be started for it: {e}"),
+            "find out what's using up the threads or the memory (systemctl status heimdall, ps -eLf)",
             Fields::new(),
         );
     }
@@ -290,13 +290,13 @@ fn answer(api: &Api, s: &TcpStream, peer: Result<u32, String>, mut place: Place,
                 _turn = large.wait(place.who, Instant::now() + TIME);
                 match _turn {
                     Some(_) => api.handle(&r, peer),
-                    None => text(503, "too many large answers at once; ask again in a moment, or for fewer alerts (n=10)"),
+                    None => text(503, "there are too many large answers at once. Try again in a moment, or ask for fewer alerts (n=10)"),
                 }
             }),
             Some(Err(refused)) => refused,
             Some(Ok(w)) => match (w.at_once(), waiting.take(place.who)) {
                 (Some(seq), _) => seq_json(seq),
-                (None, Err(_)) => text(503, "too many callers are waiting for an alert; ask /v1/alerts instead"),
+                (None, Err(_)) => text(503, "too many apps are waiting for an alert. Use /v1/alerts instead"),
                 (None, Ok(own)) => {
                     place = own; // the one it had is given back
                     seq_json(w.next())

@@ -891,7 +891,7 @@ fn a_file_that_cannot_be_given_is_an_error_about_the_question() {
         (
             &[("a.txt", b"1"), ("b.txt", b"2"), ("a.txt", b"3")],
             "a.txt",
-            "a.txt is in the archive twice, and which of the two is meant cannot be told",
+            "a.txt is in the archive twice, and it isn't clear which one you mean",
         ),
     ];
     for (entries, asked, says) in cases {
@@ -901,10 +901,10 @@ fn a_file_that_cannot_be_given_is_an_error_about_the_question() {
     }
     // what is never unpacked is not when it is asked for either, and nothing is written
     let never = [
-        (Raw { external: 0o120777 << 16, ..Raw::stored("x", b"/etc/passwd") }, "x cannot be taken out: a link (links are never made"),
-        (Raw { external: 0o010644 << 16, ..Raw::stored("x", b"") }, "x cannot be taken out: a FIFO"),
-        (Raw { flags: 1, ..Raw::stored("x", b"xxxx") }, "x cannot be taken out: encrypted: Heimdall cannot look inside"),
-        (Raw { method: 12, ..Raw::stored("x", b"xxxx") }, "x cannot be taken out: packed with a method Heimdall does not read (12)"),
+        (Raw { external: 0o120777 << 16, ..Raw::stored("x", b"/etc/passwd") }, "x can't be extracted: a link (it could point anywhere)"),
+        (Raw { external: 0o010644 << 16, ..Raw::stored("x", b"") }, "x can't be extracted: a FIFO"),
+        (Raw { flags: 1, ..Raw::stored("x", b"xxxx") }, "x can't be extracted: encrypted: Heimdall can't look inside"),
+        (Raw { method: 12, ..Raw::stored("x", b"xxxx") }, "x can't be extracted: packed with a method Heimdall can't read (12)"),
     ];
     for (entry, says) in never {
         let mut kept = Kept::default();
@@ -917,7 +917,7 @@ fn a_file_that_cannot_be_given_is_an_error_about_the_question() {
         let mut kept = Kept::default();
         let o = stream(&mut &t[..], t.len() as u64, "x.tar.out", false, &one("x"), &mut kept);
         assert_eq!((why(&o), kept), (Some(Why::Asked), Kept::default()), "{}", ty as char);
-        assert!(o.refused.unwrap().reason.starts_with("x cannot be taken out: a"));
+        assert!(o.refused.unwrap().reason.starts_with("x can't be extracted: a"));
     }
 }
 

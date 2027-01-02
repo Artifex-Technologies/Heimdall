@@ -54,8 +54,8 @@ LEVELS = ("trusted", "home")
 TRUSTABLE = ("wpa-psk", "sae")
 LOCK_NAMES = {"wpa-psk": "WPA2-Personal", "sae": "WPA3-Personal"}
 # the protections heimdall-wifi-guard checked on this network that make other devices seeing this computer a covered exposure
-COVERING = [("firewall", "the firewall turning connections away"), ("not_announcing", "not announcing this computer"),
-            ("own_address", "its own hardware address here (from the next connection on)")]
+COVERING = [("firewall", "the firewall blocking connections"), ("not_announcing", "not announcing your computer"),
+            ("own_address", "a separate hardware address here (from the next connection on)")]
 TLS_HOSTS = ["www.google.com", "github.com", "www.wikipedia.org", "www.cloudflare.com"]
 START, LIMIT = float("inf"), 240  # when the check began (main sets it; never short of time before), and the seconds it may take
 
@@ -155,14 +155,14 @@ def check_radio(r):
         return None
     cls = security_class(me["security"])
     if cls == "open":
-        r.add("encryption", "warn", "open network: anything not encrypted by the site itself (plain web pages, some apps) can be read by anyone nearby")
+        r.add("encryption", "warn", "this is an open network. Anyone nearby can read anything that the site or app doesn't encrypt itself (plain web pages and some apps)")
     elif cls == "wep":
-        r.add("encryption", "bad", "WEP encryption is broken and can be cracked in minutes")
+        r.add("encryption", "bad", "this network uses WEP, which is broken and can be cracked in minutes")
     else:
         r.add("encryption", "ok", "encrypted (%s)" % me["security"])
     twins = [n for n in nets if n["ssid"] == me["ssid"] and n["ssid"] and security_class(n["security"]) != cls]
     if twins:
-        r.add("evil twin", "bad", "another network with the same name (%s) but different security is nearby: someone may be imitating it" % me["ssid"])
+        r.add("evil twin", "bad", "another network with the same name (%s) but different security is nearby. Someone may be imitating it" % me["ssid"])
     else:
         r.add("evil twin", "ok", "no copy of this network with different security nearby")
     return me
@@ -215,18 +215,18 @@ def check_gateway(r, me, known, hotspot):
     neigh = neighbours(dev)
     mac = next((n.get("lladdr", "").upper() for n in neigh if n.get("dst") == gw and n.get("lladdr")), "")
     if not mac:
-        r.add("router", "skip", "the router's hardware address is not known yet")
+        r.add("router", "skip", "the router's hardware address isn't known yet")
         return dev, ""
     others = [n["dst"] for n in neigh if n.get("lladdr", "").upper() == mac and n.get("dst") != gw and ":" not in n.get("dst", "")]
     if others:
-        r.add("router", "bad", "another address (%s) answers with the router's hardware address: a sign of ARP spoofing (someone placing themselves between you and the router)" % ", ".join(others[:3]))
+        r.add("router", "bad", "another address (%s) uses the router's hardware address. That's a sign of ARP spoofing (someone getting between you and the router)" % ", ".join(others[:3]))
     key = hashlib.sha256((me["ssid"] + "|" + me["bssid"]).encode()).hexdigest()[:16]
     seen = known.setdefault(key, [])
     if seen and mac not in seen:
         if hotspot(mac):
-            r.add("router", "ok", "the router's hardware address changed to one its device made up (phone hotspots do this when they restart); this trusted network is recognized by its password")
+            r.add("router", "ok", "the router now uses a hardware address that its device made up (phone hotspots do this when they restart). This trusted network is recognized by its password")
         else:
-            r.add("router", "warn", "the router's hardware address is different from the last time on this network (%s): it may have been replaced, or someone is imitating it%s"
+            r.add("router", "warn", "the router's hardware address is different from last time on this network (%s). The router may have been replaced, or someone is imitating it%s"
                   % (me["ssid"], " (phone hotspots change it when they restart)" if locally_administered(mac) else ""))
     elif not others:
         r.add("router", "ok", "one router, as expected" + (" (same as before)" if seen else ""))
@@ -293,10 +293,10 @@ def check_trusted_name(r, me, uuid, key, trusted):
         if lock_holds(e.get("key_mgmt"), key):
             continue
         if u == uuid:  # the trusted profile itself was changed to a weaker lock: untrusted until trusted again
-            r.add("trusted name", "warn", "the saved profile of this trusted network now has a weaker lock (%s) than when you trusted it: it is treated as untrusted; trust it again if you changed it"
+            r.add("trusted name", "warn", "the saved profile of this trusted network now has weaker security (%s) than when you trusted it, so it's treated as untrusted. If you changed it, trust it again"
                   % lock_name(key))
         else:
-            r.add("trusted name", "bad", "this network has the name of one you trust (%s) but not its lock (%s now): someone may be imitating it; do not use it"
+            r.add("trusted name", "bad", "this network has the same name as one you trust (%s), but not its security (it's %s now). Someone may be imitating it, so don't use it"
                   % (me["ssid"], lock_name(key)))
         return
 
@@ -322,9 +322,9 @@ def check_dns(r):
     fake = "heimdall-%s.com" % secrets.token_hex(8)
     try:
         socket.getaddrinfo(fake, 80)
-        r.add("dns: missing names", "warn", "this network's DNS invents answers for names that do not exist (it rewrites DNS; common on hotel and café networks, and a way to redirect you)")
+        r.add("dns: missing names", "warn", "this network's DNS makes up answers for names that don't exist (it rewrites DNS). That's common on hotel and café networks, and it can send you to the wrong place")
     except socket.gaierror:
-        r.add("dns: missing names", "ok", "names that do not exist are reported as missing")
+        r.add("dns: missing names", "ok", "names that don't exist are reported as missing")
     # well-known names must point into their owners' networks
     answers = {}
     for name, _ in PINNED:
@@ -335,7 +335,7 @@ def check_dns(r):
     ips = [ip for v in answers.values() for ip in v]
     org = origins(ips) if ips else {}
     if ips and not any(a for a, _ in org.values()):
-        r.add("dns: well-known names", "skip", "no IP database yet to check addresses against (heimdall-intel-update)")
+        r.add("dns: well-known names", "skip", "there's no IP database yet to check addresses with (heimdall-intel-update)")
         return
     # every distinct answer outside the name's own network is asked for the name's certificate (one secure connection to that
     # exact address, at most PROBES a name): its genuine certificate means the answer leads to the real site. A local address
@@ -354,35 +354,35 @@ def check_dns(r):
                 continue
             said = "%s -> %s (%s)" % (name, ip, where)
             if this_computer(ip):
-                wrong.append(said + ", this computer itself")
+                wrong.append(said + ", your computer itself")
                 continue
             if asked >= PROBES:
-                unsure.append(said + ", not asked (more than %d such answers)" % PROBES)
+                unsure.append(said + ", not checked (more than %d such answers)" % PROBES)
                 continue
             if time.time() - START > LIMIT / 2:
-                unsure.append(said + ", not asked (the check is short of time)")
+                unsure.append(said + ", not checked (the check is short of time)")
                 continue
             asked += 1
             got = tls_probe_at(ip, name)
             if got == "ok":
                 confirmed.append(said)
             elif got == "cert":
-                wrong.append(said + ", whose certificate this computer does not trust")
+                wrong.append(said + ", whose certificate your computer doesn't trust")
             elif local:
-                wrong.append(said + ", which does not show the site's certificate")
+                wrong.append(said + ", which doesn't show the site's certificate")
             else:
-                unsure.append(said + ", which did not answer a secure connection")
+                unsure.append(said + ", which didn't answer a secure connection")
     if wrong:
-        r.add("dns: well-known names", "bad", "well-known sites resolve to addresses that are not theirs: " + "; ".join(wrong[:3]) + ". This is DNS spoofing")
+        r.add("dns: well-known names", "bad", "well-known sites lead to addresses that aren't theirs: " + "; ".join(wrong[:3]) + ". This is DNS spoofing")
     elif unsure:
-        r.add("dns: well-known names", "warn", "could not confirm where well-known sites resolve, outside their own networks: " + "; ".join(unsure[:3]))
+        r.add("dns: well-known names", "warn", "couldn't confirm where well-known sites lead, outside their own networks: " + "; ".join(unsure[:3]))
     elif confirmed:
-        r.add("dns: well-known names", "ok", "well-known sites resolve into their own networks, or to another company's that shows their genuine certificate ("
+        r.add("dns: well-known names", "ok", "well-known sites lead to their own networks, or to another company's that shows their real certificate ("
               + "; ".join(confirmed[:3]) + ")")
     elif any(answers.values()):
-        r.add("dns: well-known names", "ok", "well-known sites resolve into their own networks")
+        r.add("dns: well-known names", "ok", "well-known sites lead to their own networks")
     else:
-        r.add("dns: well-known names", "skip", "names did not resolve")
+        r.add("dns: well-known names", "skip", "couldn't look up names")
 
 
 def tls_probe_at(ip, host):
@@ -411,11 +411,11 @@ def check_tls(r):
         except (OSError, ssl.SSLError):
             blocked.append(host)
     if bad:
-        r.add("https", "bad", "secure connections are being intercepted: certificates this computer does not trust for " + ", ".join(bad[:3]) + ". Someone is in the middle; do not sign in to anything here")
+        r.add("https", "bad", "secure connections are being intercepted, with certificates your computer doesn't trust for " + ", ".join(bad[:3]) + ". Someone is in the middle, so don't sign in to anything here")
     elif ok:
-        r.add("https", "ok", "secure connections to well-known sites have genuine certificates")
+        r.add("https", "ok", "secure connections to well-known sites have real certificates")
     if blocked and not bad:
-        r.add("https: blocked", "warn" if ok == 0 else "ok", "could not reach " + ", ".join(blocked))
+        r.add("https: blocked", "warn" if ok == 0 else "ok", "couldn't reach " + ", ".join(blocked))
 
 
 def check_http(r, state):
@@ -433,9 +433,9 @@ def check_http(r, state):
     if not changed:
         r.add("plain web pages", "ok", "plain web pages arrive unchanged")
     elif state == "portal":
-        r.add("plain web pages", "warn", "plain web pages are replaced by a sign-in page; check again after signing in")
+        r.add("plain web pages", "warn", "plain web pages are replaced by a sign-in page. Check again after you sign in")
     else:
-        r.add("plain web pages", "bad", "plain web pages are changed on the way (" + ", ".join(changed) + "): the network injects or replaces content")
+        r.add("plain web pages", "bad", "plain web pages are changed on the way (" + ", ".join(changed) + "). The network adds or replaces content")
 
 
 def own_addresses():
@@ -546,9 +546,9 @@ def check_neighbourhood(r, dev, me, level, g, gw, gmac):
         found = sorted(ip for ip in heard if ip not in skip)
     head = "%d other device(s) heard on this network (not counting the router or hotspot)" % len(found)
     if heard is None:
-        r.add("isolation", "skip", "could not listen for other devices")
+        r.add("isolation", "skip", "couldn't listen for other devices")
     elif not found:
-        r.add("isolation", "ok", "no other device heard in 8 seconds (not counting the router or hotspot): the network may keep devices apart (or they are quiet)")
+        r.add("isolation", "ok", "no other devices heard in 8 seconds (not counting the router or hotspot). The network may keep devices apart, or they're quiet")
     elif level == "home":
         r.add("isolation", "ok", head)
     else:
@@ -557,22 +557,22 @@ def check_neighbourhood(r, dev, me, level, g, gw, gmac):
         disc = p.get("discoverable") is True  # the owner let this computer announce itself here
         missing = [label for k, label in COVERING if p.get(k) is not True and not (disc and k == "not_announcing")]
         allowed = p.get("allowed_in")
-        if isinstance(allowed, list) and allowed and "the firewall turning connections away" in missing:
-            missing[missing.index("the firewall turning connections away")] += " (a rule lets in " + ", ".join(str(a) for a in allowed[:6]) + ")"
+        if isinstance(allowed, list) and allowed and "the firewall blocking connections" in missing:
+            missing[missing.index("the firewall blocking connections")] += " (a rule lets in " + ", ".join(str(a) for a in allowed[:6]) + ")"
         if not missing:
-            r.add("isolation", "covered", head + (": they can see this computer is here and what it announces (you made it discoverable here), but"
-                                                  if disc else ": they can see this computer is here, but it does not announce itself,")
-                  + " its firewall turns their connections away (it answers pings, as ufw does by default) and it uses its own hardware address here")
+            r.add("isolation", "covered", head + (": they can see your computer and what it announces (you made it discoverable here), but"
+                                                  if disc else ": they can see your computer, but it doesn't announce itself,")
+                  + " its firewall blocks their connections (it answers pings, as ufw does by default), and it uses a separate hardware address here")
         else:
-            r.add("isolation", "warn", head + ", so devices are not kept apart and they can see this computer too; not in force here: " + ", ".join(missing))
+            r.add("isolation", "warn", head + ", so devices aren't kept apart and they can see your computer too. Missing here: " + ", ".join(missing))
     fw = run(["systemctl", "is-active", "ufw"]).strip()
     svc = listening_services()
     if fw != "active":
         r.add("firewall", "bad", "the firewall is off" + (": these services can be reached from this network: " + ", ".join(svc[:6]) if svc else ""))
     elif svc:
-        r.add("ports", "ok", "the firewall is on; services listening beyond this computer, blocked unless a rule allows them: " + ", ".join(svc[:6]))
+        r.add("ports", "ok", "the firewall is on. These services accept connections from the network, and the firewall blocks them unless a rule allows them: " + ", ".join(svc[:6]))
     else:
-        r.add("firewall", "ok", "the firewall is on and nothing on this computer listens for connections from the network")
+        r.add("firewall", "ok", "the firewall is on, and nothing on your computer accepts connections from the network")
     return len(found)
 
 
@@ -583,14 +583,14 @@ def exposure(r, me, g):
     p = g.get("protections")
     vpn = isinstance(p, dict) and p.get("vpn") is True
     disc = isinstance(p, dict) and p.get("discoverable") is True
-    tail = ("Still visible to the network itself: that this computer is there and how much it sends; the VPN hides where it goes."
+    tail = ("The network can still see that your computer is there and how much it sends. The VPN hides where it goes."
             if vpn else
-            "Still visible to the network itself: the names of the sites you visit (DNS is not encrypted) and how much you send. A VPN would hide both.")
+            "The network can still see the names of the sites you visit (DNS isn't encrypted) and how much you send. A VPN would hide both.")
     if disc:
-        return ("Protected on %s: other devices can see this computer is there, what it announces (you made it discoverable here) and that it "
-                "answers pings, but its firewall turns their connections away and it uses its own hardware address here. " % me["ssid"]) + tail
-    return ("Protected on %s: other devices can see this computer is there and that it answers pings, but it does not announce itself, its "
-            "firewall turns their connections away and it uses its own hardware address here. " % me["ssid"]) + tail
+        return ("Protected on %s: other devices can see your computer, what it announces (you made it discoverable here), and that it "
+                "answers pings. Its firewall blocks their connections, and it uses a separate hardware address here. " % me["ssid"]) + tail
+    return ("Protected on %s: other devices can see your computer and that it answers pings. It doesn't announce itself, its "
+            "firewall blocks their connections, and it uses a separate hardware address here. " % me["ssid"]) + tail
 
 
 def write_results(r, res):
@@ -641,8 +641,8 @@ def main():
         return checks(r, me, c, uuid, guard, known, known_path)
     except OutOfTime:
         signal.alarm(0)
-        r.add("finish", "warn", "the check could not finish within %d seconds (the network answers too slowly, or holds answers back): "
-              "the checks after these were not run" % LIMIT)
+        r.add("finish", "warn", "the check couldn't finish within %d seconds (the network answers too slowly, or holds answers back). "
+              "The checks after these weren't run" % LIMIT)
         res = {"time": stamp(), "ssid": me["ssid"], "bssid": me["bssid"], "security": me["security"], "connectivity": c["state"],
                "trusted": c["level"] == "home", "level": c["level"], "verdict": r.verdict(), "checks": r.checks, "heard": 0, "exposure": ""}
         write_results(r, res)
@@ -653,9 +653,9 @@ def main():
 def checks(r, me, c, uuid, guard, known, known_path):
     state = c["state"] = connectivity()
     if state == "portal":
-        r.add("sign-in", "warn", "the network wants you to sign in first (a captive portal); its sign-in page is not checked")
+        r.add("sign-in", "warn", "the network wants you to sign in first (a captive portal). Its sign-in page isn't checked")
     elif state in ("none", "limited"):
-        r.add("internet", "skip", "no internet yet (%s): online checks skipped" % state)
+        r.add("internet", "skip", "no internet yet (%s), so the online checks were skipped" % state)
     trusted_file = load_json(TRUSTED, {})
     entry = trusted_file.get(uuid) if uuid else None
     pssid, key = profile(uuid)
@@ -668,7 +668,7 @@ def checks(r, me, c, uuid, guard, known, known_path):
     level = c["level"] = level_of(entry, pssid, key, router)
     check_trusted_name(r, me, uuid, key, trusted_file)
     if guard.get("locked"):
-        r.add("online checks", "skip", "untrusted network: all traffic is held for the VPN, so DNS, HTTPS and web pages are checked only through it")
+        r.add("online checks", "skip", "this network is untrusted, so all traffic waits for the VPN. DNS, HTTPS, and web pages are only checked through it")
     elif state not in ("none", "limited"):  # "unknown": NetworkManager does not test connectivity here; the checks themselves will tell
         check_dns(r)
         check_tls(r)

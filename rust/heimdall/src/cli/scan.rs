@@ -43,7 +43,7 @@ fn run(args: &[String]) -> i32 {
         }
     };
     if cfg.agent_session_dir.is_empty() && cfg.limbo_event_log.is_empty() && cfg.vault_dirs.is_empty() {
-        eprintln!("heimdalld: none of agent_session_dir, limbo_event_log and vault_dirs is set in config; nothing to scan");
+        eprintln!("heimdalld: nothing to scan, because agent_session_dir, limbo_event_log, and vault_dirs aren't set in the config");
         return 2;
     }
     let logger = Logger::new("heimdalld: ", true);
@@ -100,7 +100,7 @@ fn run(args: &[String]) -> i32 {
     if !cfg.limbo_event_log.is_empty() {
         if let Err(e) = std::fs::metadata(&cfg.limbo_event_log) {
             if e.kind() == std::io::ErrorKind::NotFound {
-                eprintln!("heimdalld: warning: limbo_event_log {} does not exist; nothing audited there", cfg.limbo_event_log);
+                eprintln!("heimdalld: warning: limbo_event_log {} doesn't exist; nothing was checked there", cfg.limbo_event_log);
             }
         }
         let mut lw = sources::limbo::Watcher::new(&cfg.limbo_event_log, "", true);
@@ -120,7 +120,7 @@ fn run(args: &[String]) -> i32 {
             }
         }
         if lw.skipped > 0 {
-            eprintln!("heimdalld: {} unparseable line(s) in the Limbo event log", lw.skipped);
+            eprintln!("heimdalld: {} line(s) in the Limbo event log couldn't be read", lw.skipped);
         }
     }
 
@@ -133,7 +133,7 @@ fn run(args: &[String]) -> i32 {
             incomplete = true;
         }
         if let Some(e) = &vw.missed {
-            eprintln!("heimdalld: warning: vault: not every note was read: {}", sources::go_errno(e));
+            eprintln!("heimdalld: warning: vault: some notes weren't read: {}", sources::go_errno(e));
             incomplete = true;
         }
         events.iter().for_each(|e| eng.handle(e));
@@ -151,7 +151,7 @@ fn run(args: &[String]) -> i32 {
         }
         incomplete |= fw.waits();
         for (path, why) in fw.unread() {
-            eprintln!("heimdalld: warning: watched files: {} is {why}: not looked into", crate::gotext::escaped(&path));
+            eprintln!("heimdalld: warning: watched files: {} is {why}: not checked", crate::gotext::escaped(&path));
             incomplete = true;
         }
         found.events.iter().for_each(|e| eng.handle(e));

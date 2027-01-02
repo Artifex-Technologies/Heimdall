@@ -132,7 +132,7 @@ fn on_changes_nothing_without_dnsmasq_or_root() {
         }
         let out = names(&r, &["on"]);
         assert_eq!(out.code, 1, "{tag}: {out:?}");
-        assert!(out.stderr.contains("nothing changed"), "{tag}: {}", out.stderr);
+        assert!(out.stderr.contains("Nothing was changed"), "{tag}: {}", out.stderr);
         assert!(r.read(DROPIN).is_none() && r.read(DNSMASQ_CONF).is_none(), "{tag}");
         assert_eq!(calls(&r), [MODE_CALL], "{tag}");
     }

@@ -6,8 +6,8 @@
 <policyconfig>
   <vendor>Heimdall</vendor>
   <action id="org.heimdall.examine">
-    <description>Take a file apart in a sealed machine</description>
-    <message>Authentication is required to send a copy of the file to one of Limbo's sealed machines and read what is in it</message>
+    <description>Analyze a file in a sealed machine</description>
+    <message>Authentication is required to analyze a copy of the file in one of Limbo's sealed machines</message>
     <defaults>
       <allow_any>no</allow_any>
       <allow_inactive>no</allow_inactive>

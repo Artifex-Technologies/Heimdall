@@ -2,7 +2,7 @@
 pkgname=heimdall-git
 pkgver=1.0.0
 pkgrel=1
-pkgdesc="Heimdall -- security agent monitoring Sarina for prompt injection, credential leaks, and permission escalation"
+pkgdesc="Security monitor for your computer and its AI agents: prompt injection, leaked passwords, suspicious connections, changed files, and unsafe Wi-Fi"
 arch=('x86_64')
 url="https://github.com/Artifex-Technologies/Heimdall"
 license=('MPL2')

@@ -178,7 +178,7 @@ connection up UUID`, or reconnect), as every hardware address does.
 `status` says it for the network connected now:
 
 ```
-hardware address: random, a new made-up one each connection
+hardware address: random, a new made-up one for each connection
 wired hardware address: stable, made up, the same on every network this profile joins
 ```
 
@@ -337,7 +337,7 @@ a profile with another password is untrusted and you are told. A password kept i
 system is not readable by root, so nothing is kept or compared for it.
 
 This is why a **phone hotspot** stays trusted when it changes its hardware address on restart. The check's router warning
-("the router's hardware address is different from the last time") is "ok" only when all of these hold: the network is trusted
+("the router's hardware address is different from last time") is "ok" only when all of these hold: the network is trusted
 at the trusted level (not home, not an entry from before the levels), the guard did not find its profile changed (its saved
 password), and the new router address is one a device made up (locally administered, as phone hotspots use). Anywhere else a new router address is still a warning: another device on the
 network taking the router's place looks the same.
@@ -425,8 +425,8 @@ service belong to `graphical-session.target`, as the desktop's own user units do
   connection and NetworkManager has none either, a verdict that was not shown yet is dropped (the file keeps its time as
   `left`), and so are the guard's words about the VPN and the router there. "Disconnected from NAME" is still shown.
 - **How networking was held off before the sign-in** (HEI-134, [NET_GATE.md](NET_GATE.md)) is shown first, at the start of a
-  session, when that was not the usual way: "The disk could not be written before the sign-in", or, critical, "Networks could
-  connect before the sign-in". It is one notice for each such time.
+  session, when that was not the usual way: "Couldn't write to the disk before sign-in", or, critical, "Networks could connect
+  before sign-in". It is one notice for each such time.
 - **On a full home disk** (HEI-134) the list of what was shown goes to `$XDG_RUNTIME_DIR/heimdall-wifi-notified.json` until
   the disk takes it again, and the list on the disk stays whole. Before, the first notice came again at every run there and
   the ones after it never.
@@ -632,7 +632,7 @@ What being discoverable means beyond "this computer announces itself":
 - On a network nobody needs a password for (open, or a discoverable untrusted network generally), this computer also announces
   itself to any copy of the network with the same name, since nothing tells the two apart.
 - Devices answering what it announces (or what it asks, such as mDNS questions) send packets to this computer that the quiet
-  table counts as starting something; on a busy network these are listed as "a device tried to reach this computer" for
+  table counts as starting something; on a busy network these are listed as "a device tried to reach your computer" for
   those devices.
 
 ## The quiet table
@@ -719,8 +719,8 @@ records it as untrusted too.
 ## Time
 
 The check may take `HEIMDALL_WIFI_CHECK_LIMIT` seconds (240 by default; its unit allows 300). Past half of that, no more secure
-connections are asked of DNS answers ("could not confirm"). When the limit is reached, the check writes what it found so far,
-with a warning "the check could not finish within N seconds", so a network that holds answers back cannot keep it from
+connections are asked of DNS answers ("couldn't confirm"). When the limit is reached, the check writes what it found so far,
+with a warning "the check couldn't finish within N seconds", so a network that holds answers back cannot keep it from
 reporting.
 
 An Enhanced Open (OWE) network with the name of the one joined, nearby, is an evil twin: anyone can make one without the

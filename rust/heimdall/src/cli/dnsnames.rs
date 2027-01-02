@@ -46,10 +46,10 @@ log-queries
 log-facility=/run/heimdall-dns-names/queries
 ";
 
-const USAGE: &str = "heimdalld dns-names: names beside addresses (off unless switched on; docs/ARCHITECTURE.md)
+const USAGE: &str = "heimdalld dns-names: names beside addresses (off unless you turn it on; docs/ARCHITECTURE.md)
   heimdalld dns-names [status]     on or off
-  heimdalld dns-names on|off       switch it (root): dnsmasq's query log read by heimdalld, in memory only; while on,
-                                   DNS waits whenever heimdalld runs but does not read
+  heimdalld dns-names on|off       turn it on or off (sudo): heimdalld reads dnsmasq's query log, in memory only; while
+                                   it's on, DNS waits whenever heimdalld runs but doesn't read
   heimdalld dns-names attach|detach  dnsmasq's lines in and out (root; heimdall-dns-names.socket runs these)
 ";
 
@@ -62,7 +62,7 @@ pub fn main(args: &[String]) -> Option<i32> {
         }
         [w @ ("on" | "off" | "attach" | "detach")] => {
             if !rustix::process::geteuid().is_root() {
-                eprintln!("heimdalld dns-names: {w} needs root (sudo)");
+                eprintln!("heimdalld dns-names: {w} needs an administrator (use sudo)");
                 return Some(1);
             }
             match *w {
@@ -192,12 +192,12 @@ fn on() -> i32 {
         Ok(m) if m == "dnsmasq" => {}
         Ok(m) => {
             eprintln!(
-                "heimdalld dns-names: NetworkManager's DNS is \"{m}\", not its dnsmasq cache: there is no query log to read; nothing changed"
+                "heimdalld dns-names: NetworkManager's DNS is \"{m}\", not its dnsmasq cache, so there's no query log to read. Nothing was changed"
             );
             return 1;
         }
         Err(e) => {
-            eprintln!("heimdalld dns-names: NetworkManager does not answer ({e}); nothing changed");
+            eprintln!("heimdalld dns-names: NetworkManager isn't responding ({e}). Nothing was changed");
             return 1;
         }
     }
@@ -207,12 +207,12 @@ fn on() -> i32 {
         let _ = remove(DNSMASQ_CONF);
     };
     if let Err(e) = put(DROPIN, &dropin_text()).and_then(|()| run("systemctl", &["daemon-reload"]).map(drop)) {
-        eprintln!("heimdalld dns-names: {e}; nothing changed");
+        eprintln!("heimdalld dns-names: {e}. Nothing was changed");
         undo();
         return 1;
     }
     if let Err(e) = run("systemctl", &["start", SOCKET]) {
-        eprintln!("heimdalld dns-names: {e}; nothing changed");
+        eprintln!("heimdalld dns-names: {e}. Nothing was changed");
         undo();
         return 1;
     }
@@ -271,7 +271,7 @@ fn off() -> i32 {
 /// fails rather than feed a log no filter guards.
 fn attach() -> i32 {
     if !exists(DROPIN) {
-        eprintln!("heimdalld dns-names: switched off ({DROPIN} is not there): dnsmasq is not told to log into the FIFO");
+        eprintln!("heimdalld dns-names: turned off ({DROPIN} isn't there): dnsmasq isn't told to log into the FIFO");
         return 1;
     }
     match put(DNSMASQ_CONF, DNSMASQ_TEXT) {

@@ -86,7 +86,7 @@ func LoadTracker(path string) ([]Group, error) {
 	}
 	var g []Group
 	if err := json.Unmarshal(b, &g); err != nil {
-		return nil, fmt.Errorf("the security tracker file is not readable: %v", err)
+		return nil, fmt.Errorf("couldn't read the security tracker file: %v", err)
 	}
 	return g, nil
 }

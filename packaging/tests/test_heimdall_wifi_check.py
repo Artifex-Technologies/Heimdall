@@ -144,9 +144,9 @@ class Check(unittest.TestCase):
         with open(os.path.join(self.m.STATE, "results.jsonl")) as f:
             res = json.loads(f.readline())
         self.assertEqual((res["verdict"], res["connectivity"], [c["check"] for c in res["checks"]]), ("caution", "unknown", ["encryption", "finish"]))
-        self.assertIn("could not finish within 240 seconds", res["checks"][1]["detail"])
+        self.assertIn("couldn't finish within 240 seconds", res["checks"][1]["detail"])
         with open(self.m.PUBLIC) as f:
-            self.assertIn("could not finish", json.load(f)["reasons"][0])
+            self.assertIn("couldn't finish", json.load(f)["reasons"][0])
         for v, want in (("30", 30), ("", 240), ("x", 240), ("0", 240), ("999999", 240), ("٣", 240)):
             os.environ["HEIMDALL_WIFI_CHECK_LIMIT"] = v
             self.assertEqual(self.m.limit(), want, v)
@@ -206,17 +206,17 @@ class Check(unittest.TestCase):
         self.assertEqual(r.checks[0]["status"], "covered")
         self.assertIn("it answers pings", r.checks[0]["detail"])
         self.assertEqual(r.verdict(), "protected")
-        self.assertIn("DNS is not encrypted", self.m.exposure(r, {"ssid": "Example-Phone"}, g))
+        self.assertIn("DNS isn't encrypted", self.m.exposure(r, {"ssid": "Example-Phone"}, g))
         r, _, _ = self.listen({"192.0.2.5"}, {"firewall": True, "not_announcing": True, "own_address": False})
         self.assertEqual(r.checks[0]["status"], "warn")
-        self.assertIn("its own hardware address here", r.checks[0]["detail"])
+        self.assertIn("a separate hardware address here", r.checks[0]["detail"])
         self.assertEqual(r.verdict(), "caution")
         r.add("dns", "bad", "x")
         self.assertEqual(r.verdict(), "unsafe")  # an attack is never covered
         # a service listening here that a ufw rule lets in: the firewall covers nothing it reaches
         r, _, _ = self.listen({"192.0.2.5"}, {"firewall": False, "allowed_in": ["tcp/22"], "not_announcing": True, "own_address": True})
         self.assertEqual(r.checks[0]["status"], "warn")
-        self.assertIn("the firewall turning connections away (a rule lets in tcp/22)", r.checks[0]["detail"])
+        self.assertIn("the firewall blocking connections (a rule lets in tcp/22)", r.checks[0]["detail"])
         r, _, _ = self.listen({"192.0.2.5"}, None)  # no state from the guard for this connection
         self.assertEqual(r.checks[0]["status"], "warn")
 
@@ -262,7 +262,7 @@ class Check(unittest.TestCase):
                    "100.64.0.30": ("AS14907", "x"), "100.64.0.40": ("AS13335", "x")}
         c, asked = self.dns(answers, origins, "ok")
         self.assertEqual(c["status"], "ok")
-        self.assertIn("genuine certificate", c["detail"])
+        self.assertIn("real certificate", c["detail"])
         self.assertEqual(asked, [("100.64.0.20", "github.com")])
         c, _ = self.dns(answers, origins, "cert")
         self.assertEqual(c["status"], "bad")
@@ -289,7 +289,7 @@ class Check(unittest.TestCase):
         for ip in ("127.0.0.1", "0.0.0.0"):  # never asked: a connection there reaches this computer itself
             c, asked = self.dns(dict(answers, **{"github.com": [ip]}), origins, "ok")
             self.assertEqual((c["status"], asked), ("bad", []), ip)
-            self.assertIn("this computer itself", c["detail"])
+            self.assertIn("your computer itself", c["detail"])
 
     def test_dns_every_answer_is_asked(self):
         answers = {"www.google.com": ["100.64.0.10"], "www.wikipedia.org": ["100.64.0.30"], "www.cloudflare.com": ["100.64.0.40"]}
@@ -311,7 +311,7 @@ class Check(unittest.TestCase):
         c, asked = self.dns(dict(answers, **{"github.com": gh}), origins, "ok")
         self.assertEqual(len(asked), self.m.PROBES)
         self.assertEqual(c["status"], "warn")
-        self.assertIn("not asked (more than 4 such answers)", c["detail"])
+        self.assertIn("not checked (more than 4 such answers)", c["detail"])
 
 
 if __name__ == "__main__":

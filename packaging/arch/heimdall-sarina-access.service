@@ -1,5 +1,5 @@
 [Unit]
-Description=Heimdall -- read access to Sarina's sessions (ACL from heimdall-sarina-read.conf)
+Description=Heimdall: let the monitor read Sarina's sessions (ACL from heimdall-sarina-read.conf)
 Documentation=https://github.com/Artifex-Technologies/Heimdall/blob/main/docs/ARCHITECTURE.md
 
 [Service]

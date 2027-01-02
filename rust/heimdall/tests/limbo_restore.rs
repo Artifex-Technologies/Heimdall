@@ -22,11 +22,11 @@ fn a_table_that_was_taken_away_is_an_alert() {
     let back = event("policy.restore", &[("table", "limbo_lab"), ("rules", "manifest"), ("result", "loaded")]);
     let f = one(&mut d, &back);
     assert_eq!(f.severity, Severity::Warning);
-    assert_eq!(f.summary, "the firewall of guest \"lab\" was taken away and loaded again: until then nothing held the guest back");
+    assert_eq!(f.summary, "The firewall of Limbo guest \"lab\" was removed and loaded again. Nothing restricted the guest in between");
     let words = explain::for_alert("limbo-guest", "policy.restore", "warning", &back.fields);
     assert!(words.what.contains("Limbo sandbox") && words.what.contains("lab"), "{}", words.what);
     // (nobody asked Limbo to cut the guest off, and the words do not say so)
-    assert!(words.done == "Limbo has loaded the rules again." && !words.done.contains("quarantine"), "{}", words.done);
+    assert!(words.done == "Limbo loaded the rules again." && !words.done.contains("quarantine"), "{}", words.done);
     assert_eq!(attack::tags_for("limbo-guest", "policy.restore", &back.fields), ["T1686"]);
 }
 
@@ -36,7 +36,11 @@ fn one_that_could_not_be_loaded_weighs_more() {
     let gone = event("policy.restore", &[("rules", "hold"), ("result", "failed"), ("reason", "nft: exit status 1")]);
     let f = one(&mut d, &gone);
     assert_eq!(f.severity, Severity::Critical);
-    assert!(f.summary.contains("guest \"lab\", which is held, and Limbo could not load it again (nft: exit status 1)"), "{}", f.summary);
+    assert!(
+        f.summary.contains("guest \"lab\", which is in quarantine, and Limbo couldn't load it again (nft: exit status 1)"),
+        "{}",
+        f.summary
+    );
     let words = explain::for_alert("limbo-guest", "policy.restore", "critical", &gone.fields);
     assert!(words.done.contains("network connection"), "{}", words.done);
 }

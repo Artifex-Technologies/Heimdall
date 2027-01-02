@@ -905,11 +905,11 @@ fn bulletins_are_taken_only_with_a_good_signature_and_never_an_older_list() {
         ("changed", serve(&feb, mar_sig.clone()), "no good signature"),
         ("other-key", serve(&feb, keys.sign("other", "20260401", &feb)), "no good signature"),
         ("no-signature", serve(&feb, feb_sig.clone()).at(&sig_url, status(404)), "not fetched"),
-        ("no-list", serve(nothing, keys.sign("ours", "20260401", nothing)), "not readable"),
+        ("no-list", serve(nothing, keys.sign("ours", "20260401", nothing)), "couldn't read the security tracker file"),
     ] {
         let (now, said, _) = go(name, net, true, Some((&mar, &mar_sig)));
         assert_eq!(now.as_deref(), Some(&*mar), "{name}: the last good list stays");
-        assert!(said.contains(&format!("bulletins.json not updated ({why}")) || said.contains(why), "{name}: {said}");
+        assert!(said.contains(&format!("bulletins.json wasn't updated ({why}")) || said.contains(why), "{name}: {said}");
     }
     let (now, said, asked) = go("no-key", serve(&feb, feb_sig), false, None);
     assert!(now.is_none() && !said.contains("bulletins") && !asked.contains("security.json"), "no key, no question: {said} {asked}");
@@ -1136,7 +1136,7 @@ fn dns_blocklist_as_the_script() {
             assert_eq!(a.code, 0, "{name}: the script succeeds\n{}", a.stderr);
         }
         if name == "dns-update-disk-full" {
-            assert!(a.stderr.contains("could not be written in full"), "{name}: the disk filled at the block file\n{}", a.stderr);
+            assert!(a.stderr.contains("couldn't write the whole block file"), "{name}: the disk filled at the block file\n{}", a.stderr);
         }
     }
     report("dns_blocklist_as_the_script", n);
@@ -1286,7 +1286,7 @@ fn missed_first_install() {
         (text, r.calls().lines().filter(|l| l.contains(" enable ")).count())
     };
     let (said, enabled) = run(&|_| {});
-    assert!(said.contains("cut short before it was switched on") && enabled == 11, "{enabled}: {said}");
+    assert!(said.contains("interrupted before it was turned on") && enabled == 11, "{enabled}: {said}");
     // it was on, or somebody chose what is on, or it ran once and was switched off, or the image leaves it off, or nobody can say
     let nothing: [&dyn Fn(&Root); 6] = [
         &|r| {
@@ -1336,7 +1336,7 @@ fn a_failed_watch_is_started_again() {
         (o.stdout, did)
     };
     let (said, did) = run("exit 1\n");
-    assert_eq!(said, "heimdall: heimdall-contain.path had failed, so it is started again\n");
+    assert_eq!(said, "heimdall: heimdall-contain.path had failed, so it was started again\n");
     assert_eq!(did, ["systemctl reset-failed heimdall-contain.path heimdall-contain.service", "systemctl start heimdall-contain.path"]);
     assert_eq!(run("exit 0\n"), (String::new(), vec![]), "in a chroot no unit runs");
 }

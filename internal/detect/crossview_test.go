@@ -11,7 +11,7 @@ func TestCrossViewIsCritical(t *testing.T) {
 		kind string
 		want int
 	}{{"crossview", 1}, {"remote_access", 0}} {
-		got := d.Inspect(Event{Kind: tc.kind, Text: "process 4242 (kworkerd) runs but /proc does not list it", Fields: map[string]string{"what": "process"}})
+		got := d.Inspect(Event{Kind: tc.kind, Text: "Process 4242 (kworkerd) is running, but /proc doesn't list it", Fields: map[string]string{"what": "process"}})
 		if len(got) != tc.want {
 			t.Fatalf("%s: %d findings", tc.kind, len(got))
 		}

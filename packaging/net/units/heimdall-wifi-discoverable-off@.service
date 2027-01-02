@@ -1,5 +1,5 @@
 [Unit]
-Description=Heimdall -- keep this computer from announcing itself on the Wi-Fi network %i (from Settings)
+Description=Heimdall: keep your computer from announcing itself on the Wi-Fi network %i (from Settings)
 Documentation=file:///usr/share/doc/heimdall/WIFI_TRUST.md
 
 [Service]

@@ -192,9 +192,9 @@ func (w *footholdWatch) poll(c remoteaccess.Catalog) []detect.Event {
 				}
 				w.seen[key] = true
 				fields := map[string]string{"signal": "foothold", "place": string(kind), "file": shown, "target": p, "why": why, "ra_kind": "foothold"}
-				text := fmt.Sprintf("%s (%s) points at %s", shown, placeWords[kind], p)
+				text := fmt.Sprintf("%s (%s) points to %s", shown, placeWords[kind], p)
 				if kind == kindPreload {
-					text = fmt.Sprintf("%s makes every program load %s", shown, p)
+					text = fmt.Sprintf("%s makes every app load %s", shown, p)
 					if why == "" {
 						fields["why"] = "preload"
 					}

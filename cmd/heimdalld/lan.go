@@ -37,11 +37,11 @@ func cmdLAN(args []string) int {
 		case "scanned":
 			fmt.Printf("%d devices, %d new\n", r.Devices, len(r.New))
 		case "not_trusted":
-			fmt.Println("this network is not trusted: no scan (heimdall-wifi-guard trust, at home)")
+			fmt.Println("this network isn't trusted, so it wasn't scanned (heimdall-wifi-guard trust, at home)")
 		case "not_home":
-			fmt.Println("this network is trusted, but not as your home network: no scan (heimdall-wifi-guard trust --home turns the device list on)")
+			fmt.Println("this network is trusted, but not as your home network, so it wasn't scanned (heimdall-wifi-guard trust --home turns the device list on)")
 		case "router_changed":
-			fmt.Println("the router is not the one recorded when this network was trusted: no scan")
+			fmt.Println("this isn't the router that was there when you trusted this network, so it wasn't scanned")
 		default:
 			fmt.Println(r.Status)
 		}

@@ -577,8 +577,8 @@ fn enqueue(sh: &Arc<Shared>, a: &Alert) {
             sh,
             &guest,
             CODE_NOT_COMPLETED,
-            &format!("quarantine of guest {} was not requested: Heimdall is shutting down", gotext::quote(&guest)),
-            "restrict the guest by hand with the Limbo CLI",
+            &format!("quarantine of guest {} wasn't requested, because Heimdall is shutting down", gotext::quote(&guest)),
+            "restrict the guest yourself with the Limbo CLI",
             &[("guests", guest.clone())],
         );
         return;
@@ -615,8 +615,8 @@ fn enqueue(sh: &Arc<Shared>, a: &Alert) {
             sh,
             &guest,
             CODE_OVERFLOW,
-            &format!("quarantine of guest {} NOT queued: {} other guests are already waiting", gotext::quote(&guest), sh.cfg.max_pending),
-            "something is generating triggers for a very large number of guests; check Limbo (systemctl status limbo) and restrict the guest by hand",
+            &format!("guest {} was NOT queued for quarantine, because {} other guests are already waiting", gotext::quote(&guest), sh.cfg.max_pending),
+            "something is causing alerts for a very large number of guests. Check Limbo (systemctl status limbo) and restrict the guest yourself",
             &[],
         );
         return;
@@ -746,8 +746,8 @@ impl Handle {
                 sh,
                 &list,
                 CODE_NOT_COMPLETED,
-                &format!("{} queued quarantine request(s) were not sent before Heimdall shut down: {list}", left.len()),
-                "restrict these guests by hand with the Limbo CLI; Heimdall will not retry them after a restart",
+                &format!("{} queued quarantine request(s) weren't sent before Heimdall shut down: {list}", left.len()),
+                "restrict these guests yourself with the Limbo CLI. Heimdall doesn't try again after a restart",
                 &[("guests", list.clone()), ("count", left.len().to_string())],
             );
         }
@@ -799,8 +799,8 @@ fn call(sh: &Arc<Shared>, q: Req) {
             sh,
             &guest,
             CODE_SKIPPED,
-            &format!("quarantine of guest {} not sent: {reason}", gotext::quote(&guest)),
-            "none needed if the guest is as restricted as intended; check it with the Limbo CLI",
+            &format!("quarantine of guest {} wasn't sent: {reason}", gotext::quote(&guest)),
+            "you don't need to do anything if the guest is as restricted as you want. To check, use the Limbo CLI",
             &[("queue_wait", wait.clone()), ("reason", reason.clone())],
         );
         return;
@@ -829,14 +829,15 @@ fn call(sh: &Arc<Shared>, q: Req) {
         Ok(r) => r,
         Err(e) => {
             let (code, remedy) = match e.kind {
-                ErrKind::Timeout => (CODE_TIMEOUT, "Limbo's socket did not answer in time; check that limbod is not hung (systemctl status limbo) and restrict the guest by hand if it is still running"),
-                ErrKind::Dial => (CODE_UNREACHABLE, "start Limbo (systemctl start limbo) and check limbo_control_socket in Heimdall's config; restrict the guest by hand meanwhile"),
-                ErrKind::Other => (CODE_FAILED, "read the message for Limbo's reason (journalctl -u limbo); restrict the guest by hand if it is still running"),
+                ErrKind::Timeout => (CODE_TIMEOUT, "Limbo's socket didn't answer in time. Check that limbod isn't stuck (systemctl status limbo), and restrict the guest yourself if it's still running"),
+                ErrKind::Dial => (CODE_UNREACHABLE, "start Limbo (systemctl start limbo) and check limbo_control_socket in Heimdall's config. Until then, restrict the guest yourself"),
+                ErrKind::Other => (CODE_FAILED, "see the message for Limbo's reason (journalctl -u limbo). Restrict the guest yourself if it's still running"),
             };
             failure(
                 sh,
                 &guest,
                 code,
+                // Limbo's scripts/integration-chain.sh looks for "could not quarantine": the words stay
                 &format!("could not quarantine guest {}: {e} (queue wait {wait})", gotext::quote(&guest)),
                 remedy,
                 &[("queue_wait", wait)],
@@ -863,7 +864,7 @@ fn call(sh: &Arc<Shared>, q: Req) {
         let s2 = sh.clone();
         let spawned = std::thread::Builder::new().name("limbo-explain".into()).spawn(move || {
             if let Err(e) = s2.limbo.advise(&id, "heimdall", &text, Instant::now() + Duration::from_secs(30)) {
-                (s2.log)(&format!("could not attach Heimdall's explanation to {id}: {e}"));
+                (s2.log)(&format!("couldn't attach Heimdall's explanation to {id}: {e}"));
             }
             let mut st = lock(&s2);
             st.busy -= 1;
@@ -871,7 +872,7 @@ fn call(sh: &Arc<Shared>, q: Req) {
         });
         if let Err(e) = spawned {
             lock(sh).busy -= 1;
-            (sh.log)(&format!("could not attach Heimdall's explanation to {}: {e}", res.id));
+            (sh.log)(&format!("couldn't attach Heimdall's explanation to {}: {e}", res.id));
         }
     }
     // only the first alert for an incident asks Sarina; repeats just re-assert the hold
@@ -919,8 +920,8 @@ fn busy(sh: &Shared, id: &str, guest: &str) {
         id,
         guest,
         advisor::CODE_BUSY,
-        "skipped the Sarina advisory: other advisories are still running",
-        "wait for them to finish; the quarantine itself is unaffected",
+        "no advisory from Sarina, because other advisories are still running",
+        "wait for them to finish. The quarantine itself isn't affected",
     );
 }
 
@@ -930,8 +931,8 @@ fn no_thread_to_ask(sh: &Shared, id: &str, guest: &str, why: &std::io::Error) {
         id,
         guest,
         advisor::CODE_BUSY,
-        &format!("skipped the Sarina advisory: no thread could be started for it: {why}"),
-        "the quarantine itself is unaffected; read its evidence in Settings > Security",
+        &format!("no advisory from Sarina, because no thread could be started for it: {why}"),
+        "the quarantine itself isn't affected. Its evidence is in Settings > Security",
     );
 }
 
@@ -947,8 +948,8 @@ fn advise_after_conversation(sh: &Arc<Shared>, conv: Arc<advisor::Conversations>
             id,
             guest,
             advisor::CODE_BUSY,
-            &format!("skipped the Sarina advisory: {MAX_WAITING} advisories already wait for a conversation with Sarina to end"),
-            "the quarantine itself is unaffected; read its evidence in Settings > Security",
+            &format!("no advisory from Sarina, because {MAX_WAITING} advisories already wait for a conversation with Sarina to end"),
+            "the quarantine itself isn't affected. Its evidence is in Settings > Security",
         );
         return;
     }
@@ -1063,8 +1064,8 @@ fn advise_backlog(sh: &Shared, summary: &str, at: &str) {
         sh,
         "",
         CODE_BACKLOG_ADVISORY,
-        &format!("Sarina's note on the quarantine backlog raised at {at} (untrusted; it changed nothing)"),
-        "read it as a hint only; the backlog alert has the facts",
+        &format!("Sarina's note on the quarantine backlog from {at} (untrusted; it changed nothing)"),
+        "treat it as a hint only. The facts are in the backlog alert",
         &[("advisory", text), ("untrusted", "true".into())],
     );
 }
@@ -1102,8 +1103,8 @@ fn monitor(sh: &Arc<Shared>) {
                 sh,
                 &q.guest,
                 CODE_NO_THREAD,
-                &format!("no thread could be started to quarantine guest {} ({e}): it is done all the same, one guest at a time", gotext::quote(&q.guest)),
-                "something uses up the threads or the memory of this computer (systemctl status heimdall, ps -eLf); another alert says so if the guest could not be quarantined",
+                &format!("no thread could be started to quarantine guest {} ({e}). It's still done, but one guest at a time", gotext::quote(&q.guest)),
+                "something is using up your computer's threads or memory (systemctl status heimdall, ps -eLf). You'll get another alert if the guest couldn't be quarantined",
                 &[],
             );
             carry_out(sh, q);
@@ -1131,8 +1132,8 @@ fn monitor(sh: &Arc<Shared>) {
                 sh,
                 &g,
                 CODE_DELAYED,
-                &format!("quarantine request for guest {} has waited {w} in the queue ({waiting} waiting, {running} in flight)", gotext::quote(&g)),
-                "Limbo is answering slower than detections arrive; check limbo_quarantine_timeout / limbo_unreachable alerts and 'systemctl status limbo'; restrict the guest by hand if it is critical",
+                &format!("the quarantine request for guest {} has waited {w} in the queue ({waiting} waiting, {running} in progress)", gotext::quote(&g)),
+                "Limbo answers more slowly than alerts arrive. Check the limbo_quarantine_timeout and limbo_unreachable alerts and 'systemctl status limbo'. If the guest is critical, restrict it yourself",
                 &[("queue_wait", w.clone()), ("backlog", waiting.to_string())],
             );
         }
@@ -1143,8 +1144,8 @@ fn monitor(sh: &Arc<Shared>) {
                 sh,
                 &guests,
                 CODE_BACKLOG,
-                &format!("{} quarantine requests are waiting for Limbo ({running} in flight)", backlog.len()),
-                "check that Limbo is responding (systemctl status limbo, limbo_quarantine_timeout alerts); restrict the most severe guests by hand",
+                &format!("{} quarantine requests are waiting for Limbo ({running} in progress)", backlog.len()),
+                "check that Limbo is responding (systemctl status limbo, limbo_quarantine_timeout alerts). Restrict the most severe guests yourself",
                 &[("backlog", backlog.len().to_string()), ("guests", guests.clone()), ("in_flight", running.to_string())],
             );
             // one untrusted note from Sarina, only when a consultation slot is free (never waits for a model) and no

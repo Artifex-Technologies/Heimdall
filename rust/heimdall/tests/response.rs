@@ -22,12 +22,12 @@ fn normalise(s: &str) -> String {
     let time = regex::Regex::new(r#"^\{"time":"[^"]*","#).unwrap();
     let sock = regex::Regex::new(r"unix [^:]*limbo\.sock").unwrap();
     let port = regex::Regex::new(r"127\.0\.0\.1:[0-9]+").unwrap();
-    let at = regex::Regex::new(r"raised at [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]+Z").unwrap();
+    let at = regex::Regex::new(r"backlog from [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]+Z").unwrap();
     let wait = regex::Regex::new(r#""queue_wait":"[^"]*"|queue wait [0-9.]+[a-zµ]*s|waited [0-9.]+[a-zµ]*s|waited=[0-9.hms]+"#).unwrap();
     let s = time.replace(s, "{").into_owned();
     let s = sock.replace_all(&s, "unix SOCK").into_owned();
     let s = port.replace_all(&s, "127.0.0.1:PORT").into_owned();
-    let s = at.replace_all(&s, "raised at T").into_owned();
+    let s = at.replace_all(&s, "backlog from T").into_owned();
     wait.replace_all(&s, |c: &regex::Captures| {
         let m = &c[0];
         if m.starts_with("\"queue_wait\"") {

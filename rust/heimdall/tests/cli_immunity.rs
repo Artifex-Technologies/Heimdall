@@ -145,8 +145,7 @@ fn norm(o: &Out) -> Out {
 /// What the port says about a request for Sarina as Go does: without the request's name, in a refusal and in the line before
 /// she is asked (HEI-97). And without the word it has for whoever waits: on a busy computer a step can take ten seconds (HEI-119).
 fn as_go_asks(o: Out) -> Out {
-    const WAITS: &str =
-        "heimdalld immunity: no answer yet from the file system the file is on, or from ClamAV; waiting up to five minutes\n";
+    const WAITS: &str = "heimdalld immunity: still waiting for the disk the file is on, or for ClamAV, for up to five minutes\n";
     let lines = |t: &str, f: &dyn Fn(&str) -> Option<String>| t.split_inclusive('\n').filter_map(f).collect::<String>();
     let stderr = lines(&o.stderr, &|l| {
         if l == WAITS {
@@ -254,7 +253,7 @@ fn immunity_hold_confirm_release_forget_as_go() {
     p.step(&["immunity", "check", "/home/owner/Downloads/rule-me.bin"], &user);
     p.step(&["immunity", "check", "/nowhere"], &user);
     let (g, _) = p.step(&["immunity", "confirm", &tool[..12]], &root);
-    assert!(g.stdout.starts_with("learned: every scan now reports a copy of it as Heimdall.Immunity.Script."), "{g:?}");
+    assert!(g.stdout.starts_with("learned: from now on, every scan reports a copy of it as Heimdall.Immunity.Script."), "{g:?}");
     p.step(&["immunity", "confirm", "0000"], &root);
     p.step(&["immunity", "confirm", "ffffffffffff"], &root);
     p.step(&["immunity", "release", &evil], &root);
@@ -356,7 +355,7 @@ fn immunity_inventory_requests_and_limbo_as_go() {
     req(&p.rg);
     req(&p.rr);
     let (g, _) = p.step(&["immunity", "run-requests"], &root);
-    assert!(g.stdout.contains("released (proof: exactly this file was on the computer since"), "{g:?}");
+    assert!(g.stdout.contains("released (proof: exactly this file has been on your computer since"), "{g:?}");
     assert!(g.stdout.contains("taken from Limbo: suspect"), "{g:?}");
     assert!(p.rg.host("/home/owner/Downloads/tool.sh").exists(), "the proven file is back");
     p.step(&["immunity", "list"], &root);
@@ -705,7 +704,7 @@ fn immunity_sarina_analysis_as_go() {
     let tool = p.sha("/home/owner/Downloads/tool.sh");
     // no config: Sarina is not set up for Heimdall
     let (g, _) = p.step(&["immunity", "analyze", "--sarina", &tool], &root);
-    assert!(g.code == 1 && g.stderr.contains("not set up"), "{g:?}");
+    assert!(g.code == 1 && g.stderr.contains("isn't set up"), "{g:?}");
     p.step(&["immunity", "analyze", "--sarina", &tool], &Opts::user());
     config("off");
     let (g, _) = p.step(&["immunity", "analyze", "--sarina", &tool], &root);
@@ -982,9 +981,9 @@ fn every_request_of_a_run_is_carried_out_or_refused_with_a_line() {
             r#"request "i.json" refused: "x\nheimdalld immunity: released: /etc/shadow" is not a SHA-256"#.into(),
             r#"request "j\nk.json" refused: it asks for nothing"#.into(),
             // (a release first, whatever its name: HEI-113)
-            format!("not released: {notes} no proof that it was there before: the owner decides (Settings > Security, or sudo heimdalld immunity release)"),
+            format!("not released: {notes} there's no proof that it was there before, so you decide (Settings > Security, or sudo heimdalld immunity release)"),
             format!(r#"request "m.json" refused: no sample {none}"#),
-            format!(r#"request "f.json" refused: Sarina has looked at {notes} already"#),
+            format!(r#"request "f.json" refused: Sarina has already analyzed {notes}"#),
             format!(r#"request "l.json" refused: ClamAV knows {evil} (Heimdall.Test.Evil)"#),
             format!(r#"request "o.json" refused: one run tries one analysis by Sarina; sudo heimdalld immunity analyze --sarina {tool} asks by hand"#),
         ]
@@ -993,7 +992,7 @@ fn every_request_of_a_run_is_carried_out_or_refused_with_a_line() {
     // she is contained: every request says so, and none counts as the run's one analysis
     r.write("/etc/heimdall/contained", r#"{"reason":"test"}"#);
     let contained =
-        |name: &str| format!(r#"request "{name}" refused: Sarina is contained: she is not asked until the containment is lifted: {tool}"#);
+        |name: &str| format!(r#"request "{name}" refused: Sarina is contained, so she can't be asked until you release her: {tool}"#);
     req("a.json", format!(r#"{{"sarina":"{tool}"}}"#));
     req("b.json", format!(r#"{{"sarina":"{tool}"}}"#));
     assert_eq!(refusals(&r, &run()), [contained("a.json"), contained("b.json")]);
@@ -1004,7 +1003,7 @@ fn every_request_of_a_run_is_carried_out_or_refused_with_a_line() {
     let busy = std::fs::File::create(r.host("/var/lib/heimdall-immunity/sarina.lock")).unwrap();
     rustix::fs::flock(&busy, rustix::fs::FlockOperation::LockExclusive).unwrap();
     let wait = |name: &str| {
-        format!(r#"request "{name}" refused: Sarina is analysing another held file: one at a time, try again when it is done: {tool}"#)
+        format!(r#"request "{name}" refused: Sarina is already analyzing another file. Try again when she's finished: {tool}"#)
     };
     req("a.json", format!(r#"{{"sarina":"{tool}"}}"#));
     req("b.json", format!(r#"{{"sarina":"{tool}"}}"#));
@@ -1023,7 +1022,7 @@ fn every_request_of_a_run_is_carried_out_or_refused_with_a_line() {
     assert_eq!(
         refusals(&r, &o),
         [format!(
-            r#"request "b.json" refused: Sarina's analysis of {tool} was tried already and failed; sudo heimdalld immunity analyze --sarina {tool} tries again"#
+            r#"request "b.json" refused: Sarina's analysis of {tool} already failed once. To try again: sudo heimdalld immunity analyze --sarina {tool}"#
         )]
     );
     sarina.take();
@@ -1215,7 +1214,7 @@ fn root_makes_the_folder_for_the_daemon() {
         assert_eq!(waiting(), format!("analyze-{}.json\n", &sha[..16]));
         r.sh("printf '{\"rel' > \"$R/var/lib/heimdall/immunity-requests/.release-1000.json.77\"");
         let o = r.run(&rust_bin(), &["immunity", "run-requests"], &Opts::default());
-        assert!(o.code == 0 && o.stdout.contains("analysed ") && o.stderr.is_empty(), "{o:?}");
+        assert!(o.code == 0 && o.stdout.contains("analyzed ") && o.stderr.is_empty(), "{o:?}");
         assert_eq!(waiting(), ".release-1000.json.77\n", "{o:?}");
     }
 }
@@ -1389,7 +1388,7 @@ fn a_release_waits_for_no_analysis() {
         back.exists() && !waits(&r).contains(&"release-1000-3.json".to_string())
     });
     let at = |what: &str| o.stdout.find(what).unwrap_or_else(|| panic!("{what}: {o:?}"));
-    assert!(at("/home/owner/Downloads/tool.sh\n") < at("analysed /home/owner/Downloads/notes.txt in Limbo"), "{o:?}");
+    assert!(at("/home/owner/Downloads/tool.sh\n") < at("analyzed /home/owner/Downloads/notes.txt in Limbo"), "{o:?}");
     assert!(at("is asked about") > at("in Limbo") && !o.stdout.contains("Sarina's analysis"), "she still had not answered: {o:?}");
     assert_eq!(waits(&r), ["other.json"], "the next run's: {o:?}");
 }
@@ -1507,7 +1506,7 @@ fn files_clamav_was_not_asked_about_are_scanned_with_their_analysis() {
         o.stdout.contains("evil.bin: it knows it as Heimdall.Test.Evil\n") && o.stdout.contains("tool.sh: it does not know it\n"),
         "{o:?}"
     );
-    assert!(o.stdout.contains("analysed /home/owner/Downloads/tool.sh in Limbo"), "{o:?}");
+    assert!(o.stdout.contains("analyzed /home/owner/Downloads/tool.sh in Limbo"), "{o:?}");
     assert_eq!(refusals(&r, &o), [format!(r#"request "2.json" refused: {} is reference, not held"#, held[2])]);
     assert!(entries().iter().all(|e| e.get("unscanned").is_none()), "{:?}", entries());
 }
@@ -1588,7 +1587,7 @@ fn files_on_other_file_systems_are_held_or_it_is_said() {
     let o = hold("/opt/one");
     assert_eq!(o.code, 1, "{o:?}");
     let busy = "remove /opt/one: device or resource busy";
-    assert_eq!(o.stderr, format!("heimdalld immunity: kept, but the original could not be moved: {busy}\n"));
+    assert_eq!(o.stderr, format!("heimdalld immunity: it's kept, but the original couldn't be moved: {busy}\n"));
     let l = r.run(&rust_bin(), &["immunity", "list"], &Opts::default());
     assert!(l.stdout.contains(&format!("/opt/one: odd (not moved: {busy})")), "{l:?}");
 }
@@ -1619,7 +1618,8 @@ fn no_answer_of_clamav_is_no_answer() {
         let o = immunity(&["hold", "--reason", "odd", &file]);
         assert!(o.code == 0 && r.read(&file).is_none(), "{o:?}");
         assert!(
-            o.stderr.contains("held, but ClamAV gave no answer about it (its analysis asks again): ") && o.stderr.contains(why),
+            o.stderr.contains("it's in quarantine, but ClamAV gave no answer about it (its analysis asks again): ")
+                && o.stderr.contains(why),
             "{o:?}"
         );
     }
@@ -1744,7 +1744,7 @@ fn a_proof_is_enough_only_where_there_is_no_clamav() {
     let sha = &held[0];
     let immunity = |args: &[&str], o: &Opts| r.run(&rust_bin(), &[&["immunity"][..], args].concat(), o);
     let o = immunity(&["release-if-proven", sha], &Opts::default());
-    let by_hand = format!("it stays; sudo heimdalld immunity release {} tries to put it back all the same", &sha[..12]);
+    let by_hand = format!("so it stays. To put it back anyway: sudo heimdalld immunity release {}", &sha[..12]);
     assert!(o.code == 1 && o.stderr.contains("but ClamAV gave no answer about it (") && o.stderr.contains(&by_hand), "{o:?}");
     assert!(r.read(file).is_none());
     // by a request the same
@@ -1888,7 +1888,7 @@ fn a_release_from_containment_asks_clamav_once() {
     at(&format!("still held, for you to judge: {}: ClamAV knows it as Heimdall.Test.Evil: it stays\n", of("evil.bin")));
     at(&format!("still held, for you to judge: {}\n", of("rule-me.bin")));
     assert!(
-        o.code == 0 && r.read("/etc/heimdall/contained").is_none() && o.stdout.ends_with("released: Sarina may start again\n"),
+        o.code == 0 && r.read("/etc/heimdall/contained").is_none() && o.stdout.ends_with("released: Sarina can start again\n"),
         "{o:?}"
     );
     assert_eq!(r.calls().lines().filter(|l| l.starts_with("clamscan ")).count(), 1, "{}", r.calls());

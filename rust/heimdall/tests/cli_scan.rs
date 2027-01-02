@@ -181,9 +181,9 @@ fn scan_waits_for_nobody() {
          truncate -s 1025M \"$R/etc/watched/b.conf\" \"$R/etc/folder/$(printf 'a\\nline')\""
     ));
     let finding = |what: &str| got.stdout.lines().any(|l| l.contains("file-integrity") && l.contains(what));
-    assert!(finding("/etc/watched/a.conf is now a named pipe, so its content cannot be checked any more"), "{}", got.stdout);
-    assert!(finding("/etc/watched/b.conf is now a file larger than 1 GiB, so its content cannot be checked any more"), "{}", got.stdout);
-    let large = |path| format!("heimdalld: warning: watched files: {path} is a file larger than 1 GiB: not looked into\n");
+    assert!(finding("/etc/watched/a.conf is now a named pipe, so its content can't be checked anymore"), "{}", got.stdout);
+    assert!(finding("/etc/watched/b.conf is now a file larger than 1 GiB, so its content can't be checked anymore"), "{}", got.stdout);
+    let large = |path| format!("heimdalld: warning: watched files: {path} is a file larger than 1 GiB: not checked\n");
     let said = large(r"/etc/folder/a\nline") + &large("/etc/watched/b.conf");
     assert!(got.code == 1 && got.stderr.ends_with(&said), "{} {}", got.code, got.stderr);
     // the next scan does not find them again, but could not look into them either (and into everything else it can)
@@ -230,12 +230,12 @@ fn a_scan_that_was_kept_from_something_says_so() {
     };
     let (code, out, err) = scan(text("", &at("vault")));
     assert!(code == Some(2) && out == "heimdalld: no findings\n", "{code:?} {out}");
-    assert!(err.contains("heimdalld: warning: vault: not every note was read: resource temporarily unavailable\n"), "{err}");
+    assert!(err.contains("heimdalld: warning: vault: some notes weren't read: resource temporarily unavailable\n"), "{err}");
     drop(note);
     let state = held(&at("fim.json")).unwrap();
     let (code, out, err) = scan(text(&watched, &at("vault")));
     assert!(code == Some(2) && out == "heimdalld: no findings\n" && !err.contains("vault"), "{code:?} {out}{err}");
-    assert!(err.contains("(the watched files are looked at once it can be read)"), "{err}");
+    assert!(err.contains("(the watched files are checked once it can be read)"), "{err}");
     drop(state);
     // a link in the vault's place is not followed, so nothing was looked at there
     std::os::unix::fs::symlink(at("vault"), at("link")).unwrap();

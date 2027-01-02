@@ -428,7 +428,7 @@ pub fn run() -> i32 {
                 } else if prefs.downloads_guard {
                     eprintln!("heimdall-fileguard: no download folder found yet");
                 } else {
-                    eprintln!("heimdall-fileguard: switched off in Settings; watching nothing");
+                    eprintln!("heimdall-fileguard: turned off in Settings; watching nothing");
                 }
                 watched = want;
             }
@@ -642,7 +642,7 @@ pub fn scan_drive(dir: &Path) -> i32 {
     let warned: Vec<&Checked> = items.iter().filter(|c| c.verdict == Verdict::Warn).collect();
     let shown = lookalike::visible(&dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
     let mut page = format!("# The drive {shown}\n\n{} files checked.\n", items.len());
-    for (title, list) in [("Not safe to use", &refused), ("Worth a look", &warned)] {
+    for (title, list) in [("Not safe to use", &refused), ("Worth checking", &warned)] {
         if !list.is_empty() {
             page.push_str(&format!("\n## {title}\n\n"));
             for c in list.iter().take(500) {
@@ -660,8 +660,8 @@ pub fn scan_drive(dir: &Path) -> i32 {
         }
     }
     let body = match (refused.len(), warned.len()) {
-        (0, 0) => format!("{} files checked: nothing found.", items.len()),
-        (r, w) => format!("{} files checked: {r} not safe to use, {w} worth a look. Nothing was changed.", items.len()),
+        (0, 0) => format!("{} files checked. Nothing was found.", items.len()),
+        (r, w) => format!("{} files checked: {r} not safe to use, {w} worth checking. Nothing was changed.", items.len()),
     };
     let title = format!("Drive {shown} checked");
     let esc = |s: String| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
@@ -724,7 +724,7 @@ pub fn notice(p: &Path, r: &Report, lookalikes: bool) -> (String, String) {
             body.push_str(&format!(" Its name may not be what it seems: {}", lr.words()));
         }
     }
-    body.push_str(" It was not changed.");
+    body.push_str(" The file wasn't changed.");
     // the notification daemon reads simple markup: nothing in a name may become a tag
     let esc = |s: String| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
     (r.title().to_string(), esc(body))
@@ -745,17 +745,17 @@ pub fn details(p: &Path, r: &Report) -> String {
     for f in &r.findings {
         let target = f.target.as_deref().map(|t| format!(": `{}`", lookalike::visible(t).replace('`', "'"))).unwrap_or_default();
         let inside = f.inside.as_deref().map(|i| format!(" (inside `{}`)", lookalike::visible(i).replace('`', "'"))).unwrap_or_default();
-        let sure = if f.sure { "" } else { " *(it can, it may not)*" };
+        let sure = if f.sure { "" } else { " *(possible, but not certain)*" };
         s.push_str(&format!("- {}{target}{inside}{sure}\n", f.what));
     }
     if !r.complete {
         s.push_str(&format!("\n**Not checked in full:** {}.\n", r.notes.join("; ")));
     }
     s.push_str(
-        "\n## What to do\n\nIf you did not expect this, do not open it. If you must, open it with the network off. A server that \
-         receives the request learns that the file was opened, when, and from which address.\n\nHeimdall did not change the file \
-         (a torrent keeps seeding; a signature stays valid). Turn these notices off in Settings > Security > Privacy > Check \
-         downloads.\n",
+        "\n## What to do\n\nIf you didn't expect this, don't open the file. If you have to, disconnect from the network first. A \
+         server that gets the request learns that the file was opened, when, and from which address.\n\nThe file wasn't changed \
+         (a torrent keeps seeding, and a signature stays valid). To turn off these notifications: Settings > Security > Privacy > \
+         Check downloads.\n",
     );
     s
 }
@@ -835,7 +835,7 @@ impl Notifier {
         let (dir, exe) = (d.to_path_buf(), exe.to_path_buf());
         self.post(
             esc(format!("Drive {name} connected")),
-            "Heimdall can check its files before you use them (nothing is scanned unless you ask).".into(),
+            "Heimdall can check its files before you use them. Nothing is scanned unless you ask.".into(),
             "drive-removable-media",
             &["scan=Scan this drive", "dismiss=Dismiss"],
             move |a| {
@@ -865,25 +865,25 @@ const FILE_ACTIONS: &[&str] = &["details=Show details", "show=Show in Minos", "d
 /// The notice for a file that is not safe to use.
 pub fn unsafe_notice(c: &Checked) -> (String, String) {
     let name = lookalike::visible(&c.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
-    let title = if c.verdict == Verdict::Refused { "This file is not safe to use." } else { "ClamAV warns about this file." };
+    let title = if c.verdict == Verdict::Refused { "This file isn't safe to use" } else { "ClamAV warns about this file" };
     let first = c.reasons.first().cloned().unwrap_or_default();
     let more = if c.reasons.len() > 1 { format!(" And {} more.", c.reasons.len() - 1) } else { String::new() };
-    let body = format!("{name}: {first}.{more} It was not changed.");
+    let body = format!("{name}: {first}.{more} The file wasn't changed.");
     let esc = |s: String| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
     (title.to_string(), esc(body))
 }
 
 /// Its details page.
 pub fn unsafe_details(c: &Checked) -> String {
-    let mut s = String::from("# This file is not safe to use\n\n");
+    let mut s = String::from("# This file isn't safe to use\n\n");
     s.push_str(&format!("**File:** `{}`\n\n## Why\n\n", lookalike::visible(&c.path.display().to_string()).replace('`', "'")));
     for r in &c.reasons {
         s.push_str(&format!("- {r}\n"));
     }
     s.push_str(&format!("\n**ClamAV:** {}\n", c.clamav.id()));
     s.push_str(
-        "\n## What to do\n\nDo not open it. If you did not expect it, delete it. Heimdall did not change, move or delete it. \
-         Turn these checks off in Settings > Security > Privacy.\n",
+        "\n## What to do\n\nDon't open it. If you didn't expect it, delete it. Heimdall didn't change, move, or delete it. \
+         To turn off these checks: Settings > Security > Privacy.\n",
     );
     s
 }
@@ -981,13 +981,13 @@ mod tests {
     fn the_notice_says_it_plainly_and_shows_names_safely() {
         let r = crate::guard::inspect_bytes("a.pdf", &crate::samples::pdf(true), &crate::guard::Limits::default());
         let (t, b) = notice(Path::new("/home/u/Downloads/invoice\u{202E}fdp.exe"), &r, true);
-        assert_eq!(t, "This file tries to contact a server when opened.");
+        assert_eq!(t, "This file tries to contact a server when you open it");
         assert!(b.starts_with("invoice&lt;U+202E&gt;fdp.exe: It opens a web address"), "{b}");
-        assert!(b.contains("may not be what it seems") && b.ends_with("It was not changed."), "{b}");
+        assert!(b.contains("may not be what it seems") && b.ends_with("The file wasn't changed."), "{b}");
         let (_, b) = notice(Path::new("/d/invoice\u{202E}fdp.exe"), &r, false);
         assert!(!b.contains("may not be what it seems"), "the switch for look-alike warnings is off");
         let page = details(Path::new("/d/x.pdf"), &r);
-        assert!(page.contains("https://tracker.example.net/opened?id=1") && page.contains("did not change the file"));
+        assert!(page.contains("https://tracker.example.net/opened?id=1") && page.contains("The file wasn't changed"));
     }
 
     /// The watcher end to end in a made-up home: a finished download is checked, a partial one is not, the switch is followed.

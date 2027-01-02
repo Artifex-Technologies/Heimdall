@@ -17,7 +17,7 @@ use crate::alert::Alert;
 use crate::gojson::{self, Value};
 use crate::gotime::Time;
 
-const USAGE: &str = "usage: heimdalld report   (this computer's security in numbers, without addresses or names, for a problem report)";
+const USAGE: &str = "usage: heimdalld report   (your computer's security in numbers, without addresses or names, for a problem report)";
 /// How long a program or the daemon may take to answer.
 const PATIENCE: Duration = Duration::from_secs(10);
 /// The most the daemon may answer: its own list of alerts is far smaller.
@@ -42,8 +42,8 @@ pub fn text(run: &dyn Fn(&[&str]) -> Option<String>, ask: &dyn Fn(&str) -> Resul
     let mut out = format!("Heimdall {}\n", super::VERSION);
     let alerts = ask("/v1/alerts?n=1000");
     out += &match &alerts {
-        Ok(_) => "Its daemon answers.\n".to_owned(),
-        Err(why) => format!("Its daemon does not answer: {why}.\n"),
+        Ok(_) => "Its daemon is responding.\n".to_owned(),
+        Err(why) => format!("Its daemon isn't responding: {why}.\n"),
     };
     out += "\n";
     let word = |argv: &[&str]| run(argv).map(|s| plain(s.trim())).filter(|s| !s.is_empty());
@@ -80,12 +80,12 @@ pub fn text(run: &dyn Fn(&[&str]) -> Option<String>, ask: &dyn Fn(&str) -> Resul
         .unwrap_or_default();
     out += &if units.is_empty() { "  not known\n".to_owned() } else { units };
     if let Some(n) = word(&["systemctl", "show", "--value", "-p", "NRestarts", "heimdall.service"]).filter(|n| n != "0") {
-        out += &format!("  heimdall.service was started again {n} times by itself\n");
+        out += &format!("  heimdall.service restarted {n} times by itself\n");
     }
-    out += "\nTurned away by the firewall in the last hour: ";
+    out += "\nBlocked by the firewall in the last hour: ";
     // (no line at all: the account may not read the kernel's log)
     out += &match word(&["journalctl", "-k", "-q", "-n", "1", "-o", "cat", "--no-pager"]) {
-        None => "not known (this account may not read the log)\n".to_owned(),
+        None => "not known (this account isn't allowed to read the log)\n".to_owned(),
         Some(_) => counted(blocks(
             &run(&["journalctl", "-k", "-q", "--since=-1h", "-g", r"^\[UFW BLOCK\]", "-o", "cat", "--no-pager"]).unwrap_or_default(),
         )),
@@ -182,9 +182,9 @@ fn blocks(log: &str) -> BTreeMap<String, usize> {
             std::net::IpAddr::V6(ip) => ip.is_multicast(),
         };
         let way = match of("DST").parse() {
-            _ if of("IN").is_empty() => "sent by this computer",
+            _ if of("IN").is_empty() => "sent by your computer",
             Ok(ip) if to_all(ip) => "sent to every device on the network",
-            _ => "sent to this computer",
+            _ => "sent to your computer",
         };
         let (proto, port) = (plain(of("PROTO")), plain(of("DPT")));
         // (the kernel writes the number of one it has no name for)
@@ -222,11 +222,11 @@ fn said(argv: &[&str]) -> Option<String> {
 /// GET `path` from the daemon on this computer.
 fn ask(addr: &str, path: &str) -> Result<String, String> {
     let at: SocketAddr =
-        addr.parse().ok().filter(|a: &SocketAddr| a.ip().is_loopback()).ok_or("its API is switched off or not on this computer")?;
+        addr.parse().ok().filter(|a: &SocketAddr| a.ip().is_loopback()).ok_or("its API is turned off or isn't on your computer")?;
     let until = Instant::now() + PATIENCE;
     let plainly = |e: std::io::Error| match e.kind() {
         std::io::ErrorKind::ConnectionRefused => "nothing listens".to_owned(),
-        _ => "it takes too long, or hangs up".to_owned(),
+        _ => "it takes too long or closes the connection".to_owned(),
     };
     let mut s = TcpStream::connect_timeout(&at, PATIENCE).map_err(plainly)?;
     s.set_write_timeout(Some(PATIENCE)).map_err(plainly)?;
@@ -235,7 +235,7 @@ fn ask(addr: &str, path: &str) -> Result<String, String> {
     loop {
         let left = until.saturating_duration_since(Instant::now());
         if left.is_zero() || all.len() as u64 > MOST {
-            return Err("it takes too long, or hangs up".into());
+            return Err("it takes too long or closes the connection".into());
         }
         s.set_read_timeout(Some(left)).map_err(plainly)?;
         match s.read(&mut part).map_err(plainly)? {
@@ -244,10 +244,10 @@ fn ask(addr: &str, path: &str) -> Result<String, String> {
         }
     }
     let all = String::from_utf8_lossy(&all);
-    let (head, body) = all.split_once("\r\n\r\n").ok_or("its answer cannot be read")?;
+    let (head, body) = all.split_once("\r\n\r\n").ok_or("its answer can't be read")?;
     match head.split_whitespace().nth(1) {
         Some("200") => Ok(body.to_owned()),
-        Some("401" | "403") => Err("this account may not ask it".into()),
+        Some("401" | "403") => Err("this account isn't allowed to ask it".into()),
         other => Err(format!("it answers {}", plain(other.unwrap_or("nothing")))),
     }
 }
@@ -310,7 +310,7 @@ mod tests {
         );
         let want = format!(
             "Heimdall {}
-Its daemon answers.
+Its daemon is responding.
 
 Firewall: on (ufw)
 Block list of names: 81234 names, updated 2026-12-27
@@ -322,11 +322,11 @@ Internet: full
 Services
   heimdall.service                         active (running)
   heimdall-wifi-check@.service             failed (failed)
-  heimdall.service was started again 3 times by itself
+  heimdall.service restarted 3 times by itself
 
-Turned away by the firewall in the last hour: 5
-      2  TCP port 23, sent to this computer
-      1  UDP port 53, sent by this computer
+Blocked by the firewall in the last hour: 5
+      2  TCP port 23, sent to your computer
+      1  UDP port 53, sent by your computer
       1  UDP port 5353, sent to every device on the network
       1  protocol 2, sent to every device on the network
 
@@ -343,7 +343,7 @@ Noted by Heimdall in the last hour: 3
     fn what_cannot_be_had_is_said() {
         let got = text(&|_| None, &|_| Err("nothing listens".into()), Time::now());
         for line in [
-            "Its daemon does not answer: nothing listens.",
+            "Its daemon isn't responding: nothing listens.",
             "Firewall: not known",
             "Block list of names: not known",
             "VPN or tunnel: not known",
@@ -352,7 +352,7 @@ Noted by Heimdall in the last hour: 3
             assert!(got.lines().any(|l| l == line), "{line}: {got}");
         }
         assert!(
-            got.contains("last hour: not known (this account may not read the log)\n") && got.ends_with("last hour: not known\n"),
+            got.contains("last hour: not known (this account isn't allowed to read the log)\n") && got.ends_with("last hour: not known\n"),
             "{got}"
         );
     }
@@ -368,13 +368,13 @@ Noted by Heimdall in the last hour: 3
     #[test]
     fn only_a_daemon_on_this_computer_is_asked() {
         for addr in ["", "203.0.113.5:8930", "example.com:80"] {
-            assert_eq!(ask(addr, "/v1/alerts").unwrap_err(), "its API is switched off or not on this computer", "{addr}");
+            assert_eq!(ask(addr, "/v1/alerts").unwrap_err(), "its API is turned off or isn't on your computer", "{addr}");
         }
         for (answer, want) in [
             ("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n[]", Ok("[]".to_owned())),
-            ("HTTP/1.1 403 Forbidden\r\n\r\nno", Err("this account may not ask it".to_owned())),
+            ("HTTP/1.1 403 Forbidden\r\n\r\nno", Err("this account isn't allowed to ask it".to_owned())),
             ("HTTP/1.1 500 X\r\n\r\n", Err("it answers 500".to_owned())),
-            ("nonsense", Err("its answer cannot be read".to_owned())),
+            ("nonsense", Err("its answer can't be read".to_owned())),
         ] {
             let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let addr = l.local_addr().unwrap().to_string();

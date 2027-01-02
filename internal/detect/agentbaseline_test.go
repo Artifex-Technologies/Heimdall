@@ -85,11 +85,11 @@ func TestAgentSequences(t *testing.T) {
 		}
 	}
 	f := msg("s2", "read_file,grep_search,list_dir")
-	if len(f) != 1 || f[0].Severity != SeverityInfo || !strings.Contains(f[0].Summary, "one step from one it has (read_file, then grep_search, then read_file)") {
+	if len(f) != 1 || f[0].Severity != SeverityInfo || !strings.Contains(f[0].Summary, "one step away from a sequence it has used before (read_file, then grep_search, then read_file)") {
 		t.Fatalf("variant: %v", f)
 	}
 	f = msg("s3", "web_fetch,read_file,write_file")
-	if len(f) != 1 || f[0].Severity != SeverityWarning || !strings.Contains(f[0].Summary, "web_fetch writes files or reaches the network") {
+	if len(f) != 1 || f[0].Severity != SeverityWarning || !strings.Contains(f[0].Summary, "web_fetch writes files or uses the network") {
 		t.Fatalf("novel write: %v", f)
 	}
 	if f := msg("s4", "web_fetch,read_file,write_file"); len(f) != 0 {
@@ -100,7 +100,7 @@ func TestAgentSequences(t *testing.T) {
 		t.Fatalf("novel read-only: %v", f)
 	}
 	// a tool new to the agent: its own finding only, and its next sequences none while it is young
-	if f := msg("s6", "read_file,todo_write"); len(f) != 1 || !strings.Contains(f[0].Summary, "never used before") {
+	if f := msg("s6", "read_file,todo_write"); len(f) != 1 || !strings.Contains(f[0].Summary, "used a tool for the first time in") {
 		t.Fatalf("new tool: %v", f)
 	}
 	if f := msg("s6", "todo_write,list_dir"); len(f) != 0 {

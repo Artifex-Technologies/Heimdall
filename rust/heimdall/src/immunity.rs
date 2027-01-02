@@ -485,9 +485,13 @@ impl crate::alert::Sink for TakeHeld {
         if a.detector_id == "limbo-exchange" && a.event_kind == "exchange.held" && a.source == "limbo" {
             let sha = a.fields.get("sha256").map(String::as_str).unwrap_or("");
             if let Err(e) = queue_take_limbo(&self.dir, sha) {
-                let what = format!("no copy is made of the held file {}, root's unit could not be asked for it", crate::gotext::quote(sha));
+                let what = format!(
+                    "no copy of the held file {} was made, because root's unit couldn't be asked to do it",
+                    crate::gotext::quote(sha)
+                );
                 (self.log)(&format!("{what}: {e}"));
-                let remedy = "Limbo still holds the file; see what the message names (a full disk, heimdall-requests.path not running)";
+                let remedy =
+                    "Limbo still holds the file. The message says what's wrong (a full disk, or heimdall-requests.path isn't running)";
                 let _ = self.next.write(&crate::alert::Alert::not_asked("copy", &what, &e, remedy));
             }
         }

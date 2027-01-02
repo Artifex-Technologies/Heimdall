@@ -131,7 +131,7 @@ impl std::io::Write for Stdout {
 /// Without this the computer would seem watched and is not, or not by what holds a guest: heimdalld ends, and systemd starts it again
 /// (Restart=on-failure, 5 seconds later). The next start that gets further tells of it (`daemon_ended_unasked`).
 fn cannot_start(what: &str, e: &std::io::Error, mark: Option<watchdog::Mark>) -> i32 {
-    log(&format!("{what} could not start: {e}"));
+    log(&format!("{what} couldn't start: {e}"));
     if let Some(m) = mark {
         m.leave();
     }
@@ -254,7 +254,7 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
     if !cfg.alert_log_path.is_empty() {
         let back = ring.lock().unwrap_or_else(|p| p.into_inner()).restore(&cfg.alert_log_path, crate::gotime::Time::now());
         if let Err(e) = back.or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }) {
-            log(&format!("the critical alerts from before could not be read from {}: {e}", cfg.alert_log_path));
+            log(&format!("couldn't read the earlier critical alerts from {}: {e}", cfg.alert_log_path));
         }
     }
     sinks.push(Box::new(ring.clone()));
@@ -293,7 +293,7 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
         log(&format!("mesh: {what}"));
         let _ = raw_outputs.clone().write(&sources::later::off("the mesh", what));
     };
-    let mesh_off = |e: &str| mesh_says(&format!("it is off: {e}"));
+    let mesh_off = |e: &str| mesh_says(&format!("it's off: {e}"));
     let peers = detect::peers_and_skipped(&cfg.mesh_peers_path);
     let mesh_wanted = !cfg.mesh_listen.is_empty() || peers.as_ref().is_ok_and(|(p, _)| !p.is_empty());
     if let (false, Ok((_, skipped @ 1..))) = (shadow, &peers) {
@@ -624,7 +624,7 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
         ));
     }
     if !audits(&cfg).is_empty() {
-        let without = "packages with known holes, old kernels and weak settings are not looked for";
+        let without = "packages with known security flaws, old kernels, and weak settings aren't checked";
         let start = Box::new(|| Ok(Box::new(crate::audit::AuditSource::start(audits(&cfg))?) as Box<dyn Source>));
         srcs.push(Box::new(Later::start("the audits", without, start)));
     }
@@ -640,7 +640,7 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
             log(&format!("status API listening on {addr}"));
             Ok(Box::new(inbox) as Box<dyn Source>)
         });
-        let without = "the desktop shows no alerts, and Sarina's memory and requests are not checked";
+        let without = "the desktop shows no alerts, and Sarina's memory and requests aren't checked";
         srcs.push(Box::new(Later::start("the status API", without, start)));
     }
 
@@ -693,9 +693,8 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
     };
 
     if let Some(m) = mark.as_ref().filter(|m| m.tell) {
-        let detail = "heimdalld's last run ended without being told to (it crashed, was killed, could not start or keep one of its \
-                      watches, or stood still until systemd ended it), and until this start nothing was watched";
-        let remedy = "journalctl -u heimdall -b says which; if it happens again, report it with those lines";
+        let detail = "Heimdall's last run ended unexpectedly (it crashed, was killed, couldn't start or keep one of its watches, or hung until systemd ended it). Nothing was watched until this start";
+        let remedy = "to see what happened, run journalctl -u heimdall -b. If it happens again, report it with those lines";
         log(&format!("{}: {detail}", watchdog::CODE_ENDED));
         write_out(&mut outputs.clone(), &Alert::integration(watchdog::CODE_ENDED, detail, remedy, &Fields::new()));
         m.told();
@@ -713,8 +712,8 @@ pub fn run(cfg: Config, shadow: bool) -> i32 {
             let issue = sources::Issue {
                 code: crate::alert::CODE_UNWRITTEN.into(),
                 path: cfg.alert_log_path.clone(),
-                detail: format!("the alert log could not be written ({why}): {n} alert(s) are missing in it"),
-                remedy: "make room on the disk, or let heimdalld's user write there; the missing alerts are in: journalctl -u heimdall"
+                detail: format!("couldn't write to the alert log ({why}), so {n} alert(s) are missing in it"),
+                remedy: "make room on the disk, or let heimdalld's user write there. The missing alerts are in: journalctl -u heimdall"
                     .into(),
             };
             dispatch(&mut eng, vec![Msg::Issue(issue)]);

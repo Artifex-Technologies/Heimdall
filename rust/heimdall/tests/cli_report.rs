@@ -18,13 +18,13 @@ fn a_problem_reports_section_names_nobody() {
     let out = r.run(&rust_bin(), &["report"], &o);
     assert_eq!((out.code, out.stderr.as_str()), (0, ""), "{out:?}");
     for line in [
-        "Its daemon does not answer: nothing listens.",
+        "Its daemon isn't responding: nothing listens.",
         "Firewall: on (ufw)",
         "Block list of names: 5 names, updated 2026-12-27",
         "The Wi-Fi network: locked with a password",
         "  heimdall.service                         failed (failed)",
-        "Turned away by the firewall in the last hour: 1",
-        "      1  TCP port 23, sent to this computer",
+        "Blocked by the firewall in the last hour: 1",
+        "      1  TCP port 23, sent to your computer",
     ] {
         assert!(out.stdout.lines().any(|l| l == line), "{line}: {}", out.stdout);
     }

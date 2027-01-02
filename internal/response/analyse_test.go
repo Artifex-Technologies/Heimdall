@@ -88,7 +88,7 @@ func TestTheFileIsNotSentUnlessTheSessionHasExactlyThatOneTool(t *testing.T) {
 	// the advisory keeps its own check and words
 	f := &analysisSvc{create: `{"session_id":"s-1","tools":1}`, chat: `{"final_output":"x"}`}
 	s, _ := NewSarina(f.server(t).URL, "", "/tmp")
-	if _, err := s.AdviseBacklog(context.Background(), "3 waiting"); err == nil || !strings.Contains(err.Error(), "did not confirm a tool-less session") {
+	if _, err := s.AdviseBacklog(context.Background(), "3 waiting"); err == nil || !strings.Contains(err.Error(), "didn't confirm a session without tools") {
 		t.Fatal(err)
 	}
 }

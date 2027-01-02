@@ -64,7 +64,7 @@ fn a_missing_vault_is_told_and_watched_once_it_is_there() {
     s.run(now, &mut out);
     let [Msg::Issue(i)] = &out[..] else { panic!("{out:?}") };
     assert_eq!((i.code.as_str(), &i.path), (vault::CODE_GONE, &root));
-    assert!(i.detail.contains("(if it lies on a disk that is not plugged in or mounted, that is why)"), "{}", i.detail);
+    assert!(i.detail.contains("(it may be on a disk that isn't connected)"), "{}", i.detail);
     assert!(s.due().is_none() && hears(&mut s, now).is_empty(), "nothing is done while nothing happens");
     // one folder after the other, each seen by the watch on the one above it
     for p in ["disk", "disk/notes", "disk/notes/v"] {

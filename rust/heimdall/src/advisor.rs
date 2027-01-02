@@ -105,7 +105,7 @@ impl Sarina {
         let loopback = hostname == "localhost" || hostname.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback());
         if !loopback {
             return Err(format!(
-                "sarina_url host {} is not loopback; refusing (evidence would leave this machine)",
+                "sarina_url host {} isn't on your computer (loopback). Evidence would leave your computer, so nothing is sent",
                 gotext::quote(&hostname)
             ));
         }
@@ -192,14 +192,14 @@ impl Sarina {
             if spec.allowlist.is_empty() {
                 return Err(fail(
                     CODE_TOOLS_NONZERO,
-                    format!("sarina did not confirm a tool-less session (tools={got}); refusing to send evidence"),
-                    "upgrade sarina-service to a build that supports tool_allowlist",
+                    format!("Sarina didn't confirm a session without tools (tools={got}), so no evidence was sent"),
+                    "update sarina-service to a version that supports tool_allowlist",
                 ));
             }
             return Err(fail(
                 CODE_TOOLS_MISMATCH,
-                format!("sarina did not confirm a session with only {ANALYSIS_TOOL} (tools={got}); refusing to send the file"),
-                "switch the tool on for sarina-service (Sarina's reverse add-on, or SARINA_REVERSE=on in /etc/sarina/service.env, and labyrinth-rea set up for its account; docs/IMMUNITY.md)",
+                format!("Sarina didn't confirm a session with only {ANALYSIS_TOOL} (tools={got}), so the file wasn't sent"),
+                "turn on the tool for sarina-service (Sarina's reverse add-on, or SARINA_REVERSE=on in /etc/sarina/service.env, and labyrinth-rea set up for its account; docs/IMMUNITY.md)",
             ));
         }
         let mut body = String::new();
@@ -212,7 +212,7 @@ impl Sarina {
         if gostruct::str_field(&CHAT, &chat, "stop_reason") == "backend_error" {
             return Err(fail(
                 CODE_BACKEND_ERROR,
-                format!("sarina's model backend failed: {}", gotext::lossy(clip(out.as_bytes(), MAX_DETAIL))),
+                format!("Sarina's AI model failed: {}", gotext::lossy(clip(out.as_bytes(), MAX_DETAIL))),
                 "check OPENAI_BASE_URL and the model server that sarina-service uses",
             ));
         }
@@ -220,7 +220,7 @@ impl Sarina {
             return Err(fail(
                 CODE_BAD_RESPONSE,
                 "chat reply has an empty final_output",
-                "check the model server; Sarina answered without text",
+                "check the model server; Sarina answered without any text",
             ));
         }
         Ok(valid_prefix(out, spec.max_out).to_string())
@@ -262,7 +262,7 @@ impl Sarina {
             fail(
                 CODE_TIMEOUT,
                 format!("{method} {path} timed out"),
-                "Sarina may be busy on a slow model; check the model server, then retry",
+                "Sarina may be busy with a slow model; check the model server, then try again",
             )
         };
         // Go's url.Error: `Post "http://127.0.0.1:8899/v1/sessions": ...`
@@ -270,7 +270,7 @@ impl Sarina {
         let unreachable = |what: String| {
             fail(
                 CODE_UNREACHABLE,
-                format!("cannot connect to {}: {verb} \"{}{path}\": {what}", self.base, self.base),
+                format!("couldn't connect to {}: {verb} \"{}{path}\": {what}", self.base, self.base),
                 &format!("start sarina-service and check sarina_url (curl {}/healthz)", self.base),
             )
         };
@@ -374,7 +374,7 @@ fn judge(
         return Err(fail(
             CODE_EVICTED,
             format!("{method} {path}: session not found"),
-            "Sarina evicted the session (restart or --max-sessions); Heimdall opens a new one next time",
+            "Sarina closed the session (a restart, or too many sessions); Heimdall opens a new one next time",
         ));
     }
     if status >= 500 {
@@ -880,7 +880,10 @@ mod tests {
         assert!(Sarina::new("http://localhost:8899/", "", "/tmp").is_ok());
         assert!(Sarina::new("http://[::1]:8899", "", "/tmp").is_ok());
         let e = Sarina::new("http://192.0.2.7:8899", "", "/tmp").err().unwrap();
-        assert_eq!(e, "sarina_url host \"192.0.2.7\" is not loopback; refusing (evidence would leave this machine)");
+        assert_eq!(
+            e,
+            "sarina_url host \"192.0.2.7\" isn't on your computer (loopback). Evidence would leave your computer, so nothing is sent"
+        );
         assert!(Sarina::new("http://sarina.example:8899", "", "/tmp").is_err());
         assert_eq!(Sarina::new("127.0.0.1:8899", "", "/tmp").err().unwrap(), "sarina_url \"127.0.0.1:8899\" is not a URL");
     }

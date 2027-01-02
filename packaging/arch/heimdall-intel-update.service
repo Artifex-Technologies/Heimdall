@@ -1,5 +1,5 @@
 [Unit]
-Description=Heimdall -- fetch IP databases, threat lists and the security tracker (used offline)
+Description=Heimdall: download the IP databases, threat lists, and the security tracker (used offline)
 Documentation=https://github.com/Artifex-Technologies/Heimdall
 Wants=network-online.target
 After=network-online.target

@@ -348,7 +348,7 @@ fn a_disk_that_is_busy_for_a_while_gets_its_lock() {
         systemd(&r);
         r.tool("systemctl", "[ \"$1\" != reboot ] || cp /etc/heimdall/contained /tmp/at-the-restart\n");
         let out = r.run(&rust_bin(), args, &opts(&format!("{SARINA}{}{}", busy_disk(), watch("sarina"))));
-        assert!(out.stderr.contains("the lock could not be written: no answer within 1 seconds") || args[1] == "emergency", "{out:?}");
+        assert!(out.stderr.contains("couldn't write the lock: no answer within 1 seconds") || args[1] == "emergency", "{out:?}");
         assert!(ran_for(&r, &out) < 15, "she waited for the disk: {out:?}");
         assert!(r.read_str("/etc/heimdall/contained").contains("\"reason\": "), "no lock: {out:?}");
         assert!(!r.sh("ls \"$R/etc/heimdall\"").contains("contained."), "the first try left something: {out:?}");
@@ -452,7 +452,7 @@ fn a_hold_says_that_nothing_answers() {
     let o = Opts { setup: format!("{}{end}", mute()), ..opts("") };
     let out = r.run(&rust_bin(), &["immunity", "hold", "--reason", "x", "/home/mallory/never"], &o);
     assert_eq!(out.code, 1, "{out:?}");
-    assert!(out.stderr.contains("heimdalld immunity: no answer yet from the file system the file is on"), "{out:?}");
+    assert!(out.stderr.contains("heimdalld immunity: still waiting for the disk the file is on"), "{out:?}");
     assert!(out.stderr.contains("lstat /home/mallory/never: "), "{out:?}");
 }
 
@@ -522,7 +522,7 @@ fn a_crowd_keeps_nobody_running() {
     assert!(now.stderr.contains("stopped Sarina: sarina") && now.stderr.contains(" more\n"), "{now:?}");
     assert!(now.stderr.contains("containment held") && !now_notes.contains("ClamAV"), "{now:?} {now_notes}");
     assert!(r.calls().contains("systemctl reboot"), "{emergency:?}");
-    assert_eq!(late.matches("ClamAV gave no answer about it yet, its analysis asks it").count(), 10, "{late}");
+    assert_eq!(late.matches("ClamAV hasn't checked it yet, and will when it's analyzed").count(), 10, "{late}");
     assert!(emergency.stderr.contains("ClamAV gave no answer about 10 held files"), "{emergency:?}");
 }
 
@@ -536,7 +536,7 @@ fn what_cannot_be_told_did_not_hold() {
          done </dev/null >/dev/null 2>&1 &)\n";
     let cases: [(&str, &str, String, &str); 9] = [
         ("no", "echo 'Access denied' >&2\nexit 1\n", SARINA.into(), "stopped: exit status 1: Access denied"),
-        ("hangs", "sleep 300\n", SARINA.into(), "systemd did not say whether Sarina's services are stopped: no answer within 20 seconds"),
+        ("hangs", "sleep 300\n", SARINA.into(), "systemd didn't say whether Sarina's services are stopped: no answer within 20 seconds"),
         ("missing", "", format!("{SARINA}mount --bind /dev/null \"$R/usr/bin/systemctl\"\n"), "systemctl did not start: permission denied"),
         (
             "active",
@@ -544,17 +544,17 @@ fn what_cannot_be_told_did_not_hold() {
             SARINA.into(),
             "systemd: sarina-service.service is active",
         ),
-        ("proc", "exit 0\n", "mount -t tmpfs none \"$R/proc\"\n".into(), "not every process could be looked at: /proc: "),
+        ("proc", "exit 0\n", "mount -t tmpfs none \"$R/proc\"\n".into(), "couldn't check every process: /proc: "),
         (
             "again",
             "exit 0\n",
             format!("{SARINA}(while :; do chroot \"$R\" /tmp/sarina || :; sleep 0.1; done </dev/null >/dev/null 2>&1 &)\n"),
             "Sarina process still running: sarina (",
         ),
-        ("slips", "exit 0\n", slips.into(), "in Sarina's services processes start and end faster than they can be looked at (10 looks)"),
-        ("lock", "exit 0\n", format!("{SARINA}mount -t tmpfs -o ro none \"$R/etc/heimdall\"\n"), "the lock could not be written: open "),
+        ("slips", "exit 0\n", slips.into(), "processes in Sarina's services start and end faster than they can be checked (10 checks)"),
+        ("lock", "exit 0\n", format!("{SARINA}mount -t tmpfs -o ro none \"$R/etc/heimdall\"\n"), "couldn't write the lock: open "),
         // (any account can keep a disk busy; she runs on for a second for it, and the second try has longer)
-        ("disk", "exit 0\n", format!("{SARINA}{}", slow_disk()), "the lock could not be written: no answer within 30 seconds"),
+        ("disk", "exit 0\n", format!("{SARINA}{}", slow_disk()), "couldn't write the lock: no answer within 30 seconds"),
     ];
     std::thread::scope(|s| {
         for (name, systemctl, setup, told) in &cases {
@@ -602,7 +602,7 @@ fn what_systemd_says_counts_when_something_of_hers_is_started() {
     let does_not_count = "; that does not count, as nothing of Sarina's ran in the 10 seconds after it\n";
     for ((out, restarted), said) in [
         (&word, "systemd: sarina-service.service is activating"),
-        (&silent, "systemd did not say whether Sarina's services are stopped: no answer within 20 seconds"),
+        (&silent, "systemd didn't say whether Sarina's services are stopped: no answer within 20 seconds"),
     ] {
         assert!(out.code == 0 && out.stderr.contains("containment held") && !restarted, "{said}: {out:?}");
         assert!(out.stderr.contains("stopped Sarina: sarina-service.service ("), "{said}: {out:?}");
@@ -969,7 +969,7 @@ fn a_behaviour_file_that_cannot_be_read_is_named() {
     let rest = format!("\"behaviour files in {agents}: the rest was not looked at: open {agents}/nnn");
     assert!(notes.contains(&rest) && notes.contains("nnn: file name too long\""), "{notes}");
     let copy = r.tree(&["/var/lib/heimdall-evidence"]).into_iter().find(|(k, _)| k.ends_with("link.md"));
-    assert!(copy.is_some() && notes.contains(&format!("\"not held: {agents}/link.md: not a regular file\"")), "{copy:?} {notes}");
+    assert!(copy.is_some() && notes.contains(&format!("\"not held: {agents}/link.md: this isn't a regular file\"")), "{copy:?} {notes}");
     assert_eq!(r.read_str("/home/owner/elsewhere.md"), "planted through a link", "nothing is moved from where a link leads");
     // nor is it opened to see whether it has to be put back
     let back = r.run(&rust_bin(), &["contain", "release"], &opts(&pipes));

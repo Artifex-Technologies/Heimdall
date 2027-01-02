@@ -64,15 +64,15 @@ func (s System) Check() []Gap {
 	// guest-to-host escapes keep being found (Januscape, CVE-2026-53359, was an unprivileged root exploit through exactly this).
 	if info, err := os.Stat(filepath.Join(s.Root, "/dev/kvm")); err == nil && info.Mode().Perm()&0o006 != 0 {
 		gaps = append(gaps, Gap{ID: "kvm-world-writable", Now: fmt.Sprintf("/dev/kvm is %04o (every account)", info.Mode().Perm()), Level: "warning",
-			Why: "any program can use the kernel's virtual machine code; bugs there (Januscape, CVE-2026-53359) turn that into root. Only the kvm group needs it",
-			Fix: "printf 'KERNEL==\"kvm\", GROUP=\"kvm\", MODE=\"0660\"\\n' | sudo tee /etc/udev/rules.d/65-kvm.rules && sudo usermod -aG kvm $USER && sudo udevadm control --reload && sudo udevadm trigger -s misc (sign out and in again so the new group applies; virtual machines keep working)"})
+			Why: "any app can use the kernel's virtual machine code, and a flaw there (Januscape, CVE-2026-53359) can make it root. Only the kvm group needs access",
+			Fix: "printf 'KERNEL==\"kvm\", GROUP=\"kvm\", MODE=\"0660\"\\n' | sudo tee /etc/udev/rules.d/65-kvm.rules && sudo usermod -aG kvm $USER && sudo udevadm control --reload && sudo udevadm trigger -s misc (log out and sign in again so the new group applies; virtual machines keep working)"})
 	}
 	// nested virtualisation: needed only to run a virtual machine inside a virtual machine
 	for _, mod := range []string{"kvm_intel", "kvm_amd"} {
 		if v, ok := s.read("/sys/module/" + mod + "/parameters/nested"); ok && (v == "Y" || v == "1") {
 			gaps = append(gaps, Gap{ID: "kvm-nested", Now: mod + " nested=" + v, Level: "info",
-				Why: "a guest can run its own hypervisor on this one, the path most KVM escapes (Januscape among them) need; only VMs inside VMs use it",
-				Fix: fmt.Sprintf("echo 'options %s nested=0' | sudo tee /etc/modprobe.d/60-heimdall-nested.conf (applies at the next restart; undo by deleting the file)", mod)})
+				Why: "a guest can run its own virtual machines, and most escapes from KVM (such as Januscape) need that. Only virtual machines inside virtual machines use it",
+				Fix: fmt.Sprintf("echo 'options %s nested=0' | sudo tee /etc/modprobe.d/60-heimdall-nested.conf (takes effect when you restart; to undo it, delete the file)", mod)})
 		}
 	}
 	// sysctls with no visible cost on a desktop
@@ -83,17 +83,17 @@ func (s System) Check() []Gap {
 		why             string
 	}
 	for _, c := range []sc{
-		{"dev.tty.ldisc_autoload", "0", true, "any user can make the kernel load old serial-line modules, a recurring source of root exploits; nothing on a desktop needs it"},
-		{"kernel.kptr_restrict", "1", false, "kernel addresses are not hidden from programs without the syslog right in every case, and a known address helps an exploit aim; 1 hides them from those programs, root still sees them"},
-		{"fs.protected_fifos", "2", false, "programs can be tricked into writing to a planted pipe in shared folders like /tmp"},
-		{"fs.protected_regular", "2", false, "programs can be tricked into writing to a planted file in shared folders like /tmp"},
-		{"net.core.bpf_jit_harden", "2", false, "the kernel's BPF compiler output can be used to smuggle exploit code; hardening it costs a little speed only for BPF"},
+		{"dev.tty.ldisc_autoload", "0", true, "any user can make the kernel load old serial-line modules, which attackers have often used to become root. Nothing on a desktop needs it"},
+		{"kernel.kptr_restrict", "1", false, "kernel addresses aren't always hidden from apps without the syslog right, and a known address helps an attack. 1 hides them from those apps, but root still sees them"},
+		{"fs.protected_fifos", "2", false, "apps can be tricked into writing to a planted pipe in shared folders like /tmp"},
+		{"fs.protected_regular", "2", false, "apps can be tricked into writing to a planted file in shared folders like /tmp"},
+		{"net.core.bpf_jit_harden", "2", false, "attackers can use the output of the kernel's BPF compiler to smuggle in code. Hardening it only slows BPF down a little"},
 	} {
 		now, ok := s.sysctl(c.name)
 		if !ok && s.unreadable(filepath.Join("/proc/sys", strings.ReplaceAll(c.name, ".", "/"))) {
 			// root-only settings (bpf_jit_harden): not knowing is not the same as no gap
-			gaps = append(gaps, Gap{ID: "sysctl-" + c.name, Now: c.name + ": Heimdall may not read it", Why: "could not be checked: " + c.why,
-				Fix: "sudo sysctl " + c.name + "   (if it is not " + c.want + ": " + sysctlFix(c.name, c.want) + ")", Level: "info"})
+			gaps = append(gaps, Gap{ID: "sysctl-" + c.name, Now: c.name + ": Heimdall isn't allowed to read it", Why: "it couldn't be checked: " + c.why,
+				Fix: "sudo sysctl " + c.name + "   (if it isn't " + c.want + ": " + sysctlFix(c.name, c.want) + ")", Level: "info"})
 			continue
 		}
 		if !ok || (c.lowerIsStricter && now <= c.want) || (!c.lowerIsStricter && now >= c.want) { // single digits: text order is number order

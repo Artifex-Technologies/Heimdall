@@ -19,7 +19,7 @@
     "calls": "nmcli -g 802-11-wireless.ssid connection show cafe-uuid\nnmcli -g 802-11-wireless.hidden connection show cafe-uuid\nnmcli -g 802-11-wireless-security.key-mgmt connection show cafe-uuid\nip -j route show default dev wlan0\nip -j neigh show 192.0.2.1 dev wlan0\nnft list table inet heimdall_wifi_quiet\nnmcli -g 802-11-wireless.cloned-mac-address connection show cafe-uuid\nnmcli -g connection.stable-id connection show cafe-uuid\nnmcli connection modify cafe-uuid ipv4.dhcp-send-hostname no ipv6.dhcp-send-hostname no ipv4.dhcp-client-id mac ipv6.dhcp-duid ll connection.llmnr no connection.mdns no 802-11-wireless.cloned-mac-address stable 802-11-wireless.generate-mac-address-mask \nnmcli connection modify cafe-uuid ipv6.ip6-privacy 2 ipv6.addr-gen-mode stable-privacy\nnft flush set inet heimdall_wifi_quiet router4\nnft flush set inet heimdall_wifi_quiet seen4\nip -j route show default dev wlan0\nnft add element inet heimdall_wifi_quiet router4 { 192.0.2.1 }\nss -tulnH\nsystemctl is-active ufw\nnft list table inet heimdall_wifi_quiet\nip -j link show dev wlan0\nnmcli -g ipv4.dhcp-send-hostname connection show cafe-uuid\nnft list table inet heimdall_wifi_guard\nnmcli connection up vpn-uuid\n",
     "code": 0,
     "files": {
-      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"vpn-up\",\n \"ssid\": \"Cafe\",\n \"message\": \"Untrusted network: all traffic goes through the VPN.\"\n}",
+      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"vpn-up\",\n \"ssid\": \"Cafe\",\n \"message\": \"Untrusted network: all your traffic goes through the VPN.\"\n}",
       "/run/heimdall-wifi-guard/state.json": "644 {\n \"pending\": null,\n \"pending_at\": \"<TIME>\",\n \"tcp_timestamps_was\": \"1\",\n \"locked\": true,\n \"wifi\": \"cafe-uuid\",\n \"iface\": \"wlan0\",\n \"trusted\": false,\n \"level\": \"untrusted\",\n \"protections\": {\n  \"firewall\": false,\n  \"allowed_in\": [],\n  \"not_announcing\": true,\n  \"discoverable\": false,\n  \"own_address\": false,\n  \"no_name\": false,\n  \"vpn\": true\n }\n}"
     },
     "step": "guard-untrusted-locks-then-vpn step 2 (up wlan0 cafe-uuid)"
@@ -44,7 +44,7 @@
     "calls": "nmcli -g 802-11-wireless.ssid connection show cafe-uuid\nnmcli -g 802-11-wireless.hidden connection show cafe-uuid\nnmcli -g 802-11-wireless-security.key-mgmt connection show cafe-uuid\nip -j route show default dev wlan0\nip -j neigh show 192.0.2.1 dev wlan0\nnft list table inet heimdall_wifi_quiet\nnmcli -g 802-11-wireless.cloned-mac-address connection show cafe-uuid\nnmcli -g connection.stable-id connection show cafe-uuid\nnmcli connection modify cafe-uuid ipv4.dhcp-send-hostname no ipv6.dhcp-send-hostname no ipv4.dhcp-client-id mac ipv6.dhcp-duid ll connection.llmnr no connection.mdns no 802-11-wireless.cloned-mac-address stable 802-11-wireless.generate-mac-address-mask \nnmcli connection modify cafe-uuid ipv6.ip6-privacy 2 ipv6.addr-gen-mode stable-privacy\nnft flush set inet heimdall_wifi_quiet router4\nnft flush set inet heimdall_wifi_quiet seen4\nip -j route show default dev wlan0\nnft add element inet heimdall_wifi_quiet router4 { 192.0.2.1 }\nss -tulnH\nsystemctl is-active ufw\nnft list table inet heimdall_wifi_quiet\nip -j link show dev wlan0\nnmcli -g ipv4.dhcp-send-hostname connection show cafe-uuid\nnft list table inet heimdall_wifi_guard\nnmcli connection up vpn-uuid\nnmcli device disconnect wlan0\n",
     "code": 0,
     "files": {
-      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"dropped\",\n \"ssid\": \"Cafe\",\n \"message\": \"The VPN could not connect, so the Wi-Fi was disconnected (nothing went out unprotected). On a network with a sign-in page: sudo heimdall-wifi-guard sign-in.\"\n}",
+      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"dropped\",\n \"ssid\": \"Cafe\",\n \"message\": \"The VPN couldn't connect, so the Wi-Fi was disconnected (nothing was sent unprotected). If the network has a sign-in page: sudo heimdall-wifi-guard sign-in.\"\n}",
       "/run/heimdall-wifi-guard/state.json": "644 {\n \"pending\": null,\n \"pending_at\": \"<TIME>\",\n \"tcp_timestamps_was\": \"1\",\n \"locked\": true,\n \"wifi\": \"cafe-uuid\",\n \"iface\": \"wlan0\",\n \"trusted\": false,\n \"level\": \"untrusted\",\n \"protections\": {\n  \"firewall\": false,\n  \"allowed_in\": [],\n  \"not_announcing\": true,\n  \"discoverable\": false,\n  \"own_address\": false,\n  \"no_name\": false,\n  \"vpn\": false\n }\n}"
     },
     "step": "guard-vpn-fails step 2 (up wlan0 cafe-uuid)"
@@ -69,7 +69,7 @@
     "calls": "nmcli -g 802-11-wireless.ssid connection show cafe-uuid\nnmcli -g 802-11-wireless.hidden connection show cafe-uuid\nnmcli -g 802-11-wireless-security.key-mgmt connection show cafe-uuid\nip -j route show default dev wlan0\nip -j neigh show 192.0.2.1 dev wlan0\nnft list table inet heimdall_wifi_quiet\nnmcli -g 802-11-wireless.cloned-mac-address connection show cafe-uuid\nnmcli -g connection.stable-id connection show cafe-uuid\nnmcli connection modify cafe-uuid ipv4.dhcp-send-hostname no ipv6.dhcp-send-hostname no ipv4.dhcp-client-id mac ipv6.dhcp-duid ll connection.llmnr no connection.mdns no 802-11-wireless.cloned-mac-address stable 802-11-wireless.generate-mac-address-mask \nnmcli connection modify cafe-uuid ipv6.ip6-privacy 2 ipv6.addr-gen-mode stable-privacy\nnft flush set inet heimdall_wifi_quiet router4\nnft flush set inet heimdall_wifi_quiet seen4\nip -j route show default dev wlan0\nnft add element inet heimdall_wifi_quiet router4 { 192.0.2.1 }\nss -tulnH\nsystemctl is-active ufw\nnft list table inet heimdall_wifi_quiet\nip -j link show dev wlan0\nnmcli -g ipv4.dhcp-send-hostname connection show cafe-uuid\nnft list table inet heimdall_wifi_guard\nnmcli connection up vpn-uuid\n",
     "code": 0,
     "files": {
-      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"vpn-up\",\n \"ssid\": \"Cafe\",\n \"message\": \"Untrusted network: all traffic goes through the VPN.\"\n}",
+      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"vpn-up\",\n \"ssid\": \"Cafe\",\n \"message\": \"Untrusted network: all your traffic goes through the VPN.\"\n}",
       "/run/heimdall-wifi-guard/state.json": "644 {\n \"pending\": null,\n \"pending_at\": \"<TIME>\",\n \"tcp_timestamps_was\": \"1\",\n \"locked\": true,\n \"wifi\": \"cafe-uuid\",\n \"iface\": \"wlan0\",\n \"trusted\": false,\n \"level\": \"untrusted\",\n \"protections\": {\n  \"firewall\": false,\n  \"allowed_in\": [],\n  \"not_announcing\": true,\n  \"discoverable\": false,\n  \"own_address\": false,\n  \"no_name\": false,\n  \"vpn\": true\n }\n}"
     },
     "step": "guard-vpn-drops-later step 2 (up wlan0 cafe-uuid)"
@@ -79,7 +79,7 @@
     "calls": "nmcli -g 802-11-wireless.ssid connection show cafe-uuid\nnmcli device disconnect wlan0\n",
     "code": 0,
     "files": {
-      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"dropped\",\n \"ssid\": \"Cafe\",\n \"message\": \"The VPN dropped, so the Wi-Fi was disconnected (nothing goes out unprotected).\"\n}"
+      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"dropped\",\n \"ssid\": \"Cafe\",\n \"message\": \"The VPN disconnected, so the Wi-Fi was disconnected too (nothing is sent unprotected).\"\n}"
     },
     "step": "guard-vpn-drops-later step 3 (down wg-heimdall vpn-uuid)"
   },
@@ -108,7 +108,7 @@
     "calls": "nmcli -g 802-11-wireless.ssid connection show 0e3f5a1c-2222-4333-8444-955566667777\nnmcli -g 802-11-wireless.hidden connection show 0e3f5a1c-2222-4333-8444-955566667777\nnmcli -g 802-11-wireless-security.key-mgmt connection show 0e3f5a1c-2222-4333-8444-955566667777\nip -j route show default dev wlan0\nip -j neigh show 192.0.2.1 dev wlan0\nnft list table inet heimdall_wifi_quiet\nnft -f -\nnmcli -g 802-11-wireless.cloned-mac-address connection show 0e3f5a1c-2222-4333-8444-955566667777\nnmcli -g connection.stable-id connection show 0e3f5a1c-2222-4333-8444-955566667777\nnmcli connection modify 0e3f5a1c-2222-4333-8444-955566667777 ipv4.dhcp-send-hostname no ipv6.dhcp-send-hostname no ipv4.dhcp-client-id mac ipv6.dhcp-duid ll connection.llmnr no connection.mdns no 802-11-wireless.cloned-mac-address stable 802-11-wireless.generate-mac-address-mask \nnmcli connection modify 0e3f5a1c-2222-4333-8444-955566667777 ipv6.ip6-privacy 2 ipv6.addr-gen-mode stable-privacy\nnft flush set inet heimdall_wifi_quiet router4\nnft flush set inet heimdall_wifi_quiet seen4\nip -j route show default dev wlan0\nnft add element inet heimdall_wifi_quiet router4 { 192.0.2.1 }\nss -tulnH\nsystemctl is-active ufw\nnft list table inet heimdall_wifi_quiet\nip -j link show dev wlan0\nnmcli -g ipv4.dhcp-send-hostname connection show 0e3f5a1c-2222-4333-8444-955566667777\nnft list table inet heimdall_wifi_guard\nnft delete table inet heimdall_wifi_guard\nnft -f -\nnmcli connection up vpn-uuid\n",
     "code": 0,
     "files": {
-      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"router-changed\",\n \"ssid\": \"Cafe\",\n \"message\": \"Your home network's router is different (or did not answer). It is still recognized by its password, so it stays trusted, but the device list is paused and this computer stays private here. If it is a phone hotspot (they change their address when they restart): sudo heimdall-wifi-guard trust. If you replaced the router: sudo heimdall-wifi-guard trust --home\"\n}",
+      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"router-changed\",\n \"ssid\": \"Cafe\",\n \"message\": \"Your home network's router is different (or didn't answer). The network is still recognized by its password, so it stays trusted, but the device list is paused and your computer stays private here. If it's a phone hotspot (they change their address when they restart): sudo heimdall-wifi-guard trust. If you replaced the router: sudo heimdall-wifi-guard trust --home\"\n}",
       "/run/heimdall-wifi-guard/notes.json": "644 {\n \"router-changed 0e3f5a1c-2222-4333-8444-955566667777\": \"<TIME>\"\n}",
       "/run/heimdall-wifi-guard/state.json": "644 {\n \"pending\": null,\n \"pending_at\": \"<TIME>\",\n \"tcp_timestamps_was\": \"1\",\n \"locked\": true,\n \"wifi\": \"0e3f5a1c-2222-4333-8444-955566667777\",\n \"iface\": \"wlan0\",\n \"trusted\": false,\n \"level\": \"trusted\",\n \"protections\": {\n  \"firewall\": false,\n  \"allowed_in\": [],\n  \"not_announcing\": true,\n  \"discoverable\": false,\n  \"own_address\": false,\n  \"no_name\": false,\n  \"vpn\": true\n }\n}",
       "/srv/nft-rules": "644 table inet heimdall_wifi_guard {\n  chain output {\n    type filter hook output priority 0; policy drop;\n    oifname \"lo\" accept\n    oifname \"wg-heimdall\" accept\n    udp dport { 67, 547 } accept\n    icmpv6 type { nd-router-solicit, nd-neighbor-solicit, nd-neighbor-advert, mld2-listener-report } accept\n    ip daddr 203.0.113.5 udp dport 51820 accept\n  }\n}\n",
@@ -123,7 +123,7 @@
     "calls": "nmcli -g 802-11-wireless.ssid connection show 0e3f5a1c-2222-4333-8444-955566667777\nnmcli -g 802-11-wireless.hidden connection show 0e3f5a1c-2222-4333-8444-955566667777\nnmcli -g 802-11-wireless-security.key-mgmt connection show 0e3f5a1c-2222-4333-8444-955566667777\nip -j route show default dev wlan0\nip -j neigh show 192.0.2.1 dev wlan0\nnft list table inet heimdall_wifi_quiet\nnmcli -g 802-11-wireless.cloned-mac-address connection show 0e3f5a1c-2222-4333-8444-955566667777\nnmcli -g connection.stable-id connection show 0e3f5a1c-2222-4333-8444-955566667777\nnmcli connection modify 0e3f5a1c-2222-4333-8444-955566667777 ipv4.dhcp-send-hostname no ipv6.dhcp-send-hostname no ipv4.dhcp-client-id mac ipv6.dhcp-duid ll connection.llmnr no connection.mdns no 802-11-wireless.cloned-mac-address stable 802-11-wireless.generate-mac-address-mask \nnmcli connection modify 0e3f5a1c-2222-4333-8444-955566667777 ipv6.ip6-privacy 2 ipv6.addr-gen-mode stable-privacy\nnft flush set inet heimdall_wifi_quiet router4\nnft flush set inet heimdall_wifi_quiet seen4\nip -j route show default dev wlan0\nnft add element inet heimdall_wifi_quiet router4 { 192.0.2.1 }\nss -tulnH\nsystemctl is-active ufw\nnft list table inet heimdall_wifi_quiet\nip -j link show dev wlan0\nnmcli -g ipv4.dhcp-send-hostname connection show 0e3f5a1c-2222-4333-8444-955566667777\nnft list table inet heimdall_wifi_guard\nnmcli connection up vpn-uuid\n",
     "code": 0,
     "files": {
-      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"router-changed\",\n \"ssid\": \"Cafe\",\n \"message\": \"This network has the name of a trusted one, but its router is different: treating it as untrusted.\"\n}",
+      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"router-changed\",\n \"ssid\": \"Cafe\",\n \"message\": \"This network has the name of a trusted one, but its router is different, so it's treated as untrusted.\"\n}",
       "/run/heimdall-wifi-guard/state.json": "644 {\n \"pending\": null,\n \"pending_at\": \"<TIME>\",\n \"tcp_timestamps_was\": \"1\",\n \"locked\": true,\n \"wifi\": \"0e3f5a1c-2222-4333-8444-955566667777\",\n \"iface\": \"wlan0\",\n \"trusted\": false,\n \"level\": \"untrusted\",\n \"protections\": {\n  \"firewall\": false,\n  \"allowed_in\": [],\n  \"not_announcing\": true,\n  \"discoverable\": false,\n  \"own_address\": false,\n  \"no_name\": false,\n  \"vpn\": true\n }\n}"
     },
     "step": "guard-trusted-unless-router-differs step 4 (up wlan0 0e3f5a1c-2222-4333-8444-955566667777)"
@@ -134,7 +134,7 @@
     "code": 0,
     "files": {
       "/run/heimdall-wifi-guard/": "755 dir",
-      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"no-vpn\",\n \"ssid\": \"Cafe\",\n \"message\": \"Untrusted network: this computer is not announcing itself, but there is no VPN set up to protect traffic (heimdall-wifi-guard vpn-import).\"\n}",
+      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"no-vpn\",\n \"ssid\": \"Cafe\",\n \"message\": \"Untrusted network: your computer isn't announcing itself, but there's no VPN to protect your traffic. To set one up: heimdall-wifi-guard vpn-import.\"\n}",
       "/run/heimdall-wifi-guard/state.json": "644 {\n \"tcp_timestamps_was\": \"1\",\n \"wifi\": \"cafe-uuid\",\n \"iface\": \"wlan0\",\n \"trusted\": false,\n \"level\": \"untrusted\",\n \"protections\": {\n  \"firewall\": false,\n  \"allowed_in\": [],\n  \"not_announcing\": true,\n  \"discoverable\": false,\n  \"own_address\": false,\n  \"no_name\": false,\n  \"vpn\": false\n },\n \"pending\": null\n}",
       "/srv/net.ipv4.tcp_timestamps": "644 0",
       "/srv/quiet": "644 ",
@@ -148,7 +148,7 @@
     "code": 0,
     "files": {
       "/run/heimdall-wifi-guard/": "755 dir",
-      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"no-vpn\",\n \"ssid\": \"Cafe\",\n \"message\": \"Untrusted network: this computer is not announcing itself, but there is no VPN set up to protect traffic (heimdall-wifi-guard vpn-import).\"\n}",
+      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"no-vpn\",\n \"ssid\": \"Cafe\",\n \"message\": \"Untrusted network: your computer isn't announcing itself, but there's no VPN to protect your traffic. To set one up: heimdall-wifi-guard vpn-import.\"\n}",
       "/run/heimdall-wifi-guard/state.json": "644 {\n \"tcp_timestamps_was\": \"1\",\n \"wifi\": \"cafe-uuid\",\n \"iface\": \"wlan0\",\n \"trusted\": false,\n \"level\": \"untrusted\",\n \"protections\": {\n  \"firewall\": false,\n  \"allowed_in\": [],\n  \"not_announcing\": true,\n  \"discoverable\": false,\n  \"own_address\": false,\n  \"no_name\": false,\n  \"vpn\": false\n },\n \"pending\": null\n}",
       "/srv/net.ipv4.tcp_timestamps": "644 0",
       "/srv/quiet": "644 ",
@@ -162,7 +162,7 @@
     "code": 0,
     "files": {
       "/run/heimdall-wifi-guard/": "755 dir",
-      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"no-vpn\",\n \"ssid\": \"Cafe\",\n \"message\": \"Untrusted network: this computer is not announcing itself, but there is no VPN set up to protect traffic (heimdall-wifi-guard vpn-import).\"\n}",
+      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"no-vpn\",\n \"ssid\": \"Cafe\",\n \"message\": \"Untrusted network: your computer isn't announcing itself, but there's no VPN to protect your traffic. To set one up: heimdall-wifi-guard vpn-import.\"\n}",
       "/run/heimdall-wifi-guard/state.json": "644 {\n \"tcp_timestamps_was\": \"1\",\n \"wifi\": \"cafe-uuid\",\n \"iface\": \"wlan0\",\n \"trusted\": false,\n \"level\": \"untrusted\",\n \"protections\": {\n  \"firewall\": false,\n  \"allowed_in\": [],\n  \"not_announcing\": true,\n  \"discoverable\": false,\n  \"own_address\": false,\n  \"no_name\": false,\n  \"vpn\": false\n },\n \"pending\": null\n}",
       "/srv/net.ipv4.tcp_timestamps": "644 0",
       "/srv/quiet": "644 ",
@@ -176,7 +176,7 @@
     "code": 0,
     "files": {
       "/run/heimdall-wifi-guard/": "755 dir",
-      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"no-vpn\",\n \"ssid\": \"Cafe\",\n \"message\": \"Untrusted network: this computer is not announcing itself, but there is no VPN set up to protect traffic (heimdall-wifi-guard vpn-import).\"\n}",
+      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"no-vpn\",\n \"ssid\": \"Cafe\",\n \"message\": \"Untrusted network: your computer isn't announcing itself, but there's no VPN to protect your traffic. To set one up: heimdall-wifi-guard vpn-import.\"\n}",
       "/run/heimdall-wifi-guard/state.json": "644 {\n \"tcp_timestamps_was\": \"1\",\n \"wifi\": \"cafe-uuid\",\n \"iface\": \"wlan0\",\n \"trusted\": false,\n \"level\": \"untrusted\",\n \"protections\": {\n  \"firewall\": false,\n  \"allowed_in\": [],\n  \"not_announcing\": true,\n  \"discoverable\": false,\n  \"own_address\": false,\n  \"no_name\": false,\n  \"vpn\": false\n },\n \"pending\": null\n}",
       "/srv/net.ipv4.tcp_timestamps": "644 0",
       "/srv/quiet": "644 ",
@@ -190,7 +190,7 @@
     "code": 0,
     "files": {
       "/run/heimdall-wifi-guard/": "755 dir",
-      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"no-vpn\",\n \"ssid\": \"Cafe\",\n \"message\": \"Untrusted network: this computer is not announcing itself, but there is no VPN set up to protect traffic (heimdall-wifi-guard vpn-import).\"\n}",
+      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"no-vpn\",\n \"ssid\": \"Cafe\",\n \"message\": \"Untrusted network: your computer isn't announcing itself, but there's no VPN to protect your traffic. To set one up: heimdall-wifi-guard vpn-import.\"\n}",
       "/run/heimdall-wifi-guard/state.json": "644 {\n \"tcp_timestamps_was\": \"1\",\n \"wifi\": \"cafe-uuid\",\n \"iface\": \"wlan0\",\n \"trusted\": false,\n \"level\": \"untrusted\",\n \"protections\": {\n  \"firewall\": false,\n  \"allowed_in\": [],\n  \"not_announcing\": true,\n  \"discoverable\": false,\n  \"own_address\": false,\n  \"no_name\": false,\n  \"vpn\": false\n },\n \"pending\": null\n}",
       "/srv/net.ipv4.tcp_timestamps": "644 0",
       "/srv/quiet": "644 ",
@@ -204,7 +204,7 @@
     "code": 0,
     "files": {
       "/run/heimdall-wifi-guard/": "755 dir",
-      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"no-vpn\",\n \"ssid\": \"Cafe\",\n \"message\": \"Untrusted network: this computer is not announcing itself, but there is no VPN set up to protect traffic (heimdall-wifi-guard vpn-import).\"\n}",
+      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"no-vpn\",\n \"ssid\": \"Cafe\",\n \"message\": \"Untrusted network: your computer isn't announcing itself, but there's no VPN to protect your traffic. To set one up: heimdall-wifi-guard vpn-import.\"\n}",
       "/run/heimdall-wifi-guard/state.json": "644 {\n \"tcp_timestamps_was\": \"1\",\n \"wifi\": \"cafe-uuid\",\n \"iface\": \"wlan0\",\n \"trusted\": false,\n \"level\": \"untrusted\",\n \"protections\": {\n  \"firewall\": false,\n  \"allowed_in\": [],\n  \"not_announcing\": true,\n  \"discoverable\": false,\n  \"own_address\": false,\n  \"no_name\": false,\n  \"vpn\": false\n },\n \"pending\": null\n}",
       "/srv/net.ipv4.tcp_timestamps": "644 0",
       "/srv/quiet": "644 ",
@@ -218,7 +218,7 @@
     "code": 0,
     "files": {
       "/run/heimdall-wifi-guard/": "755 dir",
-      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"no-vpn\",\n \"ssid\": \"Cafe\",\n \"message\": \"Untrusted network: this computer is not announcing itself, but there is no VPN set up to protect traffic (heimdall-wifi-guard vpn-import).\"\n}",
+      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"no-vpn\",\n \"ssid\": \"Cafe\",\n \"message\": \"Untrusted network: your computer isn't announcing itself, but there's no VPN to protect your traffic. To set one up: heimdall-wifi-guard vpn-import.\"\n}",
       "/run/heimdall-wifi-guard/state.json": "644 {\n \"tcp_timestamps_was\": \"1\",\n \"wifi\": \"cafe-uuid\",\n \"iface\": \"wlan0\",\n \"trusted\": false,\n \"level\": \"untrusted\",\n \"protections\": {\n  \"firewall\": false,\n  \"allowed_in\": [],\n  \"not_announcing\": true,\n  \"discoverable\": false,\n  \"own_address\": false,\n  \"no_name\": false,\n  \"vpn\": false\n },\n \"pending\": null\n}",
       "/srv/net.ipv4.tcp_timestamps": "644 0",
       "/srv/quiet": "644 ",
@@ -232,7 +232,7 @@
     "code": 0,
     "files": {
       "/run/heimdall-wifi-guard/": "755 dir",
-      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"no-vpn\",\n \"ssid\": \"Cafe\",\n \"message\": \"Untrusted network: this computer is not announcing itself, but there is no VPN set up to protect traffic (heimdall-wifi-guard vpn-import).\"\n}",
+      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"no-vpn\",\n \"ssid\": \"Cafe\",\n \"message\": \"Untrusted network: your computer isn't announcing itself, but there's no VPN to protect your traffic. To set one up: heimdall-wifi-guard vpn-import.\"\n}",
       "/run/heimdall-wifi-guard/state.json": "644 {\n \"tcp_timestamps_was\": \"1\",\n \"wifi\": \"cafe-uuid\",\n \"iface\": \"wlan0\",\n \"trusted\": false,\n \"level\": \"untrusted\",\n \"protections\": {\n  \"firewall\": false,\n  \"allowed_in\": [],\n  \"not_announcing\": true,\n  \"discoverable\": false,\n  \"own_address\": false,\n  \"no_name\": false,\n  \"vpn\": false\n },\n \"pending\": null\n}",
       "/srv/net.ipv4.tcp_timestamps": "644 0",
       "/srv/quiet": "644 ",
@@ -258,7 +258,7 @@
     "calls": "nmcli -g 802-11-wireless.ssid connection show cafe-uuid\nnmcli -g 802-11-wireless.hidden connection show cafe-uuid\nnmcli -g 802-11-wireless-security.key-mgmt connection show cafe-uuid\nip -j route show default dev wlan0\nip -j neigh show 192.0.2.1 dev wlan0\nnft list table inet heimdall_wifi_quiet\nnmcli -g 802-11-wireless.cloned-mac-address connection show cafe-uuid\nnmcli -g connection.stable-id connection show cafe-uuid\nnmcli connection modify cafe-uuid ipv4.dhcp-send-hostname no ipv6.dhcp-send-hostname no ipv4.dhcp-client-id mac ipv6.dhcp-duid ll connection.llmnr no connection.mdns no 802-11-wireless.cloned-mac-address stable 802-11-wireless.generate-mac-address-mask \nnmcli connection modify cafe-uuid ipv6.ip6-privacy 2 ipv6.addr-gen-mode stable-privacy\nnft flush set inet heimdall_wifi_quiet router4\nnft flush set inet heimdall_wifi_quiet seen4\nip -j route show default dev wlan0\nnft add element inet heimdall_wifi_quiet router4 { 192.0.2.1 }\nss -tulnH\nsystemctl is-active ufw\nnft list table inet heimdall_wifi_quiet\nip -j link show dev wlan0\nnmcli -g ipv4.dhcp-send-hostname connection show cafe-uuid\nbusctl --auto-start=no --timeout=5 call org.freedesktop.NetworkManager /org/freedesktop/NetworkManager org.freedesktop.DBus.Properties Get ss org.freedesktop.NetworkManager ConnectivityCheckEnabled\n",
     "code": 0,
     "files": {
-      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"no-vpn\",\n \"ssid\": \"Cafe\",\n \"message\": \"Untrusted network: this computer is not announcing itself, but there is no VPN set up to protect traffic (heimdall-wifi-guard vpn-import).\"\n}",
+      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"no-vpn\",\n \"ssid\": \"Cafe\",\n \"message\": \"Untrusted network: your computer isn't announcing itself, but there's no VPN to protect your traffic. To set one up: heimdall-wifi-guard vpn-import.\"\n}",
       "/run/heimdall-wifi-guard/state.json": "644 {\n \"pending\": null,\n \"pending_at\": \"<TIME>\",\n \"tcp_timestamps_was\": \"1\",\n \"wifi\": \"cafe-uuid\",\n \"iface\": \"wlan0\",\n \"trusted\": false,\n \"level\": \"untrusted\",\n \"protections\": {\n  \"firewall\": false,\n  \"allowed_in\": [],\n  \"not_announcing\": true,\n  \"discoverable\": false,\n  \"own_address\": false,\n  \"no_name\": false,\n  \"vpn\": false\n }\n}"
     },
     "step": "guard-no-vpn step 2 (up wlan0 cafe-uuid)"
@@ -268,7 +268,7 @@
     "calls": "nmcli -g 802-11-wireless.ssid connection show cafe-uuid\nnmcli -g 802-11-wireless.hidden connection show cafe-uuid\nnmcli -g 802-11-wireless-security.key-mgmt connection show cafe-uuid\nip -j route show default dev wlan0\nip -j neigh show 192.0.2.1 dev wlan0\nnft list table inet heimdall_wifi_quiet\nnmcli -g 802-11-wireless.cloned-mac-address connection show cafe-uuid\nnmcli -g connection.stable-id connection show cafe-uuid\nnmcli connection modify cafe-uuid ipv4.dhcp-send-hostname no ipv6.dhcp-send-hostname no ipv4.dhcp-client-id mac ipv6.dhcp-duid ll connection.llmnr no connection.mdns no 802-11-wireless.cloned-mac-address stable 802-11-wireless.generate-mac-address-mask \nnmcli connection modify cafe-uuid ipv6.ip6-privacy 2 ipv6.addr-gen-mode stable-privacy\nnft flush set inet heimdall_wifi_quiet router4\nnft flush set inet heimdall_wifi_quiet seen4\nip -j route show default dev wlan0\nnft add element inet heimdall_wifi_quiet router4 { 192.0.2.1 }\nss -tulnH\nsystemctl is-active ufw\nnft list table inet heimdall_wifi_quiet\nip -j link show dev wlan0\nnmcli -g ipv4.dhcp-send-hostname connection show cafe-uuid\nbusctl --auto-start=no --timeout=5 call org.freedesktop.NetworkManager /org/freedesktop/NetworkManager org.freedesktop.DBus.Properties Get ss org.freedesktop.NetworkManager ConnectivityCheckEnabled\n",
     "code": 0,
     "files": {
-      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"no-vpn\",\n \"ssid\": \"Cafe\",\n \"message\": \"Untrusted network: this computer is not announcing itself, but there is no VPN set up to protect traffic (heimdall-wifi-guard vpn-import).\"\n}"
+      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"no-vpn\",\n \"ssid\": \"Cafe\",\n \"message\": \"Untrusted network: your computer isn't announcing itself, but there's no VPN to protect your traffic. To set one up: heimdall-wifi-guard vpn-import.\"\n}"
     },
     "step": "guard-no-vpn step 3 (up wlan0 cafe-uuid)"
   },
@@ -343,7 +343,7 @@
     "calls": "nmcli -g 802-11-wireless.ssid connection show 1b4e28ba-2fa1-11d2-883f-0016d3cca427\nnmcli device disconnect wlan0\n",
     "code": 0,
     "files": {
-      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"dropped\",\n \"ssid\": \"Example-Phone\",\n \"message\": \"The VPN dropped, so the Wi-Fi was disconnected (nothing goes out unprotected).\"\n}"
+      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"dropped\",\n \"ssid\": \"Example-Phone\",\n \"message\": \"The VPN disconnected, so the Wi-Fi was disconnected too (nothing is sent unprotected).\"\n}"
     },
     "step": "guard-trusted-hotspot step 8 (down wg-heimdall vpn-uuid)"
   },
@@ -352,7 +352,7 @@
     "calls": "nmcli -g 802-11-wireless.ssid connection show 1b4e28ba-2fa1-11d2-883f-0016d3cca427\nnmcli -g 802-11-wireless.hidden connection show 1b4e28ba-2fa1-11d2-883f-0016d3cca427\nnmcli -g 802-11-wireless-security.key-mgmt connection show 1b4e28ba-2fa1-11d2-883f-0016d3cca427\nip -j route show default dev wlan0\nip -j neigh show 192.0.2.1 dev wlan0\nnft list table inet heimdall_wifi_quiet\nnmcli -g 802-11-wireless.cloned-mac-address connection show 1b4e28ba-2fa1-11d2-883f-0016d3cca427\nnmcli -g connection.stable-id connection show 1b4e28ba-2fa1-11d2-883f-0016d3cca427\nnmcli connection modify 1b4e28ba-2fa1-11d2-883f-0016d3cca427 ipv4.dhcp-send-hostname no ipv6.dhcp-send-hostname no ipv4.dhcp-client-id mac ipv6.dhcp-duid ll connection.llmnr no connection.mdns no 802-11-wireless.cloned-mac-address stable 802-11-wireless.generate-mac-address-mask \nnmcli connection modify 1b4e28ba-2fa1-11d2-883f-0016d3cca427 ipv6.ip6-privacy 2 ipv6.addr-gen-mode stable-privacy\nnft flush set inet heimdall_wifi_quiet router4\nnft flush set inet heimdall_wifi_quiet seen4\nip -j route show default dev wlan0\nnft add element inet heimdall_wifi_quiet router4 { 192.0.2.1 }\nss -tulnH\nsystemctl is-active ufw\nnft list table inet heimdall_wifi_quiet\nip -j link show dev wlan0\nnmcli -g ipv4.dhcp-send-hostname connection show 1b4e28ba-2fa1-11d2-883f-0016d3cca427\nnft list table inet heimdall_wifi_guard\nnmcli connection up vpn-uuid\n",
     "code": 0,
     "files": {
-      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"router-changed\",\n \"ssid\": \"Example-Phone\",\n \"message\": \"This network has the name of a trusted one, but not its lock (WPA2-Personal now): treating it as untrusted.\"\n}",
+      "/run/heimdall-wifi-guard/last.json": "644 {\n \"time\": \"<TIME>\",\n \"event\": \"router-changed\",\n \"ssid\": \"Example-Phone\",\n \"message\": \"This network has the name of a trusted one, but not its security (it's WPA2-Personal now), so it's treated as untrusted.\"\n}",
       "/run/heimdall-wifi-guard/state.json": "644 {\n \"pending\": null,\n \"pending_at\": \"<TIME>\",\n \"tcp_timestamps_was\": \"1\",\n \"wifi\": \"1b4e28ba-2fa1-11d2-883f-0016d3cca427\",\n \"iface\": \"wlan0\",\n \"trusted\": false,\n \"level\": \"untrusted\",\n \"protections\": {\n  \"firewall\": false,\n  \"allowed_in\": [],\n  \"not_announcing\": true,\n  \"discoverable\": false,\n  \"own_address\": false,\n  \"no_name\": false,\n  \"vpn\": true\n },\n \"locked\": true\n}"
     },
     "step": "guard-trusted-hotspot step 9 (up wlan0 1b4e28ba-2fa1-11d2-883f-0016d3cca427)"

@@ -34,19 +34,19 @@ const USAGE: &str =
     "usage: heimdall-scrub [--keep-hum] [--keep-metadata] [--live] [--disguise PRESET] [--progress] [--force] [--seed N] IN OUT
        heimdall-scrub --check IN
 
-Writes a copy of IN to OUT without the sounds that can place or date a recording: aircraft tones (the Doppler curve of a
-plane overhead can be matched to flight tracks) and mains hum (its wander dates a recording and names the power grid).
-Speech and everything above 2 kHz are kept. Video is copied untouched; metadata (GPS, dates, device) is removed.
+Writes a copy of IN to OUT without the sounds that can show where or when a recording was made: aircraft tones (the Doppler
+curve of a plane overhead can be matched to flight tracks) and mains hum (its small changes show the date and the power grid).
+Speech and everything above 2 kHz are kept. Video is copied unchanged, and metadata (GPS, dates, device) is removed.
 
   --keep-hum       keep steady tones such as mains hum (not recommended)
   --keep-metadata  keep the container's tags and chapters
   --live           use the live (causal) scrub instead of the whole-file one
-  --disguise P     also disguise the voice: P is lower or higher (pitch and formants shifted, a little varied per file).
-                   Hides casual recognition; a determined listener can partly undo it
+  --disguise P     also disguise the voice: P is lower or higher (pitch and formants are shifted, a little differently in each
+                   file). It only prevents casual recognition: a determined listener can partly undo it
   --progress       print 'progress 0.42' lines while working
   --force          replace OUT if it exists (never IN)
   --seed N         fixed noise seed (for tests)
-  --check          report tones and hum in IN and write nothing";
+  --check          report tones and hum in IN without writing anything";
 
 struct Args {
     input: PathBuf,
@@ -103,7 +103,7 @@ fn parse(argv: Vec<OsString>) -> Result<Args, String> {
         }
     }
     if a.check && a.disguise.is_some() {
-        return Err("--disguise makes a copy; it does not go with --check".into());
+        return Err("--disguise makes a copy, so it can't be used with --check".into());
     }
     match (a.check, files.len()) {
         (true, 1) => a.input = files.remove(0),
@@ -146,10 +146,10 @@ fn probe(input: &Path) -> Result<Probe, String> {
         .arg(ff_path(input))
         .stdin(Stdio::null())
         .output()
-        .map_err(|e| format!("ffprobe could not be started ({e}); install ffmpeg"))?;
+        .map_err(|e| format!("couldn't start ffprobe ({e}); install ffmpeg"))?;
     if !out.status.success() {
         let msg = String::from_utf8_lossy(&out.stderr);
-        return Err(format!("ffprobe could not read the file: {}", msg.lines().last().unwrap_or("unknown error")));
+        return Err(format!("ffprobe couldn't read the file: {}", msg.lines().last().unwrap_or("unknown error")));
     }
     let text = String::from_utf8_lossy(&out.stdout);
     let mut p = Probe { audio: Vec::new(), has_video: false, duration: 0.0 };
@@ -367,7 +367,7 @@ fn scrub_stream(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("ffmpeg could not be started ({e}); install ffmpeg"))?;
+        .map_err(|e| format!("couldn't start ffmpeg ({e}); install ffmpeg"))?;
     let mut guard = Guard(Some(child));
     let mut stdout = guard.0.as_mut().unwrap().stdout.take().unwrap();
     let mut w = BufWriter::new(std::fs::File::create(raw).map_err(|e| format!("{}: {e}", raw.display()))?);
@@ -461,10 +461,10 @@ fn scrub_file(a: &Args) -> Result<(), String> {
     let output = absolute(a.output.as_ref().unwrap())?;
     let meta = std::fs::metadata(&input).map_err(|e| format!("{}: {e}", input.display()))?;
     if !meta.is_file() {
-        return Err(format!("{} is not a file", input.display()));
+        return Err(format!("{} isn't a file", input.display()));
     }
     if input == output || same_file(&input, &output) {
-        return Err("OUT is the input file; the original is never replaced".into());
+        return Err("OUT is the input file. The original is never replaced".into());
     }
     if output.symlink_metadata().is_ok() && !a.force {
         return Err(format!("{} exists (use --force to replace it)", output.display()));
@@ -559,7 +559,7 @@ fn scrub_file(a: &Args) -> Result<(), String> {
         println!("  metadata removed (tags, chapters, location, dates, encoder)");
     }
     if let Some(p) = a.disguise {
-        println!("  voice disguised: {} (pitch and formants shifted, varied for this file; hides casual recognition only)", p.name());
+        println!("  voice disguised: {} (pitch and formants shifted, varied for this file; it only prevents casual recognition)", p.name());
     }
     // the last line, exactly "wrote PATH": Minos reads the path from it
     println!("wrote {}", output.display());
@@ -578,7 +578,7 @@ fn check_file(a: &Args) -> Result<(), String> {
         .args(["-map", "0:a:0", "-vn", "-f", "f32le", "-acodec", "pcm_f32le", "-ac", "1", "-ar", "8000", "pipe:1"])
         .stdin(Stdio::null())
         .output()
-        .map_err(|e| format!("ffmpeg could not be started ({e}); install ffmpeg"))?;
+        .map_err(|e| format!("couldn't start ffmpeg ({e}); install ffmpeg"))?;
     if !out.status.success() {
         return Err(format!("decoding failed: {}", String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("")));
     }
@@ -597,7 +597,7 @@ fn check_file(a: &Args) -> Result<(), String> {
         );
     }
     println!("  {}", enf.describe());
-    println!("  note: lines under the noise floor are not found here, but a matched filter can still recover them: scrub");
+    println!("  note: lines under the noise floor aren't found here, but a matched filter can still recover them: scrub");
     println!("  the copy you share whenever the place or the time matters.");
     Ok(())
 }

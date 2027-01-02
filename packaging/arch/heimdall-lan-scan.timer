@@ -1,5 +1,5 @@
 [Unit]
-Description=Heimdall's look at the devices on a trusted home network, every 5 minutes
+Description=Heimdall: check which devices are on a trusted home network, every 5 minutes
 
 [Timer]
 OnBootSec=2min

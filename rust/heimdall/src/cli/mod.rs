@@ -106,39 +106,39 @@ Usage:
   heimdalld run  --config PATH      Run the monitoring daemon in the foreground.
   heimdalld scan --config PATH      Scan once, print findings, exit non-zero on any.
   heimdalld maintenance on --for 2h --reason "why" [--config PATH]
-                                    Open a maintenance window (root; at most 4h): routine alerts become info while it is open.
+                                    Open a maintenance window (sudo; at most 4h): routine alerts become info while it's open.
   heimdalld maintenance off|status [--config PATH]
   heimdalld origin [--config PATH] IP...
-                                    Where addresses belong (country, network), from the offline IP database.
+                                    Where addresses belong (country and network), from the offline IP database.
   heimdalld ipdb-check FILE...      Check downloaded IP database files (heimdall-intel-update runs this before using one).
   heimdalld intel-check list|tracker FILE | kernel ARCHIVE OUT [EXPLOITED]
                                     Check a downloaded threat list or security tracker file before it is used.
   heimdalld scan-files [--state FILE] [--exclude PATTERN]... [--max-mb N] PATH...
                                     Scan files for malware with ClamAV (must be installed). Prints one line per finding; exit 1 if
-                                    anything was found, 2 if ClamAV is missing or a file could not be scanned. Runs as the calling
+                                    anything was found, 2 if ClamAV is missing or a file couldn't be scanned. Runs as the calling
                                     user; with --state, unchanged files are skipped next time.
   heimdalld trust init|status|mode|sign|forget|restore|verify|watch ...
-                                    The signed list of files that decide how the AI agents behave (heimdalld trust for details).
+                                    The signed list of files that decide how AI agents behave (heimdalld trust for details).
   heimdalld immunity add|suspect|confirm|list|forget|check ...
-                                    Malware learned beyond ClamAV: fingerprints ClamAV loads, so every scan catches copies.
-  heimdalld kernel-check [--all]   Known holes in each installed kernel that a newer kernel fixes (offline, from the kernel's CVE list).
+                                    Malware that ClamAV doesn't detect by itself: ClamAV loads its fingerprints, so every scan finds copies.
+  heimdalld kernel-check [--all]   Known security flaws in each installed kernel that a newer kernel fixes (offline, from the kernel's CVE list).
   heimdalld contain status|now|emergency|release
-                                    Stop a compromised AI agent: unload the models, stop and lock Sarina; the last resort clears
-                                    the graphics card and restarts (heimdalld contain for details).
+                                    Stop a compromised AI agent: unload the models, and stop and lock Sarina; the last resort clears
+                                    the graphics card and restarts your computer (heimdalld contain for details).
   heimdalld mesh id|init|list|enroll|forget
-                                    Share alerts with Heimdall on your other computers (owner-enrolled keys, off by default).
+                                    Share alerts with Heimdall on your other computers (only ones you enroll; off by default).
   heimdalld grant status|approve|deny|tier|revoke|off
-                                    The one gate for an AI agent asking for more: hand-offs to other models, access tiers.
+                                    The one gate for an AI agent that asks for more: hand-offs to other models, and access tiers.
   heimdalld wifi-health [--speed] [--json]
                                     Why the Wi-Fi is slow: signal, a crowded channel, other devices, or a problem past the router
                                     (about 10 seconds; --speed adds a speed test).
   heimdalld lan scan|list|kind [--dir DIR] [MAC KIND|guess]
-                                    The devices on a trusted home network: maker, name, first and last seen (heimdall-lan-scan
-                                    runs the scan every 5 minutes; it does nothing on a network you have not trusted;
-                                    kind, as root, says what a device is when the guess is wrong).
+                                    The devices on a trusted home network: maker, name, and when they were first and last seen
+                                    (heimdall-lan-scan runs the scan every 5 minutes; it does nothing on a network you
+                                    haven't trusted; kind, with sudo, sets what a device is when the guess is wrong).
   heimdalld version                 Print the version and exit.
 
-See README.md and docs/ARCHITECTURE.md for configuration and design.
+For configuration and design, see README.md and docs/ARCHITECTURE.md.
 "#;
 
 /// The commands only the Rust heimdalld has, listed after Go's usage.
@@ -151,26 +151,26 @@ Only in the Rust heimdalld:
                                     Run event lines through the detectors (the parity and differential tests use it).
   heimdalld rules check [FILE]     Check a text rule file (default: the built-in rules); every problem is printed.
   heimdalld respond list | on|off | release ID|all
-                                    Holds on remote-access tools the owner has not approved (off unless switched on: on and
+                                    Holds on remote access tools you haven't approved (off unless you turn them on: on and
                                     off write /etc/heimdall/remote-access-holds.json, on starts heimdall-respond.path too):
-                                    what each stopped, froze, cut or moved; release puts it back (root; docs/REMOTE_ACCESS.md).
+                                    what each stopped, froze, cut off, or moved; release puts it back (sudo; docs/REMOTE_ACCESS.md).
   heimdalld dns-names [status] | on|off
-                                    Names beside addresses (off unless switched on): dnsmasq's query log read by heimdalld,
-                                    each name kept beside its address in memory only, on new destinations' events; while on,
-                                    DNS waits whenever heimdalld runs but does not read (root; docs/ARCHITECTURE.md).
-  heimdalld examine FILE            Take a file apart in Limbo's sealed machine and print the report. A copy goes there: the file
-                                    stays where it is, and nothing of it is run (root; docs/IMMUNITY.md).
+                                    Names beside addresses (off unless you turn it on): heimdalld reads dnsmasq's query log and
+                                    keeps each name beside its address, in memory only, for new destinations' events; while
+                                    it's on, DNS waits whenever heimdalld runs but doesn't read (sudo; docs/ARCHITECTURE.md).
+  heimdalld examine FILE            Analyze a file in Limbo's sealed machine and print the report. A copy goes there: the file
+                                    stays where it is, and it's never run (sudo; docs/IMMUNITY.md).
   heimdalld pkgscan queue | run | list
-                                    ClamAV looks at the files of each package pacman installs or upgrades: the pacman hook
-                                    queues the names, heimdall-pkgscan.service scans them at idle priority after any game
+                                    ClamAV scans the files of each package that pacman installs or updates: the pacman hook
+                                    queues the names, and heimdall-pkgscan.service scans them at idle priority after any game
                                     (root); list shows what was scanned (docs/IMMUNITY.md).
   heimdalld lan look [--wait SECONDS] [UUID]
                                     Listen to a network for a few seconds (default 8) and print who was heard, as JSON: the
                                     neighbour table and multicast DNS this computer already receives. Sends nothing, keeps
                                     nothing; any account may run it (Settings does, when a network's page opens).
-  heimdalld report                  This computer's security in numbers for a problem report: firewall, block list, VPN, the kind
-                                    of network, Heimdall's services, and what was turned away and noted in the last hour; no
-                                    address and no name. Any account may run it.
+  heimdalld report                  Your computer's security in numbers for a problem report: firewall, block list, VPN, the kind
+                                    of network, Heimdall's services, and what was blocked and noted in the last hour; no
+                                    addresses and no names. Any account can run it.
 "#;
 
 #[cfg(test)]

@@ -1,19 +1,19 @@
 #!/bin/bash
-# heimdall-dns-blocklist: block known malware, phishing, scam and botnet domains for every program on this computer.
+# heimdall-dns-blocklist: block known malware, phishing, scam, and botnet domains for every app on your computer.
 #
 # How: NetworkManager runs a small local DNS cache (dnsmasq). This keeps a list of bad domains in that cache, so a lookup of one
-# (and of every name under it) fails at once, before any connection is made: a hacked website that tries to send the browser to a
-# malware or phishing page simply does not resolve. Nothing about the sites you visit leaves this computer; the lists are downloaded.
+# (and of every name under it) fails at once, before any connection is made: if a hacked website tries to send your browser to a
+# malware or phishing page, that page doesn't open. Nothing about the sites you visit leaves your computer; the lists are downloaded.
 #
 #   heimdall-dns-blocklist update     fetch the lists and build the block file (daily, by heimdall-dns-blocklist.timer)
-#   heimdall-dns-blocklist apply      make the DNS cache load it, and undo it if names stop resolving (root)
-#   heimdall-dns-blocklist allow DOMAIN    never block DOMAIN (and names under it), then apply (root)
-#   heimdall-dns-blocklist status     what is blocked, from which lists, and when they were fetched
+#   heimdall-dns-blocklist apply      make the DNS cache load it, and undo that if names stop resolving (sudo)
+#   heimdall-dns-blocklist allow DOMAIN    never block DOMAIN (and names under it), then apply (sudo)
+#   heimdall-dns-blocklist status     what's blocked, from which lists, and when they were downloaded
 #   heimdall-dns-blocklist test DOMAIN     is DOMAIN blocked?
 #
 # Lists (free): HaGeZi's Threat Intelligence Feeds, mini (github.com/hagezi/dns-blocklists, GPL-3.0) and the URLhaus malware
-# filter (malware-filter.gitlab.io, from abuse.ch URLhaus data, CC0). A downloaded list is never used as configuration: only lines
-# that are plain domain names are kept, and this script writes the dnsmasq lines itself (a hostile list cannot add directives).
+# filter (malware-filter.gitlab.io, from abuse.ch URLhaus data, CC0). Only plain domain names are taken from a downloaded list.
+# A list is never used as configuration: this script writes the dnsmasq lines itself (a hostile list cannot add directives).
 set -euo pipefail
 umask 022
 # bytes, not the system's language: a stray byte that is not UTF-8 (or a zero byte) in a downloaded list no longer hides
@@ -58,7 +58,7 @@ update() {
       cp "$tmp/$name.txt" "$dir/$name.txt"
       got=1
     else
-      [[ ${HEIMDALL_DNS_SKIP_FETCH:-0} == 1 ]] || echo "$name: not fetched; using the last copy" >&2
+      [[ ${HEIMDALL_DNS_SKIP_FETCH:-0} == 1 ]] || echo "$name: couldn't be downloaded; using the last copy" >&2
       [[ -f $dir/$name.txt ]] && cp "$dir/$name.txt" "$tmp/$name.txt"
     fi
   done
@@ -71,7 +71,7 @@ update() {
   fi
   local n; n=$(wc -l <"$tmp/all")
   if (( n < min_entries )); then
-    echo "only $n domains: something went wrong; the last good block file stays" >&2
+    echo "only $n domains, so something went wrong; the last good block file stays" >&2
     exit 1
   fi
   {
@@ -83,7 +83,7 @@ update() {
   } >"$tmp/blocklist.conf" 2>/dev/null || true
   # a block file cut short (a full disk) never replaces the good one: every line must be there
   if [[ $(wc -l <"$tmp/blocklist.conf") != $((n + 2 + $(wc -l <"$tmp/allow"))) ]]; then
-    echo "the block file could not be written in full; the last good block file stays" >&2
+    echo "couldn't write the whole block file; the last good block file stays" >&2
     exit 1
   fi
   mv -f "$tmp/blocklist.conf" "$conf"
@@ -100,32 +100,32 @@ works() { # do ordinary names resolve?
 }
 
 apply() {
-  [[ $(id -u) == 0 ]] || { echo "apply needs root (sudo)" >&2; exit 1; }
-  [[ -f /usr/lib/NetworkManager/conf.d/heimdall-dns.conf || -f /etc/NetworkManager/conf.d/heimdall-dns.conf ]] || { echo "the DNS cache is not switched on (no heimdall-dns.conf in NetworkManager/conf.d)" >&2; exit 1; }
+  [[ $(id -u) == 0 ]] || { echo "apply needs an administrator (use sudo)" >&2; exit 1; }
+  [[ -f /usr/lib/NetworkManager/conf.d/heimdall-dns.conf || -f /etc/NetworkManager/conf.d/heimdall-dns.conf ]] || { echo "the DNS cache isn't turned on (no heimdall-dns.conf in NetworkManager/conf.d)" >&2; exit 1; }
   local before=0
   works && before=1
   nmcli general reload conf,dns-full # re-read the settings (the first time this switches the DNS cache on) and restart the cache
   local i
   for i in 1 2 3 4 5 6 7 8 9 10; do
-    works && { echo "DNS cache reloaded with the block list; names resolve"; return 0; }
+    works && { echo "the DNS cache uses the block list now, and names resolve"; return 0; }
     sleep 1
   done
   if (( before )); then
     # it worked before and not now: the new block file is the suspect; go back to an empty one so the computer stays online
-    echo "names stopped resolving after the reload: the block list is set aside (moved to $conf.broken)" >&2
+    echo "names stopped resolving after the reload, so the block list was set aside (moved to $conf.broken)" >&2
     mv -f "$conf" "$conf.broken"
     : >"$conf"
     nmcli general reload dns-full
     exit 1
   fi
-  echo "names did not resolve before or after the reload (offline?); left as it is" >&2
+  echo "couldn't look up names before or after the reload (offline?); left as it is" >&2
 }
 
 case ${1:-} in
   update) update ;;
   apply) apply ;;
   allow)
-    [[ $(id -u) == 0 ]] || { echo "allow needs root (sudo)" >&2; exit 1; }
+    [[ $(id -u) == 0 ]] || { echo "allow needs an administrator (use sudo)" >&2; exit 1; }
     d=$(printf '%s\n' "${2:-}" | tr 'A-Z' 'a-z')
     [[ -n $(printf '%s\n' "$d" | domains /dev/stdin) ]] || { echo "not a domain name: ${2:-}" >&2; exit 2; }
     install -Dm644 /dev/null "$allow.new"; { [[ -f $allow ]] && cat "$allow"; echo "$d"; } | sort -u >"$allow.new" && mv "$allow.new" "$allow"

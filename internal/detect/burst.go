@@ -78,7 +78,7 @@ func (d *BurstDetector) Inspect(e Event) []Finding {
 	return []Finding{{
 		DetectorID: d.ID(),
 		Severity:   SeverityCritical,
-		Summary:    fmt.Sprintf("session creation rate exceeded %d per %s -- unusually high rate for single-operator use", int(d.threshold), d.window),
+		Summary:    fmt.Sprintf("An AI agent started more than %d sessions in %s. That's unusual when only one person uses it", int(d.threshold), d.window),
 		Event:      e,
 	}}
 }

@@ -1,5 +1,5 @@
 [Unit]
-Description=Heimdall -- saved Wi-Fi networks join only through access points they have joined before
+Description=Heimdall: let saved Wi-Fi networks join only through access points they have joined before
 Documentation=file:///usr/share/doc/heimdall/WIFI_TRUST.md
 After=NetworkManager.service dbus.service
 # NetworkManager restarting ends `nmcli device monitor` and with it this watch: it starts again, as often as that happens

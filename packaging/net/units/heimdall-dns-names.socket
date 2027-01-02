@@ -1,5 +1,5 @@
 [Unit]
-Description=Heimdall: the DNS cache's query log, read in memory for names beside addresses
+Description=Heimdall: read the DNS cache's query log in memory, for names beside addresses
 Documentation=https://github.com/Artifex-Technologies/Heimdall/blob/main/docs/ARCHITECTURE.md
 # Started only while names beside addresses is on (heimdalld dns-names on): NetworkManager's drop-in wants it and starts
 # after it, so the FIFO has a holder whenever dnsmasq opens it.

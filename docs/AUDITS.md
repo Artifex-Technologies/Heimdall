@@ -20,7 +20,7 @@ installed (`/usr/share/pacman/keyrings/labyrinth.gpg`), and nowhere else. It tak
 (`gpgv`), and never one that was signed before the list that is here, since an old list would hide a hole. The list then lies beside
 the tracker's as `bulletins.json`, and the audit reads both. A finding names the bulletin with its sentence:
 
-> limbo-git 1.1.0-6 has a known High vulnerability (LSB-2027-001: A guest could read a folder): it is fixed in 1.1.0-7 ...
+> limbo-git 1.1.0-6 has a known security flaw rated High (LSB-2027-001: A guest could read a folder). It's fixed in 1.1.0-7 ...
 
 ## Kernel holes
 
@@ -98,7 +98,7 @@ of the file. BlueZ compares the value exactly; these turn privacy on: `device`, 
 | check (`check` field) | level | fix |
 | --- | --- | --- |
 | `bluetooth-privacy-off`: `Privacy` off, not set, not a value BlueZ knows, or `main.conf` missing or unreadable to BlueZ | warning when Bluetooth starts at boot and there is an adapter; info otherwise | `Privacy = device` on a line of its own under `[General]`, then `sudo systemctl restart bluetooth`; a device paired before may need pairing again |
-| `bluetooth-settings-unread`: Heimdall may not read `main.conf` (Bluetooth starting at boot, with an adapter) | info | `sudo grep -n Privacy /etc/bluetooth/main.conf` |
+| `bluetooth-settings-unread`: Heimdall isn't allowed to read `main.conf` (Bluetooth starting at boot, with an adapter) | info | `sudo grep -n Privacy /etc/bluetooth/main.conf` |
 
 I chose `device` over `network`: both use changing addresses, and `device` still accepts devices that announce their fixed
 address (most keyboards, mice and headphones), so nothing paired stops working because of the mode itself.

@@ -67,7 +67,7 @@ func cmdImmunity(args []string) int {
 	test := os.Getenv("HEIMDALL_IMMUNITY_DIR") != ""
 	needRoot := func() bool {
 		if os.Geteuid() != 0 && !test {
-			fmt.Fprintln(os.Stderr, "heimdalld immunity: this needs root (sudo): the samples are kept where only root can read them")
+			fmt.Fprintln(os.Stderr, "heimdalld immunity: this needs an administrator (use sudo), because only root can read the samples")
 			return false
 		}
 		return true
@@ -89,7 +89,7 @@ func cmdImmunity(args []string) int {
 		}
 		path := fs.Arg(0)
 		if out, err := exec.Command("pacman", "-Qoq", path).Output(); err == nil && !*force {
-			return fail(fmt.Errorf("%s belongs to the package %s: a fingerprint of it would flag every copy of that package (--force if it really is malware)", path, strings.TrimSpace(string(out))))
+			return fail(fmt.Errorf("%s belongs to the package %s. Its fingerprint would flag every copy of that package (use --force if it really is malware)", path, strings.TrimSpace(string(out))))
 		}
 		var e immunity.Entry
 		var err error
@@ -256,7 +256,7 @@ func cmdImmunity(args []string) int {
 			return fail(err)
 		}
 		reloadClamd()
-		fmt.Println("forgotten: the sample and its fingerprint are gone")
+		fmt.Println("forgotten: the sample and its fingerprint were deleted")
 		return 0
 	case "list":
 		if !needRoot() {
@@ -321,13 +321,13 @@ func cmdImmunity(args []string) int {
 func notifyHeld(e immunity.Entry) {
 	what := "Heimdall moved " + e.Original + " to quarantine"
 	if e.Status == immunity.Reference {
-		what += ": ClamAV knows it as " + e.ClamAV + " (malware)."
+		what += ": ClamAV detects it as " + e.ClamAV + " (malware)."
 	} else {
-		what += " (" + e.Reason + "). ClamAV does not know it; you decide (Settings > Security)."
+		what += " (" + e.Reason + "). ClamAV doesn't detect it. You decide what happens to it (Settings > Security)."
 		if sarinaHere() {
-			what += " Sarina can look at it with you."
+			what += " Sarina can help you check it."
 			if heimdallConfig().SarinaAnalysisMode() == "ask" {
-				what += " For her static analysis: sudo heimdalld immunity analyze --sarina " + e.SHA256[:12]
+				what += " For Sarina's static analysis: sudo heimdalld immunity analyze --sarina " + e.SHA256[:12]
 			}
 		}
 	}
@@ -368,9 +368,9 @@ func analyzeHeld(st immunity.Store, sha string) {
 		fmt.Fprintln(os.Stderr, "heimdalld immunity: analysis of", sha, "not recorded:", err)
 		return
 	}
-	fmt.Printf("analysed %s in Limbo: %s\n", e.Original, a.Status)
+	fmt.Printf("analyzed %s in Limbo: %s\n", e.Original, a.Status)
 	if a.Status == "done" {
-		note := "Limbo took " + e.Original + " apart in a sealed machine; the analysis is with the held file (Settings > Security)."
+		note := "Limbo analyzed " + e.Original + " in a sealed machine. The analysis is with the file in Settings > Security."
 		if sarinaHere() {
 			note += " Sarina's next review uses it."
 		}
@@ -449,7 +449,7 @@ func runRequests(st immunity.Store) int {
 			why = why[:200]
 		}
 		fmt.Println("released (" + e.ReleasedBy + "): " + e.Original)
-		notifyOwner("Heimdall released " + e.Original + " from quarantine: " + e.ReleasedBy + ". Asked because: " + why)
+		notifyOwner("Heimdall released " + e.Original + " from quarantine: " + e.ReleasedBy + ". Reason for the request: " + why)
 	}
 	if sarinaNext != "" {
 		sarinaHeld(st, sarinaNext)
@@ -498,13 +498,13 @@ func askSarina(st immunity.Store, sha, trigger string) int {
 	fail := func(err error) int { fmt.Fprintln(os.Stderr, "heimdalld immunity:", err); return 1 }
 	cfg := heimdallConfig()
 	if cfg.SarinaAnalysisMode() == "off" {
-		return fail(errors.New("Heimdall may not ask Sarina: sarina_analysis is off in /etc/heimdall/config.json (\"ask\" lets you ask her)"))
+		return fail(errors.New("Heimdall isn't allowed to ask Sarina: sarina_analysis is off in /etc/heimdall/config.json (with \"ask\", you can ask her yourself)"))
 	}
 	if cfg.SarinaURL == "" || !sarinaInstalled(cfg) {
-		return fail(errors.New("Sarina is not set up for Heimdall (sarina_url in /etc/heimdall/config.json)"))
+		return fail(errors.New("Sarina isn't set up for Heimdall (sarina_url in /etc/heimdall/config.json)"))
 	}
 	if _, contained := contain.ReadMarker(contain.MarkerPath); contained {
-		return fail(errors.New("Sarina is contained: she is not asked until the containment is lifted"))
+		return fail(errors.New("Sarina is contained, so she can't be asked until you release her"))
 	}
 	token := cfg.SarinaToken
 	if token == "" {
@@ -536,36 +536,36 @@ func askSarina(st immunity.Store, sha, trigger string) int {
 	if a.Status != "done" {
 		return 1
 	}
-	notifyOwner("Sarina's analysis of a held file is with it (Settings > Security). It is her reading of an untrusted file: evidence, not a verdict.")
+	notifyOwner("Sarina finished analyzing a file in quarantine. Her analysis is with the file in Settings > Security. She read an untrusted file, so take it as evidence, not a verdict.")
 	return 0
 }
 
 func printConfirmed(e immunity.Entry) int {
 	switch e.Status {
 	case immunity.Reference:
-		fmt.Printf("ClamAV already knows it (%s): nothing new to learn; the sample is kept\n", e.ClamAV)
+		fmt.Printf("ClamAV already detects it (%s), so there's nothing new to learn. The sample is kept\n", e.ClamAV)
 	case immunity.Immune:
 		reloadClamd()
-		fmt.Printf("learned: every scan now reports a copy of it as %s\n", e.Name())
+		fmt.Printf("learned: from now on, every scan reports a copy of it as %s\n", e.Name())
 	}
 	return 0
 }
 
 func immunityUsage() {
 	fmt.Fprint(os.Stderr, strings.TrimLeft(`
-heimdalld immunity: malware Heimdall has learned that ClamAV (the reference) does not know (see docs/IMMUNITY.md)
-  heimdalld immunity hold --reason WHY FILE     quarantine it: ClamAV is asked at once; you are told and decide (root)
-  heimdalld immunity take-limbo SHA256          keep a copy of a file Limbo held at a guest's exchange (root; never run)
-  heimdalld immunity release SHA256             it is good: put it back exactly as it was (root; Settings asks for the password)
-  heimdalld immunity release-if-proven SHA256   put it back only if Heimdall can prove it was there before (root)
-  heimdalld immunity add --reason WHY FILE      it is malware: hold it and learn it when ClamAV does not know it (root)
-  heimdalld immunity suspect --reason WHY FILE  only keep it, for later (root); containments do this with their evidence
-  heimdalld immunity confirm SHA256             a held file or suspect is malware: learn it (root)
-  heimdalld immunity analyze SHA256             take a kept sample apart in Limbo's sealed machine now (root; holds queue it)
-  heimdalld immunity analyze --sarina SHA256    ask Sarina for a static analysis (root; sarina_analysis "ask" or "auto")
-  heimdalld immunity inventory                  look at the programs outside the packages again (root; daily by itself)
-  heimdalld immunity list [--json]              held, immune (learned), reference (ClamAV's), released, suspect (root)
-  heimdalld immunity forget SHA256              a mistake: remove the sample and its fingerprint (root)
-  heimdalld immunity check FILE                 is this file one Heimdall has learned? (any user; exit 1 when it is)
+heimdalld immunity: malware Heimdall has learned that ClamAV (the reference) doesn't detect (see docs/IMMUNITY.md)
+  heimdalld immunity hold --reason WHY FILE     quarantine it: ClamAV checks it at once, and you're told and decide (sudo)
+  heimdalld immunity take-limbo SHA256          keep a copy of a file Limbo held at a guest's exchange (sudo; never run)
+  heimdalld immunity release SHA256             it's good: put it back exactly as it was (sudo; Settings asks for the password)
+  heimdalld immunity release-if-proven SHA256   put it back only if Heimdall can prove it was there before (sudo)
+  heimdalld immunity add --reason WHY FILE      it's malware: quarantine it, and learn it if ClamAV doesn't detect it (sudo)
+  heimdalld immunity suspect --reason WHY FILE  only keep it, for later (sudo); containments do this with their evidence
+  heimdalld immunity confirm SHA256             a file in quarantine or a suspect is malware: learn it (sudo)
+  heimdalld immunity analyze SHA256             analyze a kept sample in Limbo's sealed machine now (sudo; quarantine queues it)
+  heimdalld immunity analyze --sarina SHA256    ask Sarina for a static analysis (sudo; sarina_analysis "ask" or "auto")
+  heimdalld immunity inventory                  check the programs outside the packages again (sudo; runs daily by itself)
+  heimdalld immunity list [--json]              held, immune (learned), reference (ClamAV's), released, and suspect (sudo)
+  heimdalld immunity forget SHA256              a mistake: delete the sample and its fingerprint (sudo)
+  heimdalld immunity check FILE                 has Heimdall learned this file? (any user; exit 1 if it has)
 `, "\n"))
 }

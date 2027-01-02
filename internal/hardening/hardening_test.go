@@ -51,7 +51,7 @@ func TestAnUnreadableSettingIsReportedAsUnchecked(t *testing.T) {
 	os.WriteFile(p, []byte("0\n"), 0o000)
 	for _, g := range (System{Root: root}).Check() {
 		if g.ID == "sysctl-net.core.bpf_jit_harden" {
-			if !strings.Contains(g.Now, "may not read") {
+			if !strings.Contains(g.Now, "isn't allowed to read") {
 				t.Fatalf("%+v", g)
 			}
 			return

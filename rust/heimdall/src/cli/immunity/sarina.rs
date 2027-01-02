@@ -24,7 +24,7 @@ const MAX_OUTPUT: usize = 32 << 10;
 const MAX_ERROR: usize = 300;
 
 /// Go's `ErrSarinaBusy`.
-pub const BUSY: &str = "Sarina is analysing another held file: one at a time, try again when it is done";
+pub const BUSY: &str = "Sarina is already analyzing another file. Try again when she's finished";
 
 /// Who is asked (Go: Analyst): the sarina-service client, or a test's stand-in.
 pub trait Analyst {
@@ -63,7 +63,7 @@ pub fn analyse_with_sarina(st: &Store, sha: &str, j: &Job) -> Result<Val, String
     let Some(n) = Store::find(&es, sha) else { return Err(format!("no sample {sha}")) };
     let e = es[n].clone();
     if store::s(&e, "status") == store::RELEASED {
-        return Err("it was released (judged good): nothing is held to analyse".into());
+        return Err("it was released (judged good), so there's nothing to analyze".into());
     }
     let _lock = lock(st)?;
     let full = store::s(&e, "sha256");
@@ -77,7 +77,7 @@ pub fn analyse_with_sarina(st: &Store, sha: &str, j: &Job) -> Result<Val, String
     match lend(st, &full, &j.share) {
         Err(err) => {
             put(&mut a, "status", Val::Str("failed".into()));
-            put(&mut a, "error", Val::Str(clip_text(&format!("the file could not be lent to Sarina's sandbox: {err}"), MAX_ERROR)));
+            put(&mut a, "error", Val::Str(clip_text(&format!("couldn't lend the file to Sarina's sandbox: {err}"), MAX_ERROR)));
         }
         Ok((inside, lent)) => {
             let wait = if j.wait.is_zero() { DEFAULT_WAIT } else { j.wait };
@@ -95,7 +95,7 @@ pub fn analyse_with_sarina(st: &Store, sha: &str, j: &Job) -> Result<Val, String
                     if let (false, Some(rules)) = (rule.is_empty(), j.rules) {
                         match rules.draft(&full, &rule, "from Sarina's analysis (her reading of the file: untrusted until tested)", 0, now)
                         {
-                            Err(err) => put(&mut a, "error", Val::Str(clip_text(&format!("her YARA rule was not kept: {err}"), MAX_ERROR))),
+                            Err(err) => put(&mut a, "error", Val::Str(clip_text(&format!("her YARA rule wasn't kept: {err}"), MAX_ERROR))),
                             Ok(d) => put(&mut a, "rule_draft", Val::Str(d.id)),
                         }
                     }
@@ -104,7 +104,7 @@ pub fn analyse_with_sarina(st: &Store, sha: &str, j: &Job) -> Result<Val, String
         }
     }
     // read again: the analysis took minutes and the store may have changed meanwhile
-    st.change_one(&full, "the sample was forgotten during its analysis", |e| {
+    st.change_one(&full, "the sample was deleted during its analysis", |e| {
         store::set(&ENTRY, e, "sarina_analysis", Val::Ptr(Some(Box::new(a.clone()))));
     })?;
     Ok(a)

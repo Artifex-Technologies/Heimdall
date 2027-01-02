@@ -239,7 +239,7 @@ fn session_records_that_cannot_be_read_change_nothing() {
     r.write("/run/systemd/sessions", "");
     let out = gate(&r, &["sync"]);
     assert_eq!(out.code, 1, "{out:?}");
-    assert!(out.stderr.contains("nothing was changed"), "{out:?}");
+    assert!(out.stderr.contains("Nothing was changed"), "{out:?}");
     assert!(asked(&r).is_empty());
     assert_eq!(r.read_str(WORD), "open\n");
     assert_eq!(r.read_str(NM_STATE), NM_ON);
@@ -286,7 +286,7 @@ fn only_root_changes_anything() {
     for args in [&["boot"][..], &["sync"], &["shutdown"], &["set", "yes"], &["set", "no"]] {
         let out = gate_as_user(&r, args);
         assert_eq!(out.code, 1, "{args:?}: {out:?}");
-        assert!(out.stderr.contains("as root"), "{args:?}: {out:?}");
+        assert!(out.stderr.contains("needs an administrator"), "{args:?}: {out:?}");
     }
     assert!(r.calls().is_empty(), "{}", r.calls());
     assert_eq!(r.read_str(SETTING), "no\n");
@@ -421,7 +421,7 @@ fn on_a_disk_that_takes_nothing_nothing_connects_until_someone_signs_in() {
             "{disk}"
         );
         assert_eq!(asked(&r), ["networking on", "networking off", "networking on", "networking off"], "{disk}");
-        assert_eq!(said(&r).matches("networking is held off in memory until someone signs in").count(), 3, "{disk}: {}", said(&r));
+        assert_eq!(said(&r).matches("networking is only kept off in memory until someone signs in").count(), 3, "{disk}: {}", said(&r));
         assert!(!said(&r).contains("<3>"), "the journal's mark of an error, and no journal: {}", said(&r));
     }
 }
@@ -603,8 +603,7 @@ fn set_works_on_a_disk_that_takes_nothing() {
             ],
             "{disk}"
         );
-        let text = "networking is on (NetworkManager), but the setting could not be saved, so it goes off again once nobody is signed in: \
-                    /etc/heimdall/net-before-signin: ";
+        let text = "networking is on (NetworkManager), but the setting couldn't be saved, so networking turns off again when nobody is signed in: /etc/heimdall/net-before-signin: ";
         assert!(said(&r).contains(text), "{disk}: {}", said(&r));
 
         // no: without the setting nothing is changed
@@ -627,7 +626,7 @@ fn set_works_on_a_disk_that_takes_nothing() {
             ],
             "{disk}"
         );
-        assert!(said(&r).contains("the setting could not be saved, so nothing was changed: /etc/heimdall/net-before-signin: "));
+        assert!(said(&r).contains("couldn't save the setting, so nothing was changed: /etc/heimdall/net-before-signin: "));
     }
 }
 
@@ -696,7 +695,7 @@ fn what_cannot_be_held_is_said_and_tried_again() {
             ],
             "{disk}"
         );
-        assert!(said(&r).contains("networking could not be held off for NetworkManager's next start: "), "{disk}: {}", said(&r));
+        assert!(said(&r).contains("couldn't keep networking off for NetworkManager's next start: "), "{disk}: {}", said(&r));
         assert!(said(&r).contains("; in memory: nsenter: not today\n"), "{disk}: {}", said(&r));
         // someone signs in just then: looked at again, as ever
         let r = small_disk("gate-nowhere-meanwhile", NM_ON, "open\n");
@@ -857,7 +856,7 @@ fn addresses_that_cannot_be_taken_away_are_said_and_tried_again() {
             r#""gated":true,"held":{"in":"nowhere","why":"nsenter: not today"},"disk":null}"#,
         ]
     );
-    assert!(said(&r).contains("the addresses NetworkManager left behind could not be taken away: nsenter: not today\n"), "{}", said(&r));
+    assert!(said(&r).contains("couldn't remove the addresses NetworkManager left behind: nsenter: not today\n"), "{}", said(&r));
 }
 
 /// The power goes between the gate's word and NetworkManager's file, and the run at the next start is ended before it does
@@ -908,7 +907,7 @@ fn at_power_off_the_next_start_is_marked() {
             ["power-off: - | on | on open | -", "power-on: - | off* | on open | gated"],
             "{disk}"
         );
-        assert!(said(&r).contains("the next start is not marked yet: /var/lib/heimdall-net-gate/state: "), "{disk}: {}", said(&r));
+        assert!(said(&r).contains("the next start isn't marked yet: /var/lib/heimdall-net-gate/state: "), "{disk}: {}", said(&r));
         // a session on a copy that says on: it goes, and what is under it says off already
         let r = small_disk("gate-power-off-copy", NM_OFF, "gated\n");
         assert_eq!(
@@ -1003,7 +1002,7 @@ fn what_held_networking_off_is_said() {
         assert_eq!(
             evening(&r, disk, steps),
             [
-                format!("<3>heimdall-net-gate: the disk takes nothing ({file}): networking is held off in memory until someone signs in"),
+                format!("<3>heimdall-net-gate: the disk can't be written to ({file}), so networking is only kept off in memory until someone signs in"),
                 get(false, true, &memory),
                 // in the session it says how it was before the sign-in, until networking is held off the next time
                 get(true, false, &memory),
@@ -1022,8 +1021,7 @@ fn what_held_networking_off_is_said() {
     let note: serde_json::Value = serde_json::from_str(&got[2]).unwrap();
     assert!(note["time"].as_f64().is_some_and(|t| t > 1.7e9), "{note}");
     assert_eq!((note["in"].as_str(), note["why"].as_str()), (Some("nowhere"), Some(why.as_str())));
-    let message = "Networking could not be held off while nobody was signed in: this computer may have been on a network. Make room on \
-                   the disk, or find out why it is read-only. (";
+    let message = "Your computer couldn't be kept off the network while nobody was signed in, so it may have been connected. Make room on the disk, or find out why it's read-only. (";
     assert!(note["message"].as_str().is_some_and(|m| m.starts_with(message)), "{note}");
 }
 
@@ -1239,7 +1237,7 @@ fn whatever_fails_the_disk_keeps_its_connection() {
     assert_eq!(got[..3], ["power-on: - | off | off gated | -", "disk0 lasts ", &says(&held, &left)]);
     assert_eq!(got[4..6], ["login screen: off | off | off gated | -", &says(&held, &left)]);
     assert_eq!(got[6..9], ["lock: off | off | off gated | -", "disk0 lasts limited ", &says(&held, KEPT)]);
-    assert!(got[9].contains("could not be held off while nobody was signed in") && got[9].contains(why), "{got:?}");
+    assert!(got[9].contains("couldn't be kept off the network while nobody was signed in") && got[9].contains(why), "{got:?}");
     assert_eq!(got.last().unwrap(), &says(r#"{"in":"disk","why":null}"#, KEPT));
     assert_eq!(said_by(&r, why), 1, "{}", r.read_str("/run/said"));
     // ... also while NetworkManager does not come back
@@ -1260,12 +1258,12 @@ fn whatever_fails_the_disk_keeps_its_connection() {
     let (got, said, _) =
         evening("gate-disk-start-2", "sign_out; : > /run/no-start; sign_in; rm /run/no-start; sign_out; heimdall-net-gate get");
     assert_eq!(got[2], "sign-out: off | off | off gated | -", "{got:?}");
-    assert!(got[3].contains(r#""held":{"in":"disk","why":null}"#) && !said.contains("was not held off"), "{got:?} {said}");
+    assert!(got[3].contains(r#""held":{"in":"disk","why":null}"#) && !said.contains("wasn't kept off"), "{got:?} {said}");
     // it cannot be stopped: it is not asked to switch networking off, which would take the disk's address; tried again
     let (got, said, asked) = evening("gate-disk-stop", ": > /run/no-stop; sign_out; net; rm /run/no-stop; login_screen; net");
     assert_eq!(got[..2], ["sign-out (exit 1): on | on | on open | open?", "disk0 lan lasts limited "]);
     assert_eq!(got[2..], ["login screen: off | off | off gated | -", "disk0 lasts limited "]);
-    assert!(said.contains("couldn't hold networking off: couldn't stop NetworkManager\n"), "{said}");
+    assert!(said.contains("couldn't keep networking off: couldn't stop NetworkManager\n"), "{said}");
     assert!(asked.is_empty(), "{asked:?}");
 }
 
@@ -1335,7 +1333,7 @@ fn addresses_that_stay_are_taken_by_the_next_run() {
     assert_eq!(got[3], "sign-out (exit 1): - | off | off gated | open?");
     assert_eq!(got[5..7], ["login screen: off | off | off gated | -", "disk0 lasts limited "], "{got:?}");
     assert_eq!(got[9], "sign-in: on | on | on open | -", "{got:?}");
-    assert!(said(&r).contains("couldn't hold networking off: couldn't remove the addresses that NetworkManager left behind"));
+    assert!(said(&r).contains("couldn't keep networking off: couldn't remove the addresses that NetworkManager left behind"));
 }
 
 /// A table that cannot be taken away at a sign-in goes with the next event of the session.
@@ -1546,7 +1544,7 @@ fn another_interface_the_start_gave_an_address_is_switched_off() {
     let on = "on since startup and left on without a limit, because it may carry a disk that couldn't be followed";
     let named = |r: &Root, got: &[String], who: &str| {
         let what = format!("{who}: {on}");
-        assert!(got[2].contains(&what) && said(r).contains(&format!("{what}. The computer can be reached over it")), "{got:?}");
+        assert!(got[2].contains(&what) && said(r).contains(&format!("{what}. Your computer can be reached over it")), "{got:?}");
     };
     named(&r, &got, "other");
     // ... also when the start-up image had a NetworkManager of its own, whose files are still there
@@ -1618,7 +1616,7 @@ fn an_interface_that_nobody_has_switched_off_is_said() {
     let got = evening_on(&r, GOOD, &steps, true);
     let what = "other: on since startup and left on without a limit, because NetworkManager doesn't manage it";
     assert_eq!(got[got.len() - 2..], ["disk0 other lasts limited ".to_string(), KEPT.replace("[]", &format!("[\"{what}\"]"))], "{got:?}");
-    assert!(said(&r).contains(&format!("{what}. The computer can be reached over it")), "{}", said(&r));
+    assert!(said(&r).contains(&format!("{what}. Your computer can be reached over it")), "{}", said(&r));
     // (not one that NetworkManager has in hand: that goes)
     let has = "printf '[device]\nmanaged=true\n' > /run/NetworkManager/devices/$(ip -o link show dev other | cut -d: -f1)";
     let got = evening_on(&r, GOOD, &steps.replace("; about; sign_out", &format!("; {has}; sign_out")), true);
@@ -1701,7 +1699,7 @@ fn an_answer_that_systemd_does_not_give_is_no_answer() {
     assert_eq!(got[3..5], ["sign-out (exit 1): on | on | on open | open?", "disk0 lan lasts limited "]);
     assert_eq!(got[5..], ["login screen: off | off | off gated | -", "disk0 lasts limited "]);
     let held = said(&r);
-    assert!(held.contains("couldn't hold networking off: systemd didn't say whether NetworkManager is running\n"), "{held}");
+    assert!(held.contains("couldn't keep networking off: systemd didn't say whether NetworkManager is running\n"), "{held}");
 }
 
 /// `set yes` with nobody signed in lets go in the same way.
@@ -1767,7 +1765,7 @@ fn a_program_that_does_not_work_does_not_cost_the_disk_its_connection() {
         ["sign-out (exit 1): on | off | off gated | open?", r#""held":{"in":"nowhere","why":"ip: not today"}"#, "disk0 lan lasts "]
     );
     assert_eq!(got[6..], ["login screen: off | off | off gated | -", "disk0 lasts limited ", KEPT]);
-    let why = "couldn't hold networking off, because it isn't known which connection the system disk needs: ip: not today\n";
+    let why = "couldn't keep networking off, because it isn't known which connection the system disk needs: ip: not today\n";
     assert!(said(&r).contains(why) && asked(&r).is_empty(), "{} {}", said(&r), r.calls());
     // (somebody signs in before that, and nothing is known of the disk: NetworkManager is started anew, as with one)
     let r = disk_on_the_network("gate-disk-no-ip-in");
@@ -1940,8 +1938,7 @@ fn networkmanager_is_started_by_the_next_run_when_it_did_not_come_back() {
     let got = evening_on(&r, GOOD, &steps, true);
     assert_eq!(got[3..], ["sign-out: - | off | off gated | -", "lock: off | off | off gated | -", "disk0 lasts limited "]);
     // (and it isn't said to have been started)
-    let out = "couldn't start NetworkManager again: the system disk keeps its connection, but there's no other network\nheimdall-net-gate: nobody is \
-               signed in: networking is off until someone is (NetworkManager's state file)\n";
+    let out = "couldn't start NetworkManager again: the system disk keeps its connection, but there's no other network\nheimdall-net-gate: nobody is signed in: networking is off until someone signs in (NetworkManager's state file)\n";
     assert!(said(&r).contains(out), "{}", said(&r));
 }
 
@@ -2007,7 +2004,7 @@ fn what_lies_on_the_disks_card_is_limited_with_it() {
     let got = evening_on(&r, GOOD, &format!("{NETS} {more}; power_on; about; grep -o 'iifname != {{[^}}]*}}' /run/table"), true);
     // ... and each of them is named, with the reason, also the one without an address
     let what = "other, disk0.20, mv: on since startup and left on without a limit, because it may carry a disk that couldn't be followed";
-    assert!(got[1].contains(what) && said(&r).contains(&format!("{what}. The computer can be reached over it")), "{got:?}");
+    assert!(got[1].contains(what) && said(&r).contains(&format!("{what}. Your computer can be reached over it")), "{got:?}");
     assert!(got[2].contains("\"disk0\"") && !got[2].contains("disk0.20") && !got[2].contains("mv"), "{got:?}");
     // ... none that is off by now
     let off = "nm_starts; sign_in; ip link set disk0.20 down; sign_out; about";
@@ -2228,14 +2225,13 @@ fn set_no_says_what_will_come_of_it() {
         let got = evening_on(&r, disk, &format!("{NETS} sign_in; gate set set no"), true);
         assert!(got[1].starts_with("set (exit 1): "), "{disk}: {got:?}");
         let said = said(&r);
-        assert!(said.lines().count() == 1 && said.contains("the setting could not be saved, so nothing was changed"), "{disk}: {said}");
+        assert!(said.lines().count() == 1 && said.contains("couldn't save the setting, so nothing was changed"), "{disk}: {said}");
     }
     let r = disk_on_the_network("gate-disk-set-no-unasked");
     r.write(SETTING, "yes\n");
     let steps = format!("{NETS} : > /run/no-ip; power_on; rm /run/no-ip; nm_starts; sign_in; lan_up; gate set set no");
     assert_eq!(evening_on(&r, GOOD, &steps, true)[3], "set: on | on | on open | -");
-    let line =
-        "heimdall-net-gate: as things are now, networking can't be held off when you log out: at startup the gate couldn't find out \
+    let line = "heimdall-net-gate: right now, networking can't be kept off when you log out: at startup the gate couldn't find out \
                 which interfaces had an address; restart your computer to fix this\n";
     assert_eq!(said(&r), line);
 }

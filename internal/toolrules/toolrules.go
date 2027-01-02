@@ -173,8 +173,7 @@ func (p *Policy) Apply(f detect.Finding) []detect.Finding {
 		if !seen || p.now().Sub(last) >= time.Hour {
 			p.tampered[key] = p.now()
 			out = append(out, detect.Finding{DetectorID: "tool-rules", Severity: detect.SeverityCritical, Firm: true, Event: f.Event,
-				Summary: fmt.Sprintf("%s's program %s is not what package %s installed (its SHA-256 differs): a changed security tool, "+
-					"which an attacker could hide behind. Find out what changed it; reinstall with: sudo pacman -S %s", t.Name, prog, pkg, pkg)})
+				Summary: fmt.Sprintf("%s's program %s isn't what package %s installed (its SHA-256 is different). An attacker could hide behind a changed security tool. Find out what changed it. To reinstall it: sudo pacman -S %s", t.Name, prog, pkg, pkg)})
 		}
 		p.mu.Unlock()
 		return out
@@ -190,7 +189,7 @@ func (p *Policy) Apply(f detect.Finding) []detect.Finding {
 		if f.Severity == detect.SeverityInfo {
 			f.Severity = detect.SeverityWarning
 		}
-		f.Summary = fmt.Sprintf("%s works offline, yet it made a connection: %s", t.Name, f.Summary)
+		f.Summary = fmt.Sprintf("%s works offline, but it made a connection: %s", t.Name, f.Summary)
 		return []detect.Finding{f}
 	}
 	if !has(t.Expects, f.DetectorID) || f.Severity == detect.SeverityCritical {
@@ -207,7 +206,7 @@ func (p *Policy) Apply(f detect.Finding) []detect.Finding {
 		held := p.held[t.ID]
 		p.quietAt[t.ID], p.held[t.ID] = p.now(), 0
 		p.mu.Unlock()
-		more := fmt.Sprintf("; its further new destinations are counted, not listed, for %d minutes", int(p.Quiet.Minutes()))
+		more := fmt.Sprintf("; for %d minutes, its new destinations are only counted, not listed", int(p.Quiet.Minutes()))
 		if held > 0 {
 			more = fmt.Sprintf("; %d more new destinations before this one%s", held, more)
 		}

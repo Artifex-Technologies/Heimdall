@@ -43,7 +43,7 @@ func (s *Server) SetGrants(st grants.Store, sink alert.Sink) {
 			approve := "sudo heimdalld grant approve " + filed.ID
 			if sink != nil {
 				_ = sink.Write(alert.FromFinding(detect.Finding{DetectorID: "grant-request", Severity: detect.SeverityWarning,
-					Summary: "an AI agent asks for " + describe(filed) + "; only you can allow it: " + approve + " (or deny)",
+					Summary: "An AI agent is asking for " + describe(filed) + ". Only you can allow it: " + approve + " (or deny)",
 					Event: detect.Event{Source: "governance-request", Kind: "grant_request", SessionID: filed.SessionID, Time: time.Now(), Text: filed.Reason,
 						Fields: map[string]string{"request_id": filed.ID, "kind": filed.Kind, "detail": filed.Detail, "uid": itoa(filed.UID)}}}))
 			}

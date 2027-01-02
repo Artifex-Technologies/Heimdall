@@ -216,7 +216,7 @@ fn why(chosen: Option<&LinkIn>, links: &[LinkIn], mem: &Memory) -> String {
         return format!("{r}, but no better link works");
     }
     if c.role != Role::Use || c.over_cap {
-        return format!("no link set to use has internet: {label} steps in");
+        return format!("no connection that's set to be used has internet, so {label} is used now");
     }
     if mem.back.as_deref() == Some(c.name.as_str()) {
         return format!("{label} is good again: back on it");

@@ -1,5 +1,5 @@
 [Unit]
-Description=Heimdall -- ClamAV scan of the files of packages pacman installed or upgraded
+Description=Heimdall: scan the files of installed and updated packages with ClamAV
 Documentation=https://github.com/Artifex-Technologies/Heimdall/blob/main/docs/IMMUNITY.md
 # an AUR helper installs package after package, each its own transaction: no start limit, or a burst would fail the scan
 # until the next boot (the network gate's lesson, found in a virtual machine)

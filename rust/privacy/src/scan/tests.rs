@@ -77,9 +77,9 @@ fn what_a_file_really_is() {
         [Verdict::Ok, Verdict::Refused, Verdict::Refused, Verdict::Refused, Verdict::Ok, Verdict::Refused, Verdict::Warn],
         "{items:#?}"
     );
-    assert!(items[1].reasons[0].contains("named like a .ttf file but it is a Linux program"), "{:?}", items[1].reasons);
+    assert!(items[1].reasons[0].contains("named like a .ttf file, but it's a Linux program"), "{:?}", items[1].reasons);
     assert_eq!(items[1].reasons.len(), 1, "a program named like a font is not also 'not a font'");
-    assert!(items[2].reasons[0].contains("not one"));
+    assert!(items[2].reasons[0].contains("isn't one"));
     assert!(items[6].reasons[0].starts_with("its name may not be what it seems"));
     assert_eq!(code(&items), 1);
     let _ = std::fs::remove_dir_all(&d);
@@ -108,10 +108,10 @@ fn archives_are_judged_by_their_dry_run() {
     assert_eq!(c(&slip).verdict, Verdict::Refused);
     let m = c(&big);
     assert_eq!(m.verdict, Verdict::Warn, "{m:?}");
-    assert!(m.reasons[0].starts_with("it is too big to check in full"));
+    assert!(m.reasons[0].starts_with("it's too big to check in full"));
     let e = c(&enc);
     assert_eq!(e.verdict, Verdict::Warn);
-    assert_eq!(e.reasons, ["1 encrypted file inside could not be checked"]);
+    assert_eq!(e.reasons, ["1 encrypted file inside couldn't be checked"]);
     assert_eq!(c(&fine).verdict, Verdict::Ok);
     // the light half the watcher runs first does not look inside
     assert_eq!(own(&bomb, &Settings { worker: None, archives: false }).verdict, Verdict::Ok);
@@ -126,7 +126,7 @@ fn unreadable_files_are_errors() {
     assert!(items[0].error && items[0].verdict == Verdict::Refused);
     assert_eq!(code(&items), 2);
     let items = scan(std::slice::from_ref(&d), &local(), &clamav::Scanner::none());
-    assert!(!items[0].error && items[0].reasons[0].contains("not a regular file"));
+    assert!(!items[0].error && items[0].reasons[0].contains("isn't a regular file"));
     let _ = std::fs::remove_dir_all(&d);
 }
 

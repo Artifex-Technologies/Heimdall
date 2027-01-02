@@ -27,20 +27,20 @@ pub const LISTS: [(&str, &str); 2] = [
 pub const MAX_FILESIZE: u64 = 100_000_000;
 
 /// The usage the script printed (its lines 2 to 15, the comment marks taken off).
-pub const USAGE: &str = "heimdall-dns-blocklist: block known malware, phishing, scam and botnet domains for every program on this computer.
+pub const USAGE: &str = "heimdall-dns-blocklist: block known malware, phishing, scam, and botnet domains for every app on your computer.
 
 How: NetworkManager runs a small local DNS cache (dnsmasq). This keeps a list of bad domains in that cache, so a lookup of one
-(and of every name under it) fails at once, before any connection is made: a hacked website that tries to send the browser to a
-malware or phishing page simply does not resolve. Nothing about the sites you visit leaves this computer; the lists are downloaded.
+(and of every name under it) fails at once, before any connection is made: if a hacked website tries to send your browser to a
+malware or phishing page, that page doesn't open. Nothing about the sites you visit leaves your computer; the lists are downloaded.
 
   heimdall-dns-blocklist update     fetch the lists and build the block file (daily, by heimdall-dns-blocklist.timer)
-  heimdall-dns-blocklist apply      make the DNS cache load it, and undo it if names stop resolving (root)
-  heimdall-dns-blocklist allow DOMAIN    never block DOMAIN (and names under it), then apply (root)
-  heimdall-dns-blocklist status     what is blocked, from which lists, and when they were fetched
+  heimdall-dns-blocklist apply      make the DNS cache load it, and undo that if names stop resolving (sudo)
+  heimdall-dns-blocklist allow DOMAIN    never block DOMAIN (and names under it), then apply (sudo)
+  heimdall-dns-blocklist status     what's blocked, from which lists, and when they were downloaded
   heimdall-dns-blocklist test DOMAIN     is DOMAIN blocked?
 
 Lists (free): HaGeZi's Threat Intelligence Feeds, mini (github.com/hagezi/dns-blocklists, GPL-3.0) and the URLhaus malware
-filter (malware-filter.gitlab.io, from abuse.ch URLhaus data, CC0). A downloaded list is never used as configuration: only lines
+filter (malware-filter.gitlab.io, from abuse.ch URLhaus data, CC0). Only plain domain names are taken from a downloaded list.
 ";
 
 const NM_CONF: [&str; 2] = ["/usr/lib/NetworkManager/conf.d/heimdall-dns.conf", "/etc/NetworkManager/conf.d/heimdall-dns.conf"];
@@ -238,7 +238,7 @@ fn update(ctx: &Ctx, errexit: bool, quiet: bool, skip: bool) -> Result<(), Exit>
             }
         } else {
             if !skip {
-                warn(&format!("{name}: not fetched; using the last copy"));
+                warn(&format!("{name}: couldn't be downloaded; using the last copy"));
             }
             if is_file(&keep) {
                 if let Err(e) = cp(&keep, &txt) {
@@ -280,7 +280,7 @@ fn update(ctx: &Ctx, errexit: bool, quiet: bool, skip: bool) -> Result<(), Exit>
         return Err(1);
     };
     if n < min {
-        warn(&format!("only {n} domains: something went wrong; the last good block file stays"));
+        warn(&format!("only {n} domains, so something went wrong; the last good block file stays"));
         return Err(1);
     }
     let mut conf = format!(
@@ -305,7 +305,7 @@ fn update(ctx: &Ctx, errexit: bool, quiet: bool, skip: bool) -> Result<(), Exit>
     let _ = redirect(&new, &conf);
     // a block file cut short (a full disk) never replaces the good one: every line must be there
     if wc_l(&std::fs::read(&new).unwrap_or_default()) as i64 != n + 2 + wc_l(&allow) as i64 {
-        warn("the block file could not be written in full; the last good block file stays");
+        warn("couldn't write the whole block file; the last good block file stays");
         return Err(1);
     }
     if let Err(e) = mv_f(&new, &ctx.conf) {
@@ -351,11 +351,11 @@ fn root() -> bool {
 
 fn apply(ctx: &Ctx) -> Result<(), Exit> {
     if !root() {
-        warn("apply needs root (sudo)");
+        warn("apply needs an administrator (use sudo)");
         return Err(1);
     }
     if !NM_CONF.iter().any(|p| is_file(Path::new(p))) {
-        warn("the DNS cache is not switched on (no heimdall-dns.conf in NetworkManager/conf.d)");
+        warn("the DNS cache isn't turned on (no heimdall-dns.conf in NetworkManager/conf.d)");
         return Err(1);
     }
     let before = works();
@@ -363,7 +363,7 @@ fn apply(ctx: &Ctx) -> Result<(), Exit> {
     nmcli(&["general", "reload", "conf,dns-full"])?;
     for _ in 0..10 {
         if works() {
-            say("DNS cache reloaded with the block list; names resolve");
+            say("the DNS cache uses the block list now, and names resolve");
             return Ok(());
         }
         std::thread::sleep(std::time::Duration::from_secs(1));
@@ -376,7 +376,7 @@ fn apply(ctx: &Ctx) -> Result<(), Exit> {
             b.push(".broken");
             b
         });
-        warn(&format!("names stopped resolving after the reload: the block list is set aside (moved to {})", broken.to_string_lossy()));
+        warn(&format!("names stopped resolving after the reload, so the block list was set aside (moved to {})", broken.to_string_lossy()));
         if let Err(e) = mv_f(&ctx.conf, &broken) {
             warn(&e);
             return Err(1);
@@ -388,7 +388,7 @@ fn apply(ctx: &Ctx) -> Result<(), Exit> {
         nmcli(&["general", "reload", "dns-full"])?;
         return Err(1);
     }
-    warn("names did not resolve before or after the reload (offline?); left as it is");
+    warn("couldn't look up names before or after the reload (offline?); left as it is");
     Ok(())
 }
 
@@ -396,7 +396,7 @@ fn apply(ctx: &Ctx) -> Result<(), Exit> {
 
 fn allow_cmd(ctx: &Ctx, arg: &str) -> Result<(), Exit> {
     if !root() {
-        warn("allow needs root (sudo)");
+        warn("allow needs an administrator (use sudo)");
         return Err(1);
     }
     let d: Vec<u8> = subst(arg.as_bytes()).iter().map(u8::to_ascii_lowercase).collect();

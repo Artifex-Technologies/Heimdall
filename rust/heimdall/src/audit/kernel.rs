@@ -215,7 +215,7 @@ impl Watcher {
             let worst = holes[0].vuln;
             let score = gotext::fixed(worst.score, 1);
             let text = format!(
-                "kernel {} has {} known hole(s) fixed in {}; worst {} ({}): {}",
+                "kernel {} has {} known security flaw(s) fixed in {}; worst {} ({}): {}",
                 k,
                 holes.len(),
                 fix_all,

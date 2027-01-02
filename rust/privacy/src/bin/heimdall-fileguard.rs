@@ -15,24 +15,24 @@ use heimdall_privacy::{clamav, guard, intake, lookalike, prefs, scan, watch};
 use serde_json::json;
 use std::path::Path;
 
-const HELP: &str = "heimdall-fileguard: does a downloaded file contact a server when it is opened?
+const HELP: &str = "heimdall-fileguard: does a downloaded file contact a server when you open it?
 
-  heimdall-fileguard check [--json] FILE...   check files (exit 0: nothing found, 1: found, 2: a file could not be read)
+  heimdall-fileguard check [--json] FILE...   check files (exit 0: nothing found, 1: found, 2: a file couldn't be read)
   heimdall-fileguard watch                    watch the download folders (the user service heimdall-fileguard.service)
   heimdall-fileguard folders                  list the folders it watches
-  heimdall-fileguard status --json            whether it is switched on and running, and its folders
-  heimdall-fileguard scan [--json] FILE...    check files before using them (names, what they really are, the guard's
-                                              checks, archives, ClamAV); exit 0: nothing refused, 1: refused, 2: unreadable
-  heimdall-fileguard scan-drive FOLDER        scan a drive's files and show the result in a notice
+  heimdall-fileguard status --json            whether it's turned on and running, and its folders
+  heimdall-fileguard scan [--json] FILE...    check files before you use them (names, what they really are, the guard's
+                                              checks, archives, and ClamAV); exit 0: nothing refused, 1: refused, 2: unreadable
+  heimdall-fileguard scan-drive FOLDER        scan a drive's files and show the result in a notification
   heimdall-fileguard extract [--json] [--allow-large] [--only EXT,EXT | --file NAME] ARCHIVE OUTDIR
-                                              unpack ZIP, tar, tar.gz/.xz/.zst/.bz2 safely into OUTDIR (made new), each
-                                              file then checked like scan; exit 0: done, 1: refused, 2: usage or reading;
-                                              --file takes out only the file with that path in the archive;
-                                              --allow-large (for this run only) lifts the size, folder and ratio limits
-                                              up to 1 TiB and 100,000 files, never the name or trick checks, and
-                                              never fills the disk
+                                              extract ZIP, tar, and tar.gz/.xz/.zst/.bz2 safely into OUTDIR (a new folder), then check
+                                              each file like scan does; exit 0: done, 1: refused, 2: usage or reading;
+                                              --file extracts only the file with that path in the archive;
+                                              --allow-large (for this run only) raises the size, folder, and ratio limits
+                                              to 1 TiB and 100,000 files; the name and trick checks stay on, and
+                                              it never fills the disk
 
-It never changes a file it checks. Switch the guard off in Settings > Security > Privacy > Check downloads.";
+It never changes a file it checks. To turn the guard off: Settings > Security > Privacy > Check downloads.";
 
 fn finding_json(f: &guard::Finding) -> serde_json::Value {
     json!({"sure": f.sure, "what": f.what, "target": f.target, "inside": f.inside})

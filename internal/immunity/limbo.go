@@ -33,13 +33,13 @@ var fullSHA = regexp.MustCompile(`^[0-9a-f]{64}$`)
 func (s Store) TakeFromLimbo(heldDir, sha string, ref ReferenceScanner) (Entry, error) {
 	sha = strings.ToLower(strings.TrimSpace(sha))
 	if !fullSHA.MatchString(sha) {
-		return Entry{}, fmt.Errorf("%q is not a full SHA-256 (64 hex characters)", sha)
+		return Entry{}, fmt.Errorf("%q isn't a full SHA-256 (64 hex characters)", sha)
 	}
 	path := filepath.Join(heldDir, sha)
 	if err := hashIs(path, sha); err != nil {
 		return Entry{}, err
 	}
-	e, err := s.KeepAs(path, path, "Limbo held it: a guest tried to hand it out and ClamAV knew it", "limbo")
+	e, err := s.KeepAs(path, path, "Limbo held it, because a guest tried to hand it out and ClamAV detected it", "limbo")
 	if err != nil {
 		return Entry{}, err
 	}
@@ -87,7 +87,7 @@ func hashIs(path, sha string) error {
 		return err
 	}
 	if !info.Mode().IsRegular() {
-		return fmt.Errorf("%s: not a regular file", path)
+		return fmt.Errorf("%s: this isn't a regular file", path)
 	}
 	h := sha256.New()
 	n, err := io.Copy(h, io.LimitReader(f, MaxSize+1))
@@ -98,7 +98,7 @@ func hashIs(path, sha string) error {
 		return fmt.Errorf("%s: larger than %d MiB, not kept", path, MaxSize>>20)
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != sha {
-		return fmt.Errorf("%s does not hash to its name (it hashes to %s): not taken", path, got)
+		return fmt.Errorf("%s doesn't hash to its name (it hashes to %s): not taken", path, got)
 	}
 	return nil
 }

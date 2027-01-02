@@ -5,7 +5,7 @@
 pkgname=heimdall-multilink-git
 pkgver=1.0.0
 pkgrel=1
-pkgdesc="Several internet connections at once: new connections spread over Wi-Fi, Ethernet and a phone by the kernel's own multipath routing, with health checks, backup links, share limits and data caps"
+pkgdesc="Several internet connections at once: new connections spread over Wi-Fi, Ethernet, and a phone by the kernel's own multipath routing, with health checks, backup links, share limits, and data caps"
 arch=('x86_64' 'aarch64')
 url="https://github.com/Artifex-Technologies/Heimdall"
 license=('MPL2')

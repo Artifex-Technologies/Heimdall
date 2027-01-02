@@ -69,7 +69,7 @@ type SarinaJob struct {
 }
 
 // ErrSarinaBusy: Sarina analyses one held file at a time.
-var ErrSarinaBusy = errors.New("Sarina is analysing another held file: one at a time, try again when it is done")
+var ErrSarinaBusy = errors.New("Sarina is already analyzing another file. Try again when she's finished")
 
 // AnalyseWithSarina lends the sample to Sarina's sandbox, asks her, takes the copy back (on every path), and keeps what she
 // said with the held file. An answer she could not give is kept too (status failed), so the owner sees why there is none.
@@ -84,7 +84,7 @@ func (s Store) AnalyseWithSarina(ctx context.Context, sha string, j SarinaJob) (
 	}
 	e := es[i]
 	if e.Status == Released {
-		return SarinaAnalysis{}, errors.New("it was released (judged good): nothing is held to analyse")
+		return SarinaAnalysis{}, errors.New("it was released (judged good), so there's nothing to analyze")
 	}
 	unlock, err := s.lockSarina()
 	if err != nil {
@@ -98,7 +98,7 @@ func (s Store) AnalyseWithSarina(ctx context.Context, sha string, j SarinaJob) (
 	}
 	inside, takeBack, err := s.lend(e.SHA256, j.Share)
 	if err != nil {
-		a.Status, a.Error = "failed", clipText("the file could not be lent to Sarina's sandbox: "+err.Error(), maxSarinaError)
+		a.Status, a.Error = "failed", clipText("couldn't lend the file to Sarina's sandbox: "+err.Error(), maxSarinaError)
 	} else {
 		wait := j.Wait
 		if wait <= 0 {
@@ -115,7 +115,7 @@ func (s Store) AnalyseWithSarina(ctx context.Context, sha string, j SarinaJob) (
 			if rule := YARAFromAnswer(out); rule != "" && j.Rules != nil {
 				r, err := j.Rules.Draft(e.SHA256, rule, "from Sarina's analysis (her reading of the file: untrusted until tested)", 0, a.Time)
 				if err != nil {
-					a.Error = clipText("her YARA rule was not kept: "+err.Error(), maxSarinaError)
+					a.Error = clipText("her YARA rule wasn't kept: "+err.Error(), maxSarinaError)
 				} else {
 					a.RuleDraft = r.ID
 				}
@@ -127,7 +127,7 @@ func (s Store) AnalyseWithSarina(ctx context.Context, sha string, j SarinaJob) (
 		return a, err
 	}
 	if i = find(es, e.SHA256); i < 0 {
-		return a, errors.New("the sample was forgotten during its analysis")
+		return a, errors.New("the sample was deleted during its analysis")
 	}
 	es[i].Sarina = &a
 	return a, s.save(es)

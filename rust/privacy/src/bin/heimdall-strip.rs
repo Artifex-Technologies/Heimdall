@@ -11,14 +11,15 @@ use heimdall_privacy::strip;
 use serde_json::json;
 use std::path::Path;
 
-const HELP: &str = "heimdall-strip: save a copy of a file without its hidden information (place, device, author, dates...)
+const HELP: &str = "heimdall-strip: save a copy of a file without its hidden information (place, device, author, dates, and more)
 
   heimdall-strip [--json] IN [OUT]     write the copy (default OUT: \"IN (clean).ext\" beside it; never over a file)
   heimdall-strip --check [--json] IN   only say what would be removed
-  heimdall-strip --can IN              exit 0 (and print the kind) when IN can be cleaned, 1 when not
+  heimdall-strip --can IN              exit 0 (and print the kind) if IN can be cleaned, 1 if not
 
-Pictures (JPEG, PNG, WebP, HEIC/AVIF, TIFF), PDF, Office and OpenDocument files, ZIP archives, MP3, FLAC, WAV and plain text
-(characters nobody sees) are cleaned by its own code; videos and other sound files (MP4, MOV, M4A, MKV, WebM, Ogg, Opus, AVI) with ffmpeg, streams copied as they are.";
+Pictures (JPEG, PNG, WebP, HEIC/AVIF, TIFF), PDF, Office, and OpenDocument files, ZIP archives, MP3, FLAC, WAV, and plain text
+(invisible characters) are cleaned by its own code. Videos and other sound files (MP4, MOV, M4A, MKV, WebM, Ogg, Opus, AVI) are
+cleaned with ffmpeg, which copies the streams unchanged.";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();

@@ -63,7 +63,7 @@ func (s Store) Analyze(sha string, l Limbo) (Analysis, error) {
 		return a, err
 	}
 	if i = find(es, full); i < 0 {
-		return a, errors.New("the sample was forgotten during its analysis")
+		return a, errors.New("the sample was deleted during its analysis")
 	}
 	es[i].Analysis = &a
 	return a, s.save(es)
@@ -74,7 +74,7 @@ func (l Limbo) run(s Store, sha string) Analysis {
 	fail := func(status, msg string) Analysis { a.Status, a.Error = status, msg; return a }
 	b, err := s.sampleBytes(sha)
 	if err != nil {
-		return fail("failed", "the sample could not be read: "+err.Error())
+		return fail("failed", "the sample couldn't be read: "+err.Error())
 	}
 	name := sha + ".sample"
 	path := filepath.Join(l.Inbox, name)
@@ -88,7 +88,7 @@ func (l Limbo) run(s Store, sha string) Analysis {
 	body, _ := json.Marshal(map[string]any{"profile": l.Profile, "command": l.Command, "sample": name, "timeout_seconds": 900})
 	resp, err := c.Post("http://limbo/v1/sample-runs", "application/json", bytes.NewReader(body))
 	if err != nil {
-		return fail("unavailable", "Limbo does not answer: "+err.Error())
+		return fail("unavailable", "Limbo isn't responding: "+err.Error())
 	}
 	var started map[string]any
 	_ = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&started)
@@ -129,7 +129,7 @@ func (l Limbo) run(s Store, sha string) Analysis {
 		a.Status, a.Output, a.Error = res.Status, strings.ToValidUTF8(out, "?"), res.Error
 		return a
 	}
-	return fail("timeout", "the analysis did not finish in time")
+	return fail("timeout", "the analysis didn't finish in time")
 }
 
 // RequestDir is where requests to root's Heimdall unit go (heimdall-requests.path): a folder only heimdalld's account and root can

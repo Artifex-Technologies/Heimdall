@@ -201,7 +201,7 @@ impl Watcher {
         if !self.taken.is_empty() {
             let (n, first) = (self.taken.len(), self.taken.iter().take(5).cloned().collect::<Vec<_>>().join("; "));
             let more = if n > 5 { format!("; and {} more", n - 5) } else { String::new() };
-            out.notes.push(format!("the file watch takes as found: {first}{more}"));
+            out.notes.push(format!("the file watch accepted these as they are: {first}{more}"));
             self.taken = Vec::new();
         }
         out
@@ -225,17 +225,15 @@ impl Watcher {
             Ok(_) => Some("damaged".into()),
             Err(e) if crate::state::used_up(&e) => {
                 let why = super::go_errno(&e);
-                out.notes.push(format!(
-                    "fim state read error: {}: {why} (the watched files are looked at once it can be read)",
-                    self.state_path
-                ));
+                out.notes
+                    .push(format!("fim state read error: {}: {why} (the watched files are checked once it can be read)", self.state_path));
                 return false;
             }
             Err(e) => (e.kind() != std::io::ErrorKind::NotFound).then(|| super::go_errno(&e)),
         };
         if let Some(why) = trouble {
             known.clear();
-            out.notes.push(format!("fim state read error: {}: {why} (the watched files are taken as they are now)", self.state_path));
+            out.notes.push(format!("fim state read error: {}: {why} (the watched files are accepted as they are now)", self.state_path));
         }
         self.fresh = known.is_empty();
         let w = &self.watched;
@@ -322,13 +320,13 @@ impl Watcher {
         }
         // (no command with the path in it, here and below: others may have chosen that name, and somebody pastes it)
         let remedy = match code {
-            CODE_TOO_MANY => "watch the files that matter by their names, or a folder with fewer files",
-            _ => "let heimdalld's user look into it, or take it off the list of what is watched",
+            CODE_TOO_MANY => "watch the important files by name, or a folder with fewer files",
+            _ => "let heimdalld's user read it, or take it off the list of watched files",
         };
         out.issues.push(Issue {
             code: code.into(),
             path: folder.into_owned(),
-            detail: format!("it is {what}: what is in it is not watched, or not all of it"),
+            detail: format!("it's {what}, so what's in it isn't watched, or not all of it"),
             remedy: remedy.into(),
         });
     }
@@ -548,7 +546,7 @@ fn not_listed(folder: &str, e: &std::io::Error) -> String {
 }
 
 fn cannot_be_read(what: &str, e: &std::io::Error) -> String {
-    format!("a {what} that cannot be read ({})", crate::goerr::text(e))
+    format!("a {what} that can't be read ({})", crate::goerr::text(e))
 }
 
 /// What keeps the watch from looking at `path`, and what it is: the last folder on the way that shows itself, if that
@@ -561,7 +559,7 @@ fn in_the_way(path: &Path, e: &std::io::Error) -> (String, String) {
     let place = |p: &Path| known_as(p.as_os_str().as_bytes()).into_owned();
     match e.kind() {
         std::io::ErrorKind::PermissionDenied => (place(at), cannot_be_read("folder", e)),
-        _ => (place(hidden), format!("a place that cannot be looked at ({})", crate::goerr::text(e))),
+        _ => (place(hidden), format!("a place that can't be checked ({})", crate::goerr::text(e))),
     }
 }
 
@@ -763,11 +761,10 @@ impl Source for FimSource {
             out.push(Msg::Issue(Issue {
                 code: CODE_HANGS.into(),
                 detail: format!(
-                    "the look at the watched files has not come back for {} minutes, and this is where it is: until it is back no \
-                     change of a watched file is seen (everything else goes on)",
+                    "the check of the watched files hasn't come back for {} minutes, and this is where it's stuck. No change of a watched file is seen until it does (everything else keeps running)",
                     now.saturating_duration_since(a.since).as_secs() / 60
                 ),
-                remedy: "see whether that place answers at all (a network drive, a failing disk)".into(),
+                remedy: "check whether that place responds at all (a network drive, or a failing disk)".into(),
                 path: at,
             }));
         }

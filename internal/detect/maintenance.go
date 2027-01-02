@@ -14,11 +14,11 @@ func (d *MaintenanceDetector) Inspect(e Event) []Finding {
 	switch e.Kind {
 	case "maintenance_opened":
 		return []Finding{{DetectorID: d.ID(), Severity: SeverityWarning,
-			Summary: fmt.Sprintf("maintenance window opened by %s: %q (until %s); routine alerts are softened to info, content checks are unchanged",
+			Summary: fmt.Sprintf("Maintenance window opened by %s: %q (until %s). Routine alerts are shown as information until then. Content checks don't change",
 				e.Fields["actor"], e.Fields["reason"], e.Fields["until"]), Event: e}}
 	case "maintenance_closed":
 		return []Finding{{DetectorID: d.ID(), Severity: SeverityInfo,
-			Summary: fmt.Sprintf("maintenance window closed (%q, opened by %s)", e.Fields["reason"], e.Fields["actor"]), Event: e}}
+			Summary: fmt.Sprintf("Maintenance window closed (%q, opened by %s)", e.Fields["reason"], e.Fields["actor"]), Event: e}}
 	}
 	return nil
 }

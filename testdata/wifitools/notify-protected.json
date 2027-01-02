@@ -12,8 +12,8 @@
     "step": "notify-protected"
   },
   {
-    "argv": "notify-send [-a] [Heimdall] [-u] [low] [-i] [network-wireless] [--] [Wi-Fi protected: Example-Phone] [Other devices can see this computer here, and Heimdall's protections cover it.]\n",
-    "calls": "notify-send -a Heimdall -u low -i network-wireless -- Wi-Fi protected: Example-Phone Other devices can see this computer here, and Heimdall's protections cover it.\n",
+    "argv": "notify-send [-a] [Heimdall] [-u] [low] [-i] [network-wireless] [--] [Wi-Fi protected: Example-Phone] [Other devices can see your computer here, but its protections are on.]\n",
+    "calls": "notify-send -a Heimdall -u low -i network-wireless -- Wi-Fi protected: Example-Phone Other devices can see your computer here, but its protections are on.\n",
     "code": 0,
     "files": {
       "/home/owner/.local/": "755 dir",

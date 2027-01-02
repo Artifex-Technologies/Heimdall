@@ -21,13 +21,13 @@
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "d67e2e944994496c8d8ec76eed0cf9f09679448d584b532bebf941852a37f5ed",
      "verdict": "unsigned",
-     "why": "its content differs from the signed version"
+     "why": "its content is different from the signed version"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "",
      "verdict": "unsigned",
-     "why": "its content differs from the signed version"
+     "why": "its content is different from the signed version"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
@@ -46,7 +46,7 @@
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
      "hash": "9814AC3EAF081B78FB8B2B4B5E2379C1B3BA5BE07851AB1D4B27FA7A9176EC0E",
      "verdict": "unsigned",
-     "why": "its content differs from the signed version"
+     "why": "its content is different from the signed version"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
@@ -59,7 +59,7 @@
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/planted.md",
      "hash": "abc",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/gone.md",
@@ -72,7 +72,7 @@
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/deep/x.md",
      "hash": "abc",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills",
@@ -366,13 +366,13 @@
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "d67e2e944994496c8d8ec76eed0cf9f09679448d584b532bebf941852a37f5ed",
      "verdict": "unsigned",
-     "why": "its content differs from the signed version"
+     "why": "its content is different from the signed version"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "",
      "verdict": "unsigned",
-     "why": "its content differs from the signed version"
+     "why": "its content is different from the signed version"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
@@ -391,7 +391,7 @@
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
      "hash": "9814AC3EAF081B78FB8B2B4B5E2379C1B3BA5BE07851AB1D4B27FA7A9176EC0E",
      "verdict": "unsigned",
-     "why": "its content differs from the signed version"
+     "why": "its content is different from the signed version"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
@@ -404,7 +404,7 @@
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/planted.md",
      "hash": "abc",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/gone.md",
@@ -417,7 +417,7 @@
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/deep/x.md",
      "hash": "abc",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills",
@@ -481,13 +481,13 @@
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "d67e2e944994496c8d8ec76eed0cf9f09679448d584b532bebf941852a37f5ed",
      "verdict": "unsigned",
-     "why": "its content differs from the signed version"
+     "why": "its content is different from the signed version"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "",
      "verdict": "unsigned",
-     "why": "its content differs from the signed version"
+     "why": "its content is different from the signed version"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
@@ -506,7 +506,7 @@
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
      "hash": "9814AC3EAF081B78FB8B2B4B5E2379C1B3BA5BE07851AB1D4B27FA7A9176EC0E",
      "verdict": "unsigned",
-     "why": "its content differs from the signed version"
+     "why": "its content is different from the signed version"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
@@ -519,7 +519,7 @@
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/planted.md",
      "hash": "abc",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/gone.md",
@@ -532,7 +532,7 @@
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/deep/x.md",
      "hash": "abc",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills",
@@ -596,13 +596,13 @@
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "d67e2e944994496c8d8ec76eed0cf9f09679448d584b532bebf941852a37f5ed",
      "verdict": "unsigned",
-     "why": "its content differs from the signed version"
+     "why": "its content is different from the signed version"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "",
      "verdict": "unsigned",
-     "why": "its content differs from the signed version"
+     "why": "its content is different from the signed version"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
@@ -621,7 +621,7 @@
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
      "hash": "9814AC3EAF081B78FB8B2B4B5E2379C1B3BA5BE07851AB1D4B27FA7A9176EC0E",
      "verdict": "unsigned",
-     "why": "its content differs from the signed version"
+     "why": "its content is different from the signed version"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
@@ -634,7 +634,7 @@
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/planted.md",
      "hash": "abc",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/gone.md",
@@ -647,7 +647,7 @@
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/deep/x.md",
      "hash": "abc",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills",
@@ -1164,64 +1164,64 @@
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "d14a58bae804a2b80b5b76a010239c88ffca1fc7951a90f8e9131beda1e23c1b",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "d67e2e944994496c8d8ec76eed0cf9f09679448d584b532bebf941852a37f5ed",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
      "hash": "9814ac3eaf081b78fb8b2b4b5e2379c1b3ba5be07851ab1d4b27fa7a9176ec0e",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
      "hash": "9814AC3EAF081B78FB8B2B4B5E2379C1B3BA5BE07851AB1D4B27FA7A9176EC0E",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/planted.md",
      "hash": "abc",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/gone.md",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/deep/x.md",
      "hash": "abc",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills",
@@ -1257,7 +1257,7 @@
    "mode": "watch",
    "watch": "{\"files\":[\"/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md\"],\"dirs\":[\"/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills\"]}",
    "load": {
-    "error": "the signed list of approved files does not match its signature (changed by someone without the key)",
+    "error": "the signed list of approved files doesn't match its signature (someone without the key changed it)",
     "version": 0,
     "signed_at": "",
     "files": null
@@ -1277,64 +1277,64 @@
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "d14a58bae804a2b80b5b76a010239c88ffca1fc7951a90f8e9131beda1e23c1b",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "d67e2e944994496c8d8ec76eed0cf9f09679448d584b532bebf941852a37f5ed",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
      "hash": "9814ac3eaf081b78fb8b2b4b5e2379c1b3ba5be07851ab1d4b27fa7a9176ec0e",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
      "hash": "9814AC3EAF081B78FB8B2B4B5E2379C1B3BA5BE07851AB1D4B27FA7A9176EC0E",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/planted.md",
      "hash": "abc",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/gone.md",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/deep/x.md",
      "hash": "abc",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills",
@@ -1370,7 +1370,7 @@
    "mode": "watch",
    "watch": "{\"files\":[\"/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md\"],\"dirs\":[\"/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills\"]}",
    "load": {
-    "error": "the signed list of approved files does not match its signature (changed by someone without the key)",
+    "error": "the signed list of approved files doesn't match its signature (someone without the key changed it)",
     "version": 0,
     "signed_at": "",
     "files": null
@@ -1389,64 +1389,64 @@
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "d14a58bae804a2b80b5b76a010239c88ffca1fc7951a90f8e9131beda1e23c1b",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: open DIR/manifest.sig: no such file or directory"
+     "why": "the signed list can't be checked: open DIR/manifest.sig: no such file or directory"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "d67e2e944994496c8d8ec76eed0cf9f09679448d584b532bebf941852a37f5ed",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: open DIR/manifest.sig: no such file or directory"
+     "why": "the signed list can't be checked: open DIR/manifest.sig: no such file or directory"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: open DIR/manifest.sig: no such file or directory"
+     "why": "the signed list can't be checked: open DIR/manifest.sig: no such file or directory"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: open DIR/manifest.sig: no such file or directory"
+     "why": "the signed list can't be checked: open DIR/manifest.sig: no such file or directory"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
      "hash": "9814ac3eaf081b78fb8b2b4b5e2379c1b3ba5be07851ab1d4b27fa7a9176ec0e",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: open DIR/manifest.sig: no such file or directory"
+     "why": "the signed list can't be checked: open DIR/manifest.sig: no such file or directory"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
      "hash": "9814AC3EAF081B78FB8B2B4B5E2379C1B3BA5BE07851AB1D4B27FA7A9176EC0E",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: open DIR/manifest.sig: no such file or directory"
+     "why": "the signed list can't be checked: open DIR/manifest.sig: no such file or directory"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: open DIR/manifest.sig: no such file or directory"
+     "why": "the signed list can't be checked: open DIR/manifest.sig: no such file or directory"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/planted.md",
      "hash": "abc",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: open DIR/manifest.sig: no such file or directory"
+     "why": "the signed list can't be checked: open DIR/manifest.sig: no such file or directory"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/gone.md",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: open DIR/manifest.sig: no such file or directory"
+     "why": "the signed list can't be checked: open DIR/manifest.sig: no such file or directory"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/deep/x.md",
      "hash": "abc",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: open DIR/manifest.sig: no such file or directory"
+     "why": "the signed list can't be checked: open DIR/manifest.sig: no such file or directory"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills",
@@ -1501,64 +1501,64 @@
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "d14a58bae804a2b80b5b76a010239c88ffca1fc7951a90f8e9131beda1e23c1b",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: open DIR/manifest.json: no such file or directory"
+     "why": "the signed list can't be checked: open DIR/manifest.json: no such file or directory"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "d67e2e944994496c8d8ec76eed0cf9f09679448d584b532bebf941852a37f5ed",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: open DIR/manifest.json: no such file or directory"
+     "why": "the signed list can't be checked: open DIR/manifest.json: no such file or directory"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: open DIR/manifest.json: no such file or directory"
+     "why": "the signed list can't be checked: open DIR/manifest.json: no such file or directory"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: open DIR/manifest.json: no such file or directory"
+     "why": "the signed list can't be checked: open DIR/manifest.json: no such file or directory"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
      "hash": "9814ac3eaf081b78fb8b2b4b5e2379c1b3ba5be07851ab1d4b27fa7a9176ec0e",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: open DIR/manifest.json: no such file or directory"
+     "why": "the signed list can't be checked: open DIR/manifest.json: no such file or directory"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
      "hash": "9814AC3EAF081B78FB8B2B4B5E2379C1B3BA5BE07851AB1D4B27FA7A9176EC0E",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: open DIR/manifest.json: no such file or directory"
+     "why": "the signed list can't be checked: open DIR/manifest.json: no such file or directory"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: open DIR/manifest.json: no such file or directory"
+     "why": "the signed list can't be checked: open DIR/manifest.json: no such file or directory"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/planted.md",
      "hash": "abc",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: open DIR/manifest.json: no such file or directory"
+     "why": "the signed list can't be checked: open DIR/manifest.json: no such file or directory"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/gone.md",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: open DIR/manifest.json: no such file or directory"
+     "why": "the signed list can't be checked: open DIR/manifest.json: no such file or directory"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/deep/x.md",
      "hash": "abc",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: open DIR/manifest.json: no such file or directory"
+     "why": "the signed list can't be checked: open DIR/manifest.json: no such file or directory"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills",
@@ -1613,64 +1613,64 @@
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "d14a58bae804a2b80b5b76a010239c88ffca1fc7951a90f8e9131beda1e23c1b",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: open DIR/owner.pub: no such file or directory"
+     "why": "the signed list can't be checked: open DIR/owner.pub: no such file or directory"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "d67e2e944994496c8d8ec76eed0cf9f09679448d584b532bebf941852a37f5ed",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: open DIR/owner.pub: no such file or directory"
+     "why": "the signed list can't be checked: open DIR/owner.pub: no such file or directory"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: open DIR/owner.pub: no such file or directory"
+     "why": "the signed list can't be checked: open DIR/owner.pub: no such file or directory"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: open DIR/owner.pub: no such file or directory"
+     "why": "the signed list can't be checked: open DIR/owner.pub: no such file or directory"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
      "hash": "9814ac3eaf081b78fb8b2b4b5e2379c1b3ba5be07851ab1d4b27fa7a9176ec0e",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: open DIR/owner.pub: no such file or directory"
+     "why": "the signed list can't be checked: open DIR/owner.pub: no such file or directory"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
      "hash": "9814AC3EAF081B78FB8B2B4B5E2379C1B3BA5BE07851AB1D4B27FA7A9176EC0E",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: open DIR/owner.pub: no such file or directory"
+     "why": "the signed list can't be checked: open DIR/owner.pub: no such file or directory"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: open DIR/owner.pub: no such file or directory"
+     "why": "the signed list can't be checked: open DIR/owner.pub: no such file or directory"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/planted.md",
      "hash": "abc",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: open DIR/owner.pub: no such file or directory"
+     "why": "the signed list can't be checked: open DIR/owner.pub: no such file or directory"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/gone.md",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: open DIR/owner.pub: no such file or directory"
+     "why": "the signed list can't be checked: open DIR/owner.pub: no such file or directory"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/deep/x.md",
      "hash": "abc",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: open DIR/owner.pub: no such file or directory"
+     "why": "the signed list can't be checked: open DIR/owner.pub: no such file or directory"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills",
@@ -1726,64 +1726,64 @@
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "d14a58bae804a2b80b5b76a010239c88ffca1fc7951a90f8e9131beda1e23c1b",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: DIR/owner.pub is not a key"
+     "why": "the signed list can't be checked: DIR/owner.pub is not a key"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "d67e2e944994496c8d8ec76eed0cf9f09679448d584b532bebf941852a37f5ed",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: DIR/owner.pub is not a key"
+     "why": "the signed list can't be checked: DIR/owner.pub is not a key"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: DIR/owner.pub is not a key"
+     "why": "the signed list can't be checked: DIR/owner.pub is not a key"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: DIR/owner.pub is not a key"
+     "why": "the signed list can't be checked: DIR/owner.pub is not a key"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
      "hash": "9814ac3eaf081b78fb8b2b4b5e2379c1b3ba5be07851ab1d4b27fa7a9176ec0e",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: DIR/owner.pub is not a key"
+     "why": "the signed list can't be checked: DIR/owner.pub is not a key"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
      "hash": "9814AC3EAF081B78FB8B2B4B5E2379C1B3BA5BE07851AB1D4B27FA7A9176EC0E",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: DIR/owner.pub is not a key"
+     "why": "the signed list can't be checked: DIR/owner.pub is not a key"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: DIR/owner.pub is not a key"
+     "why": "the signed list can't be checked: DIR/owner.pub is not a key"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/planted.md",
      "hash": "abc",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: DIR/owner.pub is not a key"
+     "why": "the signed list can't be checked: DIR/owner.pub is not a key"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/gone.md",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: DIR/owner.pub is not a key"
+     "why": "the signed list can't be checked: DIR/owner.pub is not a key"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/deep/x.md",
      "hash": "abc",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: DIR/owner.pub is not a key"
+     "why": "the signed list can't be checked: DIR/owner.pub is not a key"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills",
@@ -1839,64 +1839,64 @@
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "d14a58bae804a2b80b5b76a010239c88ffca1fc7951a90f8e9131beda1e23c1b",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: DIR/owner.pub is not a key"
+     "why": "the signed list can't be checked: DIR/owner.pub is not a key"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "d67e2e944994496c8d8ec76eed0cf9f09679448d584b532bebf941852a37f5ed",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: DIR/owner.pub is not a key"
+     "why": "the signed list can't be checked: DIR/owner.pub is not a key"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: DIR/owner.pub is not a key"
+     "why": "the signed list can't be checked: DIR/owner.pub is not a key"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: DIR/owner.pub is not a key"
+     "why": "the signed list can't be checked: DIR/owner.pub is not a key"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
      "hash": "9814ac3eaf081b78fb8b2b4b5e2379c1b3ba5be07851ab1d4b27fa7a9176ec0e",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: DIR/owner.pub is not a key"
+     "why": "the signed list can't be checked: DIR/owner.pub is not a key"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
      "hash": "9814AC3EAF081B78FB8B2B4B5E2379C1B3BA5BE07851AB1D4B27FA7A9176EC0E",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: DIR/owner.pub is not a key"
+     "why": "the signed list can't be checked: DIR/owner.pub is not a key"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: DIR/owner.pub is not a key"
+     "why": "the signed list can't be checked: DIR/owner.pub is not a key"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/planted.md",
      "hash": "abc",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: DIR/owner.pub is not a key"
+     "why": "the signed list can't be checked: DIR/owner.pub is not a key"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/gone.md",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: DIR/owner.pub is not a key"
+     "why": "the signed list can't be checked: DIR/owner.pub is not a key"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/deep/x.md",
      "hash": "abc",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: DIR/owner.pub is not a key"
+     "why": "the signed list can't be checked: DIR/owner.pub is not a key"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills",
@@ -1952,64 +1952,64 @@
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "d14a58bae804a2b80b5b76a010239c88ffca1fc7951a90f8e9131beda1e23c1b",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "d67e2e944994496c8d8ec76eed0cf9f09679448d584b532bebf941852a37f5ed",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
      "hash": "9814ac3eaf081b78fb8b2b4b5e2379c1b3ba5be07851ab1d4b27fa7a9176ec0e",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
      "hash": "9814AC3EAF081B78FB8B2B4B5E2379C1B3BA5BE07851AB1D4B27FA7A9176EC0E",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/planted.md",
      "hash": "abc",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/gone.md",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/deep/x.md",
      "hash": "abc",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills",
@@ -2045,7 +2045,7 @@
    "mode": "watch",
    "watch": "{\"files\":[\"/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md\"],\"dirs\":[\"/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills\"]}",
    "load": {
-    "error": "the signed list of approved files does not match its signature (changed by someone without the key)",
+    "error": "the signed list of approved files doesn't match its signature (someone without the key changed it)",
     "version": 0,
     "signed_at": "",
     "files": null
@@ -2071,13 +2071,13 @@
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "d67e2e944994496c8d8ec76eed0cf9f09679448d584b532bebf941852a37f5ed",
      "verdict": "unsigned",
-     "why": "its content differs from the signed version"
+     "why": "its content is different from the signed version"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "",
      "verdict": "unsigned",
-     "why": "its content differs from the signed version"
+     "why": "its content is different from the signed version"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
@@ -2096,7 +2096,7 @@
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
      "hash": "9814AC3EAF081B78FB8B2B4B5E2379C1B3BA5BE07851AB1D4B27FA7A9176EC0E",
      "verdict": "unsigned",
-     "why": "its content differs from the signed version"
+     "why": "its content is different from the signed version"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
@@ -2109,7 +2109,7 @@
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/planted.md",
      "hash": "abc",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/gone.md",
@@ -2122,7 +2122,7 @@
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/deep/x.md",
      "hash": "abc",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills",
@@ -2186,13 +2186,13 @@
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "d67e2e944994496c8d8ec76eed0cf9f09679448d584b532bebf941852a37f5ed",
      "verdict": "unsigned",
-     "why": "its content differs from the signed version"
+     "why": "its content is different from the signed version"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "",
      "verdict": "unsigned",
-     "why": "its content differs from the signed version"
+     "why": "its content is different from the signed version"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
@@ -2211,7 +2211,7 @@
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
      "hash": "9814AC3EAF081B78FB8B2B4B5E2379C1B3BA5BE07851AB1D4B27FA7A9176EC0E",
      "verdict": "unsigned",
-     "why": "its content differs from the signed version"
+     "why": "its content is different from the signed version"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
@@ -2224,7 +2224,7 @@
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/planted.md",
      "hash": "abc",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/gone.md",
@@ -2237,7 +2237,7 @@
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/deep/x.md",
      "hash": "abc",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills",
@@ -2301,13 +2301,13 @@
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "d67e2e944994496c8d8ec76eed0cf9f09679448d584b532bebf941852a37f5ed",
      "verdict": "unsigned",
-     "why": "its content differs from the signed version"
+     "why": "its content is different from the signed version"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "",
      "verdict": "unsigned",
-     "why": "its content differs from the signed version"
+     "why": "its content is different from the signed version"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
@@ -2326,7 +2326,7 @@
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
      "hash": "9814AC3EAF081B78FB8B2B4B5E2379C1B3BA5BE07851AB1D4B27FA7A9176EC0E",
      "verdict": "unsigned",
-     "why": "its content differs from the signed version"
+     "why": "its content is different from the signed version"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
@@ -2339,7 +2339,7 @@
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/planted.md",
      "hash": "abc",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/gone.md",
@@ -2352,7 +2352,7 @@
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/deep/x.md",
      "hash": "abc",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills",
@@ -2410,64 +2410,64 @@
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "d14a58bae804a2b80b5b76a010239c88ffca1fc7951a90f8e9131beda1e23c1b",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "d67e2e944994496c8d8ec76eed0cf9f09679448d584b532bebf941852a37f5ed",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
      "hash": "9814ac3eaf081b78fb8b2b4b5e2379c1b3ba5be07851ab1d4b27fa7a9176ec0e",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
      "hash": "9814AC3EAF081B78FB8B2B4B5E2379C1B3BA5BE07851AB1D4B27FA7A9176EC0E",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/planted.md",
      "hash": "abc",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/gone.md",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/deep/x.md",
      "hash": "abc",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills",
@@ -2503,7 +2503,7 @@
    "mode": "watch",
    "watch": "{\"files\":[\"/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md\"],\"dirs\":[\"/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills\"]}",
    "load": {
-    "error": "the signed list of approved files does not match its signature (changed by someone without the key)",
+    "error": "the signed list of approved files doesn't match its signature (someone without the key changed it)",
     "version": 0,
     "signed_at": "",
     "files": null
@@ -2523,64 +2523,64 @@
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "d14a58bae804a2b80b5b76a010239c88ffca1fc7951a90f8e9131beda1e23c1b",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "d67e2e944994496c8d8ec76eed0cf9f09679448d584b532bebf941852a37f5ed",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
      "hash": "9814ac3eaf081b78fb8b2b4b5e2379c1b3ba5be07851ab1d4b27fa7a9176ec0e",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
      "hash": "9814AC3EAF081B78FB8B2B4B5E2379C1B3BA5BE07851AB1D4B27FA7A9176EC0E",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/planted.md",
      "hash": "abc",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/gone.md",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/deep/x.md",
      "hash": "abc",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills",
@@ -2616,7 +2616,7 @@
    "mode": "watch",
    "watch": "{\"files\":[\"/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md\"],\"dirs\":[\"/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills\"]}",
    "load": {
-    "error": "the signed list of approved files does not match its signature (changed by someone without the key)",
+    "error": "the signed list of approved files doesn't match its signature (someone without the key changed it)",
     "version": 0,
     "signed_at": "",
     "files": null
@@ -2636,64 +2636,64 @@
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "d14a58bae804a2b80b5b76a010239c88ffca1fc7951a90f8e9131beda1e23c1b",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "d67e2e944994496c8d8ec76eed0cf9f09679448d584b532bebf941852a37f5ed",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/ok.md",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
      "hash": "9814ac3eaf081b78fb8b2b4b5e2379c1b3ba5be07851ab1d4b27fa7a9176ec0e",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
      "hash": "9814AC3EAF081B78FB8B2B4B5E2379C1B3BA5BE07851AB1D4B27FA7A9176EC0E",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/planted.md",
      "hash": "abc",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/gone.md",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills/deep/x.md",
      "hash": "abc",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: the signed list of approved files does not match its signature (changed by someone without the key)"
+     "why": "the signed list can't be checked: the signed list of approved files doesn't match its signature (someone without the key changed it)"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills",
@@ -2729,7 +2729,7 @@
    "mode": "watch",
    "watch": "{\"files\":[\"/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md\"],\"dirs\":[\"/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/skills\"]}",
    "load": {
-    "error": "the signed list of approved files does not match its signature (changed by someone without the key)",
+    "error": "the signed list of approved files doesn't match its signature (someone without the key changed it)",
     "version": 0,
     "signed_at": "",
     "files": null
@@ -2819,7 +2819,7 @@
      "path": "/a",
      "hash": "x",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/b",
@@ -2831,19 +2831,19 @@
      "path": "/d/x",
      "hash": "x",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/d/",
      "hash": "x",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/d//x",
      "hash": "x",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "",
@@ -2889,13 +2889,13 @@
      "path": "/a",
      "hash": "x",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/b",
      "hash": "x",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/d/x",
@@ -2919,7 +2919,7 @@
      "path": "",
      "hash": "x",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/tmp/TestTrustFixtureMatchesTheGoDaemon4145890754/002/rules.md",
@@ -3193,7 +3193,7 @@
      "path": "/d//x",
      "hash": "x",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "",
@@ -3314,19 +3314,19 @@
      "path": "/a",
      "hash": "one",
      "verdict": "unsigned",
-     "why": "its content differs from the signed version"
+     "why": "its content is different from the signed version"
     },
     {
      "path": "/b",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/b",
      "hash": "",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/b",
@@ -3339,7 +3339,7 @@
      "path": "/c",
      "hash": "",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/c",
@@ -3352,7 +3352,7 @@
      "path": "/d/x",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/d/y",
@@ -3392,19 +3392,19 @@
      "path": "/a",
      "hash": "one",
      "verdict": "unsigned",
-     "why": "its content differs from the signed version"
+     "why": "its content is different from the signed version"
     },
     {
      "path": "/b",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "its content differs from the signed version"
+     "why": "its content is different from the signed version"
     },
     {
      "path": "/b",
      "hash": "",
      "verdict": "unsigned",
-     "why": "its content differs from the signed version"
+     "why": "its content is different from the signed version"
     },
     {
      "path": "/b",
@@ -3417,7 +3417,7 @@
      "path": "/c",
      "hash": "",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/c",
@@ -3430,7 +3430,7 @@
      "path": "/d/x",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/d/y",
@@ -3471,19 +3471,19 @@
      "path": "/a",
      "hash": "one",
      "verdict": "unsigned",
-     "why": "its content differs from the signed version"
+     "why": "its content is different from the signed version"
     },
     {
      "path": "/b",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/b",
      "hash": "",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/b",
@@ -3496,7 +3496,7 @@
      "path": "/c",
      "hash": "",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/c",
@@ -3509,7 +3509,7 @@
      "path": "/d/x",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/d/y",
@@ -3549,7 +3549,7 @@
      "path": "/a",
      "hash": "one",
      "verdict": "unsigned",
-     "why": "its content differs from the signed version"
+     "why": "its content is different from the signed version"
     },
     {
      "path": "/b",
@@ -3561,7 +3561,7 @@
      "path": "/b",
      "hash": "",
      "verdict": "unsigned",
-     "why": "its content differs from the signed version"
+     "why": "its content is different from the signed version"
     },
     {
      "path": "/b",
@@ -3574,7 +3574,7 @@
      "path": "/c",
      "hash": "",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/c",
@@ -3587,7 +3587,7 @@
      "path": "/d/x",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/d/y",
@@ -3622,25 +3622,25 @@
      "path": "/a",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/a",
      "hash": "one",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/b",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/b",
      "hash": "",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/b",
@@ -3653,7 +3653,7 @@
      "path": "/c",
      "hash": "",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/c",
@@ -3666,7 +3666,7 @@
      "path": "/d/x",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/d/y",
@@ -3698,25 +3698,25 @@
      "path": "/a",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/a",
      "hash": "one",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/b",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/b",
      "hash": "",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/b",
@@ -3729,7 +3729,7 @@
      "path": "/c",
      "hash": "",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/c",
@@ -3742,7 +3742,7 @@
      "path": "/d/x",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/d/y",
@@ -3774,25 +3774,25 @@
      "path": "/a",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/a",
      "hash": "one",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/b",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/b",
      "hash": "",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/b",
@@ -3805,7 +3805,7 @@
      "path": "/c",
      "hash": "",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/c",
@@ -3818,7 +3818,7 @@
      "path": "/d/x",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/d/y",
@@ -3850,58 +3850,58 @@
      "path": "/a",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal string into Go struct field Manifest.version of type int"
+     "why": "the signed list can't be checked: json: cannot unmarshal string into Go struct field Manifest.version of type int"
     },
     {
      "path": "/a",
      "hash": "one",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal string into Go struct field Manifest.version of type int"
+     "why": "the signed list can't be checked: json: cannot unmarshal string into Go struct field Manifest.version of type int"
     },
     {
      "path": "/b",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal string into Go struct field Manifest.version of type int"
+     "why": "the signed list can't be checked: json: cannot unmarshal string into Go struct field Manifest.version of type int"
     },
     {
      "path": "/b",
      "hash": "",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal string into Go struct field Manifest.version of type int"
+     "why": "the signed list can't be checked: json: cannot unmarshal string into Go struct field Manifest.version of type int"
     },
     {
      "path": "/b",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal string into Go struct field Manifest.version of type int"
+     "why": "the signed list can't be checked: json: cannot unmarshal string into Go struct field Manifest.version of type int"
     },
     {
      "path": "/c",
      "hash": "",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal string into Go struct field Manifest.version of type int"
+     "why": "the signed list can't be checked: json: cannot unmarshal string into Go struct field Manifest.version of type int"
     },
     {
      "path": "/c",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal string into Go struct field Manifest.version of type int"
+     "why": "the signed list can't be checked: json: cannot unmarshal string into Go struct field Manifest.version of type int"
     },
     {
      "path": "/d/x",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal string into Go struct field Manifest.version of type int"
+     "why": "the signed list can't be checked: json: cannot unmarshal string into Go struct field Manifest.version of type int"
     },
     {
      "path": "/d/y",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal string into Go struct field Manifest.version of type int"
+     "why": "the signed list can't be checked: json: cannot unmarshal string into Go struct field Manifest.version of type int"
     }
    ],
    "mode": "watch",
@@ -3927,58 +3927,58 @@
      "path": "/a",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: parsing time \"yesterday\" as \"2006-01-02T15:04:05Z07:00\": cannot parse \"yesterday\" as \"2006\""
+     "why": "the signed list can't be checked: parsing time \"yesterday\" as \"2006-01-02T15:04:05Z07:00\": cannot parse \"yesterday\" as \"2006\""
     },
     {
      "path": "/a",
      "hash": "one",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: parsing time \"yesterday\" as \"2006-01-02T15:04:05Z07:00\": cannot parse \"yesterday\" as \"2006\""
+     "why": "the signed list can't be checked: parsing time \"yesterday\" as \"2006-01-02T15:04:05Z07:00\": cannot parse \"yesterday\" as \"2006\""
     },
     {
      "path": "/b",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: parsing time \"yesterday\" as \"2006-01-02T15:04:05Z07:00\": cannot parse \"yesterday\" as \"2006\""
+     "why": "the signed list can't be checked: parsing time \"yesterday\" as \"2006-01-02T15:04:05Z07:00\": cannot parse \"yesterday\" as \"2006\""
     },
     {
      "path": "/b",
      "hash": "",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: parsing time \"yesterday\" as \"2006-01-02T15:04:05Z07:00\": cannot parse \"yesterday\" as \"2006\""
+     "why": "the signed list can't be checked: parsing time \"yesterday\" as \"2006-01-02T15:04:05Z07:00\": cannot parse \"yesterday\" as \"2006\""
     },
     {
      "path": "/b",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: parsing time \"yesterday\" as \"2006-01-02T15:04:05Z07:00\": cannot parse \"yesterday\" as \"2006\""
+     "why": "the signed list can't be checked: parsing time \"yesterday\" as \"2006-01-02T15:04:05Z07:00\": cannot parse \"yesterday\" as \"2006\""
     },
     {
      "path": "/c",
      "hash": "",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: parsing time \"yesterday\" as \"2006-01-02T15:04:05Z07:00\": cannot parse \"yesterday\" as \"2006\""
+     "why": "the signed list can't be checked: parsing time \"yesterday\" as \"2006-01-02T15:04:05Z07:00\": cannot parse \"yesterday\" as \"2006\""
     },
     {
      "path": "/c",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: parsing time \"yesterday\" as \"2006-01-02T15:04:05Z07:00\": cannot parse \"yesterday\" as \"2006\""
+     "why": "the signed list can't be checked: parsing time \"yesterday\" as \"2006-01-02T15:04:05Z07:00\": cannot parse \"yesterday\" as \"2006\""
     },
     {
      "path": "/d/x",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: parsing time \"yesterday\" as \"2006-01-02T15:04:05Z07:00\": cannot parse \"yesterday\" as \"2006\""
+     "why": "the signed list can't be checked: parsing time \"yesterday\" as \"2006-01-02T15:04:05Z07:00\": cannot parse \"yesterday\" as \"2006\""
     },
     {
      "path": "/d/y",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: parsing time \"yesterday\" as \"2006-01-02T15:04:05Z07:00\": cannot parse \"yesterday\" as \"2006\""
+     "why": "the signed list can't be checked: parsing time \"yesterday\" as \"2006-01-02T15:04:05Z07:00\": cannot parse \"yesterday\" as \"2006\""
     }
    ],
    "mode": "watch",
@@ -4004,58 +4004,58 @@
      "path": "/a",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal array into Go struct field Manifest.files of type map[string]string"
+     "why": "the signed list can't be checked: json: cannot unmarshal array into Go struct field Manifest.files of type map[string]string"
     },
     {
      "path": "/a",
      "hash": "one",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal array into Go struct field Manifest.files of type map[string]string"
+     "why": "the signed list can't be checked: json: cannot unmarshal array into Go struct field Manifest.files of type map[string]string"
     },
     {
      "path": "/b",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal array into Go struct field Manifest.files of type map[string]string"
+     "why": "the signed list can't be checked: json: cannot unmarshal array into Go struct field Manifest.files of type map[string]string"
     },
     {
      "path": "/b",
      "hash": "",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal array into Go struct field Manifest.files of type map[string]string"
+     "why": "the signed list can't be checked: json: cannot unmarshal array into Go struct field Manifest.files of type map[string]string"
     },
     {
      "path": "/b",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal array into Go struct field Manifest.files of type map[string]string"
+     "why": "the signed list can't be checked: json: cannot unmarshal array into Go struct field Manifest.files of type map[string]string"
     },
     {
      "path": "/c",
      "hash": "",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal array into Go struct field Manifest.files of type map[string]string"
+     "why": "the signed list can't be checked: json: cannot unmarshal array into Go struct field Manifest.files of type map[string]string"
     },
     {
      "path": "/c",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal array into Go struct field Manifest.files of type map[string]string"
+     "why": "the signed list can't be checked: json: cannot unmarshal array into Go struct field Manifest.files of type map[string]string"
     },
     {
      "path": "/d/x",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal array into Go struct field Manifest.files of type map[string]string"
+     "why": "the signed list can't be checked: json: cannot unmarshal array into Go struct field Manifest.files of type map[string]string"
     },
     {
      "path": "/d/y",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal array into Go struct field Manifest.files of type map[string]string"
+     "why": "the signed list can't be checked: json: cannot unmarshal array into Go struct field Manifest.files of type map[string]string"
     }
    ],
    "mode": "watch",
@@ -4081,58 +4081,58 @@
      "path": "/a",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal number into Go struct field Manifest.files.~1a of type string"
+     "why": "the signed list can't be checked: json: cannot unmarshal number into Go struct field Manifest.files.~1a of type string"
     },
     {
      "path": "/a",
      "hash": "one",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal number into Go struct field Manifest.files.~1a of type string"
+     "why": "the signed list can't be checked: json: cannot unmarshal number into Go struct field Manifest.files.~1a of type string"
     },
     {
      "path": "/b",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal number into Go struct field Manifest.files.~1a of type string"
+     "why": "the signed list can't be checked: json: cannot unmarshal number into Go struct field Manifest.files.~1a of type string"
     },
     {
      "path": "/b",
      "hash": "",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal number into Go struct field Manifest.files.~1a of type string"
+     "why": "the signed list can't be checked: json: cannot unmarshal number into Go struct field Manifest.files.~1a of type string"
     },
     {
      "path": "/b",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal number into Go struct field Manifest.files.~1a of type string"
+     "why": "the signed list can't be checked: json: cannot unmarshal number into Go struct field Manifest.files.~1a of type string"
     },
     {
      "path": "/c",
      "hash": "",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal number into Go struct field Manifest.files.~1a of type string"
+     "why": "the signed list can't be checked: json: cannot unmarshal number into Go struct field Manifest.files.~1a of type string"
     },
     {
      "path": "/c",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal number into Go struct field Manifest.files.~1a of type string"
+     "why": "the signed list can't be checked: json: cannot unmarshal number into Go struct field Manifest.files.~1a of type string"
     },
     {
      "path": "/d/x",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal number into Go struct field Manifest.files.~1a of type string"
+     "why": "the signed list can't be checked: json: cannot unmarshal number into Go struct field Manifest.files.~1a of type string"
     },
     {
      "path": "/d/y",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal number into Go struct field Manifest.files.~1a of type string"
+     "why": "the signed list can't be checked: json: cannot unmarshal number into Go struct field Manifest.files.~1a of type string"
     }
    ],
    "mode": "watch",
@@ -4158,58 +4158,58 @@
      "path": "/a",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: invalid character 'x' after top-level value"
+     "why": "the signed list can't be checked: invalid character 'x' after top-level value"
     },
     {
      "path": "/a",
      "hash": "one",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: invalid character 'x' after top-level value"
+     "why": "the signed list can't be checked: invalid character 'x' after top-level value"
     },
     {
      "path": "/b",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: invalid character 'x' after top-level value"
+     "why": "the signed list can't be checked: invalid character 'x' after top-level value"
     },
     {
      "path": "/b",
      "hash": "",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: invalid character 'x' after top-level value"
+     "why": "the signed list can't be checked: invalid character 'x' after top-level value"
     },
     {
      "path": "/b",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: invalid character 'x' after top-level value"
+     "why": "the signed list can't be checked: invalid character 'x' after top-level value"
     },
     {
      "path": "/c",
      "hash": "",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: invalid character 'x' after top-level value"
+     "why": "the signed list can't be checked: invalid character 'x' after top-level value"
     },
     {
      "path": "/c",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: invalid character 'x' after top-level value"
+     "why": "the signed list can't be checked: invalid character 'x' after top-level value"
     },
     {
      "path": "/d/x",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: invalid character 'x' after top-level value"
+     "why": "the signed list can't be checked: invalid character 'x' after top-level value"
     },
     {
      "path": "/d/y",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: invalid character 'x' after top-level value"
+     "why": "the signed list can't be checked: invalid character 'x' after top-level value"
     }
    ],
    "mode": "watch",
@@ -4235,58 +4235,58 @@
      "path": "/a",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal array into Go value of type trust.Manifest"
+     "why": "the signed list can't be checked: json: cannot unmarshal array into Go value of type trust.Manifest"
     },
     {
      "path": "/a",
      "hash": "one",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal array into Go value of type trust.Manifest"
+     "why": "the signed list can't be checked: json: cannot unmarshal array into Go value of type trust.Manifest"
     },
     {
      "path": "/b",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal array into Go value of type trust.Manifest"
+     "why": "the signed list can't be checked: json: cannot unmarshal array into Go value of type trust.Manifest"
     },
     {
      "path": "/b",
      "hash": "",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal array into Go value of type trust.Manifest"
+     "why": "the signed list can't be checked: json: cannot unmarshal array into Go value of type trust.Manifest"
     },
     {
      "path": "/b",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal array into Go value of type trust.Manifest"
+     "why": "the signed list can't be checked: json: cannot unmarshal array into Go value of type trust.Manifest"
     },
     {
      "path": "/c",
      "hash": "",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal array into Go value of type trust.Manifest"
+     "why": "the signed list can't be checked: json: cannot unmarshal array into Go value of type trust.Manifest"
     },
     {
      "path": "/c",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal array into Go value of type trust.Manifest"
+     "why": "the signed list can't be checked: json: cannot unmarshal array into Go value of type trust.Manifest"
     },
     {
      "path": "/d/x",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal array into Go value of type trust.Manifest"
+     "why": "the signed list can't be checked: json: cannot unmarshal array into Go value of type trust.Manifest"
     },
     {
      "path": "/d/y",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal array into Go value of type trust.Manifest"
+     "why": "the signed list can't be checked: json: cannot unmarshal array into Go value of type trust.Manifest"
     }
    ],
    "mode": "watch",
@@ -4312,58 +4312,58 @@
      "path": "/a",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: unexpected end of JSON input"
+     "why": "the signed list can't be checked: unexpected end of JSON input"
     },
     {
      "path": "/a",
      "hash": "one",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: unexpected end of JSON input"
+     "why": "the signed list can't be checked: unexpected end of JSON input"
     },
     {
      "path": "/b",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: unexpected end of JSON input"
+     "why": "the signed list can't be checked: unexpected end of JSON input"
     },
     {
      "path": "/b",
      "hash": "",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: unexpected end of JSON input"
+     "why": "the signed list can't be checked: unexpected end of JSON input"
     },
     {
      "path": "/b",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: unexpected end of JSON input"
+     "why": "the signed list can't be checked: unexpected end of JSON input"
     },
     {
      "path": "/c",
      "hash": "",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: unexpected end of JSON input"
+     "why": "the signed list can't be checked: unexpected end of JSON input"
     },
     {
      "path": "/c",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: unexpected end of JSON input"
+     "why": "the signed list can't be checked: unexpected end of JSON input"
     },
     {
      "path": "/d/x",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: unexpected end of JSON input"
+     "why": "the signed list can't be checked: unexpected end of JSON input"
     },
     {
      "path": "/d/y",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: unexpected end of JSON input"
+     "why": "the signed list can't be checked: unexpected end of JSON input"
     }
    ],
    "mode": "watch",
@@ -4389,25 +4389,25 @@
      "path": "/a",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/a",
      "hash": "one",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/b",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/b",
      "hash": "",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/b",
@@ -4420,7 +4420,7 @@
      "path": "/c",
      "hash": "",
      "verdict": "unsigned",
-     "why": "its content differs from the signed version"
+     "why": "its content is different from the signed version"
     },
     {
      "path": "/c",
@@ -4468,58 +4468,58 @@
      "path": "/a",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal number 1.5 into Go struct field Manifest.version of type int"
+     "why": "the signed list can't be checked: json: cannot unmarshal number 1.5 into Go struct field Manifest.version of type int"
     },
     {
      "path": "/a",
      "hash": "one",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal number 1.5 into Go struct field Manifest.version of type int"
+     "why": "the signed list can't be checked: json: cannot unmarshal number 1.5 into Go struct field Manifest.version of type int"
     },
     {
      "path": "/b",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal number 1.5 into Go struct field Manifest.version of type int"
+     "why": "the signed list can't be checked: json: cannot unmarshal number 1.5 into Go struct field Manifest.version of type int"
     },
     {
      "path": "/b",
      "hash": "",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal number 1.5 into Go struct field Manifest.version of type int"
+     "why": "the signed list can't be checked: json: cannot unmarshal number 1.5 into Go struct field Manifest.version of type int"
     },
     {
      "path": "/b",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal number 1.5 into Go struct field Manifest.version of type int"
+     "why": "the signed list can't be checked: json: cannot unmarshal number 1.5 into Go struct field Manifest.version of type int"
     },
     {
      "path": "/c",
      "hash": "",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal number 1.5 into Go struct field Manifest.version of type int"
+     "why": "the signed list can't be checked: json: cannot unmarshal number 1.5 into Go struct field Manifest.version of type int"
     },
     {
      "path": "/c",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal number 1.5 into Go struct field Manifest.version of type int"
+     "why": "the signed list can't be checked: json: cannot unmarshal number 1.5 into Go struct field Manifest.version of type int"
     },
     {
      "path": "/d/x",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal number 1.5 into Go struct field Manifest.version of type int"
+     "why": "the signed list can't be checked: json: cannot unmarshal number 1.5 into Go struct field Manifest.version of type int"
     },
     {
      "path": "/d/y",
      "hash": "",
      "deleted": true,
      "verdict": "unsigned",
-     "why": "the signed list cannot be checked: json: cannot unmarshal number 1.5 into Go struct field Manifest.version of type int"
+     "why": "the signed list can't be checked: json: cannot unmarshal number 1.5 into Go struct field Manifest.version of type int"
     }
    ],
    "mode": "watch",
@@ -4551,19 +4551,19 @@
      "path": "/a",
      "hash": "one",
      "verdict": "unsigned",
-     "why": "its content differs from the signed version"
+     "why": "its content is different from the signed version"
     },
     {
      "path": "/b",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/b",
      "hash": "",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/b",
@@ -4576,7 +4576,7 @@
      "path": "/c",
      "hash": "",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/c",
@@ -4589,7 +4589,7 @@
      "path": "/d/x",
      "hash": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
      "verdict": "unsigned",
-     "why": "it is not on the signed list"
+     "why": "it isn't on the signed list"
     },
     {
      "path": "/d/y",

@@ -27,7 +27,7 @@ func cmdContain(args []string) int {
 	}
 	needRoot := func() bool {
 		if os.Geteuid() != 0 && os.Getenv("HEIMDALL_CONTAIN_MARKER") == "" {
-			fmt.Fprintln(os.Stderr, "heimdalld contain: this needs root (sudo)")
+			fmt.Fprintln(os.Stderr, "heimdalld contain: this needs an administrator (use sudo)")
 			return false
 		}
 		return true
@@ -50,7 +50,7 @@ func cmdContain(args []string) int {
 		// the saved collections, newest first (root: they are root-only)
 		ents, err := os.ReadDir(contain.EvidenceDir)
 		if err != nil {
-			fmt.Println("no evidence saved (or not readable without sudo)")
+			fmt.Println("no evidence has been saved (or you need sudo to read it)")
 			return 0
 		}
 		for i := len(ents) - 1; i >= 0; i-- {
@@ -72,8 +72,8 @@ func cmdContain(args []string) int {
 		return 0
 	case "now":
 		fs := flag.NewFlagSet("contain now", flag.ContinueOnError)
-		reason := fs.String("reason", "contained by the owner", "why (kept in the lock)")
-		escalate := fs.Bool("escalate", false, "when containment does not hold after a minute, go on to the emergency step")
+		reason := fs.String("reason", "you asked for it", "why (saved with the lock)")
+		escalate := fs.Bool("escalate", false, "if Sarina isn't contained after a minute, continue with the emergency step")
 		if fs.Parse(args[1:]) != nil || !needRoot() {
 			return 2
 		}
@@ -84,13 +84,13 @@ func cmdContain(args []string) int {
 		return 0
 	case "emergency":
 		fs := flag.NewFlagSet("contain emergency", flag.ContinueOnError)
-		yes := fs.Bool("yes", false, "really: this kills the desktop and every game and restarts the computer")
-		reason := fs.String("reason", "emergency started by the owner", "why (kept in the lock)")
+		yes := fs.Bool("yes", false, "really do it: this closes the desktop and every game without saving, and restarts your computer")
+		reason := fs.String("reason", "you asked for the emergency step", "why (saved with the lock)")
 		if fs.Parse(args[1:]) != nil || !needRoot() {
 			return 2
 		}
 		if !*yes {
-			fmt.Fprintln(os.Stderr, "heimdalld contain emergency: this kills the desktop and every program on the graphics card, resets the card and restarts; add --yes")
+			fmt.Fprintln(os.Stderr, "heimdalld contain emergency: this closes the desktop and every app that uses the graphics card without saving, resets the card, and restarts your computer. To do it, add --yes")
 			return 2
 		}
 		if err := runner().Emergency(*reason); err != nil {
@@ -139,11 +139,11 @@ func cmdContain(args []string) int {
 				fmt.Printf("restored %s (it was %s)\n", r.Path, r.Why)
 			}
 			if err != nil {
-				fmt.Fprintln(os.Stderr, "heimdalld contain: restoring failed, the lock stays:", err)
+				fmt.Fprintln(os.Stderr, "heimdalld contain: couldn't restore the approved files, so the lock stays:", err)
 				return 1
 			}
 		} else {
-			fmt.Println("no signed list (heimdalld trust init), so nothing to restore")
+			fmt.Println("no signed list (heimdalld trust init), so there's nothing to restore")
 		}
 		if err := contain.Release(marker); err != nil {
 			fmt.Fprintln(os.Stderr, "heimdalld contain:", err)
@@ -168,7 +168,7 @@ func cmdContain(args []string) int {
 		if os.Getenv("HEIMDALL_CONTAIN_MARKER") == "" {
 			_ = exec.Command("systemctl", "start", "ollama.service").Run()
 		}
-		fmt.Println("released: Sarina may start again")
+		fmt.Println("released: Sarina can start again")
 		return 0
 	}
 	containUsage()
@@ -185,14 +185,14 @@ func onOff(b bool) string {
 func containUsage() {
 	fmt.Fprint(os.Stderr, strings.TrimLeft(`
 heimdalld contain: stop a compromised AI agent (see docs/CONTAIN.md)
-  heimdalld contain status                    is Sarina contained, and what may Heimdall do by itself
+  heimdalld contain status                    is Sarina contained, and what can Heimdall do by itself
   heimdalld contain now [--reason R] [--escalate]
-                                              unload the models, stop Sarina and lock her out (root); --escalate: the
-                                              emergency step follows when that did not hold after a minute
-  heimdalld contain emergency --yes           the last resort (root): restore the approved files, kill everything on the
-                                              graphics card (games and the desktop too), reset the card, restart
-  heimdalld contain evidence                  the saved evidence folders (root): what ran, connections, logs, sessions,
-                                              copies of the unapproved files
-  heimdalld contain release                   restore the approved files and lift the lock (root)
+                                              unload the models, stop Sarina, and lock her out (sudo); --escalate: the
+                                              emergency step follows if she isn't contained after a minute
+  heimdalld contain emergency --yes           the last resort (sudo): restore the approved files, close everything on the
+                                              graphics card (games and the desktop too), reset the card, and restart
+  heimdalld contain evidence                  the saved evidence folders (sudo): what ran, connections, logs, sessions,
+                                              and copies of the unapproved files
+  heimdalld contain release                   restore the approved files and remove the lock (sudo)
 `, "\n"))
 }

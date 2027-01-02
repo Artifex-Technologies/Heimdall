@@ -25,7 +25,7 @@ fn main() -> ExitCode {
         return match heimdall::cli::tool(&name, &args[1..]) {
             Some(code) => ExitCode::from(code as u8),
             None => {
-                eprintln!("heimdalld: {name} is not part of this program");
+                eprintln!("heimdalld: {name} isn't part of this program");
                 ExitCode::from(2)
             }
         };

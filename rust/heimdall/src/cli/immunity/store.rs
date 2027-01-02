@@ -41,7 +41,8 @@ pub const INVENTORY_ROOTS: &[&str] = &[
 /// Where immunity never moves a file from (and a remote-access hold never quarantines a program from, `cli/respond.rs`).
 pub const NEVER: &[&str] = &["/usr/", "/boot/", "/proc/", "/sys/", "/dev/", "/run/", "/var/lib/pacman/"];
 /// Why `release_if_proven` leaves a file held about which there is nothing else to say.
-pub const NO_PROOF: &str = "no proof that it was there before: the owner decides (Settings > Security, or sudo heimdalld immunity release)";
+pub const NO_PROOF: &str =
+    "there's no proof that it was there before, so you decide (Settings > Security, or sudo heimdalld immunity release)";
 const MIN_AGE: i64 = 24 * 3600 * 1_000_000_000;
 
 pub const SUSPECT: &str = "suspect";
@@ -633,8 +634,7 @@ impl Holds {
         let held = || {
             let (why, sha) = (s(e, "reason"), short(sha));
             format!(
-                "it is held ({why}): sudo heimdalld immunity release {sha} puts it back as it was; if it cannot, sudo heimdalld \
-                 immunity forget {sha}, then sudo heimdalld trust restore {path} lays the signed copy"
+                "it's in quarantine ({why}). To put it back as it was: sudo heimdalld immunity release {sha}. If that doesn't work: sudo heimdalld immunity forget {sha}, then sudo heimdalld trust restore {path} to put the signed copy there"
             )
         };
         judged(e).or_else(|| (s(e, "status") == HELD && is_from(e, path)).then(held))
@@ -645,7 +645,7 @@ impl Holds {
         let taken = || self.0.iter().any(|e| s(e, "status") == HELD && is_from(e, path));
         let later = || {
             format!(
-                "what was there is held, and something else is there now: move it away, or sudo heimdalld trust restore {path} replaces it"
+                "the file that was there is in quarantine, and something else is there now. Move that away, or replace it with sudo heimdalld trust restore {path}"
             )
         };
         self.of(path, sha).or_else(|| (there && taken()).then(later))
@@ -927,7 +927,7 @@ impl Store {
         let gz = crate::safefs::read_file(&p, MAX_SIZE as u64 + (1 << 20)).map_err(|e| crate::gopath::read_err(&p, &e))?;
         let b = gunzip(&gz)?;
         if hex_sha(&b) != sha {
-            return Err("the stored sample does not match its fingerprint".into());
+            return Err("the stored sample doesn't match its fingerprint".into());
         }
         Ok(b)
     }
@@ -1034,14 +1034,14 @@ impl Store {
     pub fn confirm(&self, sha: &str) -> Result<Val, String> {
         let es = self.entries()?;
         let Some(n) = Self::find(&es, sha) else {
-            return Err(format!("no sample {sha} (heimdalld immunity list)"));
+            return Err(format!("there's no sample {sha} (heimdalld immunity list)"));
         };
         let full = s(&es[n], "sha256");
         let mut sig = Err("not asked".to_string());
         self.references(&[&full], &Temp::new()?, &mut |answers| answers.into_iter().for_each(|(_, answer)| sig = answer));
-        let sig = sig.map_err(|e| format!("the reference (ClamAV) could not check it: {e}"))?;
+        let sig = sig.map_err(|e| format!("the reference (ClamAV) couldn't check it: {e}"))?;
         let known = !sig.is_empty() && !sig.starts_with("Heimdall.Immunity.");
-        let e = self.change_one(&full, "the sample was forgotten meanwhile", |e| {
+        let e = self.change_one(&full, "the sample was deleted in the meantime", |e| {
             set(&ENTRY, e, "status", Val::Str(if known { REFERENCE } else { IMMUNE }.into()));
             if known {
                 set(&ENTRY, e, "clamav", Val::Str(sig));
@@ -1133,7 +1133,7 @@ impl Store {
                 (f, place)
             }
             None => {
-                let plain = |m: std::fs::Metadata| if m.is_file() { Ok(()) } else { Err(format!("{abs}: not a regular file")) };
+                let plain = |m: std::fs::Metadata| if m.is_file() { Ok(()) } else { Err(format!("{abs}: this isn't a regular file")) };
                 let open = || {
                     plain(std::fs::symlink_metadata(&abs).map_err(|e| goerr::path("lstat", &abs, &e))?)?;
                     // (what it is by now is known before it is opened to be read)
@@ -1216,7 +1216,7 @@ impl Store {
             Ok(Ok(())) => {
                 // (counted before too: an overlay goes on counting the lower file's name, which its mark hides)
                 let more = names.min(info.nlink().saturating_sub(1));
-                (Fate::Moved, (more > 0).then(|| format!("the file had {more} more names (hard links), which were not removed")))
+                (Fate::Moved, (more > 0).then(|| format!("the file had {more} more names (hard links), which weren't removed")))
             }
             // somebody was faster: another containment, or who owns it
             Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -1233,7 +1233,7 @@ impl Store {
             (left, _) => left.clone().unwrap_or_default(),
         };
         let sha = hex_sha(&b);
-        let gone = "the sample was forgotten meanwhile";
+        let gone = "the sample was deleted in the meantime";
         // it was not taken from there: what is written of that place is as it was before
         let not_taken = |known: Option<Taken>, e: &mut Val| {
             let as_before = |t: Taken| if t.path == abs { known.clone() } else { Some(t) };
@@ -1320,7 +1320,7 @@ impl Store {
         let new = unscanned(&kept.entry);
         let trouble = if new { self.judge(std::slice::from_ref(&sha), tmp).err().unwrap_or_default() } else { String::new() };
         match kept.left {
-            Some(why) if kept.fate == Fate::Stays => Err(format!("kept, but the original could not be moved: {why}")),
+            Some(why) if kept.fate == Fate::Stays => Err(format!("it's kept, but the original couldn't be moved: {why}")),
             _ if !new => Ok((kept.entry, trouble)),
             _ => {
                 let mut es = self.entries()?;
@@ -1339,7 +1339,9 @@ impl Store {
         let e = es.swap_remove(n);
         let (status, original, full) = (s(&e, "status"), s(&e, "original"), s(&e, "sha256"));
         if status != HELD && status != SUSPECT {
-            return Err(format!("{original} is {status}: only a held file can be released (forget it first if this was a mistake)"));
+            return Err(format!(
+                "{original} is {status}. Only a file in quarantine can be released (if this was a mistake, forget it first)"
+            ));
         }
         let mut done = Released { by: by.into(), back: Vec::new(), left: Vec::new() };
         if status == HELD {
@@ -1371,7 +1373,7 @@ impl Store {
         } else {
             done.back.push(original);
         }
-        self.change_one(&full, "it was put back, but forgotten meanwhile", |e| {
+        self.change_one(&full, "it was put back, but the sample was deleted in the meantime", |e| {
             // (or it was taken from another place meanwhile)
             let left: Vec<Taken> = Taken::all(e).into_iter().filter(|t| status == HELD && !done.back.contains(&t.path)).collect();
             if !left.is_empty() {
@@ -1421,7 +1423,7 @@ impl Store {
             if unscanned(&e) {
                 let trouble = trouble.map(|t| format!(" ({t})")).unwrap_or_default();
                 return Err(format!(
-                    "it was there before, but ClamAV gave no answer about it{trouble}: it stays; sudo heimdalld immunity release {} tries to put it back all the same",
+                    "it was there before, but ClamAV gave no answer about it{trouble}, so it stays. To put it back anyway: sudo heimdalld immunity release {}",
                     short(&full)
                 ));
             }
@@ -1433,7 +1435,7 @@ impl Store {
     pub fn take_from_limbo(&self, held_dir: &str, sha: &str) -> Result<Val, String> {
         let sha = crate::gotext::to_lower(crate::gotext::trim_space(sha));
         if sha.len() != 64 || !sha.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)) {
-            return Err(format!("{} is not a full SHA-256 (64 hex characters)", crate::gotext::quote(&sha)));
+            return Err(format!("{} isn't a full SHA-256 (64 hex characters)", crate::gotext::quote(&sha)));
         }
         let path = crate::gopath::join(&[held_dir, &sha]);
         hash_is(&path, &sha)?;
@@ -1441,7 +1443,7 @@ impl Store {
         let b = content(&f, &path)?;
         let report = make_report(&b, kind(&b[..b.len().min(512)]));
         // (in one with the entry: should this end here, it does not look as if ClamAV had been asked)
-        let e = self.keep(&b, &path, "Limbo held it: a guest tried to hand it out and ClamAV knew it", "limbo", |e| {
+        let e = self.keep(&b, &path, "Limbo held it, because a guest tried to hand it out and ClamAV detected it", "limbo", |e| {
             if s(e, "status") == SUSPECT && s(e, "source") == "limbo" {
                 set(&ENTRY, e, "report", report);
                 set(&ENTRY, e, "unscanned", Val::Bool(true));
@@ -1515,7 +1517,7 @@ impl Store {
         let Some(n) = Self::find(&es, sha) else { return Err(format!("no sample {sha}")) };
         let full = s(&es[n], "sha256");
         let a = l.run(self, &full);
-        self.change_one(&full, "the sample was forgotten during its analysis", |e| {
+        self.change_one(&full, "the sample was deleted during its analysis", |e| {
             set(&ENTRY, e, "analysis", Val::Ptr(Some(Box::new(a.clone()))));
         })?;
         Ok(a)
@@ -1568,7 +1570,7 @@ fn gone_from(path: &str, size: i64, sha: &str) -> bool {
 fn content(f: &std::fs::File, path: &str) -> Result<Vec<u8>, String> {
     let m = f.metadata().map_err(|e| goerr::path("stat", path, &e))?;
     if !m.is_file() {
-        return Err(format!("{path}: not a regular file"));
+        return Err(format!("{path}: this isn't a regular file"));
     }
     let too_large = || format!("{path}: larger than {} MiB", MAX_SIZE >> 20);
     if m.len() > MAX_SIZE as u64 {
@@ -1580,7 +1582,7 @@ fn content(f: &std::fs::File, path: &str) -> Result<Vec<u8>, String> {
         return Err(too_large());
     }
     if b.len() < MIN_SIZE {
-        return Err(format!("{path}: only {} bytes; a fingerprint that small would match harmless files", b.len()));
+        return Err(format!("{path}: this is only {} bytes, and a fingerprint of such a small file would match harmless files", b.len()));
     }
     Ok(b)
 }
@@ -1612,7 +1614,7 @@ fn hash_is(path: &str, sha: &str) -> Result<(), String> {
     let mut f = crate::safefs::open_no_links(path, rustix::fs::OFlags::RDONLY, 0)?;
     let m = f.metadata().map_err(|e| goerr::path("stat", path, &e))?;
     if !m.is_file() {
-        return Err(format!("{path}: not a regular file"));
+        return Err(format!("{path}: this isn't a regular file"));
     }
     let mut h = sha2::Sha256::new();
     let mut n = 0usize;
@@ -1633,7 +1635,7 @@ fn hash_is(path: &str, sha: &str) -> Result<(), String> {
     }
     let got: String = h.finalize().iter().map(|x| format!("{x:02x}")).collect();
     if got != sha {
-        return Err(format!("{path} does not hash to its name (it hashes to {got}): not taken"));
+        return Err(format!("{path} doesn't hash to its name (it hashes to {got}): not taken"));
     }
     Ok(())
 }
@@ -1662,7 +1664,7 @@ impl Proof {
         let signed =
             |is: &dyn Fn(&crate::trust::Manifest, &str) -> bool| self.signed.as_ref().is_some_and(|m| from.iter().any(|path| is(m, path)));
         if signed(&|m, path| m.matches(path, &sha)) {
-            return Some("the owner signed exactly this content (trust list)".into());
+            return Some("you signed exactly this content (trust list)".into());
         }
         // (or he signed another content for that place, which goes back there)
         if from.iter().any(|path| self.watch.watches(path)) || signed(&|m, path| m.has(path)) {
@@ -1671,7 +1673,7 @@ impl Proof {
         let (seen, held) = (t(e, "seen_since"), t(e, "held_at"));
         if !seen.is_zero() && held.sub(&seen) >= MIN_AGE {
             return Some(format!(
-                "exactly this file was on the computer since {} (Heimdall's inventory)",
+                "exactly this file has been on your computer since {} (Heimdall's inventory)",
                 seen.local().format("2006-01-02 15:04")
             ));
         }
@@ -1923,7 +1925,7 @@ impl Limbo {
         };
         let b = match sample {
             Ok(b) => b,
-            Err(e) => return fail(a, "failed", format!("the sample could not be read: {e}")),
+            Err(e) => return fail(a, "failed", format!("the sample couldn't be read: {e}")),
         };
         let path = crate::gopath::join(&[&self.inbox, name]);
         if let Err(e) = crate::gopath::write_file(&path, &b, 0o600) {
@@ -1945,7 +1947,7 @@ impl Limbo {
         body.push_str(",\"timeout_seconds\":900}");
         let (status, rb) = match self.call("POST", "/v1/sample-runs", Some(&body)) {
             Ok(r) => r,
-            Err(e) => return fail(a, "unavailable", format!("Limbo does not answer: {e}")),
+            Err(e) => return fail(a, "unavailable", format!("Limbo isn't responding: {e}")),
         };
         let started = crate::gojson::parse_first(&rb[..rb.len().min(64 << 10)]).unwrap_or_default();
         let member = |v: &crate::gojson::Value, k: &str| match v {
@@ -2003,7 +2005,7 @@ impl Limbo {
             set(at, &mut a, "error", Val::Str(f[3].clone()));
             return a;
         }
-        fail(a, "timeout", "the analysis did not finish in time".into())
+        fail(a, "timeout", "the analysis didn't finish in time".into())
     }
 }
 
@@ -2041,7 +2043,7 @@ pub fn sinkhole_section(result: &crate::gojson::Value) -> String {
     }
     let more = lines.len().saturating_sub(32);
     lines.truncate(32);
-    let mut s = String::from("\n== the sinkhole: what the program tried to reach (guest data; nothing left this computer)\n");
+    let mut s = String::from("\n== the sinkhole: what the app tried to reach (guest data; nothing left your computer)\n");
     for l in lines {
         s.push_str(&l);
         s.push('\n');
@@ -2263,7 +2265,7 @@ mod tests {
         std::fs::hard_link(&f, &second).unwrap();
         let k = m.quarantine(None, &f);
         assert!(k.fate == Fate::Moved && !there(&f) && there(&second) && s(&k.entry, "status") == HELD);
-        assert_eq!(s(&k.entry, "left_in_place"), "the file had 1 more names (hard links), which were not removed");
+        assert_eq!(s(&k.entry, "left_in_place"), "the file had 1 more names (hard links), which weren't removed");
         // the same content again: at another path (kept with the entry), and where it was
         let k = m.quarantine(None, &second);
         assert!(k.fate == Fate::Moved && k.left.is_none() && !there(&second));
@@ -2629,7 +2631,7 @@ mod sinkhole_tests {
         );
         let v = crate::gojson::parse_first(body.as_bytes()).unwrap();
         let s = super::sinkhole_section(&v);
-        assert!(s.starts_with("\n== the sinkhole: what the program tried to reach (guest data"), "{s}");
+        assert!(s.starts_with("\n== the sinkhole: what the app tried to reach (guest data"), "{s}");
         assert!(s.contains("the name \"c2.example.test\" (A)\n"), "{s}");
         assert!(s.contains("\"203.0.113.9\", tcp port 443, TLS server name \"evil\\a.test\""), "a control character escaped: {s}");
         assert!(s.contains("... and 10 more\n") && s.contains("(12 more were counted but not recorded)"), "{s}");

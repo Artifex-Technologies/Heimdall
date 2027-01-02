@@ -118,39 +118,39 @@ Usage:
   heimdalld run  --config PATH      Run the monitoring daemon in the foreground.
   heimdalld scan --config PATH      Scan once, print findings, exit non-zero on any.
   heimdalld maintenance on --for 2h --reason "why" [--config PATH]
-                                    Open a maintenance window (root; at most 4h): routine alerts become info while it is open.
+                                    Open a maintenance window (sudo; at most 4h): routine alerts become info while it's open.
   heimdalld maintenance off|status [--config PATH]
   heimdalld origin [--config PATH] IP...
-                                    Where addresses belong (country, network), from the offline IP database.
+                                    Where addresses belong (country and network), from the offline IP database.
   heimdalld ipdb-check FILE...      Check downloaded IP database files (heimdall-intel-update runs this before using one).
   heimdalld intel-check list|tracker FILE | kernel ARCHIVE OUT [EXPLOITED]
                                     Check a downloaded threat list or security tracker file before it is used.
   heimdalld scan-files [--state FILE] [--exclude PATTERN]... [--max-mb N] PATH...
                                     Scan files for malware with ClamAV (must be installed). Prints one line per finding; exit 1 if
-                                    anything was found, 2 if ClamAV is missing or a file could not be scanned. Runs as the calling
+                                    anything was found, 2 if ClamAV is missing or a file couldn't be scanned. Runs as the calling
                                     user; with --state, unchanged files are skipped next time.
   heimdalld trust init|status|mode|sign|forget|restore|verify|watch ...
-                                    The signed list of files that decide how the AI agents behave (heimdalld trust for details).
+                                    The signed list of files that decide how AI agents behave (heimdalld trust for details).
   heimdalld immunity add|suspect|confirm|list|forget|check ...
-                                    Malware learned beyond ClamAV: fingerprints ClamAV loads, so every scan catches copies.
-  heimdalld kernel-check [--all]   Known holes in each installed kernel that a newer kernel fixes (offline, from the kernel's CVE list).
+                                    Malware that ClamAV doesn't detect by itself: ClamAV loads its fingerprints, so every scan finds copies.
+  heimdalld kernel-check [--all]   Known security flaws in each installed kernel that a newer kernel fixes (offline, from the kernel's CVE list).
   heimdalld contain status|now|emergency|release
-                                    Stop a compromised AI agent: unload the models, stop and lock Sarina; the last resort clears
-                                    the graphics card and restarts (heimdalld contain for details).
+                                    Stop a compromised AI agent: unload the models, and stop and lock Sarina; the last resort clears
+                                    the graphics card and restarts your computer (heimdalld contain for details).
   heimdalld mesh id|init|list|enroll|forget
-                                    Share alerts with Heimdall on your other computers (owner-enrolled keys, off by default).
+                                    Share alerts with Heimdall on your other computers (only ones you enroll; off by default).
   heimdalld grant status|approve|deny|tier|revoke|off
-                                    The one gate for an AI agent asking for more: hand-offs to other models, access tiers.
+                                    The one gate for an AI agent that asks for more: hand-offs to other models, and access tiers.
   heimdalld wifi-health [--speed] [--json]
                                     Why the Wi-Fi is slow: signal, a crowded channel, other devices, or a problem past the router
                                     (about 10 seconds; --speed adds a speed test).
   heimdalld lan scan|list|kind [--dir DIR] [MAC KIND|guess]
-                                    The devices on a trusted home network: maker, name, first and last seen (heimdall-lan-scan
-                                    runs the scan every 5 minutes; it does nothing on a network you have not trusted;
-                                    kind, as root, says what a device is when the guess is wrong).
+                                    The devices on a trusted home network: maker, name, and when they were first and last seen
+                                    (heimdall-lan-scan runs the scan every 5 minutes; it does nothing on a network you
+                                    haven't trusted; kind, with sudo, sets what a device is when the guess is wrong).
   heimdalld version                 Print the version and exit.
 
-See README.md and docs/ARCHITECTURE.md for configuration and design.
+For configuration and design, see README.md and docs/ARCHITECTURE.md.
 `)
 }
 
@@ -505,7 +505,7 @@ func cmdScan(args []string) int {
 		return 2
 	}
 	if cfg.AgentSessionDir == "" && cfg.LimboEventLog == "" && len(cfg.VaultDirs) == 0 {
-		fmt.Fprintln(os.Stderr, "heimdalld: none of agent_session_dir, limbo_event_log and vault_dirs is set in config; nothing to scan")
+		fmt.Fprintln(os.Stderr, "heimdalld: nothing to scan, because agent_session_dir, limbo_event_log, and vault_dirs aren't set in the config")
 		return 2
 	}
 
@@ -539,7 +539,7 @@ func cmdScan(args []string) int {
 		// in an audit a configured-yet-absent file must not read as a clean
 		// result -- usually it means a wrong path.
 		if _, statErr := os.Stat(cfg.LimboEventLog); os.IsNotExist(statErr) {
-			fmt.Fprintf(os.Stderr, "heimdalld: warning: limbo_event_log %s does not exist; nothing audited there\n", cfg.LimboEventLog)
+			fmt.Fprintf(os.Stderr, "heimdalld: warning: limbo_event_log %s doesn't exist; nothing was checked there\n", cfg.LimboEventLog)
 		}
 		lw := limbosource.NewWatcher(cfg.LimboEventLog, "", true)
 		limboEvents, err := lw.Poll()
@@ -551,7 +551,7 @@ func cmdScan(args []string) int {
 			eng.Handle(e)
 		}
 		if lw.Skipped > 0 {
-			fmt.Fprintf(os.Stderr, "heimdalld: %d unparseable line(s) in the Limbo event log\n", lw.Skipped)
+			fmt.Fprintf(os.Stderr, "heimdalld: %d line(s) in the Limbo event log couldn't be read\n", lw.Skipped)
 		}
 	}
 
@@ -681,7 +681,7 @@ func cmdMaintenance(args []string) int {
 		actor = os.Getenv("USER")
 	}
 	if os.Geteuid() != 0 {
-		fmt.Fprintln(os.Stderr, "heimdalld: only root can change the maintenance window (use sudo)")
+		fmt.Fprintln(os.Stderr, "heimdalld: only an administrator can change the maintenance window (use sudo)")
 		return 1
 	}
 	if len(cfg.MaintenanceActors) > 0 {
@@ -690,7 +690,7 @@ func cmdMaintenance(args []string) int {
 			ok = ok || a == actor
 		}
 		if !ok {
-			fmt.Fprintf(os.Stderr, "heimdalld: %q is not in maintenance_actors\n", actor)
+			fmt.Fprintf(os.Stderr, "heimdalld: %q isn't in maintenance_actors\n", actor)
 			return 1
 		}
 	}
@@ -722,10 +722,10 @@ func (l *listFlag) Set(v string) error { *l = append(*l, v); return nil }
 
 func cmdScanFiles(args []string) int {
 	fs := flag.NewFlagSet("scan-files", flag.ContinueOnError)
-	statePath := fs.String("state", "", "remember scanned files here (skips unchanged ones next time)")
+	statePath := fs.String("state", "", "remember scanned files here, so unchanged ones are skipped next time")
 	maxMB := fs.Int64("max-mb", 200, "skip files larger than this many MB (0 = no limit)")
 	var exclude listFlag
-	fs.Var(&exclude, "exclude", "a folder, file or glob that is never scanned (repeatable)")
+	fs.Var(&exclude, "exclude", "a folder, file, or glob that's never scanned (repeatable)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -735,7 +735,7 @@ func cmdScanFiles(args []string) int {
 	}
 	sc := scan.NewClamAV()
 	if !sc.Available() {
-		fmt.Fprintln(os.Stderr, "heimdalld scan-files: ClamAV is not installed (pacman -S clamav); nothing was scanned")
+		fmt.Fprintln(os.Stderr, "heimdalld scan-files: ClamAV isn't installed (pacman -S clamav), so nothing was scanned")
 		return 2
 	}
 	start := time.Now()
@@ -808,7 +808,7 @@ func runRemote(args []string) int {
 		return 2
 	}
 	if os.Geteuid() != 0 {
-		fmt.Fprintln(os.Stderr, "heimdalld remote: approving needs root (sudo)")
+		fmt.Fprintln(os.Stderr, "heimdalld remote: this needs an administrator (use sudo)")
 		return 1
 	}
 	var p *remoteaccess.Provider
@@ -818,11 +818,11 @@ func runRemote(args []string) int {
 		}
 	}
 	if p == nil {
-		fmt.Fprintln(os.Stderr, "heimdalld remote: no such tool (heimdalld remote list)")
+		fmt.Fprintln(os.Stderr, "heimdalld remote: Heimdall doesn't know that tool (heimdalld remote list)")
 		return 2
 	}
 	if args[0] == "approve" && !p.Approvable() {
-		fmt.Fprintf(os.Stderr, "heimdalld remote: %s is a command-and-control implant and can never be approved\n", p.Name)
+		fmt.Fprintf(os.Stderr, "heimdalld remote: %s is malware that lets an attacker control a computer, so it can never be approved\n", p.Name)
 		return 2
 	}
 	ids, err := remoteaccess.SetApproved(remoteApprovals.Path, p.ID, args[0] == "approve")

@@ -46,7 +46,7 @@ func (w *Watcher) Poll() ([]detect.Event, error) {
 			fix = "no fixed version yet"
 		}
 		events = append(events, detect.Event{Source: "host-packages", Time: now, Kind: "vulnerable_package",
-			Text: fmt.Sprintf("%s %s is installed and has a known %s vulnerability (%s, %s; %s)", f.Package, f.Installed,
+			Text: fmt.Sprintf("%s %s is installed and has a known security flaw rated %s (%s, %s; %s)", f.Package, f.Installed,
 				strings.ToLower(f.Group.Severity), f.Group.Name, strings.Join(f.Group.Issues, " "), fix),
 			Fields: map[string]string{"package": f.Package, "installed": f.Installed, "fixed": f.Group.Fixed, "severity": f.Group.Severity,
 				"advisory": f.Group.Name, "cves": strings.Join(f.Group.Issues, " "), "type": f.Group.Type, "no_fix": fmt.Sprint(f.NoFix)}})

@@ -74,7 +74,7 @@ fn key_file_string(v: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-const BLUETOOTH_FIX: &str = "put 'Privacy = device' on a line of its own under [General] in /etc/bluetooth/main.conf (add a [General] line first if there is none), then sudo systemctl restart bluetooth. A device paired before may need pairing again";
+const BLUETOOTH_FIX: &str = "put 'Privacy = device' on a line of its own under [General] in /etc/bluetooth/main.conf (add a [General] line first if there is none), then sudo systemctl restart bluetooth. You may need to pair your devices again";
 
 impl System {
     /// Whether the kernel has a Bluetooth adapter now (an "hciN" entry; "hciN:M" are its connections).
@@ -94,12 +94,12 @@ impl System {
         if self.first_file(&daemons).is_empty() {
             return Vec::new();
         }
-        let (mut state, mut level) = ("BlueZ is installed but Bluetooth does not start at boot".to_string(), "info");
+        let (mut state, mut level) = ("BlueZ is installed, but Bluetooth doesn't start at boot".to_string(), "info");
         let u = self.starts_at_boot(&["bluetooth.service", "bluetooth"]);
         if !u.is_empty() {
-            state = format!("Bluetooth starts at boot ({u}), no adapter now");
+            state = format!("Bluetooth starts at boot ({u}), but there's no adapter now");
             if self.bt_adapter() {
-                (state, level) = (format!("Bluetooth starts at boot ({u}) with an adapter"), "warning");
+                (state, level) = (format!("Bluetooth starts at boot ({u}), and there's an adapter"), "warning");
             }
         }
         let read = self.read_raw(BLUEZ_CONF);
@@ -109,9 +109,9 @@ impl System {
             }
             return vec![Gap {
                 id: "bluetooth-settings-unread".into(),
-                now: format!("{state}; Heimdall may not read {BLUEZ_CONF}"),
+                now: format!("{state}; Heimdall isn't allowed to read {BLUEZ_CONF}"),
                 level: "info".into(),
-                why: "could not be checked whether Bluetooth uses changing addresses; with a fixed one, anything nearby can record it and follow this computer from place to place".into(),
+                why: "Heimdall couldn't check whether Bluetooth changes its address. Anything nearby can record a fixed address and follow your computer from place to place".into(),
                 fix: format!("sudo grep -n Privacy {BLUEZ_CONF} (no 'Privacy = device' under [General] means a fixed address: {BLUETOOTH_FIX})"),
                 cve: String::new(),
             }];
@@ -119,23 +119,23 @@ impl System {
         let text = read.as_deref().unwrap_or_default();
         let (val, found, bad) = key_file(text, b"General", b"Privacy");
         let now = if read.is_err() {
-            format!("{state}: {BLUEZ_CONF} is missing, so Privacy is off (BlueZ's default)")
+            format!("{state}: {BLUEZ_CONF} is missing, so Privacy is off (the default)")
         } else if bad > 0 {
-            format!("{state}: line {bad} of {BLUEZ_CONF} is one BlueZ cannot read, so it uses none of the file and Privacy is off")
+            format!("{state}: BlueZ can't read line {bad} of {BLUEZ_CONF}, so it ignores the whole file and Privacy is off")
         } else if !found {
-            format!("{state}: Privacy is not set under [General] in {BLUEZ_CONF}, so it is off (BlueZ's default)")
+            format!("{state}: Privacy isn't set under [General] in {BLUEZ_CONF}, so it's off (the default)")
         } else {
             match key_file_string(val) {
                 Some(v) if PRIVACY_ON.contains(&v.as_slice()) => return Vec::new(),
                 Some(v) if v == b"off" => format!("{state}: Privacy = off in {BLUEZ_CONF}"),
-                _ => format!("{state}: Privacy in {BLUEZ_CONF} is not a value BlueZ knows (off, network, on, device, limited-network, limited-device), so it is off"),
+                _ => format!("{state}: Privacy in {BLUEZ_CONF} has a value that BlueZ doesn't know (off, network, on, device, limited-network, limited-device), so it's off"),
             }
         };
         vec![Gap {
             id: "bluetooth-privacy-off".into(),
             now,
             level: level.into(),
-            why: "Bluetooth Low Energy announces and connects with this computer's fixed address, which anything nearby can record to follow it from place to place; with Privacy on, the address changes every 15 minutes and only paired devices recognise it (classic Bluetooth keeps the fixed one while discoverable)".into(),
+            why: "Bluetooth Low Energy uses your computer's fixed address. Anything nearby can record it and follow your computer from place to place. With Privacy on, the address changes every 15 minutes and only paired devices recognize it (classic Bluetooth keeps the fixed one while your computer is discoverable)".into(),
             fix: BLUETOOTH_FIX.into(),
             cve: String::new(),
         }]

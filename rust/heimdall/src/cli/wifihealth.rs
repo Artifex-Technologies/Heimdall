@@ -17,7 +17,7 @@ pub fn main(args: &[String]) -> Option<i32> {
     let mut fs = FlagSet::new("wifi-health");
     fs.bool("speed", false, "also run a speed test (Cloudflare's public speed test; up to a few hundred MB)");
     fs.bool("json", false, "print the report as JSON");
-    fs.string("iface", "", "Wi-Fi interface (default: the one carrying the default route)");
+    fs.string("iface", "", "Wi-Fi interface (default: the one used for the default route)");
     fs.string("api", "127.0.0.1:8930", "Heimdall's API, for the number of devices on the network (empty: skip)");
     if fs.parse(args).is_err() {
         return Some(2);

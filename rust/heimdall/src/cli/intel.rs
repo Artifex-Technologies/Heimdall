@@ -30,12 +30,12 @@ pub fn origin(args: &[String]) -> Option<i32> {
     let mut r = ipintel::Resolver::new(&cfg.ip_databases);
     let mut threats = ipintel::Lists::new(&cfg.threat_list_dir);
     if !r.available() {
-        eprintln!("heimdalld: no IP database yet (run heimdall-intel-update); only private and reserved addresses can be named");
+        eprintln!("heimdalld: there's no IP database yet (run heimdall-intel-update). Only private and reserved addresses can be named");
     }
     let mut rc = 0;
     for a in fs.args() {
         let Some(ip) = crate::gonet::parse_ip(a) else {
-            eprintln!("{a}: not an IP address");
+            eprintln!("{a}: this isn't an IP address");
             rc = 1;
             continue;
         };
@@ -124,7 +124,7 @@ pub fn intel_check(args: &[String]) -> Option<i32> {
         if args.len() == 4 {
             match read_exploited(&args[3]) {
                 Ok(e) => exploited = e,
-                Err(e) => eprintln!("{}: {e} (the list is made without it)", args[3]),
+                Err(e) => eprintln!("{}: {e} (the list was made without it)", args[3]),
             }
         }
         let res = compact(&args[1], &exploited).and_then(|(json, n)| {
@@ -154,18 +154,18 @@ pub fn intel_check(args: &[String]) -> Option<i32> {
             "list" => (|| {
                 let l = parse_list("check", &b)?;
                 if l.entries < 10 {
-                    return Err("fewer than 10 entries: probably an error page, not a list".to_string());
+                    return Err("fewer than 10 entries: probably an error page instead of a list".to_string());
                 }
                 if args.len() == 3 {
                     if let Ok(pb) = std::fs::read(&args[2]) {
                         if let Ok(prev) = parse_list("last", &pb) {
                             let (pv, nv) = (prev.v4_addresses(), l.v4_addresses());
                             if nv > 2 * pv + 65536 {
-                                return Err(format!("covers {nv} IPv4 addresses, the last good copy {pv}: too big a change for an update"));
+                                return Err(format!("it covers {nv} IPv4 addresses, and the last good copy covers {pv}: that's too big a change for an update"));
                             }
                             if l.entries < prev.entries / 2 {
                                 return Err(format!(
-                                    "{} entries, the last good copy {}: too many gone for an update",
+                                    "it has {} entries, and the last good copy has {}: too many are missing for an update",
                                     l.entries, prev.entries
                                 ));
                             }
@@ -177,7 +177,7 @@ pub fn intel_check(args: &[String]) -> Option<i32> {
             })(),
             "tracker" => match crate::audit::pkg::load_tracker(&args[1]) {
                 Err(e) => {
-                    Err(go_json_error(&GROUPS, &b).map_or(e.to_string(), |g| format!("the security tracker file is not readable: {g}")))
+                    Err(go_json_error(&GROUPS, &b).map_or(e.to_string(), |g| format!("couldn't read the security tracker file: {g}")))
                 }
                 Ok(g) if g.len() < 100 => Err("fewer than 100 entries: not the full tracker".to_string()),
                 Ok(g) => {
@@ -501,7 +501,7 @@ fn compact(zip_path: &str, exploited: &BTreeSet<String>) -> Result<(String, usiz
 pub fn kernel_check(args: &[String]) -> Option<i32> {
     let mut fs = FlagSet::new("kernel-check");
     fs.string("list", "", "the kernel CVE list (default: kernel_vulns from the config)");
-    fs.bool("all", false, "every hole, not only the ten worst");
+    fs.bool("all", false, "every flaw, not just the ten worst");
     fs.string("modules", "/usr/lib/modules", "where the kernels are");
     if fs.parse(args).is_err() {
         return Some(2);
@@ -514,7 +514,7 @@ pub fn kernel_check(args: &[String]) -> Option<i32> {
         Ok(f) => f,
         Err(e) => {
             let e = std::fs::read(&list).ok().and_then(|b| go_json_error(&KFILE, &b)).unwrap_or(e.to_string());
-            eprintln!("heimdalld kernel-check: no kernel CVE list yet (heimdall-intel-update fetches it): {e}");
+            eprintln!("heimdalld kernel-check: there's no kernel CVE list yet (heimdall-intel-update downloads it): {e}");
             return Some(2);
         }
     };
@@ -524,13 +524,13 @@ pub fn kernel_check(args: &[String]) -> Option<i32> {
     for k in kernel::installed(&fs.get_str("modules")) {
         let (holes, fix) = kernel::check(&f, &k);
         if holes.is_empty() {
-            out += &format!("{k}: no known hole that an update fixes\n");
+            out += &format!("{k}: no known security flaws that an update fixes\n");
             continue;
         }
         bad += 1;
         let same = holes.iter().filter(|h| h.same_line).count();
         out += &format!(
-            "{k}: {} known hole(s): {same} fixed on its own line, the rest only in newer lines ({fix} or later fixes all; ! = exploited in the wild)\n",
+            "{k}: {} known security flaw(s): {same} fixed in its own kernel line, the rest only in newer lines ({fix} or later fixes all; ! = attackers are known to use it)\n",
             holes.len()
         );
         for (i, h) in holes.iter().enumerate() {

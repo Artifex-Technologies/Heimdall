@@ -1,5 +1,5 @@
 [Unit]
-Description=Heimdall -- someone signed in or out (the network before a sign-in)
+Description=Heimdall: turn networking on or off when someone signs in or logs out (network before sign-in)
 Documentation=file:///usr/share/doc/heimdall/NET_GATE.md
 
 [Path]

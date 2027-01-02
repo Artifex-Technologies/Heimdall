@@ -97,7 +97,7 @@ func (d *InboundDetector) Inspect(e Event) []Finding {
 	}
 	origin := k.origin
 	if origin == "" {
-		origin = "origin unknown"
+		origin = "unknown origin"
 	}
 	k.blocks = keep(k.blocks, since)
 	k.logins = keep(k.logins, since)
@@ -134,17 +134,17 @@ func (d *InboundDetector) Inspect(e Event) []Finding {
 		cmd := "sudo ufw insert 1 deny from " + src + " comment 'blocked after a Heimdall alert'"
 		f["block_command"], f["spoofable"] = cmd, "0"
 		f["attempts"] = fmt.Sprint(len(k.logins))
-		summary = fmt.Sprintf("%d failed %s logins in %s from %s (%s), as %s. This address completed a connection, so it is real. To block it: %s",
+		summary = fmt.Sprintf("%d failed %s logins in %s from %s (%s), as %s. The address completed a connection, so it's real. To block it: %s",
 			len(k.logins), e.Fields["service"], d.Window, src, origin, names(k.users), cmd)
 	case len(k.ports) >= d.ScanPorts:
 		sev = SeverityWarning
 		f["spoofable"], f["ports"] = "1", fmt.Sprint(len(k.ports))
-		summary = fmt.Sprintf("port scan: %s (%s) tried %d different ports in %s; the firewall stopped every one. These packets never completed a connection, so the address may be forged: blocking it is not needed and could block an innocent one",
+		summary = fmt.Sprintf("Port scan: %s (%s) tried %d different ports in %s. The firewall blocked all of them. The address may be forged because these packets never completed a connection, so you don't need to block it (you might block someone innocent)",
 			src, origin, len(k.ports), d.Window)
 	case len(k.blocks) >= d.BlockThreshold:
 		sev = SeverityInfo
 		f["spoofable"], f["attempts"] = "1", fmt.Sprint(len(k.blocks))
-		summary = fmt.Sprintf("the firewall blocked %s (%s) %d times in %s (port %s); nothing got through",
+		summary = fmt.Sprintf("The firewall blocked %s (%s) %d times in %s (port %s). Nothing got through",
 			src, origin, len(k.blocks), d.Window, portList(k.ports))
 	default:
 		return nil

@@ -19,15 +19,15 @@ func (d *WifiDetector) Inspect(e Event) []Finding {
 	switch f["verdict"] {
 	case "unsafe":
 		return []Finding{{DetectorID: d.ID(), Severity: SeverityCritical, Event: e, Summary: fmt.Sprintf(
-			"Wi-Fi %q is not safe: %s. Disconnect, or use a VPN for everything (Proton VPN) and do not sign in to anything without it", f["ssid"], f["reasons"])}}
+			"Wi-Fi %q isn't safe: %s. Disconnect, or use a VPN for everything (such as Proton VPN), and don't sign in to anything without it", f["ssid"], f["reasons"])}}
 	case "caution":
 		return []Finding{{DetectorID: d.ID(), Severity: SeverityWarning, Event: e, Summary: fmt.Sprintf(
-			"Wi-Fi %q needs care: %s. A VPN is a good idea here", f["ssid"], f["reasons"])}}
+			"Be careful on Wi-Fi %q: %s. It's a good idea to use a VPN here", f["ssid"], f["reasons"])}}
 	case "safe":
-		return []Finding{{DetectorID: d.ID(), Severity: SeverityInfo, Event: e, Summary: fmt.Sprintf("Wi-Fi %q checked: nothing wrong found", f["ssid"])}}
+		return []Finding{{DetectorID: d.ID(), Severity: SeverityInfo, Event: e, Summary: fmt.Sprintf("Wi-Fi %q was checked, and no problems were found", f["ssid"])}}
 	case "protected":
 		return []Finding{{DetectorID: d.ID(), Severity: SeverityInfo, Event: e, Summary: fmt.Sprintf(
-			"Wi-Fi %q is protected: other devices there can see this computer, but it does not announce itself, its firewall turns their connections away (it answers pings) and it uses its own hardware address", f["ssid"])}}
+			"Wi-Fi %q is protected. Other devices there can see your computer, but it doesn't announce itself, its firewall blocks their connections (it answers pings), and it uses a separate hardware address", f["ssid"])}}
 	}
 	return nil
 }

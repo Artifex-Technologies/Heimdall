@@ -171,7 +171,7 @@ fn what_is_laid_into_a_watched_folder_is_told_whatever_it_is() {
             "folder/link file_created [] hash".to_string(),
             format!("folder/out file_created [a link to {other}, a folder] -"),
             "folder/pipe file_created [a named pipe] -".into(),
-            "folder/process file_created [a link to /proc/self/cmdline, a file that cannot be read (it lies in /proc)] -".into(),
+            "folder/process file_created [a link to /proc/self/cmdline, a file that can't be read (it lies in /proc)] -".into(),
             "folder/socket file_created [a socket] -".into(),
             "folder/sub/dead file_created [a link to /nowhere/at/all, where nothing is] -".into(),
         ];
@@ -215,7 +215,7 @@ fn a_folder_that_is_none_any_more_is_told() {
             assert_eq!(said(&d, &got), ["folder/sub/three file_deleted [] -", "folder/two file_deleted [] -"]);
             let i = &got.issues[0];
             assert_eq!((got.issues.len(), i.code.as_str(), i.path.as_str()), (1, "fim_unreadable", d.at("folder").as_str()));
-            assert_eq!(i.detail, format!("it is {words}: what is in it is not watched, or not all of it"));
+            assert_eq!(i.detail, format!("it's {words}, so what's in it isn't watched, or not all of it"));
         }
         // the folder is back, with a file that was not in it before
         std::fs::remove_file(d.at("folder")).unwrap();
@@ -260,10 +260,10 @@ fn what_cannot_be_read_is_said_once() {
         }
         let got;
         (w, got) = look(w);
-        assert_eq!(said(&d, &got), ["one file_modified [a file that cannot be read (permission denied)] -"]);
+        assert_eq!(said(&d, &got), ["one file_modified [a file that can't be read (permission denied)] -"]);
         let i = &got.issues[0];
         assert_eq!((got.issues.len(), i.code.as_str(), i.path.as_str()), (1, "fim_unreadable", d.at("folder/sub").as_str()));
-        assert_eq!(i.detail, "it is a folder that cannot be read (permission denied): what is in it is not watched, or not all of it");
+        assert_eq!(i.detail, "it's a folder that can't be read (permission denied), so what's in it isn't watched, or not all of it");
         for again in [false, true] {
             let got;
             (w, got) = look(if again { d.watcher(behaviour) } else { w });
@@ -329,12 +329,11 @@ fn the_place_in_the_way_is_named() {
     let closed = close(&d.at("folder/sub"));
     let (mut w, got) = look(Watcher::new(&[format!("{long}/a/file"), d.at("folder/sub/a/file")], &d.at("fim.json")));
     let said: Vec<String> = got.issues.iter().map(|i| format!("{}: {}", i.path, i.detail)).collect();
-    let mut want = vec![format!(
-        "{long}: it is a place that cannot be looked at (file name too long): what is in it is not watched, or not all of it"
-    )];
+    let mut want =
+        vec![format!("{long}: it's a place that can't be checked (file name too long), so what's in it isn't watched, or not all of it")];
     if closed {
         let sub = d.at("folder/sub");
-        want.push(format!("{sub}: it is a folder that cannot be read (permission denied): what is in it is not watched, or not all of it"));
+        want.push(format!("{sub}: it's a folder that can't be read (permission denied), so what's in it isn't watched, or not all of it"));
     }
     assert_eq!(said, want);
     let got;
@@ -371,12 +370,12 @@ fn an_update_reports_nothing_anew() {
         assert_eq!((said(&d, &got), got.issues.len()), (vec!["folder/planted file_created [] hash".to_string()], 0), "{got:?}");
         assert_eq!(got.notes.len(), 1, "{got:?}");
         let note = &got.notes[0];
-        assert!(note.starts_with("the file watch takes as found: ") && note.contains("folder/link is a link to two"), "{note}");
+        assert!(note.starts_with("the file watch accepted these as they are: ") && note.contains("folder/link is a link to two"), "{note}");
         assert!(
             note.contains("folder/dead is a link to nowhere, where nothing is") && note.contains("folder/pipe is a named pipe"),
             "{note}"
         );
-        assert!(!closed || note.contains("folder/closed is a folder that cannot be read (permission denied)"), "{note}");
+        assert!(!closed || note.contains("folder/closed is a folder that can't be read (permission denied)"), "{note}");
         d.put("folder/link2", "-> two");
         let got;
         (w, got) = look(w);
@@ -414,7 +413,7 @@ fn a_file_that_a_program_has_for_itself_is_told_a_look_later() {
     let d = Dir::new("lease");
     let mut w = look(d.watcher(false)).0;
     let (changed, kept) =
-        ("one file_modified [] hash", "one file_modified [a file that cannot be read (resource temporarily unavailable)] -");
+        ("one file_modified [] hash", "one file_modified [a file that can't be read (resource temporarily unavailable)] -");
     // (held for so many looks, and what each of three says)
     for (held, says) in [(1, ["", changed, ""]), (2, ["", kept, changed])] {
         d.put("one", "changed again");
@@ -504,29 +503,29 @@ fn the_alert_says_what_is_there_now_and_nothing_approves_it() {
         v.sort();
         v
     };
-    let not_signed = "it decides how an AI agent behaves";
+    let not_signed = "It decides how an AI agent behaves";
     assert_eq!(
         alerts(1),
         [
-            format!("folder/link (a link to sub/three): new file without approval (it is not on the signed list); {not_signed}"),
-            format!("folder/pipe: new file without approval (what lies there is a named pipe: its content cannot be checked); {not_signed}"),
-            format!("folder/two: changed without approval (what lies there is a link to /nowhere, where nothing is: its content cannot be checked); {not_signed}"),
-            format!("one: changed without approval (what lies there is a folder: its content cannot be checked); {not_signed}"),
+            format!("folder/link (a link to sub/three): new file without approval (it isn't on the signed list). {not_signed}"),
+            format!("folder/pipe: new file without approval (it's now a named pipe, so its content can't be checked). {not_signed}"),
+            format!("folder/two: changed without approval (it's now a link to /nowhere, where nothing is, so its content can't be checked). {not_signed}"),
+            format!("one: changed without approval (it's now a folder, so its content can't be checked). {not_signed}"),
         ]
     );
     assert_eq!(
         alerts(0),
         [
-            "a new file appeared in a watched folder: folder/link (a link to sub/three)",
-            "a new file appeared in a watched folder: folder/pipe is a named pipe, so its content cannot be checked",
-            "watched file changed unexpectedly: folder/two is now a link to /nowhere, where nothing is, so its content cannot be checked any more",
-            "watched file changed unexpectedly: one is now a folder, so its content cannot be checked any more",
+            "A new file appeared in a watched folder: folder/link (a link to sub/three)",
+            "A new file appeared in a watched folder: folder/pipe is a named pipe, so its content can't be checked",
+            "A watched file changed unexpectedly: folder/two is now a link to /nowhere, where nothing is, so its content can't be checked anymore",
+            "A watched file changed unexpectedly: one is now a folder, so its content can't be checked anymore",
         ]
     );
     // the words for whoever is no expert
     let pipe = events.iter().find(|e| e.f("path").ends_with("pipe")).unwrap();
     let t = heimdall::explain::for_alert("file-integrity", &pipe.kind, "critical", &pipe.fields);
-    assert!(t.what.contains("is now a named pipe. Heimdall watches that place, and cannot check what it holds"), "{}", t.what);
+    assert!(t.what.contains("is now a named pipe. This place is watched, but its content can't be checked"), "{}", t.what);
 }
 
 /// A folder with more than a look goes through is told once too, and what was known of it before stays watched.

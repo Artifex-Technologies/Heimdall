@@ -223,9 +223,10 @@ fn libc_of(interp: &[u8]) -> &'static str {
     }
 }
 
-const SSH_FIX_KEYS: &str = "put 'PasswordAuthentication no' and 'KbdInteractiveAuthentication no' at the top of /etc/ssh/sshd_config (sshd keeps the first value it reads; a Match block that turns them on needs the same), check with sudo sshd -t, then sudo systemctl reload sshd. Copy your key over first (ssh-copy-id) so you are not locked out";
+const SSH_FIX_KEYS: &str = "put 'PasswordAuthentication no' and 'KbdInteractiveAuthentication no' at the top of /etc/ssh/sshd_config (sshd keeps the first value it reads; a Match block that turns them on needs the same), check with sudo sshd -t, then sudo systemctl reload sshd. Copy your key over first (ssh-copy-id) so you don't lock yourself out";
 
-const GUESS_WHY: &str = "anyone who reaches the server can keep guessing passwords, and a weak or reused one is then all that stands between them and a shell; keys cannot be guessed";
+const GUESS_WHY: &str =
+    "anyone who can reach the server can keep guessing passwords, and a weak or reused one gives them a shell. Keys can't be guessed";
 
 fn euid() -> u32 {
     rustix::process::geteuid().as_raw()
@@ -389,10 +390,10 @@ impl System {
                 if level == "warning" {
                     gaps.push(Gap {
                         id: "ssh-settings-unread".into(),
-                        now: format!("{state}; Heimdall may not read /etc/ssh/sshd_config"),
+                        now: format!("{state}; Heimdall isn't allowed to read /etc/ssh/sshd_config"),
                         level: "info".into(),
-                        why: "could not be checked whether it takes passwords; an SSH server that does can be guessed at by anyone who reaches it".into(),
-                        fix: format!("sudo sshd -T | grep -iE '^(passwordauthentication|kbdinteractiveauthentication|permitrootlogin|permitemptypasswords|usepam) ' (passwordauthentication yes means passwords are taken: {SSH_FIX_KEYS})"),
+                        why: "Heimdall couldn't check whether it accepts passwords. If it does, anyone who can reach it can guess them".into(),
+                        fix: format!("sudo sshd -T | grep -iE '^(passwordauthentication|kbdinteractiveauthentication|permitrootlogin|permitemptypasswords|usepam) ' (passwordauthentication yes means it accepts passwords: {SSH_FIX_KEYS})"),
                         cve: String::new(),
                     });
                 }
@@ -424,19 +425,19 @@ impl System {
                     cve: SSHOLE_CVE.into(),
                     level: if level == "warning" { "critical" } else { "info" }.into(),
                     now: format!("{state}: OpenSSH {ver} built on musl, {on}"),
-                    why: format!("this is the build SSHole ({SSHOLE_CVE}) is in: it takes an over-long password for a locked account (one whose stored password is \"*\"), so anyone who reaches the server may sign in as that account. OpenSSH 10.6p2 fixes it"),
-                    fix: format!("update OpenSSH to 10.6p2 or newer; until then turn password logins off: {SSH_FIX_KEYS}"),
+                    why: format!("this build has the SSHole flaw ({SSHOLE_CVE}). It accepts an overlong password for a locked account (one whose stored password is \"*\"), so anyone who can reach the server may be able to sign in as that account. OpenSSH 10.6p2 fixes it"),
+                    fix: format!("update OpenSSH to 10.6p2 or newer. Until then, turn off password logins: {SSH_FIX_KEYS}"),
                 });
             }
             if pw || kbd {
                 let mut why = GUESS_WHY.to_string();
                 if !sshole {
                     if pam {
-                        why += &format!(". Not open to SSHole ({SSHOLE_CVE}): it signs in through PAM");
+                        why += &format!(". Not affected by SSHole ({SSHOLE_CVE}): it signs in through PAM");
                     } else if libc == "glibc" {
-                        why += &format!(". Not open to SSHole ({SSHOLE_CVE}): it is built on glibc");
+                        why += &format!(". Not affected by SSHole ({SSHOLE_CVE}): it's built on glibc");
                     } else if !ver.is_empty() && libc == "musl" {
-                        why += &format!(". Not open to SSHole ({SSHOLE_CVE}): OpenSSH {ver} has the fix");
+                        why += &format!(". Not affected by SSHole ({SSHOLE_CVE}): OpenSSH {ver} has the fix");
                     }
                 }
                 gaps.push(Gap {
@@ -452,7 +453,7 @@ impl System {
                         id: "ssh-root-password".into(),
                         now: format!("{state} and lets root sign in with a password (PermitRootLogin yes)"),
                         level: level.into(),
-                        why: "root's password alone opens the whole computer to anyone who reaches the server".into(),
+                        why: "with root's password alone, anyone who can reach the server controls your whole computer".into(),
                         fix: "put 'PermitRootLogin prohibit-password' (or no) at the top of /etc/ssh/sshd_config, check with sudo sshd -t, then sudo systemctl reload sshd".into(),
                         cve: String::new(),
                     });
@@ -462,7 +463,7 @@ impl System {
                         id: "ssh-empty-passwords".into(),
                         now: format!("{state} and lets accounts with an empty password sign in (PermitEmptyPasswords yes)"),
                         level: level.into(),
-                        why: "an account without a password can be signed in to by anyone who reaches the server".into(),
+                        why: "anyone who can reach the server can sign in to an account without a password".into(),
                         fix: "put 'PermitEmptyPasswords no' at the top of /etc/ssh/sshd_config, check with sudo sshd -t, then sudo systemctl reload sshd".into(),
                         cve: String::new(),
                     });

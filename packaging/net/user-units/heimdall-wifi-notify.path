@@ -1,5 +1,5 @@
 [Unit]
-Description=Show Heimdall's verdict on a Wi-Fi network when it is checked
+Description=Heimdall: show the result when a Wi-Fi network is checked
 # only in a graphical session: a text-only login has nothing that shows a notification (HEI-110)
 PartOf=graphical-session.target
 # once when the session starts: a network was often joined, and checked, before the sign-in

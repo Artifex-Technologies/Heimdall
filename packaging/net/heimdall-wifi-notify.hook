@@ -10,6 +10,6 @@ Type = Path
 Target = usr/lib/systemd/user/heimdall-wifi-notify.path
 
 [Action]
-Description = Showing Heimdall's Wi-Fi notices in graphical sessions only...
+Description = Limiting Heimdall's Wi-Fi notifications to graphical sessions...
 When = PostTransaction
 Exec = /bin/sh -c '[ ! -L /etc/systemd/user/default.target.wants/heimdall-wifi-notify.path ] || systemctl --global reenable heimdall-wifi-notify.path'

@@ -1,5 +1,5 @@
 [Unit]
-Description=Heimdall -- give the monitor read access to Sarina's sessions when the folder appears
+Description=Heimdall: let the monitor read Sarina's sessions when their folder appears
 Documentation=https://github.com/Artifex-Technologies/Heimdall/blob/main/docs/ARCHITECTURE.md
 
 [Path]

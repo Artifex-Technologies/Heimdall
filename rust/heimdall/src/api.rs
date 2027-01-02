@@ -59,7 +59,7 @@ fn text(status: u16, msg: &str) -> Response {
 
 /// What an account is told that may not use the API.
 fn not_allowed() -> Response {
-    text(403, "forbidden: this account may not use Heimdall's API (api_users, api_groups)")
+    text(403, "forbidden: this account isn't allowed to use Heimdall's API (api_users, api_groups)")
 }
 
 fn json(body: String) -> Response {
@@ -508,11 +508,12 @@ impl Api {
                 json(b)
             }
             Err(immunity::NotAsked::Bad(why)) => text(400, why),
-            Err(immunity::NotAsked::TooMany) => {
-                text(429, &format!("{} requests of this account wait already: ask again when they are done", immunity::MAX_ASKED_BY_ONE))
-            }
+            Err(immunity::NotAsked::TooMany) => text(
+                429,
+                &format!("this account already has {} requests waiting. Try again when they're finished", immunity::MAX_ASKED_BY_ONE),
+            ),
             Err(immunity::NotAsked::Full) => {
-                text(503, &format!("{} requests wait already: ask again when they are done", immunity::MAX_ASKED))
+                text(503, &format!("{} requests are already waiting. Try again when they're finished", immunity::MAX_ASKED))
             }
             Err(immunity::NotAsked::Failed(e)) => text(500, &e),
         }
@@ -532,10 +533,10 @@ impl Api {
                 };
                 let dir = self.files.immunity_dir.as_deref().unwrap_or_default();
                 if !immunity::held_hashes(dir).contains(&q.sample) {
-                    return text(400, "sample_sha256 is not a sample Heimdall holds (GET /v1/quarantine)");
+                    return text(400, "sample_sha256 isn't a file in Heimdall's quarantine (GET /v1/quarantine)");
                 }
                 let Ok(_place) = self.files.drafting.0.take(Some(uid)) else {
-                    return text(503, "another draft is being checked; send it again in a moment");
+                    return text(503, "another draft is being checked. Try again in a moment");
                 };
                 let d = match rules.draft(&q.sample, &q.rule, &q.note, uid, Time::now()) {
                     Ok(d) => d,
@@ -553,7 +554,7 @@ impl Api {
                     ..Default::default()
                 };
                 let short: String = d.sample.chars().take(12).collect();
-                let summary = format!("a YARA rule ({}) was drafted for the held sample {short}; test it: {next}", d.name);
+                let summary = format!("A YARA rule ({}) was drafted for the file {short} in quarantine. To test it: {next}", d.name);
                 (self.alerts)(Alert::from_finding(&Finding::new("rule-draft", Severity::Info, summary, &ev)));
                 // Go writes a map[string]string: keys sorted
                 let mut b = String::new();
@@ -655,7 +656,7 @@ impl Api {
                     .map(|(k, v)| (k.to_string(), v))
                     .collect(),
                 };
-                let summary = format!("an AI agent asks for {what}; only you can allow it: {approve} (or deny)");
+                let summary = format!("An AI agent is asking for {what}. Only you can allow it: {approve} (or deny)");
                 (self.alerts)(Alert::from_finding(&Finding::new("grant-request", Severity::Warning, summary, &ev)));
                 let mut b = String::new();
                 let mut o = gojson::ObjectWriter::new(&mut b);

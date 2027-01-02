@@ -6,7 +6,7 @@
   <vendor>Heimdall</vendor>
   <action id="org.heimdall.wifi-aps">
     <description>Let a saved Wi-Fi network join through a new access point</description>
-    <message>Authentication is required to let a saved Wi-Fi network join through an access point it has not joined before</message>
+    <message>Authentication is required to let a saved Wi-Fi network join through an access point it hasn't joined before</message>
     <defaults>
       <allow_any>no</allow_any>
       <allow_inactive>no</allow_inactive>

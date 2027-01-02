@@ -44,7 +44,7 @@ func (s *Server) SetRules(r immunity.Rules, held func() []immunity.Entry, sink a
 				known = known || e.SHA256 == in.Sample
 			}
 			if !known {
-				http.Error(w, "sample_sha256 is not a sample Heimdall holds (GET /v1/quarantine)", http.StatusBadRequest)
+				http.Error(w, "sample_sha256 isn't a file in Heimdall's quarantine (GET /v1/quarantine)", http.StatusBadRequest)
 				return
 			}
 			uid, _ := PeerUID(req)
@@ -55,7 +55,7 @@ func (s *Server) SetRules(r immunity.Rules, held func() []immunity.Entry, sink a
 			}
 			if sink != nil {
 				_ = sink.Write(alert.FromFinding(detect.Finding{DetectorID: "rule-draft", Severity: detect.SeverityInfo,
-					Summary: "a YARA rule (" + d.Name + ") was drafted for the held sample " + d.SampleSHA[:12] + "; test it: sudo heimdalld immunity rule test " + d.ID,
+					Summary: "A YARA rule (" + d.Name + ") was drafted for the file " + d.SampleSHA[:12] + " in quarantine. To test it: sudo heimdalld immunity rule test " + d.ID,
 					Event: detect.Event{Source: "immunity", Kind: "rule_draft", Time: time.Now(),
 						Fields: map[string]string{"rule_id": d.ID, "rule": d.Name, "sample": d.SampleSHA, "uid": itoa(uid)}}}))
 			}

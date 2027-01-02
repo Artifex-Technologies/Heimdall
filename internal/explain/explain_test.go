@@ -16,12 +16,12 @@ func TestEveryDetectorIsExplained(t *testing.T) {
 			if x.What == "" || x.Serious == "" || x.Done == "" || x.Do == "" {
 				t.Errorf("%s/%s: empty part: %+v", id, sev, x)
 			}
-			if strings.HasPrefix(x.What, "Heimdall noticed something") {
+			if strings.HasPrefix(x.What, "There's an alert from Heimdall (") {
 				t.Errorf("%s fell through to the general text", id)
 			}
 		}
 	}
-	if !strings.HasPrefix(For("something-new", "", "info", nil).What, "Heimdall noticed something") {
+	if !strings.HasPrefix(For("something-new", "", "info", nil).What, "There's an alert from Heimdall (") {
 		t.Error("an unknown detector should still get words")
 	}
 }
@@ -47,7 +47,7 @@ func TestObservedValuesAreQuotedAndCleaned(t *testing.T) {
 // The guest network and exchange alerts say what happened for each reason, and never claim a restriction happened for certain.
 func TestLimboNetworkAndExchangeWords(t *testing.T) {
 	host := For("limbo-network", "", "critical", map[string]string{"guest": "lab", "reason": "host_probe"})
-	if !strings.Contains(host.What, "this computer itself") || !strings.Contains(host.What, "“lab”") || !strings.Contains(host.Done, "If automatic restriction is on") {
+	if !strings.Contains(host.What, "your computer itself") || !strings.Contains(host.What, "“lab”") || !strings.Contains(host.Done, "If automatic restriction is on") {
 		t.Errorf("host probe: %+v", host)
 	}
 	if v6 := For("limbo-network", "", "warning", map[string]string{"reason": "ipv6"}); strings.Contains(v6.Done, "quarantine") {
@@ -63,7 +63,7 @@ func TestLimboNetworkAndExchangeWords(t *testing.T) {
 	if do := For("limbo-exchange", "", "warning", map[string]string{"sha256": "x; rm -rf ~"}).Do; strings.Contains(do, "rm -rf") {
 		t.Errorf("observed text in a command: %q", do)
 	}
-	if fail := For("limbo-exchange", "", "info", map[string]string{"reason": "clamd down"}); !strings.Contains(fail.What, "could not be scanned") {
+	if fail := For("limbo-exchange", "", "info", map[string]string{"reason": "clamd down"}); !strings.Contains(fail.What, "couldn't be scanned") {
 		t.Errorf("fail: %+v", fail)
 	}
 }
@@ -120,5 +120,19 @@ func TestLANWatchWordsPerKind(t *testing.T) {
 	}
 	if x := For("lan-watch", "lan_device_changed", "critical", map[string]string{"was_name": "Printer", "other_ip": "192.0.2.5"}); !strings.Contains(x.What, "“Printer”") || !strings.Contains(x.Do, "192.0.2.5") {
 		t.Errorf("address taken: %+v", x)
+	}
+}
+
+// A network that was checked and is fine, and an eBPF program on an interface, have words of their own: they used to get
+// those of a network that exposes traffic and of a tool that turned up for the first time.
+func TestASafeNetworkAndAnInterfaceProgramHaveTheirOwnWords(t *testing.T) {
+	if x := For("wifi-safety", "wifi_check", "info", map[string]string{"ssid": "Home", "verdict": "safe"}); x.What != "The Wi-Fi network “Home” was checked, and nothing unsafe was found." || x.Do != "Nothing." {
+		t.Errorf("safe network: %+v", x)
+	}
+	if x := For("remote-access", "remote_access", "warning", map[string]string{"ra_kind": "kernel", "signal": "bpf-attach", "iface": "wlan0", "provider": "bpf:wlan0"}); !strings.Contains(x.What, "attached to the network interface wlan0") || !strings.Contains(x.Do, "sudo bpftool net show") {
+		t.Errorf("interface program: %+v", x)
+	}
+	if x := For("integration", "", "warning", map[string]string{"error_code": "sarina_auth", "remedy": "set the token"}); x.Do != "Set the token." {
+		t.Errorf("a remedy stands alone: %+v", x)
 	}
 }

@@ -13,13 +13,13 @@ use std::io::{BufRead, Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 
 const USAGE: &str = "usage:
-  heimdalld grant status                     the gate's state: access tier cap, approved hand-offs, open requests
+  heimdalld grant status                     the gate's state: access tier cap, approved hand-offs, and open requests
   sudo heimdalld grant approve ID [--for 1h] allow one request (a hand-off lasts --for, at most 24h)
   sudo heimdalld grant deny ID               refuse it
-  sudo heimdalld grant tier N                set the AI agent's access tier cap (0-3); switches the gate on
+  sudo heimdalld grant tier N                set the AI agent's access tier cap (0-3); turns the gate on
   sudo heimdalld grant revoke                end every approved hand-off now
-  sudo heimdalld grant off                   switch the gate off (the agent goes back to its own setting)
-Decisions are made by a person: root, at a terminal, never from a command an AI agent started (docs/GRANTS.md).";
+  sudo heimdalld grant off                   turn the gate off (the agent goes back to its own setting)
+Only a person can decide: with sudo, at a terminal, and never from a command an AI agent started (docs/GRANTS.md).";
 
 pub const DEFAULT_REQUESTS: &str = "/var/lib/heimdall/grant-requests.json";
 pub const DEFAULT_DECISIONS: &str = "/etc/heimdall/grants.json";
@@ -218,12 +218,12 @@ impl Store {
         let mut rs = self.pending()?;
         let idx = items(&rs).iter().rposition(|r| s(f(r, 0)) == id);
         let Some(idx) = idx else {
-            return Err(format!("no open request {} (heimdalld grant list)", crate::gotext::quote(id)));
+            return Err(format!("there's no open request {} (heimdalld grant list)", crate::gotext::quote(id)));
         };
         let r = items(&rs)[idx].clone();
         let (mut d, _, err) = self.load();
         if let Some(e) = err {
-            return Err(format!("{} is damaged, not changing it: {e}", self.decisions));
+            return Err(format!("{} is damaged, so it wasn't changed: {e}", self.decisions));
         }
         let mut dec = decision(s(f(&r, 0)), s(f(&r, 1)), s(f(&r, 2)), "denied", by, now.utc());
         if approve {
@@ -231,7 +231,7 @@ impl Store {
             match s(f(&r, 1)) {
                 "escalation" => {
                     if dur <= 0 || dur > MAX_ESCALATION_FOR {
-                        return Err(format!("an escalation is approved for at most {}", crate::gotext::duration(MAX_ESCALATION_FOR)));
+                        return Err(format!("a hand-off can be approved for at most {}", crate::gotext::duration(MAX_ESCALATION_FOR)));
                     }
                     let e = Val::Struct(vec![
                         Val::Str(s(f(&r, 0)).into()),
@@ -264,11 +264,11 @@ impl Store {
     /// Go's SetTier: the owner sets the cap directly (0-3).
     pub fn set_tier(&self, n: i64, by: &str, now: Time) -> Result<(), String> {
         if !(0..=3).contains(&n) {
-            return Err("the access tier is 0, 1, 2 or 3".into());
+            return Err("the access tier must be 0, 1, 2, or 3".into());
         }
         let (mut d, _, err) = self.load();
         if let Some(e) = err {
-            return Err(format!("{} is damaged, not changing it: {e}", self.decisions));
+            return Err(format!("{} is damaged, so it wasn't changed: {e}", self.decisions));
         }
         *f_mut(&mut d, 0) = Val::Ptr(Some(Box::new(Val::Int(n))));
         prune(&mut d, now);
@@ -379,12 +379,12 @@ pub const AGENT_ACCOUNTS: &[&str] = &["sarina"];
 /// no agent program or account among its ancestors (at most 64 of them, up to pid 1).
 pub fn guard(proc_root: &str, terminal: bool) -> Result<(), String> {
     if !terminal {
-        return Err("a decision is made by a person at a terminal (standard input is not one)".into());
+        return Err("only a person at a terminal can decide this (standard input isn't a terminal)".into());
     }
     let sudo = std::env::var("SUDO_USER").unwrap_or_default();
     for a in AGENT_ACCOUNTS {
         if sudo == *a {
-            return Err(format!("the account {a} asked through sudo: an agent never decides its own requests"));
+            return Err(format!("the account {a} asked through sudo: an AI agent can't decide about its own requests"));
         }
     }
     let agent_uids: Vec<String> = AGENT_ACCOUNTS.iter().filter_map(|a| lookup_uid(a)).collect();
@@ -403,11 +403,13 @@ pub(super) fn ancestors(proc_root: &str, agent_uids: &[String]) -> Result<(), St
         while i < 64 && pid > 1 {
             let (ppid, uids) = status(proc_root, pid)?;
             if uids.iter().any(|u| agent_uids.contains(u)) {
-                return Ok(format!("process {pid} runs as an agent account: an agent never decides its own requests"));
+                return Ok(format!("process {pid} runs as an agent's account: an AI agent can't decide about its own requests"));
             }
             let name = program(proc_root, pid);
             if AGENT_PROGRAMS.contains(&name.as_str()) {
-                return Ok(format!("this command was started (through process {pid}) by {name}: an agent never decides its own requests"));
+                return Ok(format!(
+                    "this command was started (through process {pid}) by {name}: an AI agent can't decide about its own requests"
+                ));
             }
             pid = ppid;
             i += 1;
@@ -417,7 +419,7 @@ pub(super) fn ancestors(proc_root: &str, agent_uids: &[String]) -> Result<(), St
     match refusal {
         Ok(none) if none.is_empty() => Ok(()),
         Ok(refusal) => Err(refusal),
-        Err(e) => Err(format!("cannot check who started this command ({e}); refusing")),
+        Err(e) => Err(format!("couldn't check who started this command ({e}), so nothing was decided")),
     }
 }
 
@@ -576,7 +578,7 @@ fn status_cmd(st: &Store) -> i32 {
         return 1;
     }
     if !on {
-        println!("gate: off (sudo heimdalld grant tier N switches it on)");
+        println!("gate: off (sudo heimdalld grant tier N turns it on)");
     } else {
         let tier = match f(&d, 0) {
             Val::Ptr(Some(n)) => int(n).to_string(),
@@ -600,7 +602,7 @@ fn status_cmd(st: &Store) -> i32 {
     let pending = match st.pending() {
         Ok(p) => p,
         Err(e) => {
-            println!("open requests: unreadable here ( {e} ); try with sudo");
+            println!("open requests: can't be read here ( {e} ); try with sudo");
             return 0;
         }
     };
@@ -629,7 +631,7 @@ fn run(args: &[String]) -> i32 {
         return 2;
     }
     if !rustix::process::geteuid().is_root() {
-        eprintln!("heimdalld grant: deciding needs root (sudo)");
+        eprintln!("heimdalld grant: only an administrator can decide this (use sudo)");
         return 1;
     }
     if let Err(e) = guard("/proc", stdin_is_terminal()) {
@@ -654,7 +656,7 @@ fn run(args: &[String]) -> i32 {
                 }
             };
             let Some(req) = items(&pending).iter().rev().find(|r| s(f(r, 0)) == id) else {
-                eprintln!("heimdalld grant: no open request {id} (heimdalld grant status)");
+                eprintln!("heimdalld grant: there's no open request {id} (heimdalld grant status)");
                 return 2;
             };
             print_request(req);
@@ -691,7 +693,7 @@ fn run(args: &[String]) -> i32 {
                 eprintln!("heimdalld grant: {e}");
                 return 1;
             }
-            println!("access tier cap: {n} (the agent uses the lower of this and its own setting)");
+            println!("access tier cap: {n} (the agent uses this or its own setting, whichever is lower)");
             0
         }
         "revoke" if pos.is_empty() => {
@@ -699,11 +701,11 @@ fn run(args: &[String]) -> i32 {
                 eprintln!("heimdalld grant: {e}");
                 return 1;
             }
-            println!("every approved hand-off ended");
+            println!("every approved hand-off has ended");
             0
         }
         "off" if pos.is_empty() => {
-            if !confirm("Switch the gate off? The AI agent then uses its own access setting and its own hand-off rules. Type yes: ") {
+            if !confirm("Turn off the gate? The AI agent will then use its own access setting and its own hand-off rules. Type yes: ") {
                 return 1;
             }
             if let Err(e) = std::fs::remove_file(&st.decisions) {
@@ -758,7 +760,7 @@ mod tests {
         });
         for who in ["grant", "mesh"] {
             let got = told.recv_timeout(std::time::Duration::from_secs(60)).unwrap_or_else(|_| panic!("{who}: it waits"));
-            let want = "cannot check who started this command (no answer within 5 seconds); refusing";
+            let want = "couldn't check who started this command (no answer within 5 seconds), so nothing was decided";
             assert_eq!(got, Err(want.into()), "{who}");
         }
         std::fs::remove_dir_all(&root).unwrap();

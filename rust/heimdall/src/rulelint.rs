@@ -13,7 +13,7 @@ use std::sync::OnceLock;
 /// Where heimdall-yara-check-git installs the checker (Go: DefaultYARACheck).
 pub const DEFAULT_YARA_CHECK: &str = "/usr/bin/heimdall-yara-check";
 /// The warning kept when the checker is installed but gave no verdict (Go: NoYARAVerdict).
-pub const NO_YARA_VERDICT: &str = "YARA-X: the check gave no verdict (heimdall-yara-check failed); judged without it";
+pub const NO_YARA_VERDICT: &str = "YARA-X gave no verdict (heimdall-yara-check failed), so the rule was judged without it";
 const YARA_ITEMS: usize = 20;
 const YARA_TEXT: usize = 300;
 
@@ -478,7 +478,7 @@ pub fn lint(text: &str) -> (String, Vec<String>) {
     if let Some(h) = rx().rule_name.find(&masked) {
         let h = h.as_bytes();
         if find(h, b"global").is_some() {
-            return ("ClamAV does not support global rules".into(), Vec::new());
+            return ("ClamAV doesn't support global rules".into(), Vec::new());
         }
         if find(h, b"private").is_some() {
             return ("a private rule never reports a match in ClamAV: drop \"private\"".into(), Vec::new());
@@ -502,13 +502,13 @@ pub fn lint(text: &str) -> (String, Vec<String>) {
     for s in &strs {
         for m in &s.mods {
             if matches!(m.as_slice(), b"xor" | b"base64" | b"base64wide" | b"private") {
-                return (format!("{}: ClamAV does not support the {} modifier", s.name, String::from_utf8_lossy(m)), Vec::new());
+                return (format!("{}: ClamAV doesn't support the {} modifier", s.name, String::from_utf8_lossy(m)), Vec::new());
             }
         }
         match s.kind {
             b't' if s.fixed.len() < 2 => return (format!("{}: ClamAV needs at least 2 bytes", s.name), Vec::new()),
-            b'h' if s.comment => return (format!("{}: ClamAV does not accept comments inside a hex string", s.name), Vec::new()),
-            b'h' if s.not => return (format!("{}: ClamAV does not accept ~ (not) in a hex string", s.name), Vec::new()),
+            b'h' if s.comment => return (format!("{}: ClamAV doesn't accept comments inside a hex string", s.name), Vec::new()),
+            b'h' if s.not => return (format!("{}: ClamAV doesn't accept ~ (not) in a hex string", s.name), Vec::new()),
             b'h' if s.longest < 2 || s.part_short => {
                 return (
                     format!("{}: ClamAV needs 2 fixed bytes in a row in a hex string, and in each part between jumps", s.name),
@@ -524,15 +524,15 @@ pub fn lint(text: &str) -> (String, Vec<String>) {
             _ => {}
         }
         if !used(cond, &s.name) {
-            return (format!("{} is not used by the condition (ClamAV refuses the rule)", s.name), Vec::new());
+            return (format!("{} isn't used by the condition (ClamAV refuses the rule)", s.name), Vec::new());
         }
     }
     if let Some(m) = rx().op.captures(cond) {
         // Go's %q of an ASCII word
-        return (format!("ClamAV does not support \"{}\" in a condition", String::from_utf8_lossy(&m[1])), Vec::new());
+        return (format!("ClamAV doesn't support \"{}\" in a condition", String::from_utf8_lossy(&m[1])), Vec::new());
     }
     if rx().length.is_match(cond) {
-        return ("ClamAV does not support match lengths (!a) in a condition".into(), Vec::new());
+        return ("ClamAV doesn't support match lengths (!a) in a condition".into(), Vec::new());
     }
 
     let mut warn = Vec::new();
@@ -582,7 +582,7 @@ pub fn lint(text: &str) -> (String, Vec<String>) {
             }
         }
         if !good {
-            warn.push("meta: attack is not a list of ATT&CK technique IDs (T1059 or T1059.004, comma-separated)".into());
+            warn.push("meta: attack isn't a list of ATT&CK technique IDs (T1059 or T1059.004, comma-separated)".into());
         }
     }
     (String::new(), warn)
@@ -736,7 +736,7 @@ pub fn judge(check: &str, text: &str) -> (Result<String, String>, Vec<String>) {
         Ok(Some(v)) => {
             warn.extend(v.warnings.iter().map(|w| format!("YARA-X: {w}")));
             if !v.ok {
-                return (Err(format!("YARA-X does not compile it: {}", v.errors.join("; "))), warn);
+                return (Err(format!("YARA-X doesn't compile it: {}", v.errors.join("; "))), warn);
             }
         }
         Ok(None) => {}

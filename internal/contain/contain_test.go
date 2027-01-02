@@ -118,7 +118,7 @@ func TestTheTriggerAsksOnlyForAgentThreatsWhenSwitchedOn(t *testing.T) {
 	req := filepath.Join(dir, "request.json")
 	sink := &memSink{}
 	tr := &Trigger{Next: sink, ConfigPath: cfg, RequestPath: req, MarkerPath: filepath.Join(dir, "contained")}
-	threat := alert.Alert{DetectorID: "file-integrity", Severity: detect.SeverityCritical, Summary: "/home/x/.sarina/skills/evil.md: new file without approval (not on the signed list); it decides how an AI agent behaves"}
+	threat := alert.Alert{DetectorID: "file-integrity", Severity: detect.SeverityCritical, Summary: "/home/x/.sarina/skills/evil.md: new file without approval (not on the signed list). It decides how an AI agent behaves"}
 	tr.Write(threat)
 	if _, err := os.Stat(req); err == nil {
 		t.Fatal("off by default: no request")

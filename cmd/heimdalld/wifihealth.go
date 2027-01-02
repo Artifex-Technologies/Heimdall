@@ -14,7 +14,7 @@ func cmdWifiHealth(args []string) int {
 	fs := flag.NewFlagSet("wifi-health", flag.ContinueOnError)
 	speed := fs.Bool("speed", false, "also run a speed test (Cloudflare's public speed test; up to a few hundred MB)")
 	asJSON := fs.Bool("json", false, "print the report as JSON")
-	iface := fs.String("iface", "", "Wi-Fi interface (default: the one carrying the default route)")
+	iface := fs.String("iface", "", "Wi-Fi interface (default: the one used for the default route)")
 	api := fs.String("api", "127.0.0.1:8930", "Heimdall's API, for the number of devices on the network (empty: skip)")
 	if err := fs.Parse(args); err != nil {
 		return 2

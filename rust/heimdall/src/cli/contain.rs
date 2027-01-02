@@ -16,15 +16,15 @@ use crate::contain;
 use std::time::{Duration, Instant};
 
 const USAGE: &str = "heimdalld contain: stop a compromised AI agent (see docs/CONTAIN.md)
-  heimdalld contain status                    is Sarina contained, and what may Heimdall do by itself
+  heimdalld contain status                    is Sarina contained, and what can Heimdall do by itself
   heimdalld contain now [--reason R] [--escalate]
-                                              unload the models, stop Sarina and lock her out (root); --escalate: the
-                                              emergency step follows when that did not hold after a minute
-  heimdalld contain emergency --yes           the last resort (root): restore the approved files, kill everything on the
-                                              graphics card (games and the desktop too), reset the card, restart
-  heimdalld contain evidence                  the saved evidence folders (root): what ran, connections, logs, sessions,
-                                              copies of the unapproved files
-  heimdalld contain release                   restore the approved files and lift the lock (root)
+                                              unload the models, stop Sarina, and lock her out (sudo); --escalate: the
+                                              emergency step follows if she isn't contained after a minute
+  heimdalld contain emergency --yes           the last resort (sudo): restore the approved files, close everything on the
+                                              graphics card (games and the desktop too), reset the card, and restart
+  heimdalld contain evidence                  the saved evidence folders (sudo): what ran, connections, logs, sessions,
+                                              and copies of the unapproved files
+  heimdalld contain release                   restore the approved files and remove the lock (sudo)
 ";
 
 /// The lock's path: Go's, or HEIMDALL_CONTAIN_MARKER (Go's tests use it; it also skips the root check there).
@@ -59,7 +59,7 @@ pub fn main(args: &[String]) -> Option<i32> {
             {
                 Ok(n) => n,
                 Err(_) => {
-                    println!("no evidence saved (or not readable without sudo)");
+                    println!("no evidence has been saved (or you need sudo to read it)");
                     return Some(0);
                 }
             };
@@ -135,7 +135,7 @@ fn act(sub: &str, args: &[String]) -> i32 {
     let test = std::env::var("HEIMDALL_CONTAIN_MARKER").is_ok_and(|v| !v.is_empty());
     let need_root = || {
         if !rustix::process::geteuid().is_root() && !test {
-            eprintln!("heimdalld contain: this needs root (sudo)");
+            eprintln!("heimdalld contain: this needs an administrator (use sudo)");
             return false;
         }
         true
@@ -150,8 +150,8 @@ fn act(sub: &str, args: &[String]) -> i32 {
     match sub {
         "now" => {
             let mut fs = FlagSet::new("contain now");
-            fs.string("reason", "contained by the owner", "why (kept in the lock)");
-            fs.bool("escalate", false, "when containment does not hold after a minute, go on to the emergency step");
+            fs.string("reason", "you asked for it", "why (saved with the lock)");
+            fs.bool("escalate", false, "if Sarina isn't contained after a minute, continue with the emergency step");
             if fs.parse(args).is_err() || !need_root() {
                 return 2;
             }
@@ -165,14 +165,14 @@ fn act(sub: &str, args: &[String]) -> i32 {
         }
         "emergency" => {
             let mut fs = FlagSet::new("contain emergency");
-            fs.bool("yes", false, "really: this kills the desktop and every game and restarts the computer");
-            fs.string("reason", "emergency started by the owner", "why (kept in the lock)");
+            fs.bool("yes", false, "really do it: this closes the desktop and every game without saving, and restarts your computer");
+            fs.string("reason", "you asked for the emergency step", "why (saved with the lock)");
             if fs.parse(args).is_err() || !need_root() {
                 return 2;
             }
             if !fs.get_bool("yes") {
                 eprintln!(
-                    "heimdalld contain emergency: this kills the desktop and every program on the graphics card, resets the card and restarts; add --yes"
+                    "heimdalld contain emergency: this closes the desktop and every app that uses the graphics card without saving, resets the card, and restarts your computer. To do it, add --yes"
                 );
                 return 2;
             }
@@ -252,7 +252,7 @@ fn lock() -> Lock {
 fn another_begun(before: Lock) -> Result<(), String> {
     let now = lock();
     if now.is_some() && now != before {
-        return Err("another containment has begun meanwhile, so the lock stays; run the release again when it is over".into());
+        return Err("another containment has started, so the lock stays. Run the release again when it's finished".into());
     }
     Ok(())
 }
@@ -339,15 +339,15 @@ fn release(test: bool, root: bool) -> i32 {
     let (imm, before) = (Store::default_store(), lock());
     // (two releases at once are in each other's way, and one of them can have done it all)
     let and = |and: &str| match lock() {
-        None if before.is_some() => "but another release has lifted the lock".into(),
+        None if before.is_some() => "but another release has already lifted the lock".into(),
         None => "and there is no lock".into(),
         _ => format!("{and}the lock stays"),
     };
     if let Err(e) = held_go_back(&imm, before) {
-        return stays(&format!("what is held cannot be read, so nothing is put back {}: {e}", and("and ")));
+        return stays(&format!("couldn't read what's in quarantine, so nothing was put back {}: {e}", and("and ")));
     }
     match restore_approved(&imm, true, &|| another_begun(before)) {
-        Ok(Err(e)) => println!("{}, so nothing to restore", crate::gotext::escaped(&no_list(&e))),
+        Ok(Err(e)) => println!("{}, so there's nothing to restore", crate::gotext::escaped(&no_list(&e))),
         Ok(Ok(done)) => {
             for r in &done.back {
                 say(&format!("restored {} (it was {})", r.path, r.why));
@@ -359,16 +359,16 @@ fn release(test: bool, root: bool) -> i32 {
                 return stays(&e);
             }
             if let Some(e) = done.trouble {
-                return stays(&format!("restoring failed, {}: {e}", and("")));
+                return stays(&format!("couldn't restore everything, {}: {e}", and("")));
             }
             // (a held program that is not there does nothing; Sarina without a file that decides how she behaves may do more)
             let watch = crate::trust::Store::new(crate::trust::DEFAULT_DIR).watch();
             let wrong = |l: &&crate::trust::Left| l.there || watch.watches(&l.path);
             if let Some(l) = done.left.iter().find(wrong) {
-                return stays(&format!("{} is not as approved, {}; run the release again when it is", l.path, and("so ")));
+                return stays(&format!("{} isn't as you approved it, {}. Run the release again when it is", l.path, and("so ")));
             }
         }
-        Err(e) => return stays(&format!("what is held cannot be read, {}: {e}", and("so "))),
+        Err(e) => return stays(&format!("couldn't read what's in quarantine, {}: {e}", and("so "))),
     }
     if let Err(e) = lift(before) {
         return stays(&e);
@@ -381,7 +381,7 @@ fn release(test: bool, root: bool) -> i32 {
             .stderr(std::process::Stdio::null())
             .status();
     }
-    println!("released: Sarina may start again");
+    println!("released: Sarina can start again");
     0
 }
 
@@ -389,7 +389,7 @@ fn release(test: bool, root: bool) -> i32 {
 fn no_list(why: &str) -> String {
     let there = |name: &str| std::fs::symlink_metadata(format!("{}/{name}", crate::trust::DEFAULT_DIR)).is_ok();
     if there("manifest.json") {
-        format!("the signed list cannot be used ({why})")
+        format!("the signed list can't be used ({why})")
     } else {
         "no signed list (heimdalld trust init)".into()
     }

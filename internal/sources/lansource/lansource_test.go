@@ -30,7 +30,7 @@ func TestNewDevicesBecomeWarnings(t *testing.T) {
 	if len(f) != 1 || f[0].Severity != detect.SeverityWarning || !strings.Contains(f[0].Summary, `"Home": TV, made by Samsung Electronics, at 192.168.1.20`) {
 		t.Fatalf("%+v", f)
 	}
-	if f := d.Inspect(ev[1]); len(f) != 1 || !strings.Contains(f[0].Summary, "a device, using a private address") {
+	if f := d.Inspect(ev[1]); len(f) != 1 || !strings.Contains(f[0].Summary, "unknown name, using a private address") {
 		t.Fatalf("%+v", f)
 	}
 	if ev, _ := w.Poll(); len(ev) != 0 {

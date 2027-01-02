@@ -1,5 +1,5 @@
 [Unit]
-Description=Heimdall's daily inventory of programs outside the packages
+Description=Heimdall: take inventory of the programs outside the packages daily
 
 [Timer]
 OnBootSec=10min

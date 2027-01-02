@@ -50,13 +50,13 @@ func TestFootholds(t *testing.T) {
 		got = append(got, e.Fields["place"]+" "+e.Fields["why"]+" "+e.Fields["provider"]+" | "+e.Text)
 	}
 	want := []string{
-		"cron temporary  | /etc/cron.d/clean (a cron job) points at /var/tmp/clean.sh",
-		"preload preload  | /etc/ld.so.preload makes every program load /usr/lib/libcheck.so",
-		"service tool ngrok | /etc/systemd/system/getty@.service.d/override.conf (a service) points at /usr/bin/ngrok (ngrok)",
-		"service temporary  | /etc/systemd/system/update-helper.service (a service) points at /tmp/.x/upd",
-		"service hidden  | /etc/systemd/user/sync.service (a service) points at /home/u/.cache/sync/agent",
-		"autostart temporary  | /etc/xdg/autostart/helper.desktop (an autostart entry) points at /dev/shm/helper",
-		"pth temporary  | /usr/lib/python3.14/site-packages/zz.pth (a Python startup file) points at /run/user/0/p",
+		"cron temporary  | /etc/cron.d/clean (a cron job) points to /var/tmp/clean.sh",
+		"preload preload  | /etc/ld.so.preload makes every app load /usr/lib/libcheck.so",
+		"service tool ngrok | /etc/systemd/system/getty@.service.d/override.conf (a service) points to /usr/bin/ngrok (ngrok)",
+		"service temporary  | /etc/systemd/system/update-helper.service (a service) points to /tmp/.x/upd",
+		"service hidden  | /etc/systemd/user/sync.service (a service) points to /home/u/.cache/sync/agent",
+		"autostart temporary  | /etc/xdg/autostart/helper.desktop (an autostart entry) points to /dev/shm/helper",
+		"pth temporary  | /usr/lib/python3.14/site-packages/zz.pth (a Python startup file) points to /run/user/0/p",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

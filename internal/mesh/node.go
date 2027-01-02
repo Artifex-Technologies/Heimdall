@@ -178,7 +178,7 @@ func (n *Node) Start(ctx context.Context) error {
 	}
 	host, _, err := net.SplitHostPort(n.Listen)
 	if err != nil || net.ParseIP(host) == nil || net.ParseIP(host).IsUnspecified() {
-		return errors.New("mesh_listen must be one IP address and port of this computer (not 0.0.0.0 or ::), e.g. the address on your own WireGuard or LAN interface")
+		return errors.New("mesh_listen must be one IP address and port of your computer (not 0.0.0.0 or ::), for example the address of its WireGuard or LAN interface")
 	}
 	ln, err := net.Listen("tcp", n.Listen)
 	if err != nil {

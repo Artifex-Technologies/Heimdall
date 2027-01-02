@@ -1,5 +1,5 @@
 [Unit]
-Description=Heimdall -- no network before a sign-in, when that is the setting
+Description=Heimdall: no network before someone signs in, if that's the setting
 Documentation=file:///usr/share/doc/heimdall/NET_GATE.md
 # Before NetworkManager reads its state file. It needs the disks and nothing else of the boot, so it waits for nothing.
 DefaultDependencies=no

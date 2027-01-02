@@ -82,7 +82,7 @@ func (w *Watcher) Poll() ([]detect.Event, error) {
 		events = append(events, detect.Event{Source: "host-wifi", Time: t, Kind: "wifi_check",
 			Text: fmt.Sprintf("Wi-Fi network %q: %s", ssid, res.Verdict),
 			Fields: map[string]string{"ssid": ssid, "bssid": res.BSSID, "security": sanitize(res.Security), "verdict": res.Verdict,
-				"reasons": sanitize(strings.Join(reasons, " | ")), "problems": strconv.Itoa(len(reasons))}})
+				"reasons": sanitize(strings.Join(reasons, "; ")), "problems": strconv.Itoa(len(reasons))}})
 	}
 	if err := os.WriteFile(w.OffsetPath, []byte(strconv.FormatInt(off, 10)), 0o600); err != nil {
 		return events, err

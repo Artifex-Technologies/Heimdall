@@ -49,7 +49,7 @@ func (d *FileIntegrityDetector) Inspect(e Event) []Finding {
 				Summary: fmt.Sprintf("%s: %s, approved (it matches the signed list)", e.Fields["path"], verb(e.Kind)), Event: e}}
 		case "unsigned":
 			return []Finding{{DetectorID: d.ID(), Severity: SeverityCritical,
-				Summary: fmt.Sprintf("%s: %s without approval (%s); it decides how an AI agent behaves", e.Fields["path"], verb(e.Kind), why), Event: e, Firm: true}}
+				Summary: fmt.Sprintf("%s: %s without approval (%s). It decides how an AI agent behaves", e.Fields["path"], verb(e.Kind), why), Event: e, Firm: true}}
 		}
 	}
 	switch e.Kind {
@@ -57,11 +57,11 @@ func (d *FileIntegrityDetector) Inspect(e Event) []Finding {
 		if d.verify != nil {
 			if pkg, sha, owned := d.verify.Expected(e.Fields["path"]); owned && sha != "" && sha == e.Fields["new_hash"] {
 				return []Finding{{DetectorID: d.ID(), Severity: SeverityInfo,
-					Summary: fmt.Sprintf("a new file in a watched folder, installed by package %s: %s", pkg, e.Fields["path"]), Event: e}}
+					Summary: fmt.Sprintf("A new file in a watched folder, installed by package %s: %s", pkg, e.Fields["path"]), Event: e}}
 			}
 		}
 		return []Finding{{DetectorID: d.ID(), Severity: SeverityCritical,
-			Summary: fmt.Sprintf("a new file appeared in a watched folder: %s", e.Fields["path"]), Event: e}}
+			Summary: fmt.Sprintf("A new file appeared in a watched folder: %s", e.Fields["path"]), Event: e}}
 	case "file_modified":
 		if d.verify != nil {
 			if pkg, sha, owned := d.verify.Expected(e.Fields["path"]); owned {
@@ -71,21 +71,21 @@ func (d *FileIntegrityDetector) Inspect(e Event) []Finding {
 				}
 				if sha != "" {
 					return []Finding{{DetectorID: d.ID(), Severity: SeverityCritical,
-						Summary: fmt.Sprintf("%s differs from what package %s shipped (not a package update)", e.Fields["path"], pkg), Event: e}}
+						Summary: fmt.Sprintf("%s is different from what package %s installed, and it wasn't a package update", e.Fields["path"], pkg), Event: e}}
 				}
 			}
 		}
 		return []Finding{{
 			DetectorID: d.ID(),
 			Severity:   SeverityCritical,
-			Summary:    fmt.Sprintf("watched file changed unexpectedly: %s", e.Fields["path"]),
+			Summary:    fmt.Sprintf("A watched file changed unexpectedly: %s", e.Fields["path"]),
 			Event:      e,
 		}}
 	case "file_deleted":
 		return []Finding{{
 			DetectorID: d.ID(),
 			Severity:   SeverityCritical,
-			Summary:    fmt.Sprintf("watched file was deleted: %s", e.Fields["path"]),
+			Summary:    fmt.Sprintf("A watched file was deleted: %s", e.Fields["path"]),
 			Event:      e,
 		}}
 	default:

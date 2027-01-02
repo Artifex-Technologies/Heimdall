@@ -1,5 +1,5 @@
 [Unit]
-Description=Heimdall -- ClamAV's signatures arrived or changed: packages waiting for them are scanned
+Description=Heimdall: scan the packages that wait for ClamAV's signatures when those arrive or change
 Documentation=https://github.com/Artifex-Technologies/Heimdall/blob/main/docs/IMMUNITY.md
 # on exactly when the package scan is: the package links this into heimdall-pkgscan.path's wants (so an upgrade gets it too,
 # where heimdall-enable-defaults never runs again), and it stops with that unit

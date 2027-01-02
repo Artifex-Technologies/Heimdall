@@ -28,9 +28,9 @@ const PROBES: usize = 4;
 const GUARD_WAIT: usize = 45;
 /// The protections heimdall-wifi-guard checked that make other devices seeing this computer a covered exposure.
 const COVERING: [(&str, &str); 3] = [
-    ("firewall", "the firewall turning connections away"),
-    ("not_announcing", "not announcing this computer"),
-    ("own_address", "its own hardware address here (from the next connection on)"),
+    ("firewall", "the firewall blocking connections"),
+    ("not_announcing", "not announcing your computer"),
+    ("own_address", "a separate hardware address here (from the next connection on)"),
 ];
 const GUARD_STATE: &str = "/run/heimdall-wifi-guard/state.json";
 const TRUSTED: &str = "/etc/heimdall/wifi-trusted.json";
@@ -272,16 +272,16 @@ impl Check {
             "open" => self.r.add(
                 "encryption",
                 "warn",
-                "open network: anything not encrypted by the site itself (plain web pages, some apps) can be read by anyone nearby",
+                "this is an open network. Anyone nearby can read anything that the site or app doesn't encrypt itself (plain web pages and some apps)",
             ),
-            "wep" => self.r.add("encryption", "bad", "WEP encryption is broken and can be cracked in minutes"),
+            "wep" => self.r.add("encryption", "bad", "this network uses WEP, which is broken and can be cracked in minutes"),
             _ => self.r.add("encryption", "ok", &format!("encrypted ({})", me.security)),
         }
         if nets.iter().any(|n| n.ssid == me.ssid && !n.ssid.is_empty() && security_class(&n.security) != cls) {
             self.r.add(
                 "evil twin",
                 "bad",
-                &format!("another network with the same name ({}) but different security is nearby: someone may be imitating it", me.ssid),
+                &format!("another network with the same name ({}) but different security is nearby. Someone may be imitating it", me.ssid),
             );
         } else {
             self.r.add("evil twin", "ok", "no copy of this network with different security nearby");
@@ -340,7 +340,7 @@ impl Check {
             }
         }
         if mac.is_empty() {
-            self.r.add("router", "skip", "the router's hardware address is not known yet");
+            self.r.add("router", "skip", "the router's hardware address isn't known yet");
             return Ok((dev, String::new()));
         }
         let mut others: Vec<Val> = Vec::new();
@@ -364,7 +364,7 @@ impl Check {
                 "router",
                 "bad",
                 &format!(
-                    "another address ({}) answers with the router's hardware address: a sign of ARP spoofing (someone placing themselves between you and the router)",
+                    "another address ({}) uses the router's hardware address. That's a sign of ARP spoofing (someone getting between you and the router)",
                     shown.join(", ")
                 ),
             );
@@ -377,7 +377,7 @@ impl Check {
                 self.r.add(
                     "router",
                     "ok",
-                    "the router's hardware address changed to one its device made up (phone hotspots do this when they restart); this trusted network is recognized by its password",
+                    "the router now uses a hardware address that its device made up (phone hotspots do this when they restart). This trusted network is recognized by its password",
                 );
             } else {
                 let hint = if locally_administered(&mac) { " (phone hotspots change it when they restart)" } else { "" };
@@ -385,7 +385,7 @@ impl Check {
                     "router",
                     "warn",
                     &format!(
-                        "the router's hardware address is different from the last time on this network ({}): it may have been replaced, or someone is imitating it{hint}",
+                        "the router's hardware address is different from last time on this network ({}). The router may have been replaced, or someone is imitating it{hint}",
                         me.ssid
                     ),
                 );
@@ -428,9 +428,9 @@ impl Check {
             Ok(_) => self.r.add(
                 "dns: missing names",
                 "warn",
-                "this network's DNS invents answers for names that do not exist (it rewrites DNS; common on hotel and café networks, and a way to redirect you)",
+                "this network's DNS makes up answers for names that don't exist (it rewrites DNS). That's common on hotel and café networks, and it can send you to the wrong place",
             ),
-            Err(e) if e.kind == "gaierror" => self.r.add("dns: missing names", "ok", "names that do not exist are reported as missing"),
+            Err(e) if e.kind == "gaierror" => self.r.add("dns: missing names", "ok", "names that don't exist are reported as missing"),
             Err(e) => return Err(e),
         }
         // well-known names must point into their owners' networks
@@ -448,7 +448,7 @@ impl Check {
         let ips: Vec<String> = answers.iter().flat_map(|(_, v)| v.iter().cloned()).collect();
         let org = if ips.is_empty() { Vec::new() } else { self.origins(&ips)? };
         if !ips.is_empty() && !org.iter().any(|(_, (a, _))| !a.is_empty()) {
-            self.r.add("dns: well-known names", "skip", "no IP database yet to check addresses against (heimdall-intel-update)");
+            self.r.add("dns: well-known names", "skip", "there's no IP database yet to check addresses with (heimdall-intel-update)");
             return Ok(());
         }
         // every distinct answer outside the name's own network is asked for the name's certificate (at most PROBES a name);
@@ -468,23 +468,23 @@ impl Check {
                 };
                 let said = format!("{name} -> {ip} ({place})");
                 if this_computer(ip) {
-                    wrong.push(format!("{said}, this computer itself"));
+                    wrong.push(format!("{said}, your computer itself"));
                     continue;
                 }
                 if asked >= PROBES {
-                    unsure.push(format!("{said}, not asked (more than {PROBES} such answers)"));
+                    unsure.push(format!("{said}, not checked (more than {PROBES} such answers)"));
                     continue;
                 }
                 if self.start.elapsed().as_secs_f64() > self.limit as f64 / 2.0 {
-                    unsure.push(format!("{said}, not asked (the check is short of time)"));
+                    unsure.push(format!("{said}, not checked (the check is short of time)"));
                     continue;
                 }
                 asked += 1;
                 match net::tls_probe_at(ip, name) {
                     "ok" => confirmed.push(said),
-                    "cert" => wrong.push(format!("{said}, whose certificate this computer does not trust")),
-                    _ if local => wrong.push(format!("{said}, which does not show the site's certificate")),
-                    _ => unsure.push(format!("{said}, which did not answer a secure connection")),
+                    "cert" => wrong.push(format!("{said}, whose certificate your computer doesn't trust")),
+                    _ if local => wrong.push(format!("{said}, which doesn't show the site's certificate")),
+                    _ => unsure.push(format!("{said}, which didn't answer a secure connection")),
                 }
             }
         }
@@ -493,27 +493,27 @@ impl Check {
             self.r.add(
                 "dns: well-known names",
                 "bad",
-                &format!("well-known sites resolve to addresses that are not theirs: {}. This is DNS spoofing", first(&wrong)),
+                &format!("well-known sites lead to addresses that aren't theirs: {}. This is DNS spoofing", first(&wrong)),
             );
         } else if !unsure.is_empty() {
             self.r.add(
                 "dns: well-known names",
                 "warn",
-                &format!("could not confirm where well-known sites resolve, outside their own networks: {}", first(&unsure)),
+                &format!("couldn't confirm where well-known sites lead, outside their own networks: {}", first(&unsure)),
             );
         } else if !confirmed.is_empty() {
             self.r.add(
                 "dns: well-known names",
                 "ok",
                 &format!(
-                    "well-known sites resolve into their own networks, or to another company's that shows their genuine certificate ({})",
+                    "well-known sites lead to their own networks, or to another company's that shows their real certificate ({})",
                     first(&confirmed)
                 ),
             );
         } else if answers.iter().any(|(_, v)| !v.is_empty()) {
-            self.r.add("dns: well-known names", "ok", "well-known sites resolve into their own networks");
+            self.r.add("dns: well-known names", "ok", "well-known sites lead to their own networks");
         } else {
-            self.r.add("dns: well-known names", "skip", "names did not resolve");
+            self.r.add("dns: well-known names", "skip", "couldn't look up names");
         }
         Ok(())
     }
@@ -533,15 +533,15 @@ impl Check {
                 "https",
                 "bad",
                 &format!(
-                    "secure connections are being intercepted: certificates this computer does not trust for {}. Someone is in the middle; do not sign in to anything here",
+                    "secure connections are being intercepted, with certificates your computer doesn't trust for {}. Someone is in the middle, so don't sign in to anything here",
                     b.join(", ")
                 ),
             );
         } else if ok > 0 {
-            self.r.add("https", "ok", "secure connections to well-known sites have genuine certificates");
+            self.r.add("https", "ok", "secure connections to well-known sites have real certificates");
         }
         if !blocked.is_empty() && bad.is_empty() {
-            self.r.add("https: blocked", if ok == 0 { "warn" } else { "ok" }, &format!("could not reach {}", blocked.join(", ")));
+            self.r.add("https: blocked", if ok == 0 { "warn" } else { "ok" }, &format!("couldn't reach {}", blocked.join(", ")));
         }
     }
 
@@ -565,12 +565,12 @@ impl Check {
         if changed.is_empty() {
             self.r.add("plain web pages", "ok", "plain web pages arrive unchanged");
         } else if state == "portal" {
-            self.r.add("plain web pages", "warn", "plain web pages are replaced by a sign-in page; check again after signing in");
+            self.r.add("plain web pages", "warn", "plain web pages are replaced by a sign-in page. Check again after you sign in");
         } else {
             self.r.add(
                 "plain web pages",
                 "bad",
-                &format!("plain web pages are changed on the way ({}): the network injects or replaces content", changed.join(", ")),
+                &format!("plain web pages are changed on the way ({}). The network adds or replaces content", changed.join(", ")),
             );
         }
     }
@@ -628,12 +628,12 @@ impl Check {
         }
         let head = format!("{} other device(s) heard on this network (not counting the router or hotspot)", found.len());
         if !listened {
-            self.r.add("isolation", "skip", "could not listen for other devices");
+            self.r.add("isolation", "skip", "couldn't listen for other devices");
         } else if found.is_empty() {
             self.r.add(
                 "isolation",
                 "ok",
-                "no other device heard in 8 seconds (not counting the router or hotspot): the network may keep devices apart (or they are quiet)",
+                "no other devices heard in 8 seconds (not counting the router or hotspot). The network may keep devices apart, or they're quiet",
             );
         } else if level == "home" {
             self.r.add("isolation", "ok", &head);
@@ -650,7 +650,7 @@ impl Check {
                 .map(|(_, l)| l.to_string())
                 .collect();
             if let Some(Val::List(allowed)) = p.get("allowed_in") {
-                if let Some(m) = missing.iter_mut().find(|m| *m == "the firewall turning connections away") {
+                if let Some(m) = missing.iter_mut().find(|m| *m == "the firewall blocking connections") {
                     if !allowed.is_empty() {
                         let names: Vec<String> = allowed.iter().take(6).map(py::str_of).collect();
                         m.push_str(&format!(" (a rule lets in {})", names.join(", ")));
@@ -662,11 +662,11 @@ impl Check {
                     "isolation",
                     "covered",
                     &format!(
-                        "{head}{} its firewall turns their connections away (it answers pings, as ufw does by default) and it uses its own hardware address here",
+                        "{head}{} its firewall blocks their connections (it answers pings, as ufw does by default), and it uses a separate hardware address here",
                         if disc {
-                            ": they can see this computer is here and what it announces (you made it discoverable here), but"
+                            ": they can see your computer and what it announces (you made it discoverable here), but"
                         } else {
-                            ": they can see this computer is here, but it does not announce itself,"
+                            ": they can see your computer, but it doesn't announce itself,"
                         }
                     ),
                 );
@@ -675,7 +675,7 @@ impl Check {
                     "isolation",
                     "warn",
                     &format!(
-                        "{head}, so devices are not kept apart and they can see this computer too; not in force here: {}",
+                        "{head}, so devices aren't kept apart and they can see your computer too. Missing here: {}",
                         missing.join(", ")
                     ),
                 );
@@ -696,12 +696,12 @@ impl Check {
                 "ports",
                 "ok",
                 &format!(
-                    "the firewall is on; services listening beyond this computer, blocked unless a rule allows them: {}",
+                    "the firewall is on. These services accept connections from the network, and the firewall blocks them unless a rule allows them: {}",
                     first.join(", ")
                 ),
             );
         } else {
-            self.r.add("firewall", "ok", "the firewall is on and nothing on this computer listens for connections from the network");
+            self.r.add("firewall", "ok", "the firewall is on, and nothing on your computer accepts connections from the network");
         }
         Ok(Val::Int(found.len().to_string()))
     }
@@ -738,7 +738,7 @@ impl Check {
                     "trusted name",
                     "warn",
                     &format!(
-                        "the saved profile of this trusted network now has a weaker lock ({}) than when you trusted it: it is treated as untrusted; trust it again if you changed it",
+                        "the saved profile of this trusted network now has weaker security ({}) than when you trusted it, so it's treated as untrusted. If you changed it, trust it again",
                         lock_name(key)
                     ),
                 );
@@ -747,7 +747,7 @@ impl Check {
                     "trusted name",
                     "bad",
                     &format!(
-                        "this network has the name of one you trust ({}) but not its lock ({} now): someone may be imitating it; do not use it",
+                        "this network has the same name as one you trust ({}), but not its security (it's {} now). Someone may be imitating it, so don't use it",
                         me.ssid,
                         lock_name(key)
                     ),
@@ -799,18 +799,18 @@ fn exposure(verdict: &str, me: &Net, g: &Dict) -> String {
     let vpn = matches!(g.get("protections"), Some(Val::Dict(p)) if matches!(p.get("vpn"), Some(Val::Bool(true))));
     let disc = matches!(g.get("protections"), Some(Val::Dict(p)) if matches!(p.get("discoverable"), Some(Val::Bool(true))));
     let tail = if vpn {
-        "Still visible to the network itself: that this computer is there and how much it sends; the VPN hides where it goes."
+        "The network can still see that your computer is there and how much it sends. The VPN hides where it goes."
     } else {
-        "Still visible to the network itself: the names of the sites you visit (DNS is not encrypted) and how much you send. A VPN would hide both."
+        "The network can still see the names of the sites you visit (DNS isn't encrypted) and how much you send. A VPN would hide both."
     };
     if disc {
         return format!(
-            "Protected on {}: other devices can see this computer is there, what it announces (you made it discoverable here) and that it answers pings, but its firewall turns their connections away and it uses its own hardware address here. {tail}",
+            "Protected on {}: other devices can see your computer, what it announces (you made it discoverable here), and that it answers pings. Its firewall blocks their connections, and it uses a separate hardware address here. {tail}",
             me.ssid
         );
     }
     format!(
-        "Protected on {}: other devices can see this computer is there and that it answers pings, but it does not announce itself, its firewall turns their connections away and it uses its own hardware address here. {tail}",
+        "Protected on {}: other devices can see your computer and that it answers pings. It doesn't announce itself, its firewall blocks their connections, and it uses a separate hardware address here. {tail}",
         me.ssid
     )
 }
@@ -844,7 +844,7 @@ fn out_of_time(dir: &Path, public: &Path, r: &Report, me: &Net, p: &Partial, lim
     r.add(
         "finish",
         "warn",
-        &format!("the check could not finish within {limit} seconds (the network answers too slowly, or holds answers back): the checks after these were not run"),
+        &format!("the check couldn't finish within {limit} seconds (the network answers too slowly, or holds answers back). The checks after these weren't run"),
     );
     let mut res = Dict::new();
     res.set("time", py::s(&py::utc_stamp()));
@@ -912,9 +912,9 @@ fn check(args: &[String]) -> PyResult<i32> {
     let state = c.connectivity()?;
     partial.lock().unwrap().state = state.clone();
     if state == "portal" {
-        c.r.add("sign-in", "warn", "the network wants you to sign in first (a captive portal); its sign-in page is not checked");
+        c.r.add("sign-in", "warn", "the network wants you to sign in first (a captive portal). Its sign-in page isn't checked");
     } else if state == "none" || state == "limited" {
-        c.r.add("internet", "skip", &format!("no internet yet ({state}): online checks skipped"));
+        c.r.add("internet", "skip", &format!("no internet yet ({state}), so the online checks were skipped"));
     }
     let trusted_file = py::load_dict(Path::new(TRUSTED))?;
     let entry = if uuid.is_empty() { None } else { trusted_file.get(&uuid).cloned() };
@@ -938,7 +938,7 @@ fn check(args: &[String]) -> PyResult<i32> {
         c.r.add(
             "online checks",
             "skip",
-            "untrusted network: all traffic is held for the VPN, so DNS, HTTPS and web pages are checked only through it",
+            "this network is untrusted, so all traffic waits for the VPN. DNS, HTTPS, and web pages are only checked through it",
         );
     } else if state != "none" && state != "limited" {
         c.check_dns()?;

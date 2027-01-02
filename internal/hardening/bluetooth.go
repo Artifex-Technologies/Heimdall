@@ -97,18 +97,18 @@ func (s System) btAdapter() bool {
 	return false
 }
 
-const bluetoothFix = "put 'Privacy = device' on a line of its own under [General] in " + bluezConf + " (add a [General] line first if there is none), then sudo systemctl restart bluetooth. A device paired before may need pairing again"
+const bluetoothFix = "put 'Privacy = device' on a line of its own under [General] in " + bluezConf + " (add a [General] line first if there is none), then sudo systemctl restart bluetooth. You may need to pair your devices again"
 
 // bluetoothGaps is the Bluetooth address privacy check (see the top of this file).
 func (s System) bluetoothGaps() []Gap {
 	if s.firstFile("/usr/lib/bluetooth/bluetoothd", "/usr/libexec/bluetooth/bluetoothd", "/usr/libexec/bluetoothd", "/usr/sbin/bluetoothd") == "" {
 		return nil
 	}
-	state, level := "BlueZ is installed but Bluetooth does not start at boot", "info"
+	state, level := "BlueZ is installed, but Bluetooth doesn't start at boot", "info"
 	if u := s.startsAtBoot("bluetooth.service", "bluetooth"); u != "" {
-		state = "Bluetooth starts at boot (" + u + "), no adapter now"
+		state = "Bluetooth starts at boot (" + u + "), but there's no adapter now"
 		if s.btAdapter() {
-			state, level = "Bluetooth starts at boot ("+u+") with an adapter", "warning"
+			state, level = "Bluetooth starts at boot ("+u+"), and there's an adapter", "warning"
 		}
 	}
 	b, err := os.ReadFile(filepath.Join(s.Root, bluezConf))
@@ -116,19 +116,19 @@ func (s System) bluetoothGaps() []Gap {
 		if level != "warning" {
 			return nil
 		}
-		return []Gap{{ID: "bluetooth-settings-unread", Now: state + "; Heimdall may not read " + bluezConf, Level: "info",
-			Why: "could not be checked whether Bluetooth uses changing addresses; with a fixed one, anything nearby can record it and follow this computer from place to place",
+		return []Gap{{ID: "bluetooth-settings-unread", Now: state + "; Heimdall isn't allowed to read " + bluezConf, Level: "info",
+			Why: "Heimdall couldn't check whether Bluetooth changes its address. Anything nearby can record a fixed address and follow your computer from place to place",
 			Fix: "sudo grep -n Privacy " + bluezConf + " (no 'Privacy = device' under [General] means a fixed address: " + bluetoothFix + ")"}}
 	}
 	var now string
 	val, found, bad := keyFile(string(b), "General", "Privacy")
 	switch {
 	case err != nil:
-		now = state + ": " + bluezConf + " is missing, so Privacy is off (BlueZ's default)"
+		now = state + ": " + bluezConf + " is missing, so Privacy is off (the default)"
 	case bad > 0:
-		now = fmt.Sprintf("%s: line %d of %s is one BlueZ cannot read, so it uses none of the file and Privacy is off", state, bad, bluezConf)
+		now = fmt.Sprintf("%s: BlueZ can't read line %d of %s, so it ignores the whole file and Privacy is off", state, bad, bluezConf)
 	case !found:
-		now = state + ": Privacy is not set under [General] in " + bluezConf + ", so it is off (BlueZ's default)"
+		now = state + ": Privacy isn't set under [General] in " + bluezConf + ", so it's off (the default)"
 	default:
 		v, ok := keyFileString(val)
 		switch {
@@ -137,10 +137,10 @@ func (s System) bluetoothGaps() []Gap {
 		case ok && v == "off":
 			now = state + ": Privacy = off in " + bluezConf
 		default:
-			now = state + ": Privacy in " + bluezConf + " is not a value BlueZ knows (off, network, on, device, limited-network, limited-device), so it is off"
+			now = state + ": Privacy in " + bluezConf + " has a value that BlueZ doesn't know (off, network, on, device, limited-network, limited-device), so it's off"
 		}
 	}
 	return []Gap{{ID: "bluetooth-privacy-off", Now: now, Level: level,
-		Why: "Bluetooth Low Energy announces and connects with this computer's fixed address, which anything nearby can record to follow it from place to place; with Privacy on, the address changes every 15 minutes and only paired devices recognise it (classic Bluetooth keeps the fixed one while discoverable)",
+		Why: "Bluetooth Low Energy uses your computer's fixed address. Anything nearby can record it and follow your computer from place to place. With Privacy on, the address changes every 15 minutes and only paired devices recognize it (classic Bluetooth keeps the fixed one while your computer is discoverable)",
 		Fix: bluetoothFix}}
 }

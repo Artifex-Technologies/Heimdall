@@ -1,5 +1,5 @@
 [Unit]
-Description=Heimdall in Rust, shadow mode (beside heimdall.service; own alert log, no responses)
+Description=Heimdall in Rust: shadow mode (beside heimdall.service; separate alert log, no responses)
 Documentation=https://github.com/Artifex-Technologies/Heimdall/blob/main/docs/RUST_SHADOW.md
 After=heimdall.service
 

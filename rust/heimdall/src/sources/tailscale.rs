@@ -300,10 +300,10 @@ impl Source for TailscaleSource {
                     code: super::later::CODE_OFF.into(),
                     path: "the watch over Tailscale's settings".into(),
                     detail: format!(
-                        "Tailscale could not be asked ({}): a change of its settings or a new device is not seen",
+                        "Tailscale couldn't be asked ({}), so changes to its settings and new devices aren't seen",
                         super::go_errno(&e)
                     ),
-                    remedy: "it is tried again every five minutes; find what uses up the threads or the memory: systemctl status heimdall"
+                    remedy: "it's tried again every five minutes. To find out what's using up the threads or the memory: systemctl status heimdall"
                         .into(),
                 }));
             }

@@ -54,7 +54,7 @@ func ParseMode(s string) (Mode, error) {
 	case Off, Watch, Enforce:
 		return Mode(strings.TrimSpace(s)), nil
 	}
-	return Off, fmt.Errorf("unknown trust mode %q (off, watch or enforce)", s)
+	return Off, fmt.Errorf("unknown trust mode %q (off, watch, or enforce)", s)
 }
 
 // Store is one trust folder.
@@ -171,7 +171,7 @@ func (s Store) Load() (*Manifest, error) {
 	}
 	sig, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(sigText)))
 	if err != nil || !ed25519.Verify(ed25519.PublicKey(pub), body, sig) {
-		return nil, errors.New("the signed list of approved files does not match its signature (changed by someone without the key)")
+		return nil, errors.New("the signed list of approved files doesn't match its signature (someone without the key changed it)")
 	}
 	var m Manifest
 	if err := json.Unmarshal(body, &m); err != nil {
@@ -208,7 +208,7 @@ func (s Store) write(m *Manifest, priv ed25519.PrivateKey) error {
 func (s Store) key() (ed25519.PrivateKey, error) {
 	k, err := readKey(s.path("owner.key"), ed25519.PrivateKeySize)
 	if err != nil {
-		return nil, fmt.Errorf("the signing key cannot be read (run as root, after heimdalld trust init): %w", err)
+		return nil, fmt.Errorf("the signing key can't be read (use sudo, after heimdalld trust init): %w", err)
 	}
 	return ed25519.PrivateKey(k), nil
 }
@@ -335,7 +335,7 @@ func (s Store) Restore(paths []string) ([]Restored, error) {
 		}
 		b, err := os.ReadFile(filepath.Join(s.path("approved"), want))
 		if err != nil {
-			return out, fmt.Errorf("no approved copy of %s: %w", f, err)
+			return out, fmt.Errorf("there's no approved copy of %s: %w", f, err)
 		}
 		// as the folder's owner (the user's own files), or as root only inside root-only folders: never through a link
 		if err := safefs.Put(f, safefs.File{Data: b, Mode: 0o644}); err != nil {
@@ -402,7 +402,7 @@ func Expand(p string) ([]string, error) {
 		return []string{abs}, nil
 	}
 	if !info.IsDir() {
-		return nil, fmt.Errorf("%s is not a regular file or a folder", abs)
+		return nil, fmt.Errorf("%s isn't a regular file or a folder", abs)
 	}
 	var out []string
 	err = filepath.WalkDir(abs, func(path string, d fs.DirEntry, err error) error {
@@ -470,7 +470,7 @@ func (j Judge) Judge(path, newHash string, deleted bool) (verdict, why string) {
 	}
 	m, err := j.Store.Load()
 	if err != nil {
-		return "unsigned", "the signed list cannot be checked: " + err.Error()
+		return "unsigned", "the signed list can't be checked: " + err.Error()
 	}
 	switch {
 	case deleted && m.Has(path):
@@ -480,9 +480,9 @@ func (j Judge) Judge(path, newHash string, deleted bool) (verdict, why string) {
 	case m.Matches(path, newHash):
 		return "approved", ""
 	case m.Has(path):
-		return "unsigned", "its content differs from the signed version"
+		return "unsigned", "its content is different from the signed version"
 	}
-	return "unsigned", "it is not on the signed list"
+	return "unsigned", "it isn't on the signed list"
 }
 
 // Unapproved lists the watched files whose content is not what was signed: changed, or new in a watched folder (not on the list).

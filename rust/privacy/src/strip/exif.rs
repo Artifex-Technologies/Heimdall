@@ -47,7 +47,7 @@ pub fn describe(t: &[u8]) -> (Vec<String>, u16) {
                 (0, 0x8825) => todo.push((v as usize, 3)),
                 (0 | 2, 0x010F | 0x0110) => out.push("Camera make and model (EXIF)"),
                 (0 | 2, 0x0131 | 0x000B) => out.push("Software (EXIF)"),
-                (0 | 2, 0x013B | 0x8298 | 0xA430) => out.push("Author, owner and copyright (EXIF)"),
+                (0 | 2, 0x013B | 0x8298 | 0xA430) => out.push("Author, owner, and copyright (EXIF)"),
                 (0 | 2, 0x010E | 0x9286 | 0x9C9B..=0x9C9F) => out.push("Description and comments (EXIF)"),
                 (0 | 2, 0x0132 | 0x9003 | 0x9004 | 0x9010..=0x9012 | 0x9290..=0x9292) => out.push("Dates and times (EXIF)"),
                 (0 | 2, 0x927C) => out.push("Maker notes (EXIF)"),

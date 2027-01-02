@@ -96,11 +96,11 @@ fn run(args: &[String]) -> i32 {
         actor = std::env::var("USER").unwrap_or_default();
     }
     if !rustix::process::geteuid().is_root() {
-        eprintln!("heimdalld: only root can change the maintenance window (use sudo)");
+        eprintln!("heimdalld: only an administrator can change the maintenance window (use sudo)");
         return 1;
     }
     if !cfg.maintenance_actors.is_empty() && !cfg.maintenance_actors.contains(&actor) {
-        eprintln!("heimdalld: {} is not in maintenance_actors", crate::gotext::quote(&actor));
+        eprintln!("heimdalld: {} isn't in maintenance_actors", crate::gotext::quote(&actor));
         return 1;
     }
     if action == "off" {

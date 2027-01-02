@@ -131,8 +131,8 @@ fn a_guest_is_quarantined_when_no_thread_can_be_started() {
     h.wait();
     assert_eq!(now(), ["b on limbo-queue", "c on limbo-queue"]);
     assert_eq!(told(&alerts, CODE_NO_THREAD), 2, "{alerts:?}");
-    assert_eq!(told(&alerts, "skipped the Sarina advisory: no thread could be started for it"), 2, "{alerts:?}");
-    assert_eq!(told(&log, "could not attach Heimdall's explanation to q-"), 2, "{log:?}");
+    assert_eq!(told(&alerts, "no advisory from Sarina, because no thread could be started for it"), 2, "{alerts:?}");
+    assert_eq!(told(&log, "couldn't attach Heimdall's explanation to q-"), 2, "{log:?}");
     // the guest is not in flight for ever: the next alert about it is another request
     r.write(&started("b")).unwrap();
     h.wait();
@@ -241,7 +241,7 @@ fn a_connection_of_the_mesh_that_gets_no_thread_is_told_of() {
         let (code, says) = if faulty {
             ("daemon_fault", "a fault in heimdalld ended a connection of the mesh ")
         } else {
-            ("daemon_part_off", "a connection was turned away, no thread could be started for it: ")
+            ("daemon_part_off", "a connection was rejected, because no thread could be started for it: ")
         };
         assert!(alerts.len() == 1 && alerts[0].contains(says), "{alerts:?}");
         assert!(alerts[0].contains(&format!(r#""error_code":"{code}""#)) && alerts[0].contains(r#""path":"the mesh""#), "{alerts:?}");
@@ -280,7 +280,10 @@ fn a_caller_of_the_api_that_gets_no_thread_is_told_so() {
     threads_of(512 << 10, false); // (as the API's)
     for _ in 0..2 {
         let answer = ask();
-        assert!(answer.starts_with("HTTP/1.1 503 ") && answer.ends_with("no thread for an answer; ask again in a moment\n"), "{answer:?}");
+        assert!(
+            answer.starts_with("HTTP/1.1 503 ") && answer.ends_with("no thread is free for an answer. Try again in a moment\n"),
+            "{answer:?}"
+        );
     }
     threads(true);
     assert!(ask().starts_with("HTTP/1.1 200 "));

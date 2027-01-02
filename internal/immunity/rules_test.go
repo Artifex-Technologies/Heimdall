@@ -166,7 +166,7 @@ func TestRealYARAXCheck(t *testing.T) {
 	r := rules(t)
 	r.Check = bin
 	bad := strings.Replace(goodRule, "    $a\n}", "    $a and nothing_here\n}", 1)
-	if _, err := r.Draft(e.SHA256, bad, "", 0, time.Now()); err == nil || !strings.Contains(err.Error(), "YARA-X does not compile it: E009: unknown identifier `nothing_here`") {
+	if _, err := r.Draft(e.SHA256, bad, "", 0, time.Now()); err == nil || !strings.Contains(err.Error(), "YARA-X doesn't compile it: E009: unknown identifier `nothing_here`") {
 		t.Fatalf("an unknown identifier: %v", err)
 	}
 	slow := strings.Replace(goodRule, "    $a\n}", "    $a and $b\n}", 1)

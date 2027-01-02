@@ -207,7 +207,7 @@ func (s Store) KeepAs(path, original, reason, source string) (Entry, error) {
 		return Entry{}, err
 	}
 	if !info.Mode().IsRegular() {
-		return Entry{}, fmt.Errorf("%s: not a regular file", path)
+		return Entry{}, fmt.Errorf("%s: this isn't a regular file", path)
 	}
 	b, err := io.ReadAll(io.LimitReader(f, MaxSize+1))
 	if err != nil {
@@ -217,7 +217,7 @@ func (s Store) KeepAs(path, original, reason, source string) (Entry, error) {
 		return Entry{}, fmt.Errorf("%s: larger than %d MiB", path, MaxSize>>20)
 	}
 	if len(b) < MinSize {
-		return Entry{}, fmt.Errorf("%s: only %d bytes; a fingerprint that small would match harmless files", path, len(b))
+		return Entry{}, fmt.Errorf("%s: this is only %d bytes, and a fingerprint of such a small file would match harmless files", path, len(b))
 	}
 	sum := sha256.Sum256(b)
 	e := Entry{SHA256: hex.EncodeToString(sum[:]), Size: int64(len(b)), Kind: Kind(b[:min(len(b), 512)]), Original: original,
@@ -262,7 +262,7 @@ func (s Store) sampleBytes(sha string) ([]byte, error) {
 		return nil, err
 	}
 	if sum := sha256.Sum256(b); hex.EncodeToString(sum[:]) != sha {
-		return nil, errors.New("the stored sample does not match its fingerprint")
+		return nil, errors.New("the stored sample doesn't match its fingerprint")
 	}
 	return b, nil
 }
@@ -284,7 +284,7 @@ func (s Store) Confirm(sha string, ref ReferenceScanner) (Entry, error) {
 	}
 	i := find(es, sha)
 	if i < 0 {
-		return Entry{}, fmt.Errorf("no sample %s (heimdalld immunity list)", sha)
+		return Entry{}, fmt.Errorf("there's no sample %s (heimdalld immunity list)", sha)
 	}
 	if ref != nil {
 		tmp, err := os.MkdirTemp("", "heimdall-immunity-")
@@ -298,7 +298,7 @@ func (s Store) Confirm(sha string, ref ReferenceScanner) (Entry, error) {
 		}
 		sig, err := ref(p)
 		if err != nil {
-			return Entry{}, fmt.Errorf("the reference (ClamAV) could not check it: %w", err)
+			return Entry{}, fmt.Errorf("the reference (ClamAV) couldn't check it: %w", err)
 		}
 		if sig != "" && !strings.HasPrefix(sig, "Heimdall.Immunity.") {
 			es[i].Status, es[i].ClamAV, es[i].Confirmed = Reference, sig, time.Now().UTC().Truncate(time.Second)

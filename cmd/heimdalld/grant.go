@@ -12,13 +12,13 @@ import (
 )
 
 const grantUsage = `usage:
-  heimdalld grant status                     the gate's state: access tier cap, approved hand-offs, open requests
+  heimdalld grant status                     the gate's state: access tier cap, approved hand-offs, and open requests
   sudo heimdalld grant approve ID [--for 1h] allow one request (a hand-off lasts --for, at most 24h)
   sudo heimdalld grant deny ID               refuse it
-  sudo heimdalld grant tier N                set the AI agent's access tier cap (0-3); switches the gate on
+  sudo heimdalld grant tier N                set the AI agent's access tier cap (0-3); turns the gate on
   sudo heimdalld grant revoke                end every approved hand-off now
-  sudo heimdalld grant off                   switch the gate off (the agent goes back to its own setting)
-Decisions are made by a person: root, at a terminal, never from a command an AI agent started (docs/GRANTS.md).`
+  sudo heimdalld grant off                   turn the gate off (the agent goes back to its own setting)
+Only a person can decide: with sudo, at a terminal, and never from a command an AI agent started (docs/GRANTS.md).`
 
 func cmdGrant(args []string) int {
 	st := grants.Default()
@@ -32,7 +32,7 @@ func cmdGrant(args []string) int {
 		return 2
 	}
 	if os.Geteuid() != 0 {
-		fmt.Fprintln(os.Stderr, "heimdalld grant: deciding needs root (sudo)")
+		fmt.Fprintln(os.Stderr, "heimdalld grant: only an administrator can decide this (use sudo)")
 		return 1
 	}
 	if err := grants.Guard("/proc", grants.StdinIsTerminal()); err != nil {
@@ -59,7 +59,7 @@ func cmdGrant(args []string) int {
 			}
 		}
 		if req == nil {
-			fmt.Fprintln(os.Stderr, "heimdalld grant: no open request", id, "(heimdalld grant status)")
+			fmt.Fprintln(os.Stderr, "heimdalld grant: there's no open request", id, "(heimdalld grant status)")
 			return 2
 		}
 		printRequest(*req)
@@ -89,17 +89,17 @@ func cmdGrant(args []string) int {
 			fmt.Fprintln(os.Stderr, "heimdalld grant:", err)
 			return 1
 		}
-		fmt.Printf("access tier cap: %d (the agent uses the lower of this and its own setting)\n", n)
+		fmt.Printf("access tier cap: %d (the agent uses this or its own setting, whichever is lower)\n", n)
 		return 0
 	case action == "revoke" && fs.NArg() == 0:
 		if err := st.Revoke(by, now); err != nil {
 			fmt.Fprintln(os.Stderr, "heimdalld grant:", err)
 			return 1
 		}
-		fmt.Println("every approved hand-off ended")
+		fmt.Println("every approved hand-off has ended")
 		return 0
 	case action == "off" && fs.NArg() == 0:
-		if !confirm("Switch the gate off? The AI agent then uses its own access setting and its own hand-off rules. Type yes: ") {
+		if !confirm("Turn off the gate? The AI agent will then use its own access setting and its own hand-off rules. Type yes: ") {
 			return 1
 		}
 		if err := os.Remove(st.Decisions); err != nil && !os.IsNotExist(err) {
@@ -138,7 +138,7 @@ func grantStatus(st grants.Store) int {
 		return 1
 	}
 	if !on {
-		fmt.Println("gate: off (sudo heimdalld grant tier N switches it on)")
+		fmt.Println("gate: off (sudo heimdalld grant tier N turns it on)")
 	} else {
 		tier := "not set (read as 0, read-only)"
 		if d.AccessTier != nil {
@@ -157,7 +157,7 @@ func grantStatus(st grants.Store) int {
 	}
 	pending, err := st.Pending()
 	if err != nil {
-		fmt.Println("open requests: unreadable here (", err, "); try with sudo")
+		fmt.Println("open requests: can't be read here (", err, "); try with sudo")
 		return 0
 	}
 	if len(pending) == 0 {

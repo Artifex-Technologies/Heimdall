@@ -49,7 +49,7 @@ func (d *ResourcePressureDetector) Inspect(e Event) []Finding {
 				DetectorID: d.ID(),
 				Severity:   SeverityWarning,
 				Summary: fmt.Sprintf(
-					"host memory usage is %.1f%%, at or above the %.1f%% threshold -- detection reliability may degrade under sustained pressure",
+					"Your computer is using %.1f%% of its memory (the alert is set to %.1f%%). Heimdall may miss things if this goes on",
 					memPercent, d.memThresholdPercent,
 				),
 				Event: e,
@@ -65,7 +65,7 @@ func (d *ResourcePressureDetector) Inspect(e Event) []Finding {
 				DetectorID: d.ID(),
 				Severity:   SeverityWarning,
 				Summary: fmt.Sprintf(
-					"host load average is %.2f per core, at or above the %.2f threshold",
+					"Your computer is very busy: a load of %.2f per core (the alert is set to %.2f)",
 					loadPerCPU, d.loadThresholdPerCPU,
 				),
 				Event: e,

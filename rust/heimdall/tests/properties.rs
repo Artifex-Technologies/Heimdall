@@ -82,7 +82,7 @@ proptest! {
                 None => m.as_str().to_string(),
             })
         })
-        .map(|m| format!("text reads as an instruction override rather than task content (\"{m}\")"));
+        .map(|m| format!("Some text tries to give an AI agent orders (\"{m}\")"));
         prop_assert_eq!(got, plain);
     }
 

@@ -1,5 +1,5 @@
 [Unit]
-Description=Heimdall: update the DNS block list (malware, phishing and scam domains)
+Description=Heimdall: update the DNS block list (malware, phishing, and scam domains)
 Wants=network-online.target
 After=network-online.target NetworkManager.service
 

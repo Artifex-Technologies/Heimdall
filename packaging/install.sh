@@ -140,7 +140,7 @@ i 755 $p/net/dispatcher.d/90-heimdall-wifi       usr/lib/NetworkManager/dispatch
 # (NetworkManager follows a link to a root-owned program and starts it under the link's name)
 l /usr/bin/heimdalld                             usr/lib/NetworkManager/dispatcher.d/91-heimdall-netid
 
-# the device list of trusted home networks (every 5 minutes; Settings > Wi-Fi & Network > Devices; docs/DEVICES.md)
+# the device list of trusted home networks (every 5 minutes; Settings > Wi-Fi & network > Devices; docs/DEVICES.md)
 i 644 $p/arch/heimdall-lan-scan.service          usr/lib/systemd/system/heimdall-lan-scan.service
 i 644 $p/arch/heimdall-lan-scan.timer            usr/lib/systemd/system/heimdall-lan-scan.timer
 i 644 $p/arch/heimdall-lan-scan.rules            usr/share/polkit-1/rules.d/50-heimdall-lan-scan.rules
@@ -161,7 +161,7 @@ i 644 $p/net/units/heimdall-wifi-discoverable-on@.service  usr/lib/systemd/syste
 i 644 $p/net/units/heimdall-wifi-discoverable-off@.service usr/lib/systemd/system/heimdall-wifi-discoverable-off@.service
 i 644 docs/WIFI_TRUST.md                         usr/share/doc/heimdall/WIFI_TRUST.md
 
-# no network before a sign-in ("Connect before sign-in" in Settings > Wi-Fi & Network; docs/NET_GATE.md). The units are on
+# no network before a sign-in ("Connect before sign-in" in Settings > Wi-Fi & network; docs/NET_GATE.md). The units are on
 # with the package, not by the first-install hook: an upgrade gets them too, and with the setting on (the default unless
 # the operating system ships usr/share/heimdall/net-before-signin saying no) they switch nothing
 helper heimdall-net-gate

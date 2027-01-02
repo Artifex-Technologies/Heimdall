@@ -129,7 +129,7 @@ pub fn jpeg(d: &[u8], r: &mut Removed) -> Result<Vec<u8>, String> {
     }
     out.extend_from_slice(b"\xFF\xD9");
     if i + 2 < d.len() {
-        note(r, "Data after the picture (another picture, a preview or a depth map)");
+        note(r, "Data after the picture (another picture, a preview, or a depth map)");
     }
     Ok(out)
 }
@@ -398,7 +398,7 @@ pub fn heif(d: &[u8], r: &mut Removed) -> Result<Vec<u8>, String> {
         }
         let Some(&(_, is_exif)) = targets.iter().find(|t| t.0 as u64 == id) else { continue };
         if method != 0 {
-            return Err("its metadata is stored in a way this tool does not change".into());
+            return Err("its metadata is stored in a way this tool doesn't change".into());
         }
         // the item's bytes, joined (one extent nearly always)
         let mut payload = vec![];
@@ -449,7 +449,7 @@ fn tiff_name(tag: u16) -> &'static str {
         306 => "Date and time",
         315 | 33432 => "Author and copyright",
         316 => "Computer name",
-        270 | 269 | 285 => "Description, document and page names",
+        270 | 269 | 285 => "Description, document, and page names",
         34665 => "EXIF data (camera, dates, settings)",
         34853 => "GPS position",
         700 => "XMP metadata",
@@ -463,7 +463,7 @@ pub fn tiff(d: &[u8], r: &mut Removed) -> Result<Vec<u8>, String> {
     let le = match d.get(..4) {
         Some(b"II\x2A\0") => true,
         Some(b"MM\0\x2A") => false,
-        Some(b"II\x2B\0") | Some(b"MM\0\x2B") => return Err("BigTIFF is not cleaned".into()),
+        Some(b"II\x2B\0") | Some(b"MM\0\x2B") => return Err("BigTIFF files can't be cleaned".into()),
         _ => return Err("not a TIFF".into()),
     };
     let g16 = |i: usize| d.get(i..i + 2).map(|b| if le { u16::from_le_bytes([b[0], b[1]]) } else { u16::from_be_bytes([b[0], b[1]]) });
@@ -520,10 +520,10 @@ pub fn tiff(d: &[u8], r: &mut Removed) -> Result<Vec<u8>, String> {
                 d.get(at..at.checked_add(size).ok_or("a damaged tag")?).ok_or("a tag's value runs past the end")?.to_vec()
             };
             if tag == 330 {
-                return Err("a TIFF with sub-pictures (a camera raw file?) is not cleaned".into());
+                return Err("a TIFF with sub-pictures (a camera raw file?) can't be cleaned".into());
             }
             if tag == 259 && g16(e + 8) == Some(6) {
-                return Err("old-style JPEG in TIFF is not cleaned".into());
+                return Err("old-style JPEG in TIFF can't be cleaned".into());
             }
             if TIFF_KEEP.contains(&tag) {
                 kept.push((tag, ty, count, val));

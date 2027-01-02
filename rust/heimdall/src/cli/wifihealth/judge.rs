@@ -146,13 +146,13 @@ impl Report {
                 "signal",
                 "warn",
                 "Fair signal",
-                &format!("{place}. Speed drops and calls may stutter. Closer to the router, or fewer walls and floors between, helps."),
+                &format!("{place}. Speeds drop and calls may stutter. Moving closer to the router, or having fewer walls and floors in between, helps."),
             );
         } else {
-            add(&mut f, "signal", "bad", "Weak signal", &format!("{place}. This alone makes Wi-Fi slow and unreliable. Move closer to the router, or add a mesh point or extender between."));
+            add(&mut f, "signal", "bad", "Weak signal", &format!("{place}. This alone makes Wi-Fi slow and unreliable. Move closer to the router, or add a mesh point or extender in between."));
         }
         if l.band == "2.4 GHz" && self.own_5ghz {
-            add(&mut f, "band", "warn", "On 2.4 GHz", "Your network also offers 5 GHz, which is much faster and less crowded at this distance. Forgetting and rejoining, or giving 5 GHz its own network name on the router, moves this computer there.");
+            add(&mut f, "band", "warn", "On 2.4 GHz", "Your network also has 5 GHz, which is much faster and less crowded at this distance. To use it, forget the network and join it again, or give 5 GHz its own network name on the router.");
         }
 
         let busy: [i64; 2] = match l.band.as_str() {
@@ -175,7 +175,7 @@ impl Report {
             String::new()
         } else {
             let s: Vec<String> = self.better.iter().map(|c| c.to_string()).collect();
-            format!(" Channel {} is quieter here; the channel is set on the router.", s.join(" or "))
+            format!(" Channel {} is quieter here. You can change the channel on the router.", s.join(" or "))
         };
         if busy[1] > 0 && self.heard >= busy[1] {
             add(
@@ -184,7 +184,7 @@ impl Report {
                 "bad",
                 "Crowded channel",
                 &format!(
-                    "{} other networks share channel {} loudly enough to take turns with yours: {}.{better}",
+                    "{} other networks use channel {} and are loud enough to take turns with yours: {}.{better}",
                     self.heard,
                     l.channel,
                     names()
@@ -212,7 +212,7 @@ impl Report {
         if !self.from_router.is_empty() {
             let last = f.last_mut().expect("a finding");
             last.detail.push_str(&format!(
-                " {} also comes from your own router (a second network on the same radio); it is not counted.",
+                " {} also comes from your own router (a second network on the same radio), so it isn't counted.",
                 self.from_router.join(" and ")
             ));
         }
@@ -225,9 +225,9 @@ impl Report {
                     &mut f,
                     "retries",
                     "bad",
-                    "Much resending",
+                    "A lot has to be resent",
                     &format!(
-                        "{}% of what this computer sent had to be sent again {span}: interference, a crowded channel or a weak signal.",
+                        "{}% of what your computer sent had to be sent again {span}. Interference, a crowded channel, or a weak signal causes this.",
                         fixed(p, 0)
                     ),
                 );
@@ -236,11 +236,11 @@ impl Report {
                     &mut f,
                     "retries",
                     "warn",
-                    "Some resending",
-                    &format!("{}% sent again {span}. A little is normal; this much slows things down.", fixed(p, 0)),
+                    "Some has to be resent",
+                    &format!("{}% was sent again {span}. A little is normal, but this much slows things down.", fixed(p, 0)),
                 );
             } else {
-                add(&mut f, "retries", "good", "Little resending", &format!("{}% sent again {span}.", fixed(p, 1)));
+                add(&mut f, "retries", "good", "Little has to be resent", &format!("{}% was sent again {span}.", fixed(p, 1)));
             }
         }
 
@@ -251,8 +251,8 @@ impl Report {
                 &mut f,
                 "router",
                 "info",
-                "The router does not answer ping",
-                "Some routers ignore it; the internet answers, so the link works.",
+                "The router doesn't answer pings",
+                "Some routers ignore them. The internet answers, so the link works.",
             );
         } else if !rt.ok {
             add(
@@ -260,7 +260,7 @@ impl Report {
                 "router",
                 "bad",
                 "No answer from the router",
-                "The router did not answer at all. Restarting it, or rejoining the network, is the first thing to try.",
+                "The router didn't answer at all. Try restarting it or joining the network again.",
             );
             router_bad = true;
         } else if rt.loss_pct >= 5.0 || rt.median_ms >= 40.0 {
@@ -270,7 +270,7 @@ impl Report {
                 "bad",
                 "Poor link to the router",
                 &format!(
-                    "{}% lost, typically {} ms (good is a few ms with nothing lost). The problem is between this computer and the router.",
+                    "{}% lost, typically {} ms (good is a few ms with nothing lost). The problem is between your computer and the router.",
                     fixed(rt.loss_pct, 0),
                     fixed(rt.median_ms, 0)
                 ),
@@ -289,7 +289,7 @@ impl Report {
             add(&mut f, "router", "good", "Good link to the router", &format!("Typically {} ms, nothing lost.", fixed(rt.median_ms, 1)));
         }
         if rt.ok && self.power_save && rt.max_ms > 30.0 && rt.max_ms > 5.0 * rt.median_ms {
-            add(&mut f, "powersave", "info", "Power saving makes some answers late", &format!("The Wi-Fi adapter naps between the router's beacons, so a few answers took up to {} ms. Downloads do not suffer; online games may feel it as a hitch now and then.", fixed(rt.max_ms, 0)));
+            add(&mut f, "powersave", "info", "Power saving makes some answers late", &format!("The Wi-Fi adapter saves power between the router's beacons, so a few answers took up to {} ms. Downloads aren't affected, but online games may stutter now and then.", fixed(rt.max_ms, 0)));
         }
         let inet = self.internet.clone();
         let mut beyond = false;
@@ -299,7 +299,7 @@ impl Report {
                 "internet",
                 "bad",
                 "No answer from the internet",
-                "The internet did not answer. If the router answers, the problem is the router's own connection or the internet provider.",
+                "The internet didn't answer. If the router answers, the problem is the router's own connection or your internet provider.",
             );
             beyond = rt.ok;
         } else if inet.loss_pct >= 5.0 || inet.median_ms >= 100.0 {
@@ -325,7 +325,7 @@ impl Report {
                 &mut f,
                 "internet",
                 "good",
-                "Internet answers quickly",
+                "The internet answers quickly",
                 &format!("Typically {} ms, nothing lost.", fixed(inet.median_ms, 0)),
             );
         }
@@ -334,24 +334,24 @@ impl Report {
         let quiet = self.heard < busy[0] && self.retries_pct < 10.0;
         let busy_net = router_bad && signal_ok && quiet && rt.ok;
         if busy_net && self.devices_here > 0 {
-            add(&mut f, "devices", "warn", "Busy network", &format!("The signal is good and the channel quiet, yet the router answers slowly: other devices are probably using the Wi-Fi heavily (a download, a game update, video). {} devices are on now (Wi-Fi & Network > Devices).", self.devices_here));
+            add(&mut f, "devices", "warn", "Busy network", &format!("The signal is good and the channel is quiet, but the router answers slowly. Other devices are probably using the Wi-Fi heavily (a download, a game update, or video). {} devices are on now (Wi-Fi & network > Devices).", self.devices_here));
         } else if busy_net {
-            add(&mut f, "devices", "warn", "Busy network", "The signal is good and the channel quiet, yet the router answers slowly: other devices are probably using the Wi-Fi heavily (a download, a game update, video).");
+            add(&mut f, "devices", "warn", "Busy network", "The signal is good and the channel is quiet, but the router answers slowly. Other devices are probably using the Wi-Fi heavily (a download, a game update, or video).");
         } else if self.devices_here > 0 {
             add(
                 &mut f,
                 "devices",
                 "info",
                 &format!("{} devices on now", self.devices_here),
-                "How many is not a problem by itself; what they are doing is.",
+                "The number isn't a problem by itself. It depends on what the devices are doing.",
             );
         }
 
         if let Some(s) = &self.speed {
             if !s.error.is_empty() {
-                add(&mut f, "speed", "info", "Speed test did not run", &s.error);
+                add(&mut f, "speed", "info", "The speed test didn't run", &s.error);
             } else if s.down_mbps < 10.0 {
-                add(&mut f, "speed", "warn", &format!("{} Mbps download", fixed(s.down_mbps, 0)), &format!("Slow: video in HD needs about 5-10 Mbps per stream. Measured from {}; a busy server can make it look slower than the line is.", s.server));
+                add(&mut f, "speed", "warn", &format!("{} Mbps download", fixed(s.down_mbps, 0)), &format!("That's slow: HD video needs about 5-10 Mbps per stream. Measured from {}. A busy server can make your connection look slower than it is.", s.server));
             } else {
                 add(
                     &mut f,
@@ -359,7 +359,7 @@ impl Report {
                     "good",
                     &format!("{} Mbps download", fixed(s.down_mbps, 0)),
                     &format!(
-                        "Measured from {} (the update server this computer uses); a busy server can make it look slower than the line is.",
+                        "Measured from {} (the update server your computer uses). A busy server can make your connection look slower than it is.",
                         s.server
                     ),
                 );
@@ -368,13 +368,13 @@ impl Report {
                 if loaded.ok && inet.ok {
                     let rise = loaded.median_ms - inet.median_ms;
                     if rise >= 100.0 {
-                        add(&mut f, "bufferbloat", "warn", "Slow answers while the line is full", &format!("Answers took {} ms longer during the download. When one device fills the connection, everything else waits: games lag and calls stutter. Routers with \"smart queue\" (SQM) settings fix this.", fixed(rise, 0)));
+                        add(&mut f, "bufferbloat", "warn", "Slow answers while the connection is full", &format!("Answers took {} ms longer during the download. When one device fills the connection, everything else waits, so games lag and calls stutter. Routers with \"smart queue\" (SQM) settings fix this.", fixed(rise, 0)));
                     } else if rise >= 30.0 {
                         add(
                             &mut f,
                             "bufferbloat",
                             "info",
-                            "Some delay while the line is full",
+                            "Some delay while the connection is full",
                             &format!("Answers took {} ms longer during the download.", fixed(rise, 0)),
                         );
                     }
@@ -599,9 +599,9 @@ fn summary_for(f: &Finding, beyond: bool) -> String {
         "devices" => "Other devices using the network are the likely cause".into(),
         "router" => "The link to the router is the problem".into(),
         "internet" if beyond => {
-            "Your Wi-Fi is fine; the problem is past the router (the internet provider or the router's connection)".into()
+            "Your Wi-Fi is fine. The problem is past the router (your internet provider or the router's connection)".into()
         }
-        "internet" => "The internet connection is slow".into(),
+        "internet" => "Your internet connection is slow".into(),
         "band" => "Faster on 5 GHz".into(),
         _ => f.title.clone(),
     }

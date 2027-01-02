@@ -1,5 +1,5 @@
 [Unit]
-Description=Heimdall containment requests
+Description=Heimdall: requests to contain a compromised AI agent
 
 [Path]
 PathChanged=/var/lib/heimdall/contain-request.json

@@ -36,7 +36,7 @@ class DefaultsOff(unittest.TestCase):
             pathlib.Path(root, "etc/heimdall/defaults-off").touch()
             out, calls = self.run_in(root)
             self.assertEqual((out.returncode, calls), (0, []))
-            self.assertIn("nothing was switched on", out.stdout)
+            self.assertIn("nothing was turned on", out.stdout)
             out, calls = self.run_in(root, "--force")
             self.assertIn("enable heimdall.service", calls)
 

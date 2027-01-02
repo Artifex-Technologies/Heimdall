@@ -222,7 +222,7 @@ fn wifi_health_runs_as_go() {
     // iw missing (not on PATH): Go's error and exit code 1
     let o = Opts { env: vec![("PATH".into(), "/nonexistent".into())], ..wifi_opts(&good) };
     let (g, _) = wifi_case("no-iw", &good, &["wifi-health", "--json"], &o).unwrap();
-    assert_eq!((g.code, g.stderr.as_str()), (1, "wifi-health: the iw program is missing (pacman -S iw)\n"));
+    assert_eq!((g.code, g.stderr.as_str()), (1, "wifi-health: the iw tool is missing (pacman -S iw)\n"));
     // a namespace without the interface: no default route, so not connected
     wifi_case("no-route", &good, &["wifi-health", "--json", "--api", ""], &Opts { net: true, ..Opts::user() }).unwrap();
     // the mirror is not reachable (no such name here): the error Go gives
@@ -230,5 +230,5 @@ fn wifi_health_runs_as_go() {
     gone.mirror = true;
     let o = wifi_opts(&air_good());
     let (g, _) = wifi_case("speed-unreachable", &gone, &["wifi-health", "--json", "--speed", "--api", ""], &o).unwrap();
-    assert!(g.stdout.contains("the download servers could not be reached ("), "{}", g.stdout);
+    assert!(g.stdout.contains("couldn't reach the download servers ("), "{}", g.stdout);
 }

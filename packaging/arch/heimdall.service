@@ -1,5 +1,5 @@
 [Unit]
-Description=Heimdall -- Sarina agent-behavior monitor
+Description=Heimdall: security monitor for your computer and its AI agents
 Documentation=https://github.com/Artifex-Technologies/Heimdall
 After=network.target
 

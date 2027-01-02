@@ -174,7 +174,7 @@ fn eicar_in_a_package_is_a_finding_and_a_clean_package_none() {
     let got = heimdall::event::Detector::inspect(&mut d, &ev);
     assert_eq!(got.len(), 1);
     assert_eq!(got[0].severity, heimdall::event::Severity::Critical);
-    assert!(got[0].summary.starts_with("/opt/evil/bin/evil, installed by package evil 1.0-1, is known to ClamAV as Eicar-Test-Signature"));
+    assert!(got[0].summary.starts_with("ClamAV detects /opt/evil/bin/evil, from package evil 1.0-1, as malware (Eicar-Test-Signature)"));
     let x = heimdall::explain::for_alert("package-malware", &ev.kind, "critical", &ev.fields);
     assert!(x.what.contains("“/opt/evil/bin/evil” from package “evil” 1.0-1 (Eicar-Test-Signature)"), "{}", x.what);
 }
@@ -243,7 +243,7 @@ fn without_clamav_nothing_is_scanned_and_it_is_said_once() {
     assert_eq!(queue(&r, "evil\n").code, 0);
     let out = scan(&r, no_clam());
     assert_eq!(out.code, 0, "{out:?}");
-    assert!(out.stderr.contains("ClamAV is not installed"), "{}", out.stderr);
+    assert!(out.stderr.contains("ClamAV isn't installed"), "{}", out.stderr);
     assert!(queued(&r).is_empty() && findings(&r).is_empty());
     assert!(!r.calls().contains("pacman"), "{}", r.calls());
     assert_eq!(queue(&r, "evil\n").code, 0);

@@ -154,7 +154,7 @@ pub fn check(o: &Options) -> Result<Report, String> {
     }
     r.iface = iface.clone();
     if look_path("iw").is_none() {
-        return Err("the iw program is missing (pacman -S iw)".into());
+        return Err("the iw tool is missing (pacman -S iw)".into());
     }
     let station = || run(deadline, "iw", &["dev", &iface, "link"]) + &run(deadline, "iw", &["dev", &iface, "station", "dump"]);
     r.power_save = run(deadline, "iw", &["dev", &iface, "get", "power_save"]).contains("Power save: on");
@@ -408,7 +408,7 @@ pub fn speed_test(deadline: Instant, internet: &str, mirrorlist: &str) -> Speed 
         s.loaded = Some(loaded);
         return s;
     }
-    s.error = "the download servers could not be reached".into();
+    s.error = "couldn't reach the download servers".into();
     if let Some(e) = last_err.into_inner().unwrap_or_else(|p| p.into_inner()) {
         let short = match e.rfind(": ") {
             Some(i) => e[i + 2..].to_string(),

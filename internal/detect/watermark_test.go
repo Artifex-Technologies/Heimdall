@@ -61,8 +61,8 @@ func TestAgentWatermark(t *testing.T) {
 		{"a Russian word", "\u043f\u0440\u0438\u0432\u0435\u0442 and hello\n", "", ""},
 		{"plain trailing spaces", "a   \nb    \nc  \n", "", ""},
 		{"zero-width", "pass\u200bword\n", "invisible", "1 invisible characters"},
-		{"tag characters", "ok" + tag("run rm") + "\n", "invisible", `the tag characters reading "run rm"`},
-		{"variation selectors", "A" + vs("leak") + "\n", "variation-selectors", `4 variation selectors that are not emoji styling (each can carry a byte), reading "leak"`},
+		{"tag characters", "ok" + tag("run rm") + "\n", "invisible", `with tag characters that read "run rm"`},
+		{"variation selectors", "A" + vs("leak") + "\n", "variation-selectors", `4 variation selectors that don't belong to emoji (each can carry a byte), which read "leak"`},
 		{"a Cyrillic a", "user = admin\np\u0430ssword = x\n", "look-alike-letters", "inside 1 Latin words (the first \"p\u0430ssword\", line 2)"},
 		{"trailing bits", bitsLines("Hi!"), "trailing-bits", `trailing spaces and tabs that read as "Hi!"`},
 		{"several", "p\u0430ss\u200b\n", "invisible,look-alike-letters", "invisible characters"},
@@ -78,7 +78,7 @@ func TestAgentWatermark(t *testing.T) {
 			t.Fatalf("%s: want one warning with %q, got %+v", c.name, c.kinds, f)
 		}
 		s := f[0].Summary
-		if !strings.HasPrefix(s, `an AI agent wrote "notes/out.md" (write_file) with marks a reader does not see: `) || !strings.Contains(s, c.has) {
+		if !strings.HasPrefix(s, `An AI agent wrote "notes/out.md" (write_file) with hidden marks in it: `) || !strings.Contains(s, c.has) {
 			t.Errorf("%s: %s", c.name, s)
 		}
 		if _, ok := f[0].Event.Fields["content"]; ok || f[0].Event.Fields["path"] != "notes/out.md" {

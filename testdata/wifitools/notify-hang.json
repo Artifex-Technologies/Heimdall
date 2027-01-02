@@ -1,9 +1,9 @@
 [
   {
-    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Wi-Fi is not safe: s] [\nDisconnect, or turn on a VPN before you do anything else.]\n",
-    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Wi-Fi is not safe: s \nDisconnect, or turn on a VPN before you do anything else.\n",
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Wi-Fi isn't safe: s] [\nDisconnect, or turn on a VPN before you do anything else.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Wi-Fi isn't safe: s \nDisconnect, or turn on a VPN before you do anything else.\n",
     "code": 1,
-    "stderr": "heimdall-wifi-notify: TimeoutExpired: Command '['notify-send', '-a', 'Heimdall', '-u', 'critical', '-i', 'network-wireless-disconnected', '--', 'Wi-Fi is not safe: s', '\\nDisconnect, or turn on a VPN before you do anything else.']' timed out after 30 seconds\n",
+    "stderr": "heimdall-wifi-notify: TimeoutExpired: Command '['notify-send', '-a', 'Heimdall', '-u', 'critical', '-i', 'network-wireless-disconnected', '--', \"Wi-Fi isn't safe: s\", '\\nDisconnect, or turn on a VPN before you do anything else.']' timed out after 30 seconds\n",
     "step": "notify-hang"
   }
 ]

@@ -110,12 +110,12 @@ impl Sink for Trigger {
             Ok(()) => self.last = Some(now),
             // (the next such alert asks again)
             Err(why) => {
-                let what = "the AI agents are not contained, root's unit could not be asked for it";
+                let what = "the AI agents weren't contained, because root's unit couldn't be asked to do it";
                 let _ = self.next.write(&Alert::not_asked(
                     "contain",
                     what,
                     &why,
-                    "if the finding is right, contain them by hand: sudo heimdalld contain now",
+                    "if the alert is right, contain them yourself: sudo heimdalld contain now",
                 ));
             }
         }

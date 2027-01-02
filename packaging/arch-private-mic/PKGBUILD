@@ -5,7 +5,7 @@
 pkgname=heimdall-private-mic-git
 pkgver=1.0.0
 pkgrel=1
-pkgdesc="The private microphone: aircraft tones and mains hum, which can place or date a recording, removed from everything the microphone records; heimdall-scrub for files; and the privacy pack: the downloads guard and Remove hidden info"
+pkgdesc="Private microphone (removes aircraft tones and mains hum, which can show where and when a recording was made), heimdall-scrub for files, and the privacy pack (the downloads guard and Remove hidden info)"
 arch=('x86_64')
 url="https://github.com/Artifex-Technologies/Heimdall"
 license=('MPL2' 'MIT')

@@ -387,7 +387,7 @@ func wifiReport(r *rand.Rand) WifiReport {
 		s := &WifiSpeedIn{DownMbps: float64(int(r.Float64()*9000)) / 10, Server: "mirror.example.org"}
 		switch r.Intn(4) {
 		case 0:
-			s = &WifiSpeedIn{Error: "the download servers could not be reached (no such host)"}
+			s = &WifiSpeedIn{Error: "couldn't reach the download servers (no such host)"}
 		case 1:
 			s.Loaded = wifiPingText(r, "1.1.1.1")
 		}

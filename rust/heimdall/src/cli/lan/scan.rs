@@ -282,11 +282,11 @@ pub fn scan(dir: &str, wait: Duration, log: &dyn Fn(&str)) -> Result<Outcome, St
     let n = st.network(&uuid, &ssid);
     let moves = store::name_moves(n, &seen);
     if let Err(e) = store::append_changes(&events_path, &ssid, &[store::takeovers(n, &seen), moves.clone()].concat(), now) {
-        log(&format!("changed devices could not be recorded: {e}"));
+        log(&format!("couldn't record the changed devices: {e}"));
     }
     let fresh = store::still_new(n.merge(seen, now), &moves);
     if let Err(e) = store::append_events(&events_path, &ssid, &fresh, now) {
-        log(&format!("new devices could not be recorded: {e}"));
+        log(&format!("couldn't record the new devices: {e}"));
     }
     st.status = "scanned".into();
     st.status_uuid = uuid.clone();

@@ -143,7 +143,7 @@ fn fileguard_watch_notices_a_finished_download() {
     assert!(wait_for("invoice.pdf: It opens a web address", 10), "{}", std::fs::read_to_string(&log).unwrap_or_default());
     let text = std::fs::read_to_string(&log).unwrap();
     assert!(
-        text.contains("This file tries to contact a server when opened.")
+        text.contains("This file tries to contact a server when you open it")
             && text.contains("details=Show details")
             && text.contains("show=Show in Minos")
     );
@@ -297,8 +297,8 @@ fn extract_command_contract() {
     let cases: Vec<(&str, Vec<u8>, &str)> = vec![
         ("bomb.zip", zip_of(&[("zeros.bin", &vec![0u8; 16 << 20])]), "decompression bomb"),
         ("slip.zip", zip_of(&[("../../evil.txt", b"x")]), "zip slip"),
-        ("font.zip", zip_of(&[("Nice.ttf", b"\x7FELF\x02\x01\x01")]), "Nice.ttf: it is named like a .ttf file but it is a Linux program"),
-        ("virus.zip", zip_of(&[("readme.txt", &eicar())]), "readme.txt: ClamAV knows it as malware (Eicar-Test-Signature)"),
+        ("font.zip", zip_of(&[("Nice.ttf", b"\x7FELF\x02\x01\x01")]), "Nice.ttf: it's named like a .ttf file, but it's a Linux program"),
+        ("virus.zip", zip_of(&[("readme.txt", &eicar())]), "readme.txt: ClamAV detects it as malware (Eicar-Test-Signature)"),
     ];
     for (name, bytes, want) in cases {
         let a = h.join(name);
@@ -676,10 +676,10 @@ fn one_file_out_of_an_archive() {
     // a name no archive can hold, no name, and the two ways to choose at once: said before anything is opened or made
     let a = h.join("a.zip");
     for (args, says) in [
-        (vec!["--file", "/etc/passwd"], "/etc/passwd is not the path of a file in an archive"),
-        (vec!["--file", "../top.txt"], "../top.txt is not the path of a file in an archive"),
+        (vec!["--file", "/etc/passwd"], "/etc/passwd isn't the path of a file in an archive"),
+        (vec!["--file", "../top.txt"], "../top.txt isn't the path of a file in an archive"),
         (vec!["--file", ""], "--file needs the path of a file in the archive"),
-        (vec!["--file", "top.txt", "--only", "txt"], "--file asks for one file and --only for the files of a kind: only one of the two"),
+        (vec!["--file", "top.txt", "--only", "txt"], "use either --file (one file) or --only (files of a kind), not both"),
     ] {
         let o = run(&args, &a);
         let v = json_of(&o);
@@ -745,7 +745,7 @@ fn a_decompressor_that_cannot_start_is_kind_write() {
         assert!(["limit", "value", "max", "allowable"].iter().all(|k| v.get(k).is_none()) && !out.exists(), "{v}");
         let v = json_of(&run(format!("scan --json '{}'", a.display())));
         let text = v.to_string();
-        assert!(text.contains("\"warn\"") && text.contains(&format!("Extract would refuse it: {why}")), "{text}");
+        assert!(text.contains("\"warn\"") && text.contains(&format!("Heimdall wouldn't extract it: {why}")), "{text}");
     }
     let _ = std::fs::remove_dir_all(&h);
 }
@@ -854,8 +854,8 @@ fn fileguard_watch_checks_the_persons_folders() {
     std::thread::sleep(std::time::Duration::from_millis(500));
     // a "font" that is a program, copied into Documents: refused at once by the light checks
     std::fs::write(docs.join("Nice.ttf"), b"\x7FELF\x02\x01\x01rest").unwrap();
-    assert!(wait_for("This file is not safe to use.", 10), "{}", std::fs::read_to_string(&log).unwrap_or_default());
-    assert!(wait_for("Nice.ttf: it is named like a .ttf file but it is a Linux program", 1));
+    assert!(wait_for("This file isn't safe to use", 10), "{}", std::fs::read_to_string(&log).unwrap_or_default());
+    assert!(wait_for("Nice.ttf: it's named like a .ttf file, but it's a Linux program", 1));
     // a ZIP bomb in Downloads: the heavy check (no game running) refuses it
     std::fs::write(dl.join("bomb.zip"), zip_of(&[("zeros.bin", &vec![0u8; 16 << 20])])).unwrap();
     assert!(
