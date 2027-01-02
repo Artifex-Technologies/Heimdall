@@ -123,3 +123,16 @@ func TestMissingFileIsNotAnError(t *testing.T) {
 		t.Fatalf("%v %v", ev, err)
 	}
 }
+
+func TestNoPasswordAskedIsNotAPassword(t *testing.T) {
+	for value, want := range map[string]string{
+		"not asked: no network":   "limbo instance.request guest=lab password not asked: no network",
+		"not asked: no network x": "limbo instance.request guest=lab password=not asked: no network x",
+		"correct-horse":           "limbo instance.request guest=lab password=correct-horse",
+	} {
+		got := summarize(record{Kind: "instance.request", Guest: "lab", Detail: map[string]string{"password": value}})
+		if got != want {
+			t.Errorf("%q: %q, want %q", value, got, want)
+		}
+	}
+}
