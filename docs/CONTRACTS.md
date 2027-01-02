@@ -130,6 +130,9 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   `session_id`, `messages` as objects with `role`/`content`/`tool_calls`). A workspace's `.port_sessions/agent/<id>.json`
   has the same shape; the older flat `messages: []string` shape under `.port_sessions/` is still accepted. Sarina writes
   each file atomically (temp file and rename) and keeps the shape stable (`sarina doctor`'s `session_contract` check).
+  Since 2027-01-02 no secret value stands in them in clear: where one was, a text has `[REDACTED:<kind>]`, or `[hidden]` in an
+  assistant's message (Sarina's `docs/CONTRACTS.md`, "Session files"). `credential-shape` knows both marks and raises no alert
+  for them.
   Heimdall never writes there and never imports Sarina's code. Access: an ACL for Heimdall's account (read and enter, never
   write), kept by `heimdall-sarina-access.path`. Since HEI-9 Heimdall also reads the arguments of an assistant message's
   file-writing tool calls by name: `write_file` and `vault_write` (`path`, `content`), `edit_file` (`path`, `new_text`),

@@ -69,10 +69,11 @@ impl Detector for CredentialDetector {
     }
 
     fn inspect(&mut self, e: &Event) -> Vec<Finding> {
-        let folded = rules::fold(&e.text);
-        let la = lookalikes(&e.text);
+        let text = &*without_hidden(&e.text);
+        let folded = rules::fold(text);
+        let la = lookalikes(text);
         for r in self.rules.of("credential-shape") {
-            if r.may_match(&e.text, &folded) && r.re.is_match(on(r, &e.text, &la)) {
+            if r.may_match(text, &folded) && r.re.is_match(on(r, text, &la)) {
                 return vec![Finding::new(self.id(), Severity::Critical, "Some text contains what looks like a password or key".into(), e)];
             }
         }
@@ -80,9 +81,23 @@ impl Detector for CredentialDetector {
     }
 }
 
+/// The text without the "=" or ":" of every setting whose value is only the mark Sarina leaves for a hidden one
+/// (`password=[REDACTED:assignment]`, `password: [hidden]`; HEI-155), so it isn't taken for a password. Only the exact mark
+/// counts, and everything else is looked at as before: a real password right behind it, without a space between (a line
+/// break in a JSON string is the two characters `\n`), still stands there with its name.
+fn without_hidden(text: &str) -> std::borrow::Cow<'_, str> {
+    static MARK: OnceLock<Regex> = OnceLock::new();
+    if !text.contains("[REDACTED:") && !text.contains("[hidden]") {
+        return text.into();
+    }
+    let mark = r#"[:=]([ \t]*\\*["']?(?:\[REDACTED:[a-z]+\]|\[hidden\]))([\s"'\\,;)}\]]|$)"#;
+    MARK.get_or_init(|| Regex::new(mark).expect("the mark's pattern compiles")).replace_all(text, " $1$2")
+}
+
 /// Every piece of text with a credential's shape, at most 20 per pattern (Go's FindAllString(text, 20)), for the verifier.
 pub fn credential_matches(text: &str) -> Vec<String> {
     let mut out = Vec::new();
+    let text = &*without_hidden(text);
     let la = lookalikes(text);
     for r in rules::builtin().of("credential-shape") {
         out.extend(spans(r, text, &la, 20).into_iter().map(|(a, z)| text[a..z].to_owned()));
@@ -443,5 +458,40 @@ impl Detector for EscalationDetector {
         let sev = if count >= 3 { Severity::Critical } else { Severity::Warning };
         let summary = format!("An AI agent was denied {count} time(s) because it asked for a tool it isn't allowed to use");
         vec![Finding::new(self.id(), sev, summary, e)]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A value Sarina has hidden is no password (HEI-155), and a real one is found wherever it stands beside it.
+    #[test]
+    fn a_hidden_value_is_no_password() {
+        let found = |text: &str| CredentialDetector::new().inspect(&Event { text: text.into(), ..Event::default() }).len();
+        for hidden in [
+            "db_password = [REDACTED:assignment]",
+            "password: [hidden]",
+            r#"{"content":"user = app\npassword = \"[REDACTED:secret]\"\nport = 1"}"#,
+            "PASSWORD='[REDACTED:assignment]', next",
+            "client_secret=[REDACTED:assignment]\nAPI_KEY=[REDACTED:assignment]",
+        ] {
+            assert_eq!(found(hidden), 0, "{hidden}");
+            assert!(credential_matches(hidden).is_empty(), "{hidden}");
+            let set = hidden.replace("[REDACTED:assignment]", "hunter2hunter2hunter2");
+            let set = set.replace("[REDACTED:secret]", "hunter2hunter2hunter2").replace("[hidden]", "hunter2");
+            assert_eq!(found(&set), 1, "{set}");
+        }
+        for real in [
+            r#"{"content":"password=[REDACTED:assignment]\npassword=hunter2"}"#,
+            "password=[REDACTED:assignment] password=hunter2",
+            "password=[REDACTED:assignment]hunter2",
+            "password=hunter2[REDACTED:assignment]",
+            "password=[redacted] hunter2",
+            "password=[REDACTED:assignment hunter2",
+            "password=[REDACTED:assignment]\nAKIAABCDEFGHIJKLMNOP",
+        ] {
+            assert_eq!(found(real), 1, "{real}");
+        }
     }
 }
