@@ -159,6 +159,14 @@ func parseLine(line []byte) (detect.Event, bool) {
 	}, true
 }
 
+// noPassword is what Limbo says about the password and not of one: in the text these stand without "=", so that the search for
+// written-down passwords doesn't take them for one. Only these exact values: anything else in the same place is looked at.
+var noPassword = map[[2]string]bool{
+	{"password", "not asked: no network"}: true,
+	{"ask_password", "true"}:              true,
+	{"ask_password", "false"}:             true,
+}
+
 // summarize renders a stable one-line description. Keys are sorted so the same
 // record always yields the same text.
 func summarize(r record) string {
@@ -170,7 +178,11 @@ func summarize(r record) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "limbo %s guest=%s", r.Kind, r.Guest)
 	for _, k := range keys {
-		fmt.Fprintf(&b, " %s=%s", k, r.Detail[k])
+		is := "="
+		if noPassword[[2]string{k, r.Detail[k]}] {
+			is = " "
+		}
+		fmt.Fprintf(&b, " %s%s%s", k, is, r.Detail[k])
 	}
 	return b.String()
 }

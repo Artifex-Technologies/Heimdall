@@ -21,6 +21,10 @@ struct Record {
 }
 crate::go_struct!(Record { time: "time", kind: "kind", guest: "guest", detail: "detail" });
 
+/// What Limbo says about the password and not of one: in the text these stand without "=", so that the search for written-down
+/// passwords doesn't take them for one. Only these exact values: anything else in the same place is looked at.
+const NO_PASSWORD: [(&str, &str); 3] = [("password", "not asked: no network"), ("ask_password", "true"), ("ask_password", "false")];
+
 /// One line of Limbo's log as an event; None for a line that does not read or lacks a kind or guest.
 pub fn parse_line(line: &[u8]) -> Option<Event> {
     if line.len() > MAX_LINE {
@@ -33,7 +37,8 @@ pub fn parse_line(line: &[u8]) -> Option<Event> {
     }
     let mut text = format!("limbo {} guest={}", r.kind, r.guest);
     for (k, v) in &r.detail {
-        text.push_str(&format!(" {k}={v}"));
+        let is = if NO_PASSWORD.contains(&(k.as_str(), v.as_str())) { ' ' } else { '=' };
+        text.push_str(&format!(" {k}{is}{v}"));
     }
     let mut fields = r.detail;
     fields.insert("guest".into(), r.guest); // set last so a detail key can never spoof it
@@ -188,5 +193,33 @@ impl Source for LimboSource {
     }
     fn taken(&mut self) {
         self.w.keep();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::detect::text::CredentialDetector;
+    use crate::event::Detector;
+
+    #[test]
+    fn a_start_that_asked_for_no_password_is_not_a_password() {
+        let line = |key: &str, value: &str| {
+            let detail = serde_json::json!({"action": "start", key: value, "user": "ada"});
+            let record = serde_json::json!({"time": "2027-01-01T20:00:00Z", "kind": "instance.request", "guest": "lab", "detail": detail});
+            parse_line(record.to_string().as_bytes()).unwrap()
+        };
+        let found = |e: &Event| CredentialDetector::new().inspect(e).len();
+        let e = line("password", "not asked: no network");
+        assert_eq!(e.text, "limbo instance.request guest=lab action=start password not asked: no network user=ada");
+        assert_eq!(e.fields["password"], "not asked: no network");
+        assert_eq!(found(&e), 0);
+        for value in ["true", "false"] {
+            assert_eq!(found(&line("ask_password", value)), 0);
+        }
+        for value in ["correct-horse", "not asked: no network correct-horse", "true"] {
+            assert_eq!(found(&line("password", value)), 1, "{value}");
+        }
+        assert_eq!(found(&line("ask_password", "correct-horse")), 1);
     }
 }
