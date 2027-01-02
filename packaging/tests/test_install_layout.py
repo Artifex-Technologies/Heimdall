@@ -343,6 +343,8 @@ class Layout(unittest.TestCase):
         with open(os.path.join(d, "usr/lib/systemd/system/heimdall-net-gate-boot.service")) as fh:
             boot = fh.read()
         self.assertRegex(boot, r"(?m)^Before=NetworkManager\.service\b")
+        # ... and after a firewall that empties the tables: the rules for a system disk on the network are one (HEI-146)
+        self.assertRegex(boot, r"(?m)^After=.*\bnftables\.service\b.*\bufw\.service\b")
         for line in ("RemainAfterExit=yes", "ExecStop=/usr/bin/heimdall-net-gate shutdown", "Conflicts=shutdown.target",
                      "RefuseManualStart=yes", "RefuseManualStop=yes",
                      # (what it could not do is done by the other run, also where no login screen starts that one: HEI-135)

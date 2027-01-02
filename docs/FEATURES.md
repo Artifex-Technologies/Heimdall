@@ -113,6 +113,8 @@ order. `sudo heimdalld kernel-check` lists the holes per kernel.
   goes off again when the last one signs out. `heimdall-net-gate` holds NetworkManager's own switch at boot and on every
   sign-in and sign-out, acts on a change only (networking switched off by hand stays off) and keeps no program running. A
   full or read-only disk does not open it: what the disk does not take is kept in memory, and whoever signs in is told.
+  A computer whose own disk is on the network (iSCSI, NVMe over TCP, NFS) keeps that one connection, limited to the disk's
+  server by a firewall table.
 - **A second router ([WIFI_TRUST.md](WIFI_TRUST.md), "A second router").** On every network, wired too: a DHCP
   server other than the one that answered first (or than the one a trusted network remembers), another device announcing
   itself as the IPv6 router, a new IPv6 prefix in the middle of a connection, or IPv6 appearing on a network that never had

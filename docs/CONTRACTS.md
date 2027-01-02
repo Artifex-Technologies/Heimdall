@@ -554,22 +554,52 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
 ## No network before a sign-in: `heimdall-net-gate`
 
 - **What:** `heimdall-net-gate get` (any account) prints one JSON line: `connect_before_signin` (bool), `source`
-  (`setting`, `os` or `built-in`), `signed_in` (bool, or null when the session records cannot be read), `gated` (bool: the
-  gate holds networking off; null before its first run) and, since 2026-12-24 (HEI-134), `held`: how networking is held off,
-  `{"in": "disk"|"memory"|"nowhere", "why": text or null}`. `disk` is the usual way (`why` null); `memory`: the disk took
-  nothing, for the reason in `why`, and it is held off all the same; `nowhere`: it could not be held off, and networks may
-  have connected (since HEI-135 also when the gate's word said held and NetworkManager's file did not, or when the
-  addresses NetworkManager left behind could not be taken away: `why` need not be about the disk). While `gated` is false, `held` is null, or how it was before the sign-in when that was not the usual way.
-  The change: `pkexec /usr/bin/heimdall-net-gate set yes|no` (the administrator's password; exit 0 done, 1 failed, with the
-  reason on stderr, 2 not `yes` or `no`; `set yes` that cannot be saved still switches networking on, and ends with 1). The
-  setting is `/etc/heimdall/net-before-signin` (`yes`/`no`); an operating system's default is
+  (`setting`, `os` or `built-in`), `signed_in` (bool, or null when the session records cannot be read), `gated` (bool:
+  the gate holds networking off; null before its first run) and, since 2026-12-24 (HEI-134), `held`: how networking is
+  held off, `{"in": "disk"|"memory"|"nowhere", "why": text or null}`. `disk` is the usual way (`why` null); `memory`:
+  the disk took nothing, for the reason in `why`, and it is held off all the same; `nowhere`: it could not be held off,
+  and networks may have connected (since HEI-135 also when the gate's word said held and NetworkManager's file did not,
+  or when the addresses NetworkManager left behind could not be taken away; since HEI-146 also when NetworkManager could
+  not be stopped, when it is not known which connection the system's disk needs, or when that connection could not be
+  limited: `why` need not be about the disk). While `gated` is false, `held` is null, or how it was before the sign-in
+  when that was not the usual way. Since 2027-01-01 (HEI-146) also `disk`: null, or, where the system's disk is on the
+  network, what was done for it when networking was last held off: `{"kept": [interface, ...], "limited": bool,
+  "unclear": [text, ...]}`. `kept`: the interfaces left on, with everything below them (an unmanaged interface on top of
+  one of them stays on too, limited, and isn't listed); `limited`: the gate set its firewall table, which lets them
+  reach the disk's server alone, and has not taken it away since (not a look at the table itself); `unclear`: disks on
+  the network whose connection is not kept, and why, and the interfaces that the start itself switched on and that are
+  left on without a limit, in words for a person. With a disk in `unclear` the computer may need the setting on. `disk`
+  is also null until networking is held off for the first time since startup, so null doesn't prove that the disk is
+  local. `gated` true and `held` `disk` don't mean that nobody can reach this computer: while `gated` is true it can be
+  reached when `kept` isn't empty and `limited` is false (the table couldn't be set; the next run tries again), or when
+  `unclear` names an interface that was left on. It can also be reached over an interface that NetworkManager doesn't
+  manage and another program has switched on; `get` doesn't name those. Where the system's disk is on the network, don't
+  run `nmcli networking off` or `on`: it can take the disk's address. `disk` being null doesn't rule that out. The
+  change: `pkexec /usr/bin/heimdall-net-gate set yes|no` (the administrator's password; exit 0 done, 1 failed, with the
+  reason on stderr, 2 not `yes` or `no`; `set yes` that cannot be saved still switches networking on, and ends with 1).
+  `set no` can succeed (exit 0) and still print a warning on stderr, one line for each system disk whose connection
+  won't be kept: show it, as the computer may lose that disk at the next sign-out. It also prints one when networking
+  can't be held off as things are now. `set yes` prints a one-line report on stderr, which is no warning. The setting is
+  `/etc/heimdall/net-before-signin` (`yes`/`no`); an operating system's default is
   `/usr/share/heimdall/net-before-signin`, shipped by its own Heimdall package where the answer is no (LykanOS).
   [NET_GATE.md](NET_GATE.md).
 - **Files** (the gate's own: ask `get`): `/var/lib/heimdall-net-gate/state` (its word, `gated` or `open`) and, in
-  `/run/heimdall-net-gate`, what the disk does not take: `state` (the word, which then counts; `gated?` or `open?` while a
-  run has not finished), `NetworkManager` (the copy mounted over `/var/lib/NetworkManager`; root's alone) and `held.json`
-  (`time` in Unix seconds, `in`, `why`, `message`: how networking was held off the last time, there only when that was not
-  the usual way), which `heimdall-wifi-notify` shows.
+  `/run/heimdall-net-gate`, what the disk does not take: `state` (the word, which then counts; `gated?` or `open?` while
+  a run has not finished), `NetworkManager` (the copy mounted over `/var/lib/NetworkManager`; root's alone) and
+  `held.json` (`time` in Unix seconds, `in`, `why`, `message`: how networking was held off the last time, there only
+  when that was not the usual way), which `heimdall-wifi-notify` shows; and `shares` (`yes` or `no`: whether a server's
+  share was mounted when the computer started) and `left` (on the way back from rescue mode or a soft reboot, until a
+  run has come to its end: the numbers of the interfaces that NetworkManager had in hand when it stopped). Where the
+  system's disk is on the network also `up` and `before` (the numbers of the interfaces that were on, and that had an
+  address, before NetworkManager first ran), `cards` (the hardware addresses of the first, each behind its number),
+  `unasked` (in place of `before` when that could not be found out), `first` (the numbers of those that the disk's
+  connections went through when all others were switched off at power-on), `opened` (there once networking has been let
+  on since the computer started), `disk.json` (the `disk` of `get`), `rules.nft` (the table as it was last set; goes
+  with it) and `stopped`, there while the gate has NetworkManager stopped: for a moment, or until the next run when the
+  other addresses could not be taken away, NetworkManager did not start, or neither the disk nor the memory took the
+  "off" that it would read. The nftables table is `inet heimdall_net_gate`, normally there exactly while `limited` is
+  true. After a run that was cut off or an `nft` that failed it can be there with `limited` false; `rules.nft` is there
+  whenever the gate may have left the table.
 - **Who:** Yggdrasil Settings > Wi-Fi & Network ("Connect before sign-in") and its Safe Mode without network (waits for
   `"gated":true`); the operating systems' package recipes; `heimdall-wifi-notify` (`held.json`).
 - **Where:** `rust/heimdall/src/cli/netgate.rs`; the units in `packaging/net/units/heimdall-net-gate*`.
