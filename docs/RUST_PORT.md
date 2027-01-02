@@ -367,6 +367,8 @@ round fragmented the same heap and 16.6 MB stayed; the audit thread keeps its ow
 
 - A detector that panics on some input loses that event (an alert says so, `daemon_fault`), not the daemon (`engine.rs`). In Go a
   panic in a detector ends the process.
+- `credential-shape`: a value that Sarina has hidden (`password=[REDACTED:assignment]`, `password: [hidden]`) is no finding (HEI-155).
+  Sarina's session files hold such marks since 2027-01-02. Only the exact mark counts; a real password beside or behind it is found.
 - `limbo-exchange`: with both `path` and `guest_path` in Limbo's detail, Go's map order decides which value ends up in
   `guest_path` (it varies from run to run); the port always takes `path`, the guest's own (what the Go code means).
 - A damaged `agent-baseline.json` (one that is valid JSON but holds a bad value) is read as far as Go would read it in most
