@@ -548,7 +548,7 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   day|month]|new-links ROLE|probes 4|6 IP:PORT[,IP:PORT...]|probes 4|6 default` (1 to 8 servers a family, not loopback,
   unspecified or multicast). `/etc/heimdall/multilink.json` without `mode` is a file from before best mode and keeps
   spreading; with no file at all the service starts in best mode. [MULTILINK.md](MULTILINK.md).
-- **Who:** Yggdrasil Settings > Wi-Fi & Network > Several connections at once.
+- **Who:** Yggdrasil Settings > Wi-Fi & network > Several connections at once.
 - **Where:** `rust/multilink` (`src/service.rs`, `status_json`).
 
 ## No network before a sign-in: `heimdall-net-gate`
@@ -600,7 +600,7 @@ Sarina's `docs/ECOSYSTEM.md` port registry.
   "off" that it would read. The nftables table is `inet heimdall_net_gate`, normally there exactly while `limited` is
   true. After a run that was cut off or an `nft` that failed it can be there with `limited` false; `rules.nft` is there
   whenever the gate may have left the table.
-- **Who:** Yggdrasil Settings > Wi-Fi & Network ("Connect before sign-in") and its Safe Mode without network (waits for
+- **Who:** Yggdrasil Settings > Wi-Fi & network ("Connect before sign-in") and its Safe Mode without network (waits for
   `"gated":true`); the operating systems' package recipes; `heimdall-wifi-notify` (`held.json`).
 - **Where:** `rust/heimdall/src/cli/netgate.rs`; the units in `packaging/net/units/heimdall-net-gate*`.
 

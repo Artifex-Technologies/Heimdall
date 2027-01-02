@@ -9,23 +9,23 @@ use heimdall_multilink::service::{self, Paths};
 const HELP: &str = "heimdall-multilink: use several internet connections at once
 
   heimdall-multilink status [--json]       what it does now (no password needed)
-  heimdall-multilink on | off              switch it on or off (as root; Settings asks for the password)
-  heimdall-multilink mode best|spread      one link at a time, the better one: not the phone while another link is
-                                           good (best); or new connections spread over all of them (spread)
+  heimdall-multilink on | off              turn it on or off (sudo; Settings asks for the password)
+  heimdall-multilink mode best|spread      best: one link at a time, the better one (not the phone while another link is
+                                           good); spread: new connections spread over all of them
   heimdall-multilink set LINK use|backup|off [--share PERCENT|none] [--cap MB|none] [--per day|month]
-                                           a link's role, its largest share of new connections, its data cap
+                                           a link's role, its largest share of new connections, and its data cap
   heimdall-multilink new-links use|backup|off
-                                           the role of a link seen for the first time (a phone plugged in)
+                                           the role of a link that's seen for the first time (such as a phone you plug in)
   heimdall-multilink probes 4|6 ADDRESS:PORT[,ADDRESS:PORT...] | probes 4|6 default
-                                           the servers whose answers tell a link is healthy (1 to 8 a family;
+                                           the servers whose answers show that a link works (1 to 8 per family;
                                            IPv6 as [ADDRESS]:PORT), or the defaults
   heimdall-multilink run                   the service itself (heimdall-multilink.service)
-  heimdall-multilink restore               remove its routing and put the kernel settings back (systemd runs it
+  heimdall-multilink restore               remove its routing and put the kernel settings back (systemd runs this
                                            after the service stops, also after a crash)
 
 Options for run, restore and status (for tests): --config FILE --run-dir DIR --state-dir DIR --no-nm
 
-Off, NetworkManager's normal routing is untouched. It pauses while a VPN is on.";
+While it's off, NetworkManager's normal routing isn't touched. It pauses while a VPN is on.";
 
 const UNIT: &str = "heimdall-multilink.service";
 
@@ -59,7 +59,7 @@ fn paths(args: &mut Vec<String>) -> Result<(Paths, bool), String> {
 fn root() -> Result<(), String> {
     // SAFETY: geteuid has no preconditions
     if unsafe { libc::geteuid() } != 0 {
-        return Err("this needs root: run it with sudo, or switch it in Settings > Wi-Fi & Network".into());
+        return Err("this needs an administrator: use sudo, or change it in Settings > Wi-Fi & network".into());
     }
     Ok(())
 }
@@ -80,7 +80,7 @@ fn human(v: &serde_json::Value) {
     match (v["mode"].as_str(), v["why"].as_str()) {
         (Some("best"), Some(why)) if !why.is_empty() => println!("  one link at a time: {why}"),
         (Some("best"), _) => println!("  one link at a time, the better one"),
-        _ => println!("  new connections spread over the links"),
+        _ => println!("  new connections spread over all links"),
     }
     for l in v["links"].as_array().into_iter().flatten() {
         let rate = l["rate"].as_u64().unwrap_or(0) as f64 * 8.0 / 1e6;
@@ -90,7 +90,7 @@ fn human(v: &serde_json::Value) {
             _ => "",
         };
         println!(
-            "  {:<16} {:<7} {:<12} weight {:>3}  {:>7.1} Mbit/s  {:>3} % now",
+            "  {:<16} {:<7} {:<12} weight {:>3}  {:>7.1} Mbit/s  {:>3}% now",
             l["name"].as_str().unwrap_or(""),
             l["role"].as_str().unwrap_or(""),
             health,
@@ -111,9 +111,9 @@ fn human(v: &serde_json::Value) {
 fn set(paths: &Paths, args: &[String]) -> Result<(), String> {
     let [link, role, rest @ ..] = args else { return Err(HELP.into()) };
     if !valid_ifname(link) {
-        return Err(format!("{link:?} is not an interface name"));
+        return Err(format!("{link:?} isn't an interface name"));
     }
-    let role = Role::parse(role).ok_or(format!("unknown role {role}: use, backup or off"))?;
+    let role = Role::parse(role).ok_or(format!("unknown role {role}: use, backup, or off"))?;
     let mut cfg = Config::load(&paths.config)?;
     let mut lc = cfg.link(link);
     lc.role = role;
@@ -170,7 +170,7 @@ fn main() {
         let (paths, nm) = paths(&mut args)?;
         // through pkexec only the real files: the password asked for is for this computer's settings, not any file
         if custom && std::env::var_os("PKEXEC_UID").is_some() {
-            return Err("--config, --run-dir and --state-dir are for tests, not through pkexec".into());
+            return Err("--config, --run-dir, and --state-dir are for tests, not for pkexec".into());
         }
         let cmd = args.first().cloned().unwrap_or_default();
         match cmd.as_str() {
@@ -215,7 +215,7 @@ fn main() {
             }
             "new-links" => {
                 root()?;
-                let r = args.get(1).and_then(|r| Role::parse(r)).ok_or("new-links: use, backup or off")?;
+                let r = args.get(1).and_then(|r| Role::parse(r)).ok_or("new-links: use, backup, or off")?;
                 let mut cfg = Config::load(&paths.config)?;
                 cfg.new_links = r;
                 cfg.save(&paths.config)

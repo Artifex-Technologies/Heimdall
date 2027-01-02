@@ -15,7 +15,7 @@ func TestLimboNetworkDetector(t *testing.T) {
 		want    Severity // "" means no finding
 		mention string
 	}{
-		{"host probe is critical", anomaly(LimboReasonHostProbe), SeverityCritical, "this computer itself"},
+		{"host probe is critical", anomaly(LimboReasonHostProbe), SeverityCritical, "your computer itself"},
 		{"lan probe is critical", anomaly(LimboReasonLANProbe), SeverityCritical, "home network"},
 		{"scan is a warning", anomaly(LimboReasonScan), SeverityWarning, "scan"},
 		{"ipv6 is a warning", anomaly(LimboReasonIPv6), SeverityWarning, "IPv6"},

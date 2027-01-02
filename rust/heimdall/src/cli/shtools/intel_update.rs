@@ -171,7 +171,7 @@ pub fn main(_args: &[String]) -> i32 {
             }
             intel_ok = true;
         } else {
-            warn(&format!("{ME}: {name} not updated; the last good copy stays"));
+            warn(&format!("{ME}: {name} wasn't updated; the last good copy stays"));
         }
     }
 
@@ -180,7 +180,7 @@ pub fn main(_args: &[String]) -> i32 {
     if readable(&keyring) {
         match bulletins(&keyring, &itmp, &intel) {
             Ok(()) => intel_ok = true,
-            Err(why) => warn(&format!("{ME}: {} not updated ({why}); the last good copy stays", pkg::BULLETINS)),
+            Err(why) => warn(&format!("{ME}: {} wasn't updated ({why}); the last good copy stays", pkg::BULLETINS)),
         }
     }
 
@@ -196,7 +196,7 @@ pub fn main(_args: &[String]) -> i32 {
         if fetch(OSV_URL, &zip, None) && intel::intel_check(&args) == Some(0) {
             intel_ok = true;
         } else {
-            warn(&format!("{ME}: the kernel CVE list not updated; the last good copy stays"));
+            warn(&format!("{ME}: the kernel CVE list wasn't updated; the last good copy stays"));
         }
         let _ = std::fs::remove_file(&zip);
         let _ = std::fs::remove_file(&kev);
@@ -206,7 +206,7 @@ pub fn main(_args: &[String]) -> i32 {
     let fresh = find_fresh(&dir, |n| n.ends_with(b".mmdb"), 25);
     if fresh && !env_is_1("HEIMDALL_IPDB_FORCE") {
         if !intel_ok {
-            warn(&format!("{ME}: nothing could be fetched"));
+            warn(&format!("{ME}: nothing could be downloaded"));
             return 1;
         }
         return 0;
@@ -233,7 +233,7 @@ pub fn main(_args: &[String]) -> i32 {
         if fetch(IPINFO_URL, &f, Some(&format!("Bearer {token}"))) && install_checked(&f, "ipinfo_lite.mmdb") {
             ok = true;
         } else {
-            warn(&format!("{ME}: IPinfo Lite download failed; trying DB-IP Lite"));
+            warn(&format!("{ME}: couldn't download IPinfo Lite; trying DB-IP Lite"));
         }
     }
     if !ok {
@@ -264,7 +264,7 @@ pub fn main(_args: &[String]) -> i32 {
         }
     }
     if !(ok || intel_ok) {
-        warn(&format!("{ME}: nothing could be fetched"));
+        warn(&format!("{ME}: nothing could be downloaded"));
         return 1;
     }
     0

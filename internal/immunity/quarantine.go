@@ -51,7 +51,7 @@ func (s Store) Hold(from, original, reason, source string, ref ReferenceScanner)
 		return Entry{}, err
 	}
 	if !info.Mode().IsRegular() {
-		return Entry{}, fmt.Errorf("%s: not a regular file", abs)
+		return Entry{}, fmt.Errorf("%s: this isn't a regular file", abs)
 	}
 	e, err := s.KeepAs(from, abs, reason, source)
 	if err != nil {
@@ -100,7 +100,7 @@ func (s Store) Hold(from, original, reason, source string, ref ReferenceScanner)
 		}
 	}
 	if err := os.Remove(abs); err != nil && !os.IsNotExist(err) {
-		return es[i], fmt.Errorf("kept, but the original could not be moved: %w", err)
+		return es[i], fmt.Errorf("it's kept, but the original couldn't be moved: %w", err)
 	}
 	return es[i], s.save(es)
 }
@@ -117,7 +117,7 @@ func (s Store) Release(sha, by string) (Entry, error) {
 	}
 	e := es[i]
 	if e.Status != Held && e.Status != Suspect {
-		return e, fmt.Errorf("%s is %s: only a held file can be released (forget it first if this was a mistake)", e.Original, e.Status)
+		return e, fmt.Errorf("%s is %s. Only a file in quarantine can be released (if this was a mistake, forget it first)", e.Original, e.Status)
 	}
 	if e.Status == Held {
 		b, err := s.sampleBytes(e.SHA256)
@@ -145,13 +145,13 @@ func Proof(e Entry, signed func(path, sha string) bool, behaviour func(path stri
 		return "", false
 	}
 	if signed != nil && signed(e.Original, e.SHA256) {
-		return "the owner signed exactly this content (trust list)", true
+		return "you signed exactly this content (trust list)", true
 	}
 	if behaviour != nil && behaviour(e.Original) {
 		return "", false
 	}
 	if !e.SeenSince.IsZero() && e.HeldAt.Sub(e.SeenSince) >= MinAge {
-		return "exactly this file was on the computer since " + e.SeenSince.Local().Format("2006-01-02 15:04") + " (Heimdall's inventory)", true
+		return "exactly this file has been on your computer since " + e.SeenSince.Local().Format("2006-01-02 15:04") + " (Heimdall's inventory)", true
 	}
 	return "", false
 }
@@ -168,7 +168,7 @@ func (s Store) ReleaseIfProven(sha string, signed func(path, sha string) bool, b
 	}
 	why, ok := Proof(es[i], signed, behaviour)
 	if !ok {
-		return es[i], errors.New("no proof that it was there before: the owner decides (Settings > Security, or sudo heimdalld immunity release)")
+		return es[i], errors.New("there's no proof that it was there before, so you decide (Settings > Security, or sudo heimdalld immunity release)")
 	}
 	return s.Release(es[i].SHA256, "proof: "+why)
 }

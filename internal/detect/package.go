@@ -24,14 +24,14 @@ func (d *PackageVulnerabilityDetector) Inspect(e Event) []Finding {
 	case "High":
 		sev = SeverityWarning
 	}
-	what := fmt.Sprintf("%s %s has a known %s vulnerability (%s %s)", f["package"], f["installed"], f["severity"], f["advisory"], f["cves"])
+	what := fmt.Sprintf("%s %s has a known security flaw rated %s (%s %s)", f["package"], f["installed"], f["severity"], f["advisory"], f["cves"])
 	var todo string
 	if f["no_fix"] == "true" {
-		todo = "there is no fixed version yet; if you do not need it, removing it closes the hole (sudo pacman -Rs " + f["package"] + ")"
+		todo = "There's no fixed version yet. If you don't need it, remove it (sudo pacman -Rs " + f["package"] + ")"
 	} else {
-		todo = "it is fixed in " + f["fixed"] + ": update with sudo pacman -Syu (if that version is not offered yet, the repositories have not caught up; check again tomorrow)"
+		todo = "It's fixed in " + f["fixed"] + ". To update: sudo pacman -Syu (if that version isn't offered yet, try again tomorrow)"
 	}
-	return []Finding{{DetectorID: d.ID(), Severity: sev, Summary: what + ": " + todo, Event: e}}
+	return []Finding{{DetectorID: d.ID(), Severity: sev, Summary: what + ". " + todo, Event: e}}
 }
 
 // PackageMalwareDetector turns "package_malware" events (HEI-34: a file an installed package put on this computer that ClamAV
@@ -48,7 +48,7 @@ func (d *PackageMalwareDetector) Inspect(e Event) []Finding {
 		return nil
 	}
 	f := e.Fields
-	summary := fmt.Sprintf("%s, installed by package %s %s, is known to ClamAV as %s: do not run it; see where the package came from (pacman -Qi %s) and remove it (sudo pacman -Rns %s), unless ClamAV is wrong about a package of Arch's own repositories",
+	summary := fmt.Sprintf("ClamAV detects %s, from package %s %s, as malware (%s). Don't run it. Check where the package came from (pacman -Qi %s) and remove it (sudo pacman -Rns %s), unless it's from Arch's own repositories and ClamAV is wrong",
 		f["path"], f["package"], f["version"], f["signature"], f["package"], f["package"])
 	return []Finding{{DetectorID: d.ID(), Severity: SeverityCritical, Summary: summary, Event: e}}
 }

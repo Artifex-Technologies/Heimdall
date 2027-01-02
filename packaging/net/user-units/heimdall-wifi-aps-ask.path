@@ -1,5 +1,5 @@
 [Unit]
-Description=Ask before a saved Wi-Fi network joins through an access point it has never joined
+Description=Heimdall: ask before a saved Wi-Fi network joins through an access point it has never joined
 # only in a graphical session: a text-only login has nothing that shows the question (HEI-126)
 PartOf=graphical-session.target
 # on for every account (graphical-session.target.wants, from the package), so it also watched in the login screen's greeter, a system

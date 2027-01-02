@@ -8,7 +8,7 @@ import (
 )
 
 func cred(text, role string) detect.Finding {
-	return detect.Finding{DetectorID: "credential-shape", Severity: detect.SeverityCritical, Summary: "text contains what looks like a credential or secret",
+	return detect.Finding{DetectorID: "credential-shape", Severity: detect.SeverityCritical, Summary: "Some text contains what looks like a password or key",
 		Event: detect.Event{Text: text, Fields: map[string]string{"role": role}}}
 }
 

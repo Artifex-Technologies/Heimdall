@@ -97,7 +97,7 @@ pub fn models_loaded() -> Option<Vec<String>> {
 
 fn ask_models() -> Result<Vec<String>, String> {
     let b = http("GET", "/api/ps", None, Instant::now() + Duration::from_secs(5))?;
-    let not_known = || "its answer cannot be read".to_string();
+    let not_known = || "its answer can't be read".to_string();
     let v = gojson::parse_first(&b).map_err(|_| not_known())?;
     let mut names = Vec::new();
     for (_, models) in gojson::struct_members(&v, &["models"], "").map_err(|_| not_known())?.ok_or_else(not_known)? {
@@ -358,9 +358,9 @@ impl Runner {
             left.push(format!("{} more Sarina processes still running", hers.len() - NAMED));
         }
         if looks > 0 {
-            left.push(format!("in Sarina's services processes start and end faster than they can be looked at ({looks} looks)"));
+            left.push(format!("processes in Sarina's services start and end faster than they can be checked ({looks} checks)"));
         }
-        left.extend(look.trouble.as_ref().map(|t| format!("not every process could be looked at: {t}")));
+        left.extend(look.trouble.as_ref().map(|t| format!("couldn't check every process: {t}")));
         let strangers: Vec<String> = look.strangers().map(|n| n.to_string()).collect();
         if !strangers.is_empty() {
             (self.log)(&format!("named like Sarina, but another account's (it does not count): {}", list(&strangers)));
@@ -371,7 +371,7 @@ impl Runner {
     /// What systemd says against it that her units are stopped, no answer in time being such a word too. Err: it cannot be asked.
     fn units(&self) -> Result<Vec<String>, String> {
         let limit = Duration::from_secs(20);
-        let unsaid = |e: &str| format!("systemd did not say whether Sarina's services are stopped: {e}");
+        let unsaid = |e: &str| format!("systemd didn't say whether Sarina's services are stopped: {e}");
         match systemctl(&["list-units", "--all", "--plain", "--no-legend", "--full", "sarina*"], limit) {
             Ok(units) => Ok(units_running(&units)),
             Err(e) if e == apart::no_answer(limit) => Ok(vec![unsaid(&e)]),
@@ -385,7 +385,7 @@ impl Runner {
         let mut left = match started_within(RESTART) {
             Ok(None) => self.still_running(),
             Ok(Some(name)) => vec![format!("{} was started again", short(&name))],
-            Err(e) => vec![format!("Sarina's services could not be watched: {e}")],
+            Err(e) => vec![format!("couldn't watch Sarina's services: {e}")],
         };
         if !left.is_empty() {
             left.extend(said);
@@ -423,7 +423,7 @@ impl Runner {
 
     /// Go's `Contain`, but Sarina is stopped without the lock too. Comes back with whether that is there.
     fn contain(&mut self, reason: &str) -> Result<(), String> {
-        let locked = self.write_marker(reason, "contained", LOCK).map_err(|e| format!("the lock could not be written: {e}"));
+        let locked = self.write_marker(reason, "contained", LOCK).map_err(|e| format!("couldn't write the lock: {e}"));
         if let Err(e) = &locked {
             (self.log)(e);
         }
@@ -474,7 +474,7 @@ impl Runner {
         }
         let models = match ask_models() {
             Ok(models) => models,
-            Err(e) => return vec![format!("the model server did not say whether a model is loaded: {e}")],
+            Err(e) => return vec![format!("the model server didn't say whether a model is loaded: {e}")],
         };
         let mut back: Vec<String> = models.iter().take(NAMED).map(|m| format!("a model is loaded again: {}", short(m))).collect();
         if models.len() > NAMED {
@@ -499,7 +499,7 @@ impl Runner {
             Ok(back) => (self.log)(&format!("approved files put back: {back}")),
         }
         crate::cli::immunity::notify(&format!(
-            "Heimdall emergency: {reason}. Stopping everything that uses the graphics card, clearing it, and restarting."
+            "Heimdall emergency: {reason}. This closes everything that uses the graphics card, clears the card, and restarts your computer."
         ));
         let mut stop_errs = Vec::new();
         for u in ["display-manager.service", "ollama.service"] {
@@ -544,7 +544,7 @@ impl Runner {
         // (there may be room for it by now; and nothing of hers waits for it any more)
         let locked = locked.or_else(|_| self.write_marker(reason, "contained", LOCK_AGAIN));
         let mut left = self.verify();
-        left.extend(locked.err().map(|e| format!("the lock could not be written: {e}")));
+        left.extend(locked.err().map(|e| format!("couldn't write the lock: {e}")));
         if left.is_empty() {
             (self.log)("containment held");
             self.save_evidence(reason).finish_within(EVIDENCE_AFTER);
@@ -554,7 +554,7 @@ impl Runner {
         (self.log)(&format!("containment did not hold: {left}"));
         if auto && !auto_emergency || !auto && !emergency_allowed {
             crate::cli::immunity::notify(&format!(
-                "Heimdall could not fully contain the AI ({}). The emergency step (clear the graphics card and restart) is yours to start: sudo heimdalld contain emergency --yes",
+                "Heimdall couldn't fully contain the AI ({}). You can start the emergency step, which closes your desktop, clears the graphics card, and restarts your computer: sudo heimdalld contain emergency --yes",
                 left
             ));
             self.save_evidence(reason).finish_within(EVIDENCE_AFTER);

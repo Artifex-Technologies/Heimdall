@@ -126,8 +126,7 @@ impl Policy {
                     "tool-rules",
                     Severity::Critical,
                     format!(
-                        "{}'s program {prog} is not what package {pkg} installed (its SHA-256 differs): a changed security tool, \
-                     which an attacker could hide behind. Find out what changed it; reinstall with: sudo pacman -S {pkg}",
+                        "{}'s program {prog} isn't what package {pkg} installed (its SHA-256 is different). An attacker could hide behind a changed security tool. Find out what changed it. To reinstall it: sudo pacman -S {pkg}",
                         t.name
                     ),
                     &ev,
@@ -148,7 +147,7 @@ impl Policy {
             if f.severity == Severity::Info {
                 f.severity = Severity::Warning;
             }
-            f.summary = format!("{} works offline, yet it made a connection: {}", t.name, f.summary);
+            f.summary = format!("{} works offline, but it made a connection: {}", t.name, f.summary);
             return vec![f];
         }
         if !t.expects.contains(&f.detector_id) || f.severity == Severity::Critical {
@@ -166,7 +165,7 @@ impl Policy {
             self.quiet_at.insert(t.id.clone(), now);
             self.held.insert(t.id.clone(), 0);
             let minutes = (self.quiet as f64 / 60e9) as i64;
-            let mut more = format!("; its further new destinations are counted, not listed, for {minutes} minutes");
+            let mut more = format!("; for {minutes} minutes, its new destinations are only counted, not listed");
             if held > 0 {
                 more = format!("; {held} more new destinations before this one{more}");
             }

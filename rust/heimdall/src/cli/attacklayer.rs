@@ -185,7 +185,7 @@ pub fn main(args: &[String]) -> Option<i32> {
     }
     let t = embedded();
     if t.techniques.is_empty() {
-        eprintln!("heimdalld attack-layer: the technique table did not load");
+        eprintln!("heimdalld attack-layer: couldn't load the technique table");
         return Some(1);
     }
     println!("{}", layer(t));

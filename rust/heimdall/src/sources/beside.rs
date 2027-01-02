@@ -146,11 +146,11 @@ impl Source for Beside {
             code: CODE_HANGS.into(),
             path: self.place.clone(),
             detail: format!(
-                "the look at {} has not come back for {} minutes: until it is back nothing new there is seen (everything else goes on)",
+                "the check of {} hasn't come back for {} minutes. Nothing new is seen there until it does (everything else keeps running)",
                 self.what,
                 now.saturating_duration_since(since).as_secs() / 60
             ),
-            remedy: "see whether that place answers at all (a network drive, a failing disk)".into(),
+            remedy: "check whether that place responds at all (a network drive, or a failing disk)".into(),
         }));
     }
     fn ready(&mut self, _now: Instant, out: &mut Vec<Msg>) {
@@ -261,7 +261,8 @@ mod tests {
         assert!(run(&mut b, first).is_empty(), "not before");
         let told = run(&mut b, first + HANGS);
         assert!(
-            told.len() == 1 && told[0].starts_with("source_look_hangs /mnt/drive: the look at a place has not come back for 5 minutes")
+            told.len() == 1 && told[0].starts_with("source_look_hangs /mnt/drive: the check of a place hasn't come back for 5 minutes"),
+            "{told:?}"
         );
         assert!(b.due().is_none() && run(&mut b, first + HANGS * 2).is_empty(), "once");
         // it is back, and the next hangs too: told when the hour is over

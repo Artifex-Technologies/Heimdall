@@ -1,11 +1,11 @@
 [Unit]
-Description=Heimdall: several internet connections at once (docs/MULTILINK.md)
+Description=Heimdall: use several internet connections at once (docs/MULTILINK.md)
 Documentation=file:///usr/share/doc/heimdall-multilink/MULTILINK.md
 After=NetworkManager.service
 Wants=NetworkManager.service
 
 [Service]
-# Started and stopped by `heimdall-multilink on|off` (Settings > Wi-Fi & Network > Several connections at once).
+# Started and stopped by `heimdall-multilink on|off` (Settings > Wi-Fi & network > Several connections at once).
 Type=notify
 NotifyAccess=main
 ExecStart=/usr/bin/heimdall-multilink run

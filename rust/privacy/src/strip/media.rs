@@ -51,7 +51,7 @@ fn input(p: &Path) -> std::ffi::OsString {
 /// Runs a program with a time limit; its standard output (8 MiB at most) and whether it succeeded.
 fn run(cmd: &mut Command, limit: Duration) -> Result<(bool, Vec<u8>, String), String> {
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = cmd.spawn().map_err(|e| format!("could not start {}: {e}", cmd.get_program().to_string_lossy()))?;
+    let mut child = cmd.spawn().map_err(|e| format!("couldn't start {}: {e}", cmd.get_program().to_string_lossy()))?;
     let out = child.stdout.take();
     let err = child.stderr.take();
     let o = std::thread::spawn(move || {
@@ -111,7 +111,7 @@ fn tag_words(k: &str) -> &'static str {
     .iter()
     .any(|t| k == *t)
     {
-        "Title, artist and comments"
+        "Title, artist, and comments"
     } else {
         "Other tags"
     }
@@ -127,9 +127,9 @@ pub fn describe(p: &Path, r: &mut Removed) -> Result<Langs, String> {
         Duration::from_secs(60),
     )?;
     if !ok {
-        return Err("ffprobe could not read it".into());
+        return Err("ffprobe couldn't read it".into());
     }
-    let v: serde_json::Value = serde_json::from_slice(&out).map_err(|_| "ffprobe's answer could not be read")?;
+    let v: serde_json::Value = serde_json::from_slice(&out).map_err(|_| "ffprobe's answer couldn't be read")?;
     if credentials(p).unwrap_or(false) {
         note(r, super::CREDENTIALS);
     }

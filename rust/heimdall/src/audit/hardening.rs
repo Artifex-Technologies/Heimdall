@@ -72,9 +72,9 @@ impl System {
                     id: "kvm-world-writable".into(),
                     now: format!("/dev/kvm is {perm:04o} (every account)"),
                     level: "warning".into(),
-                    why: "any program can use the kernel's virtual machine code; bugs there (Januscape, CVE-2026-53359) turn that into root. Only the kvm group needs it".into(),
+                    why: "any app can use the kernel's virtual machine code, and a flaw there (Januscape, CVE-2026-53359) can make it root. Only the kvm group needs access".into(),
                     cve: String::new(),
-                    fix: "printf 'KERNEL==\"kvm\", GROUP=\"kvm\", MODE=\"0660\"\\n' | sudo tee /etc/udev/rules.d/65-kvm.rules && sudo usermod -aG kvm $USER && sudo udevadm control --reload && sudo udevadm trigger -s misc (sign out and in again so the new group applies; virtual machines keep working)".into(),
+                    fix: "printf 'KERNEL==\"kvm\", GROUP=\"kvm\", MODE=\"0660\"\\n' | sudo tee /etc/udev/rules.d/65-kvm.rules && sudo usermod -aG kvm $USER && sudo udevadm control --reload && sudo udevadm trigger -s misc (log out and sign in again so the new group applies; virtual machines keep working)".into(),
                 });
             }
         }
@@ -85,20 +85,20 @@ impl System {
                         id: "kvm-nested".into(),
                         now: format!("{module} nested={v}"),
                         level: "info".into(),
-                        why: "a guest can run its own hypervisor on this one, the path most KVM escapes (Januscape among them) need; only VMs inside VMs use it".into(),
+                        why: "a guest can run its own virtual machines, and most escapes from KVM (such as Januscape) need that. Only virtual machines inside virtual machines use it".into(),
                         cve: String::new(),
-                        fix: format!("echo 'options {module} nested=0' | sudo tee /etc/modprobe.d/60-heimdall-nested.conf (applies at the next restart; undo by deleting the file)"),
+                        fix: format!("echo 'options {module} nested=0' | sudo tee /etc/modprobe.d/60-heimdall-nested.conf (takes effect when you restart; to undo it, delete the file)"),
                     });
                 }
             }
         }
         // (name, the safe value, lower is stricter, why)
         let sysctls: [(&str, &str, bool, &str); 5] = [
-            ("dev.tty.ldisc_autoload", "0", true, "any user can make the kernel load old serial-line modules, a recurring source of root exploits; nothing on a desktop needs it"),
-            ("kernel.kptr_restrict", "1", false, "kernel addresses are not hidden from programs without the syslog right in every case, and a known address helps an exploit aim; 1 hides them from those programs, root still sees them"),
-            ("fs.protected_fifos", "2", false, "programs can be tricked into writing to a planted pipe in shared folders like /tmp"),
-            ("fs.protected_regular", "2", false, "programs can be tricked into writing to a planted file in shared folders like /tmp"),
-            ("net.core.bpf_jit_harden", "2", false, "the kernel's BPF compiler output can be used to smuggle exploit code; hardening it costs a little speed only for BPF"),
+            ("dev.tty.ldisc_autoload", "0", true, "any user can make the kernel load old serial-line modules, which attackers have often used to become root. Nothing on a desktop needs it"),
+            ("kernel.kptr_restrict", "1", false, "kernel addresses aren't always hidden from apps without the syslog right, and a known address helps an attack. 1 hides them from those apps, but root still sees them"),
+            ("fs.protected_fifos", "2", false, "apps can be tricked into writing to a planted pipe in shared folders like /tmp"),
+            ("fs.protected_regular", "2", false, "apps can be tricked into writing to a planted file in shared folders like /tmp"),
+            ("net.core.bpf_jit_harden", "2", false, "attackers can use the output of the kernel's BPF compiler to smuggle in code. Hardening it only slows BPF down a little"),
         ];
         for (name, want, lower_is_stricter, why) in sysctls {
             let p = sysctl_path(name);
@@ -107,9 +107,9 @@ impl System {
                 // root-only settings (bpf_jit_harden): not knowing is not the same as no gap
                 gaps.push(Gap {
                     id: format!("sysctl-{name}"),
-                    now: format!("{name}: Heimdall may not read it"),
-                    why: format!("could not be checked: {why}"),
-                    fix: format!("sudo sysctl {name}   (if it is not {want}: {})", sysctl_fix(name, want)),
+                    now: format!("{name}: Heimdall isn't allowed to read it"),
+                    why: format!("it couldn't be checked: {why}"),
+                    fix: format!("sudo sysctl {name}   (if it isn't {want}: {})", sysctl_fix(name, want)),
                     level: "info".into(),
                     cve: String::new(),
                 });

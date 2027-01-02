@@ -13,7 +13,7 @@ import (
 func cmdKernelCheck(args []string) int {
 	fs := flag.NewFlagSet("kernel-check", flag.ContinueOnError)
 	list := fs.String("list", "", "the kernel CVE list (default: kernel_vulns from the config)")
-	all := fs.Bool("all", false, "every hole, not only the ten worst")
+	all := fs.Bool("all", false, "every flaw, not just the ten worst")
 	modules := fs.String("modules", "/usr/lib/modules", "where the kernels are")
 	if fs.Parse(args) != nil {
 		return 2
@@ -24,14 +24,14 @@ func cmdKernelCheck(args []string) int {
 	}
 	f, err := kernelaudit.Load(*list)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "heimdalld kernel-check: no kernel CVE list yet (heimdall-intel-update fetches it):", err)
+		fmt.Fprintln(os.Stderr, "heimdalld kernel-check: there's no kernel CVE list yet (heimdall-intel-update downloads it):", err)
 		return 2
 	}
 	bad := 0
 	for _, k := range kernelaudit.Installed(*modules) {
 		holes, fix := kernelaudit.Check(f, k)
 		if len(holes) == 0 {
-			fmt.Printf("%s: no known hole that an update fixes\n", k)
+			fmt.Printf("%s: no known security flaws that an update fixes\n", k)
 			continue
 		}
 		bad++
@@ -41,7 +41,7 @@ func cmdKernelCheck(args []string) int {
 				same++
 			}
 		}
-		fmt.Printf("%s: %d known hole(s): %d fixed on its own line, the rest only in newer lines (%s or later fixes all; ! = exploited in the wild)\n", k, len(holes), same, fix)
+		fmt.Printf("%s: %d known security flaw(s): %d fixed in its own kernel line, the rest only in newer lines (%s or later fixes all; ! = attackers are known to use it)\n", k, len(holes), same, fix)
 		for i, h := range holes {
 			if i == 10 && !*all {
 				fmt.Printf("  … and %d more (--all)\n", len(holes)-10)

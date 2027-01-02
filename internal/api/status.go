@@ -98,7 +98,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if s.access != nil && r.URL.Path != "/healthz" {
 		uid, ok := s.access.Allowed(r)
 		if !ok {
-			http.Error(w, "forbidden: this account may not use Heimdall's API (api_users, api_groups)", http.StatusForbidden)
+			http.Error(w, "forbidden: this account isn't allowed to use Heimdall's API (api_users, api_groups)", http.StatusForbidden)
 			return
 		}
 		r = r.WithContext(context.WithValue(r.Context(), peerKey, uid))

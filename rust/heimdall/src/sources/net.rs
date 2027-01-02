@@ -760,15 +760,13 @@ impl Source for Tables {
                     let (ev, err) = w.observe(&entries);
                     if w.remote_access.as_mut().is_some_and(Identifier::was_late) {
                         out.push(Msg::Log(
-                            "connection watch: the file of a program does not come back (it may lie on a drive that does not answer): \
-                             until it does, a remote-access tool is only known by its name; what comes to light then is told then"
+                            "connection watch: the file of a program doesn't come back (it may lie on a drive that doesn't answer): until it does, a remote-access tool is only known by its name; what comes to light then is told then"
                                 .into(),
                         ));
                     }
                     if std::mem::take(&mut w.lines.0.late) {
                         out.push(Msg::Log(
-                            "connection watch: the command line of a process does not come back (its memory is held): until it \
-                             does, no connection says which script made it"
+                            "connection watch: the command line of a process doesn't come back (its memory is held): until it does, no connection says which script made it"
                                 .into(),
                         ));
                     }

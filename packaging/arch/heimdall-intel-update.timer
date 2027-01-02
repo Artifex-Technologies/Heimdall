@@ -1,5 +1,5 @@
 [Unit]
-Description=Heimdall -- refresh threat lists and the security tracker daily
+Description=Heimdall: update the threat lists and the security tracker daily
 
 [Timer]
 OnCalendar=daily

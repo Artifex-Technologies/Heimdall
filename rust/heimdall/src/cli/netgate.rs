@@ -1,5 +1,5 @@
 //! `heimdall-net-gate`: whether this computer connects to a network before anyone signs in ("Connect before sign-in" in
-//! Settings > Wi-Fi & Network; docs/NET_GATE.md). Saved networks are the system's, so NetworkManager brings them up at
+//! Settings > Wi-Fi & network; docs/NET_GATE.md). Saved networks are the system's, so NetworkManager brings them up at
 //! boot, before a login screen is shown. With the setting off, the gate holds NetworkManager's own "networking" switch off
 //! from power-on until a person signs in, and again once the last one has signed out. With the setting on (the default
 //! unless the operating system says otherwise) it changes nothing.
@@ -446,7 +446,7 @@ const NM: &str = "NetworkManager";
 /// ... when it was not.
 const NM_FILE: &str = "NetworkManager's state file";
 /// ... and what [`anew`] says.
-const NM_ANEW: &str = "NetworkManager, started anew";
+const NM_ANEW: &str = "NetworkManager, restarted";
 
 /// Networking switched: NetworkManager is asked when it runs (it then writes its own state file, and says nothing when it
 /// cannot), and its file is made to say the same for its next start. Says which of the two it was, and what [`tell`] says.
@@ -560,12 +560,12 @@ fn keep_disk(disk: &Disk, left: bool) -> Option<String> {
     if !unclear.is_empty() && !on.is_empty() {
         let on = on.join(", ");
         let what = format!("{on}: on since startup and left on without a limit, because it may carry a disk that couldn't be followed");
-        complain(&format!("{what}. The computer can be reached over it while nobody is signed in"));
+        complain(&format!("{what}. Your computer can be reached over it while nobody is signed in"));
         unclear.push(what);
     } else if !on.is_empty() && disk::was_open() && !disk::alone_once() {
         // (nothing has switched them off since the start: the setting was on by then, or something was unclear)
         let what = format!("{}: on since startup and left on without a limit, because NetworkManager doesn't manage it", on.join(", "));
-        complain(&format!("{what}. The computer can be reached over it while nobody is signed in"));
+        complain(&format!("{what}. Your computer can be reached over it while nobody is signed in"));
         unclear.push(what);
     }
     for what in &disk.unclear {
@@ -623,9 +623,9 @@ fn disk_kept() -> Option<(bool, py::Dict)> {
 }
 
 /// What a message says when it is the disk that keeps networking from being held off in the usual way.
-const DISK: &str = "Make room on the disk, or find out why it is read-only.";
+const DISK: &str = "Make room on the disk, or find out why it's read-only.";
 
-const NOT_HELD: &str = "Networking could not be held off while nobody was signed in: this computer may have been on a network.";
+const NOT_HELD: &str = "Your computer couldn't be kept off the network while nobody was signed in, so it may have been connected.";
 
 /// The gate shut. Says how, when that was the usual way; any other way is an error to tell, and told here. `left`: whether
 /// NetworkManager can have left addresses behind when it stopped.
@@ -644,7 +644,7 @@ fn shut(running: bool, left: bool) -> Result<Option<&'static str>, String> {
             let _ = put_word(true);
             let _ = tell(false);
             note("nowhere", &why, NOT_HELD);
-            return Err(format!("couldn't hold networking off, because it isn't known which connection the system disk needs: {why}"));
+            return Err(format!("couldn't keep networking off, because it isn't known which connection the system disk needs: {why}"));
         }
     };
     let open = match &disk {
@@ -667,19 +667,23 @@ fn shut(running: bool, left: bool) -> Result<Option<&'static str>, String> {
     let usual = match told {
         Ok(None) => Some(how),
         Ok(Some(why)) => {
-            complain(&format!("the disk takes nothing ({why}): networking is held off in memory until someone signs in"));
+            complain(&format!("the disk can't be written to ({why}), so networking is only kept off in memory until someone signs in"));
             if first || !Path::new(HELD).exists() {
-                note("memory", &why, &format!("Networking was held off in memory until someone signed in. {DISK}"));
+                note(
+                    "memory",
+                    &why,
+                    &format!("Your computer was kept off the network until someone signed in, but only in memory. {DISK}"),
+                );
             }
             None
         }
         Err(Fault { why, disk: true }) => {
             note("nowhere", &why, &format!("{NOT_HELD} {DISK}"));
-            return Err(format!("networking could not be held off for NetworkManager's next start: {why}"));
+            return Err(format!("couldn't keep networking off for NetworkManager's next start: {why}"));
         }
         Err(Fault { why, .. }) => {
             note("nowhere", &why, NOT_HELD);
-            return Err(format!("couldn't hold networking off: {why}"));
+            return Err(format!("couldn't keep networking off: {why}"));
         }
     };
     // (the computer can be reached over the connection that is kept: whoever signs in is told)
@@ -690,7 +694,7 @@ fn shut(running: bool, left: bool) -> Result<Option<&'static str>, String> {
     if kept.is_none() && left && (how != NM || !first) {
         take_addresses(None, None).map_err(|e| {
             note("nowhere", &e, NOT_HELD);
-            format!("the addresses NetworkManager left behind could not be taken away: {e}")
+            format!("couldn't remove the addresses NetworkManager left behind: {e}")
         })?;
     }
     // (an interface that is kept no more)
@@ -733,7 +737,7 @@ fn let_go(running: bool) -> Result<&'static str, String> {
     disk::opened();
     match told {
         Ok(None) => {}
-        Ok(Some(why)) => say(&format!("the disk takes nothing ({why}): NetworkManager works on a copy of its folder in memory")),
+        Ok(Some(why)) => say(&format!("the disk can't be written to ({why}), so NetworkManager works on a copy of its folder in memory")),
         // networking is on; it would only be off again if NetworkManager were started anew (and has been, where the gate did just that)
         Err(Fault { why, .. }) if how == NM => complain(&why),
         Err(Fault { why, .. }) => return Err(why),
@@ -806,7 +810,7 @@ fn boot(again: bool) -> i32 {
         shut(false, again).map(|usual| usual.map_or("", |_| "nothing connects until someone signs in"))
     } else if word(RECORD) == Some(true) {
         // the gate held networking off when the computer was switched off, and the setting is on now
-        let_go(false).map(|_| "the setting is on again: networking is back on")
+        let_go(false).map(|_| "the setting is on again, so networking is back on")
     } else {
         keep(false).map(|()| "")
     };
@@ -832,7 +836,7 @@ fn sync(tell: bool) -> i32 {
         let signed = match signed_in(Path::new(SESSIONS)) {
             Ok(s) => s,
             Err(e) => {
-                complain(&format!("{e}: nothing was changed"));
+                complain(&format!("{e}. Nothing was changed"));
                 return 1;
             }
         };
@@ -842,7 +846,7 @@ fn sync(tell: bool) -> i32 {
         // let go of it did not come to its end)
         if act.is_none() && gated && !unfinished() && !file_says(false) {
             let why = "NetworkManager's state file said that networking is on";
-            complain(&format!("networking was not held off: {why}"));
+            complain(&format!("networking wasn't kept off: {why}"));
             note("nowhere", why, NOT_HELD);
             let _ = put(Path::new(RUN_RECORD), "open?\n", 0o644);
         }
@@ -856,7 +860,7 @@ fn sync(tell: bool) -> i32 {
             }),
             Some(false) => shut(true, true).map(|usual| {
                 if let Some(how) = usual.filter(|_| tell) {
-                    say(&format!("nobody is signed in: networking is off until someone is ({how})"));
+                    say(&format!("nobody is signed in: networking is off until someone signs in ({how})"));
                 }
             }),
             None => retry(gated),
@@ -881,7 +885,7 @@ fn shutdown() -> i32 {
     if !setting().0 {
         let file = || if file_says(false) { Ok(()) } else { switch_in_file(false) };
         if let Err(e) = uncover().and_then(|()| put_word(true)).and_then(|()| file()) {
-            say(&format!("the next start is not marked yet: {e}"));
+            say(&format!("the next start isn't marked yet: {e}"));
         }
     }
     0
@@ -896,7 +900,7 @@ fn set(value: &str) -> i32 {
     let there = small(setting).as_deref().and_then(answer) == Some(yes);
     let saved = if there { Ok(()) } else { put(setting, if yes { "yes\n" } else { "no\n" }, 0o644) };
     if let (false, Err(e)) = (yes, &saved) {
-        complain(&format!("the setting could not be saved, so nothing was changed: {e}"));
+        complain(&format!("couldn't save the setting, so nothing was changed: {e}"));
         return 1;
     }
     match if yes { Ok(None) } else { disk::look() } {
@@ -905,7 +909,7 @@ fn set(value: &str) -> i32 {
                 say(&format!("the next time you log out, your computer may lose a disk that the system needs: {what}. To prevent that, turn on \"Connect before sign-in\" again."));
             }
         }
-        Err(why) => say(&format!("as things are now, networking can't be held off when you log out: {why}")),
+        Err(why) => say(&format!("right now, networking can't be kept off when you log out: {why}")),
     }
     // the watch on the session records, should it not run yet (the package arrived since the last start)
     quiet("systemctl", &["start", "heimdall-net-gate.path"]);
@@ -916,13 +920,13 @@ fn set(value: &str) -> i32 {
     // yes always switches networking on at once, whoever switched it off: nobody is left without a network by this switch
     let done = let_go(true).and_then(|how| match saved {
         Ok(()) => gone(HELD).map(|()| how),
-        Err(e) => {
-            Err(format!("networking is on ({how}), but the setting could not be saved, so it goes off again once nobody is signed in: {e}"))
-        }
+        Err(e) => Err(format!(
+            "networking is on ({how}), but the setting couldn't be saved, so networking turns off again when nobody is signed in: {e}"
+        )),
     });
     match done {
         Ok(how) => {
-            say(&format!("networks may connect before a sign-in; networking is on ({how})"));
+            say(&format!("networks can connect before you sign in. Networking is on ({how})"));
             0
         }
         Err(e) => {
@@ -978,7 +982,7 @@ pub fn main(args: &[String]) -> i32 {
     match words.as_slice() {
         ["get"] => get(),
         ["boot"] | ["sync"] | ["shutdown"] | ["set", _] if !root => {
-            say("this changes the system's network switch: run it as root");
+            say("this turns your computer's networking on or off, so it needs an administrator (use sudo)");
             1
         }
         ["boot"] => {

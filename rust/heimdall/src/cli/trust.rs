@@ -23,17 +23,17 @@ fn default_watch(home: &str) -> WatchList {
     }
 }
 
-const USAGE: &str = "heimdalld trust: the signed list of files that decide how the AI agents behave (see docs/TRUST.md)
-  heimdalld trust init [--user NAME]     make the signing key (root) and the default watch list for that user's Sarina files
-  heimdalld trust status                 mode, how many files are signed, what is watched
-  heimdalld trust mode off|watch|enforce off: nothing changes; watch: an unsigned change is a critical alert, a signed one quiet;
-                                         enforce: Sarina also refuses an unsigned file (root)
-  heimdalld trust sign PATH...           approve the current content of files or folders (root)
-  heimdalld trust sign --watched         approve everything watched, as it is now (the starting point) (root)
-  heimdalld trust forget PATH...         take files off the list, e.g. after deleting them (root)
-  heimdalld trust restore [PATH...]      put back the approved content of changed or deleted signed files (root)
-  heimdalld trust verify [PATH...]       is each file as approved? (exit 1 when not)
-  heimdalld trust watch add|remove PATH... change what is watched (root)
+const USAGE: &str = "heimdalld trust: the signed list of files that decide how AI agents behave (see docs/TRUST.md)
+  heimdalld trust init [--user NAME]     make the signing key and the default watch list for that user's Sarina files (sudo)
+  heimdalld trust status                 the mode, how many files are signed, and what's watched
+  heimdalld trust mode off|watch|enforce off: nothing changes; watch: an unsigned change is a critical alert, a signed one is quiet;
+                                         enforce: Sarina also refuses an unsigned file (sudo)
+  heimdalld trust sign PATH...           approve the current content of files or folders (sudo)
+  heimdalld trust sign --watched         approve everything that's watched, as it is now (the starting point) (sudo)
+  heimdalld trust forget PATH...         take files off the list, for example after you deleted them (sudo)
+  heimdalld trust restore [PATH...]      put back the approved content of changed or deleted signed files (sudo)
+  heimdalld trust verify [PATH...]       is each file as you approved it? (exit 1 if not)
+  heimdalld trust watch add|remove PATH... change what's watched (sudo)
 ";
 
 fn usage() -> i32 {
@@ -89,7 +89,7 @@ fn without_shipped(paths: Vec<String>) -> Vec<String> {
             continue;
         }
         for f in theirs {
-            eprintln!("heimdalld trust: needs no signature: {} is as its package ships it", shown(&f));
+            eprintln!("heimdalld trust: doesn't need a signature: {} is as its package shipped it", shown(&f));
         }
         out.extend(own.into_iter().filter_map(|f| String::from_utf8(f).ok()));
     }
@@ -98,7 +98,7 @@ fn without_shipped(paths: Vec<String>) -> Vec<String> {
 
 fn say_unlisted(found: &trust::Named) {
     for (d, why) in &found.unlisted {
-        eprintln!("heimdalld trust: not looked at: what is in {}: {why}", shown(d));
+        eprintln!("heimdalld trust: not checked: what's in {}: {why}", shown(d));
     }
 }
 
@@ -118,7 +118,7 @@ fn run(args: &[String]) -> i32 {
     let st = Store::new(if test_dir.is_empty() { trust::DEFAULT_DIR } else { &test_dir });
     let need_root = || {
         if euid() != 0 && test_dir.is_empty() {
-            eprintln!("heimdalld trust: this needs root (sudo): only root holds the signing key");
+            eprintln!("heimdalld trust: this needs an administrator (use sudo): only root holds the signing key");
             return false;
         }
         true
@@ -153,9 +153,9 @@ fn run(args: &[String]) -> i32 {
                 }
             }
             if created {
-                println!("made the signing key; trust is off until you choose: heimdalld trust mode watch");
+                println!("made the signing key. Trust is off until you turn it on: heimdalld trust mode watch");
             } else {
-                println!("the signing key exists already (kept)");
+                println!("the signing key already exists (kept)");
             }
             0
         }
@@ -163,7 +163,7 @@ fn run(args: &[String]) -> i32 {
             let m = st.load();
             println!("mode: {}", st.mode());
             match m {
-                Err(e) => println!("signed list: cannot be checked ({e})"),
+                Err(e) => println!("signed list: can't be checked ({e})"),
                 Ok(m) => println!("signed list: {} file(s), signed {}", m.files.len(), m.signed_at.local().format("2006-01-02 15:04")),
             }
             let w = st.watch();
@@ -193,7 +193,7 @@ fn run(args: &[String]) -> i32 {
             }
             if m != "off" {
                 if let Err(e) = st.load() {
-                    return fail(&format!("the signed list cannot be checked; run heimdalld trust init first: {e}"));
+                    return fail(&format!("the signed list can't be checked. Run heimdalld trust init first: {e}"));
                 }
             }
             if let Err(e) = st.set_mode(m) {
@@ -254,7 +254,7 @@ fn run(args: &[String]) -> i32 {
                     let asked = test_dir.is_empty() || std::env::var_os("HEIMDALL_IMMUNITY_DIR").is_some();
                     let holds = match asked.then(|| Holdings::default_store().holds()).transpose() {
                         Ok(holds) => holds.unwrap_or_default(),
-                        Err(e) => return fail(&format!("what is held cannot be read, so nothing is put back: {e}")),
+                        Err(e) => return fail(&format!("couldn't read what's in quarantine, so nothing was put back: {e}")),
                     };
                     let done = st.restore(&paths, &|path, sha, _| holds.of(path, sha), &|| Ok(()));
                     for r in &done.back {
@@ -270,7 +270,7 @@ fn run(args: &[String]) -> i32 {
                         return 1;
                     }
                     if done.back.is_empty() {
-                        println!("every signed file is as approved");
+                        println!("every signed file is as you approved it");
                     }
                 }
             }
@@ -369,7 +369,7 @@ fn run(args: &[String]) -> i32 {
             if let Err(e) = st.set_watch(&w) {
                 return fail(&e);
             }
-            println!("watch list updated; heimdalld picks it up when it restarts");
+            println!("the watch list was updated. heimdalld uses it after it restarts");
             0
         }
         _ => usage(),

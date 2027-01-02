@@ -36,7 +36,7 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-const USAGE: &str = "heimdalld pkgscan: ClamAV looks at the files of each package pacman installs or upgrades (docs/IMMUNITY.md)
+const USAGE: &str = "heimdalld pkgscan: ClamAV scans the files of each package that pacman installs or updates (docs/IMMUNITY.md)
   heimdalld pkgscan queue      queue the package names given on standard input (root; the pacman hook runs it)
   heimdalld pkgscan run        scan what is queued, at idle priority, after any game (root; heimdall-pkgscan.service runs it)
   heimdalld pkgscan list       the packages scanned, with their versions and findings
@@ -99,7 +99,7 @@ fn root() -> bool {
 pub fn main(args: &[String]) -> Option<i32> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     let need_root = |what: &str| {
-        eprintln!("heimdalld pkgscan: {what} needs root");
+        eprintln!("heimdalld pkgscan: {what} needs an administrator (use sudo)");
         Some(1)
     };
     Some(match words.as_slice() {
@@ -732,7 +732,7 @@ pub fn run(p: &Paths, tools: &Tools) -> i32 {
         }
     };
     if rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive).is_err() {
-        log("another scan is running; it takes the queue too");
+        log("another scan is running and will scan these packages too");
         return 0;
     }
     let pending_path = p.at("pending.json");
@@ -748,7 +748,7 @@ pub fn run(p: &Paths, tools: &Tools) -> i32 {
     let Some((bin, daemon)) = tools.clamav.clone() else {
         // said once, until ClamAV is there again; what was queued is let go (nothing is scanned without it)
         if std::fs::symlink_metadata(&missing).is_err() {
-            log("ClamAV is not installed (pacman -S clamav), so the files packages install are not scanned; said once, until it is");
+            log("ClamAV isn't installed (pacman -S clamav), so the files that packages install aren't scanned. You're only told once");
             let _ = write_new(&p.dir, "clamav-missing", b"", 0o600);
         }
         let _ = write_pending(&pending_path, &BTreeSet::new());
@@ -972,7 +972,7 @@ pub fn list(dir: &str) -> i32 {
     let p = Paths::new(dir);
     let scanned = read_scanned(&p.at("scanned.json"));
     if scanned.is_empty() {
-        println!("no package scanned yet");
+        println!("no packages have been scanned yet");
         return 0;
     }
     for (n, s) in &scanned {

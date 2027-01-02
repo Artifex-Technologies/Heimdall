@@ -127,17 +127,17 @@ func (d *AgentBaselineDetector) sequence(e Event, g string, tail []string) (Find
 		}
 		if differ == 1 {
 			return Finding{DetectorID: d.ID(), Severity: SeverityInfo, Event: e,
-				Summary: fmt.Sprintf("the AI agent ran a sequence of tools it had not run before, one step from one it has (%s): %s", strings.Join(p, ", then "), shown)}, true
+				Summary: fmt.Sprintf("The AI agent used a sequence of tools for the first time. It's one step away from a sequence it has used before (%s): %s", strings.Join(p, ", then "), shown)}, true
 		}
 	}
 	for _, t := range tail {
 		if reachingTools[t] {
 			return Finding{DetectorID: d.ID(), Severity: SeverityWarning, Event: e,
-				Summary: fmt.Sprintf("the AI agent ran a sequence of tools unlike any of the %d it has run: %s; %s writes files or reaches the network", d.st.GramCalls, shown, t)}, true
+				Summary: fmt.Sprintf("The AI agent used a sequence of tools that's unlike any of the %d before it: %s. %s writes files or uses the network", d.st.GramCalls, shown, t)}, true
 		}
 	}
 	return Finding{DetectorID: d.ID(), Severity: SeverityInfo, Event: e,
-		Summary: fmt.Sprintf("the AI agent ran a sequence of tools unlike any of the %d it has run: %s", d.st.GramCalls, shown)}, true
+		Summary: fmt.Sprintf("The AI agent used a sequence of tools that's unlike any of the %d before it: %s", d.st.GramCalls, shown)}, true
 }
 
 func (d *AgentBaselineDetector) save() {
@@ -209,7 +209,7 @@ func (d *AgentBaselineDetector) Inspect(e Event) []Finding {
 				}
 				sort.Strings(known)
 				findings = append(findings, Finding{DetectorID: d.ID(), Severity: SeverityInfo, Event: e,
-					Summary: fmt.Sprintf("the AI agent used a tool it has never used before in %d tool calls: %q", d.st.Calls, n)})
+					Summary: fmt.Sprintf("The AI agent used a tool for the first time in %d tool calls: %q", d.st.Calls, n)})
 			}
 			d.st.Tools[n]++
 			d.st.Calls++
@@ -248,7 +248,7 @@ func (d *AgentBaselineDetector) Inspect(e Event) []Finding {
 		if z := s.ZScore(v); z >= d.Z {
 			d.flagged[sig] = true
 			findings = append(findings, Finding{DetectorID: d.ID(), Severity: SeverityInfo, Event: e,
-				Summary: fmt.Sprintf("the AI agent's %s in this %s window reached %.0f, %.1f standard deviations above its own usual (mean %.1f, stddev %.1f over %d active windows)",
+				Summary: fmt.Sprintf("The AI agent's %s in this %s window reached %.0f, %.1f standard deviations above what's usual for it (mean %.1f, stddev %.1f over %d active windows)",
 					strings.ReplaceAll(sig, "_", " "), w, v, z, s.Mean(), s.StdDev(), s.Count())})
 		}
 	}

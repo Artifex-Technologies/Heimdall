@@ -85,7 +85,7 @@ func (w *Watcher) Poll() ([]detect.Event, error) {
 		}
 		worst := holes[0]
 		events = append(events, detect.Event{Source: "host-kernel", Time: time.Now(), Kind: "vulnerable_kernel",
-			Text: fmt.Sprintf("kernel %s has %d known hole(s) fixed in %s; worst %s (%.1f): %s", k, len(holes), fixAll, worst.ID, worst.Score, worst.Summary),
+			Text: fmt.Sprintf("kernel %s has %d known security flaw(s) fixed in %s; worst %s (%.1f): %s", k, len(holes), fixAll, worst.ID, worst.Score, worst.Summary),
 			Fields: map[string]string{"kernel": k, "running": fmt.Sprint(k == run), "count": fmt.Sprint(len(holes)), "high": fmt.Sprint(scored),
 				"fixed": fixAll, "worst": worst.ID, "worst_score": fmt.Sprintf("%.1f", worst.Score), "worst_summary": worst.Summary,
 				"cves": strings.Join(ids, " "), "exploited": strings.Join(exploited, " "), "same_line": fmt.Sprint(sameLine), "line_fix": lineFix}})

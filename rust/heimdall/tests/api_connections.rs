@@ -54,7 +54,7 @@ impl Made {
             grants: None,
             access: Some(access),
             alerts: Box::new(move |a| {
-                assert!(!a.summary.contains("instruction override"), "(meant to be) the end of one connection");
+                assert!(!a.summary.contains("give an AI agent orders"), "(meant to be) the end of one connection");
                 tells.lock().unwrap().extend(a.fields.get("error_code").cloned());
             }),
             files: files(&dir),
@@ -172,7 +172,7 @@ fn one_account_cannot_take_all_places() {
 fn who_may_not_ask_is_refused_at_once() {
     let m = Made::new("strangers", |_| Files::default());
     let (r, _) = m.get(STRANGER, "/v1/alerts");
-    assert!(status(&r) == "403" && r.contains("may not use Heimdall's API"), "{r}");
+    assert!(status(&r) == "403" && r.contains("isn't allowed to use Heimdall's API"), "{r}");
     assert!(m.get(STRANGER, "/healthz").0.ends_with("\r\n\r\nok\n"));
     let began = Instant::now();
     let mut silent: Vec<TcpStream> = (0..60).map(|_| m.connect(STRANGER)).collect();

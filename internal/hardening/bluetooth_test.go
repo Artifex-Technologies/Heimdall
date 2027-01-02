@@ -77,18 +77,18 @@ func TestBluetoothGaps(t *testing.T) {
 		now   string // in Now
 	}{
 		{"no BlueZ", with(bluetoothd, "-"), "", ""},
-		{"Arch's own main.conf", base, "bluetooth-privacy-off:warning", "Privacy is not set under [General]"},
+		{"Arch's own main.conf", base, "bluetooth-privacy-off:warning", "Privacy isn't set under [General]"},
 		{"device", with("etc/bluetooth/main.conf", "[General]\nPrivacy = device\n"), "", ""},
 		{"network, on, limited", with("etc/bluetooth/main.conf", "[General]\nPrivacy=limited-network\n"), "", ""},
 		{"off", with("etc/bluetooth/main.conf", "[General]\nPrivacy = off\n"), "bluetooth-privacy-off:warning", "Privacy = off in"},
-		{"a value BlueZ does not know", with("etc/bluetooth/main.conf", "[General]\nPrivacy = Device\n"), "bluetooth-privacy-off:warning", "not a value BlueZ knows"},
-		{"a comment after it", with("etc/bluetooth/main.conf", "[General]\nPrivacy = device # on\n"), "bluetooth-privacy-off:warning", "not a value BlueZ knows"},
-		{"in another group", with("etc/bluetooth/main.conf", "[General]\n[Policy]\nPrivacy = device\n"), "bluetooth-privacy-off:warning", "not set"},
+		{"a value BlueZ does not know", with("etc/bluetooth/main.conf", "[General]\nPrivacy = Device\n"), "bluetooth-privacy-off:warning", "has a value that BlueZ doesn't know"},
+		{"a comment after it", with("etc/bluetooth/main.conf", "[General]\nPrivacy = device # on\n"), "bluetooth-privacy-off:warning", "has a value that BlueZ doesn't know"},
+		{"in another group", with("etc/bluetooth/main.conf", "[General]\n[Policy]\nPrivacy = device\n"), "bluetooth-privacy-off:warning", "isn't set"},
 		{"a line GLib refuses", with("etc/bluetooth/main.conf", "[General]\nPrivacy = device\noops\n"), "bluetooth-privacy-off:warning", "line 3 of"},
 		{"no main.conf", with("etc/bluetooth/main.conf", "-"), "bluetooth-privacy-off:warning", "is missing"},
 		{"no adapter now", with("sys/class/bluetooth/hci0", "-"), "bluetooth-privacy-off:info", "no adapter now"},
 		{"only a connection entry", with("sys/class/bluetooth/hci0", "-"), "bluetooth-privacy-off:info", "no adapter now"},
-		{"not started at boot", with(boot, "-"), "bluetooth-privacy-off:info", "does not start at boot"},
+		{"not started at boot", with(boot, "-"), "bluetooth-privacy-off:info", "doesn't start at boot"},
 		{"OpenRC", with("etc/runlevels/default/bluetooth", ""), "bluetooth-privacy-off:warning", "(bluetooth)"},
 		{"Debian's path", with(bluetoothd, "-"), "bluetooth-privacy-off:warning", "Privacy = off in"},
 	} {

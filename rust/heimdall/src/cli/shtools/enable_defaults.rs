@@ -63,9 +63,9 @@ fn start_failed() {
         let service = u.replace(".path", ".service");
         quiet("systemctl", &["reset-failed", u, &service]);
         if quiet("systemctl", &["start", u]) {
-            say(&format!("heimdall: {u} had failed, so it is started again"));
+            say(&format!("heimdall: {u} had failed, so it was started again"));
         } else {
-            warn(&format!("heimdall: {u} had failed and could not be started again"));
+            warn(&format!("heimdall: {u} had failed and couldn't be started again"));
         }
     }
 }
@@ -81,16 +81,16 @@ pub fn main(args: &[String]) -> i32 {
     if std::path::Path::new("/etc/heimdall/defaults-off").exists() && args.first().map(String::as_str) != Some("--force") {
         // (an upgrade says nothing of it each time)
         if !if_missed {
-            say("heimdall: /etc/heimdall/defaults-off is there, so nothing was switched on (heimdall-enable-defaults --force does it)");
+            say("heimdall: /etc/heimdall/defaults-off is there, so nothing was turned on (heimdall-enable-defaults --force does it)");
         }
         return 0;
     }
     if if_missed {
-        say("heimdall: its installation was cut short before it was switched on, so it is switched on now");
+        say("heimdall: its installation was interrupted before it was turned on, so it's turned on now");
     }
     for u in UNITS {
         if !quiet("systemctl", &["enable", u]) {
-            warn(&format!("heimdall: could not enable {u}"));
+            warn(&format!("heimdall: couldn't turn on {u}"));
         }
     }
     // on a running system (Agora, an OS's first login) they start now too, not only at the next start; an installer's
@@ -98,12 +98,12 @@ pub fn main(args: &[String]) -> i32 {
     if running() {
         for u in UNITS {
             if !quiet("systemctl", &["start", u]) {
-                warn(&format!("heimdall: could not start {u}"));
+                warn(&format!("heimdall: couldn't start {u}"));
             }
         }
     }
     if !quiet("systemctl", &["--global", "enable", "heimdall-wifi-notify.path"]) {
-        warn("heimdall: could not enable heimdall-wifi-notify.path");
+        warn("heimdall: couldn't turn on heimdall-wifi-notify.path");
     }
     0
 }

@@ -91,8 +91,7 @@ impl Engine {
             return;
         }
         let what = format!(
-            "a fault in heimdalld kept the detector {id} from checking an event of kind {}: what it looks for may be missed there; \
-             every other detector has the event, and this one goes on with the next",
+            "a fault in Heimdall kept the detector {id} from checking an event of kind {}, so it may have missed something. The other detectors aren't affected, and this one goes on with the next event",
             quote(kind)
         );
         let path = Fields::from([("path".to_string(), format!("the detector {id}"))]);
@@ -171,7 +170,7 @@ mod tests {
                 ("daemon_fault", format!("the detector {id}").as_str())
             );
             assert!(a.severity == Severity::Warning && a.summary.contains("an event of kind \"message\""), "{}", a.summary);
-            assert!(a.explain.as_ref().unwrap().what.starts_with("A part of Heimdall itself failed"), "{:?}", a.explain);
+            assert!(a.explain.as_ref().unwrap().what.starts_with("A part of Heimdall failed"), "{:?}", a.explain);
         }
         for n in 3..50 {
             assert_eq!(words(&handle("bad").0), [format!("sound: bad {n}")], "told once");

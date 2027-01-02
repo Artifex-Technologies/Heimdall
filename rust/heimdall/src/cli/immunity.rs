@@ -120,20 +120,20 @@ fn reload_clamd() {
         .status();
 }
 
-const USAGE: &str = "heimdalld immunity: malware Heimdall has learned that ClamAV (the reference) does not know (see docs/IMMUNITY.md)
-  heimdalld immunity hold --reason WHY FILE     quarantine it: ClamAV is asked at once; you are told and decide (root)
-  heimdalld immunity take-limbo SHA256          keep a copy of a file Limbo held at a guest's exchange (root; never run)
-  heimdalld immunity release SHA256             it is good: put it back exactly as it was (root; Settings asks for the password)
-  heimdalld immunity release-if-proven SHA256   put it back only if Heimdall can prove it was there before (root)
-  heimdalld immunity add --reason WHY FILE      it is malware: hold it and learn it when ClamAV does not know it (root)
-  heimdalld immunity suspect --reason WHY FILE  only keep it, for later (root); containments do this with their evidence
-  heimdalld immunity confirm SHA256             a held file or suspect is malware: learn it (root)
-  heimdalld immunity analyze SHA256             take a kept sample apart in Limbo's sealed machine now (root; holds queue it)
-  heimdalld immunity analyze --sarina SHA256    ask Sarina for a static analysis (root; sarina_analysis \"ask\" or \"auto\")
-  heimdalld immunity inventory                  look at the programs outside the packages again (root; daily by itself)
-  heimdalld immunity list [--json]              held, immune (learned), reference (ClamAV's), released, suspect (root)
-  heimdalld immunity forget SHA256              a mistake: remove the sample and its fingerprint (root)
-  heimdalld immunity check FILE                 is this file one Heimdall has learned? (any user; exit 1 when it is)
+const USAGE: &str = "heimdalld immunity: malware Heimdall has learned that ClamAV (the reference) doesn't detect (see docs/IMMUNITY.md)
+  heimdalld immunity hold --reason WHY FILE     quarantine it: ClamAV checks it at once, and you're told and decide (sudo)
+  heimdalld immunity take-limbo SHA256          keep a copy of a file Limbo held at a guest's exchange (sudo; never run)
+  heimdalld immunity release SHA256             it's good: put it back exactly as it was (sudo; Settings asks for the password)
+  heimdalld immunity release-if-proven SHA256   put it back only if Heimdall can prove it was there before (sudo)
+  heimdalld immunity add --reason WHY FILE      it's malware: quarantine it, and learn it if ClamAV doesn't detect it (sudo)
+  heimdalld immunity suspect --reason WHY FILE  only keep it, for later (sudo); containments do this with their evidence
+  heimdalld immunity confirm SHA256             a file in quarantine or a suspect is malware: learn it (sudo)
+  heimdalld immunity analyze SHA256             analyze a kept sample in Limbo's sealed machine now (sudo; quarantine queues it)
+  heimdalld immunity analyze --sarina SHA256    ask Sarina for a static analysis (sudo; sarina_analysis \"ask\" or \"auto\")
+  heimdalld immunity inventory                  check the programs outside the packages again (sudo; runs daily by itself)
+  heimdalld immunity list [--json]              held, immune (learned), reference (ClamAV's), released, and suspect (sudo)
+  heimdalld immunity forget SHA256              a mistake: delete the sample and its fingerprint (sudo)
+  heimdalld immunity check FILE                 has Heimdall learned this file? (any user; exit 1 if it has)
 ";
 
 /// A line on standard output. What it names may hold anything (a path).
@@ -153,10 +153,10 @@ fn fail(e: &str) -> Option<i32> {
 
 fn print_confirmed(e: &Val) -> Option<i32> {
     match s(e, "status").as_str() {
-        store::REFERENCE => println!("ClamAV already knows it ({}): nothing new to learn; the sample is kept", s(e, "clamav")),
+        store::REFERENCE => println!("ClamAV already detects it ({}), so there's nothing new to learn. The sample is kept", s(e, "clamav")),
         store::IMMUNE => {
             reload_clamd();
-            println!("learned: every scan now reports a copy of it as {}", store::sig_name(e));
+            println!("learned: from now on, every scan reports a copy of it as {}", store::sig_name(e));
         }
         _ => {}
     }
@@ -166,15 +166,15 @@ fn print_confirmed(e: &Val) -> Option<i32> {
 fn notify_held(e: &Val) {
     let mut what = format!("Heimdall moved {} to quarantine", s(e, "original"));
     if s(e, "status") == store::REFERENCE {
-        what += &format!(": ClamAV knows it as {} (malware).", s(e, "clamav"));
+        what += &format!(": ClamAV detects it as {} (malware).", s(e, "clamav"));
     } else {
-        let clamav = if store::unscanned(e) { "ClamAV gave no answer about it yet" } else { "ClamAV does not know it" };
-        what += &format!(" ({}). {clamav}; you decide (Settings > Security).", s(e, "reason"));
+        let clamav = if store::unscanned(e) { "ClamAV hasn't checked it yet" } else { "ClamAV doesn't detect it" };
+        what += &format!(" ({}). {clamav}. You decide what happens to it (Settings > Security).", s(e, "reason"));
         if sarina_here() {
-            what += " Sarina can look at it with you.";
+            what += " Sarina can help you check it.";
             if heimdall_config().sarina_analysis_mode() == "ask" {
                 let sha = s(e, "sha256");
-                what += &format!(" For her static analysis: sudo heimdalld immunity analyze --sarina {}", &sha[..sha.len().min(12)]);
+                what += &format!(" For Sarina's static analysis: sudo heimdalld immunity analyze --sarina {}", &sha[..sha.len().min(12)]);
             }
         }
     }
@@ -213,11 +213,11 @@ fn take(st: &Store, work: impl FnOnce(&Result<Temp, String>) -> Result<(Val, Str
         || work(&tmp).map(|(e, trouble)| format!("{}\n{trouble}", gostruct::to_json(&crate::immunity::ENTRY, &e).unwrap_or_default()));
     let mut asked = store::Holding::start(st, answer)?;
     let answer = asked.answer(begun + TAKE_SAID).or_else(|| {
-        eprintln!("heimdalld immunity: no answer yet from the file system the file is on, or from ClamAV; waiting up to five minutes");
+        eprintln!("heimdalld immunity: still waiting for the disk the file is on, or for ClamAV, for up to five minutes");
         asked.answer(begun + TAKE)
     });
     let answer = answer.unwrap_or_else(|| {
-        Err("given up after five minutes without an answer: heimdalld immunity list shows the file if it is held already; else it is still where it was".into())
+        Err("stopped after five minutes without an answer. Run heimdalld immunity list to see if the file is in quarantine. If it isn't, it's still where it was".into())
     });
     let answer = answer?;
     let (e, trouble) = answer.split_once('\n').unwrap_or((&answer, ""));
@@ -249,7 +249,7 @@ pub fn main(args: &[String]) -> Option<i32> {
     let test = std::env::var("HEIMDALL_IMMUNITY_DIR").is_ok_and(|v| !v.is_empty());
     let need_root = || {
         if !rustix::process::geteuid().is_root() && !test {
-            eprintln!("heimdalld immunity: this needs root (sudo): the samples are kept where only root can read them");
+            eprintln!("heimdalld immunity: this needs an administrator (use sudo), because only root can read the samples");
             return false;
         }
         true
@@ -280,7 +280,7 @@ pub fn main(args: &[String]) -> Option<i32> {
                 if !fs.get_bool("force") {
                     if let Some(pkg) = store::owned_by_package(&path) {
                         return Err(format!(
-                            "{path} belongs to the package {pkg}: a fingerprint of it would flag every copy of that package (--force if it really is malware)"
+                            "{path} belongs to the package {pkg}. Its fingerprint would flag every copy of that package (use --force if it really is malware)"
                         ));
                     }
                 }
@@ -320,7 +320,7 @@ pub fn main(args: &[String]) -> Option<i32> {
             };
             say(&format!("{} {} {}", s(&e, "status"), s(&e, "sha256"), s(&e, "original")));
             if !trouble.is_empty() {
-                warn(&format!("held, but ClamAV gave no answer about it (its analysis asks again): {trouble}"));
+                warn(&format!("it's in quarantine, but ClamAV gave no answer about it (its analysis asks again): {trouble}"));
             }
             notify_held(&e);
             if s(&e, "status") == store::HELD {
@@ -438,7 +438,7 @@ pub fn main(args: &[String]) -> Option<i32> {
                 return fail(&e);
             }
             reload_clamd();
-            println!("forgotten: the sample and its fingerprint are gone");
+            println!("forgotten: the sample and its fingerprint were deleted");
             Some(0)
         }
         "list" => {
@@ -563,7 +563,7 @@ static REQUEST: crate::gostruct::Ty = crate::gostruct::Ty::Struct(
 
 /// The held sample a request names, or why there is none (the store cannot be read, no such sample).
 fn sample(st: &Store, sha: &str) -> Result<Val, String> {
-    let es = st.load().map_err(|e| format!("the store cannot be read: {e}"))?;
+    let es = st.load().map_err(|e| format!("couldn't read the store: {e}"))?;
     es.unwrap_or_default().into_iter().rev().find(|e| s(e, "sha256") == sha).ok_or_else(|| format!("no sample {sha}"))
 }
 
@@ -576,7 +576,7 @@ fn to_analyze(st: &Store, sha: &str) -> Result<Val, String> {
         return Err(format!("{sha} is {status}, not held"));
     }
     match store::get(&crate::immunity::ENTRY, &e, "analysis") {
-        Val::Ptr(Some(a)) if store::analysis_fields(a).0 == "done" => Err(format!("{sha} has its analysis already")),
+        Val::Ptr(Some(a)) if store::analysis_fields(a).0 == "done" => Err(format!("{sha} already has its analysis")),
         _ => Ok(e),
     }
 }
@@ -816,7 +816,7 @@ impl Run<'_> {
         let Some(path) = done.back.first() else { return };
         let why = crate::gotext::fields(why).collect::<Vec<_>>().join(" ");
         let why = if why.len() > 200 { crate::gotext::lossy(&why.as_bytes()[..200]) } else { why };
-        notify_owner(&format!("Heimdall released {path} from quarantine: {}. Asked because: {why}", done.by));
+        notify_owner(&format!("Heimdall released {path} from quarantine: {}. Reason for the request: {why}", done.by));
     }
 
     fn take_from_limbo(&mut self, sha: &str) {
@@ -866,10 +866,9 @@ impl Run<'_> {
             Ok(status) => status,
             Err(err) => return eprintln!("heimdalld immunity: analysis of {sha} not recorded: {err}"),
         };
-        say(&format!("analysed {original} in Limbo: {status}"));
+        say(&format!("analyzed {original} in Limbo: {status}"));
         if status == "done" {
-            let mut note =
-                format!("Limbo took {original} apart in a sealed machine; the analysis is with the held file (Settings > Security).");
+            let mut note = format!("Limbo analyzed {original} in a sealed machine. The analysis is with the file in Settings > Security.");
             if sarina_here() {
                 note += " Sarina's next review uses it.";
             }
@@ -1034,10 +1033,10 @@ fn new_unknown(e: &Val) -> Result<(), String> {
     }
     match store::get(&crate::immunity::ENTRY, e, "sarina_analysis") {
         Val::Ptr(None) => Ok(()),
-        Val::Ptr(Some(a)) if sarina::fields(a).0 != "done" => Err(format!(
-            "Sarina's analysis of {sha} was tried already and failed; sudo heimdalld immunity analyze --sarina {sha} tries again"
-        )),
-        _ => Err(format!("Sarina has looked at {sha} already")),
+        Val::Ptr(Some(a)) if sarina::fields(a).0 != "done" => {
+            Err(format!("Sarina's analysis of {sha} already failed once. To try again: sudo heimdalld immunity analyze --sarina {sha}"))
+        }
+        _ => Err(format!("Sarina has already analyzed {sha}")),
     }
 }
 
@@ -1070,13 +1069,13 @@ fn may_ask_about(st: &Store, sha: &str) -> Result<(), String> {
 /// Whether Sarina can be asked at all: the switch, her presence and containment; else why not.
 fn can_ask(cfg: &crate::config::Config) -> Result<(), &'static str> {
     if cfg.sarina_analysis_mode() == "off" {
-        return Err("Heimdall may not ask Sarina: sarina_analysis is off in /etc/heimdall/config.json (\"ask\" lets you ask her)");
+        return Err("Heimdall isn't allowed to ask Sarina: sarina_analysis is off in /etc/heimdall/config.json (with \"ask\", you can ask her yourself)");
     }
     if cfg.sarina_url.is_empty() || !sarina_installed(cfg) {
-        return Err("Sarina is not set up for Heimdall (sarina_url in /etc/heimdall/config.json)");
+        return Err("Sarina isn't set up for Heimdall (sarina_url in /etc/heimdall/config.json)");
     }
     if crate::contain::read_marker(crate::contain::MARKER_PATH).is_some() {
-        return Err("Sarina is contained: she is not asked until the containment is lifted");
+        return Err("Sarina is contained, so she can't be asked until you release her");
     }
     Ok(())
 }
@@ -1132,7 +1131,7 @@ fn tell(said: &str) -> i32 {
     if status != "done" {
         return 1;
     }
-    notify_owner("Sarina's analysis of a held file is with it (Settings > Security). It is her reading of an untrusted file: evidence, not a verdict.");
+    notify_owner("Sarina finished analyzing a file in quarantine. Her analysis is with the file in Settings > Security. She read an untrusted file, so take it as evidence, not a verdict.");
     0
 }
 
@@ -1146,9 +1145,9 @@ mod rules;
 /// `heimdalld scan-files [--state FILE] [--exclude PATTERN]... [--max-mb N] PATH...`
 pub fn scan_files(args: &[String]) -> Option<i32> {
     let mut fs = FlagSet::new("scan-files");
-    fs.string("state", "", "remember scanned files here (skips unchanged ones next time)");
+    fs.string("state", "", "remember scanned files here, so unchanged ones are skipped next time");
     fs.int("max-mb", 200, "skip files larger than this many MB (0 = no limit)");
-    fs.list("exclude", "a folder, file or glob that is never scanned (repeatable)");
+    fs.list("exclude", "a folder, file, or glob that's never scanned (repeatable)");
     if fs.parse(args).is_err() {
         return Some(2);
     }
@@ -1158,7 +1157,7 @@ pub fn scan_files(args: &[String]) -> Option<i32> {
     }
     let c = scan::ClamAv::new();
     if !c.available() {
-        eprintln!("heimdalld scan-files: ClamAV is not installed (pacman -S clamav); nothing was scanned");
+        eprintln!("heimdalld scan-files: ClamAV isn't installed (pacman -S clamav), so nothing was scanned");
         return Some(2);
     }
     let start = std::time::Instant::now();

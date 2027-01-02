@@ -5,6 +5,6 @@ Type = Path
 Target = usr/bin/heimdall-private-mic
 
 [Action]
-Description = Private microphone: the LykanOS-only part on LykanOS, nothing elsewhere...
+Description = Setting up the private microphone (one part is only for LykanOS)...
 When = PostTransaction
 Exec = /usr/bin/heimdall-private-mic os-setup

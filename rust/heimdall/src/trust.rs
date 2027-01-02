@@ -221,7 +221,7 @@ impl Store {
         let sig = std::str::from_utf8(&sig_text).ok().and_then(|s| std_base64(crate::gotext::trim_space(s)));
         let ok = sig.is_some_and(|s| ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, &public).verify(&body, &s).is_ok());
         if !ok {
-            return Err("the signed list of approved files does not match its signature (changed by someone without the key)".into());
+            return Err("the signed list of approved files doesn't match its signature (someone without the key changed it)".into());
         }
         parse_manifest(&body)
     }
@@ -322,14 +322,14 @@ impl Judge {
         }
         let m = match self.store.load() {
             Ok(m) => m,
-            Err(e) => return ("unsigned".into(), format!("the signed list cannot be checked: {e}")),
+            Err(e) => return ("unsigned".into(), format!("the signed list can't be checked: {e}")),
         };
         let (v, why) = match () {
             _ if deleted && m.has(path) => ("unsigned", "the signed list still expects it"),
             _ if deleted => ("approved", ""),
             _ if m.matches(path, new_hash) => ("approved", ""),
-            _ if m.has(path) => ("unsigned", "its content differs from the signed version"),
-            _ => ("unsigned", "it is not on the signed list"),
+            _ if m.has(path) => ("unsigned", "its content is different from the signed version"),
+            _ => ("unsigned", "it isn't on the signed list"),
         };
         (v.into(), why.into())
     }
@@ -352,7 +352,7 @@ pub fn parse_mode(s: &str) -> Result<&'static str, String> {
         "off" => Ok("off"),
         "watch" => Ok("watch"),
         "enforce" => Ok("enforce"),
-        _ => Err(format!("unknown trust mode {} (off, watch or enforce)", crate::gotext::quote(s))),
+        _ => Err(format!("unknown trust mode {} (off, watch, or enforce)", crate::gotext::quote(s))),
     }
 }
 
@@ -592,7 +592,7 @@ pub fn expand(p: &str) -> Named {
         return Named { files: vec![abs.into_bytes()], ..Named::default() };
     }
     if !info.is_dir() {
-        return failed(format!("{abs} is not a regular file or a folder"));
+        return failed(format!("{abs} isn't a regular file or a folder"));
     }
     let mut n = Named::default();
     safefs::walk(abs.as_bytes(), &mut |path, found| {
@@ -657,7 +657,7 @@ impl Store {
 
     /// The signing key (Go: key).
     pub fn owner_key(&self) -> Result<OwnerKey, String> {
-        let why = |e: String| format!("the signing key cannot be read (run as root, after heimdalld trust init): {e}");
+        let why = |e: String| format!("the signing key can't be read (use sudo, after heimdalld trust init): {e}");
         let b = self.key("owner.key", 64).map_err(why)?;
         OwnerKey::from_go(&b).ok_or_else(|| why(format!("{} is not a key", self.path("owner.key"))))
     }
@@ -773,7 +773,7 @@ impl Store {
         for (f, want) in listed() {
             let said = match looks.next(Instant::now() + PUT) {
                 apart::Next::Said(said) => said,
-                apart::Next::Ended => return Err(format!("{f}: it could not be looked at")),
+                apart::Next::Ended => return Err(format!("{f}: it couldn't be checked")),
                 apart::Next::TimeUp => return Err(format!("reading {f}: {}", apart::no_answer(PUT))),
             };
             let (why, there) = match said.as_str() {
@@ -792,7 +792,7 @@ impl Store {
             }
             let copy = copy(want);
             let data = safefs::read_file(&copy, safefs::MAX_HASHED)
-                .map_err(|e| format!("no approved copy of {f}: {}", crate::gopath::read_err(&copy, &e)))?;
+                .map_err(|e| format!("there's no approved copy of {f}: {}", crate::gopath::read_err(&copy, &e)))?;
             go_on()?;
             let put = || put(f, data, m.files_as.get(f), there).map(|()| String::new());
             apart::within(PUT, put).map_err(|e| if e == apart::no_answer(PUT) { format!("writing {f}: {e}") } else { e })?;
@@ -804,7 +804,7 @@ impl Store {
             let left = until.saturating_duration_since(Instant::now());
             apart::within(left, || safefs::keep_there(&real(f)).map(|()| String::new())).map_err(|e| {
                 let e = if e == apart::no_answer(left) { apart::no_answer(SYNCS) } else { e };
-                format!("{f} is as approved, but may not be on the disk yet: {e}")
+                format!("{f} is as you approved it, but it may not be on the disk yet: {e}")
             })?;
         }
         Ok(())
@@ -1112,7 +1112,7 @@ mod tests {
         };
         assert_eq!(restore(), None);
         let told = safefs::tests::refused(&[(libc::SYS_fsync, 0)], restore).unwrap();
-        assert!(told.starts_with(&format!("{f} is as approved, but may not be on the disk yet: fsync {top}/real/f: ")), "{told}");
+        assert!(told.starts_with(&format!("{f} is as you approved it, but it may not be on the disk yet: fsync {top}/real/f: ")), "{told}");
         std::fs::remove_dir_all(&top).unwrap();
     }
 

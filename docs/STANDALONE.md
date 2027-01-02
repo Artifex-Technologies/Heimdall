@@ -38,7 +38,7 @@ Labyrinth does today. If one appears, `agent_session_dir` can point at it; until
 | `response.Sarina` (advice on each new Limbo quarantine) | Asked whenever `sarina_url` was set; with her absent every quarantine also raised `sarina_unreachable`. | Wrapped in `response.IfInstalled`: asked only while `sarina_installed` exists, checked at each call; absent means no advice and no alert. |
 | Alert text | Each detector's one-line summary; the "what to do" was often missing, and Sarina's security topic was the explanation. | Every alert carries `explain` (package `explain`): what happened, how serious, what Heimdall already did, what to do, from fixed text per detector and severity. No AI, same every time, observed values quoted and cleaned. |
 | Quarantine record in Limbo | Sarina's advisory only. | Heimdall's own explanation is attached to every new quarantine (source `heimdall`); Sarina's is added beside it when she is there. |
-| `immunity` notices (held file, analysis done) | Said "Sarina can look at it with you" / "Sarina's next review uses it". | Those sentences are added only when she is installed. (`hardening` mentions her only in a code comment.) |
+| `immunity` notices (held file, analysis done) | Said "Sarina can help you check it" / "Sarina's next review uses it". | Those sentences are added only when she is installed. (`hardening` mentions her only in a code comment.) |
 
 ### (c) The owner in the loop
 

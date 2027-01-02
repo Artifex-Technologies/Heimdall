@@ -77,19 +77,19 @@ func (d *LimboNetworkDetector) Inspect(e Event) []Finding {
 		where := limboTarget(e.Fields)
 		switch r := e.Fields["reason"]; r {
 		case LimboReasonHostProbe:
-			return finding(SeverityCritical, "guest %q reached for this computer itself (%s): a sandboxed program probing its host", g, where)
+			return finding(SeverityCritical, "Limbo guest %q tried to reach your computer itself (%s). An app in a sandbox has no reason to do that", g, where)
 		case LimboReasonLANProbe:
-			return finding(SeverityCritical, "guest %q reached for the home network, the router or another guest (%s)", g, where)
+			return finding(SeverityCritical, "Limbo guest %q tried to reach your home network, the router, or another guest (%s)", g, where)
 		case LimboReasonScan:
-			return finding(SeverityWarning, "guest %q was refused many different destinations in a short time (%s): it looks like a scan", g, where)
+			return finding(SeverityWarning, "Limbo guest %q tried many different addresses in a short time, and all were blocked (%s). That looks like a scan", g, where)
 		case LimboReasonIPv6:
-			return finding(SeverityWarning, "guest %q tried to send IPv6 off its own link (%s); it has no IPv6, so this was dropped", g, where)
+			return finding(SeverityWarning, "Limbo guest %q tried to send IPv6 traffic (%s). It doesn't have IPv6, so nothing was sent", g, where)
 		default:
 			// A reason added by a newer Limbo: still a refusal pattern Limbo thought worth reporting.
-			return finding(SeverityWarning, "guest %q: Limbo reported unusual network refusals (reason %q, %s)", g, r, where)
+			return finding(SeverityWarning, "Limbo guest %q: unusual network traffic was blocked (reason %q, %s)", g, r, where)
 		}
 	case "net.capped":
-		return finding(SeverityInfo, "guest %q used its budget of %s network events; Limbo records no more new destinations for it (anomalies still are)", g, limboOrDash(e.Fields["limit"]))
+		return finding(SeverityInfo, "Limbo guest %q reached its limit of %s recorded network events. New destinations won't be recorded anymore, but unusual ones will", g, limboOrDash(e.Fields["limit"]))
 	case "sinkhole.dns", "sinkhole.connect":
 		// a sealed guest (a sample's analysis, or a program vetted) reaching out: it calls home (HEI-5)
 		target, key := sinkholeTarget(e.Kind, e.Fields)
@@ -105,7 +105,7 @@ func (d *LimboNetworkDetector) Inspect(e Event) []Finding {
 			return nil
 		}
 		seen[key] = true
-		return finding(SeverityWarning, "guest %q reached for %s through Limbo's sinkhole: the program in it (a sample, or a tool a crafted file took over) calls out. The sinkhole answered; nothing left this computer", g, target)
+		return finding(SeverityWarning, "Limbo guest %q tried to reach %s. The app in it (a file being analyzed, or a tool that the file took over) is trying to go online. Limbo's sinkhole answered, and nothing left your computer", g, target)
 	case "sinkhole.stop":
 		delete(d.callsHome, g)
 	}
@@ -159,10 +159,10 @@ func (d *LimboExchangeDetector) Inspect(e Event) []Finding {
 		return []Finding{{DetectorID: d.ID(), Severity: sev, Summary: fmt.Sprintf(format, a...), Event: ev}}
 	}
 	if e.Kind == "exchange.held" {
-		return finding(SeverityWarning, "guest %q tried to hand out a file ClamAV knows as malware (%q, signature %q); Limbo held it and did not hand it out",
+		return finding(SeverityWarning, "Limbo guest %q tried to hand out a file that ClamAV detects as malware (%q, signature %q). Limbo held it back",
 			g, limboClip(e.Fields["path"], 120), limboClip(e.Fields["signature"], 80))
 	}
-	return finding(SeverityInfo, "guest %q: a file could not be scanned, so it stayed in the guest's outbox (%q: %s)",
+	return finding(SeverityInfo, "Limbo guest %q: a file couldn't be scanned, so it stayed in the guest's outbox (%q: %s)",
 		g, limboClip(e.Fields["path"], 120), limboClip(e.Fields["reason"], 120))
 }
 

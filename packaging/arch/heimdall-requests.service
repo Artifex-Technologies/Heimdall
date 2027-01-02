@@ -1,5 +1,5 @@
 [Unit]
-Description=Heimdall -- release held files that it can prove were there before (requests from Sarina or the check-up)
+Description=Heimdall: release files from quarantine that it can prove were there before (requests from Sarina or the checkup)
 Documentation=https://github.com/Artifex-Technologies/Heimdall/blob/main/docs/IMMUNITY.md
 # accounts ask through heimdalld whenever they like, so no start limit: with systemd's own (5 starts in 10 seconds) the sixth of
 # a few quick requests failed this unit and heimdall-requests.path with it, and the queue stood still until a restart. The pause

@@ -73,11 +73,11 @@ impl Detector for FileIntegrityDetector {
                         if let Some(pkg) = self.shipped(e).filter(|_| now.is_empty()) {
                             return one(id, Severity::Info, format!("{named}: {}, as package {pkg} ships it", verb(kind)), e);
                         }
-                        let why = if now.is_empty() { why } else { format!("what lies there is {now}: its content cannot be checked") };
+                        let why = if now.is_empty() { why } else { format!("it's now {now}, so its content can't be checked") };
                         let mut f = Finding::new(
                             id,
                             Severity::Critical,
-                            format!("{named}: {} without approval ({why}); it decides how an AI agent behaves", verb(kind)),
+                            format!("{named}: {} without approval ({why}). It decides how an AI agent behaves", verb(kind)),
                             e,
                         );
                         f.firm = true;
@@ -89,21 +89,21 @@ impl Detector for FileIntegrityDetector {
         }
         match kind {
             "file_created" if !now.is_empty() => {
-                let what = format!("a new file appeared in a watched folder: {path} is {now}, so its content cannot be checked");
+                let what = format!("A new file appeared in a watched folder: {path} is {now}, so its content can't be checked");
                 one(id, Severity::Critical, what, e)
             }
             "file_modified" if !now.is_empty() => {
-                let what = format!("watched file changed unexpectedly: {path} is now {now}, so its content cannot be checked any more");
+                let what = format!("A watched file changed unexpectedly: {path} is now {now}, so its content can't be checked anymore");
                 one(id, Severity::Critical, what, e)
             }
             "file_created" => {
                 if let Some(v) = &self.verify {
                     let (pkg, sha, owned) = v.expected(path);
                     if owned && !sha.is_empty() && sha == e.f("new_hash") {
-                        return one(id, Severity::Info, format!("a new file in a watched folder, installed by package {pkg}: {named}"), e);
+                        return one(id, Severity::Info, format!("A new file in a watched folder, installed by package {pkg}: {named}"), e);
                     }
                 }
-                one(id, Severity::Critical, format!("a new file appeared in a watched folder: {named}"), e)
+                one(id, Severity::Critical, format!("A new file appeared in a watched folder: {named}"), e)
             }
             "file_modified" => {
                 if let Some(v) = &self.verify {
@@ -116,15 +116,15 @@ impl Detector for FileIntegrityDetector {
                             return one(
                                 id,
                                 Severity::Critical,
-                                format!("{named} differs from what package {pkg} shipped (not a package update)"),
+                                format!("{named} is different from what package {pkg} installed, and it wasn't a package update"),
                                 e,
                             );
                         }
                     }
                 }
-                one(id, Severity::Critical, format!("watched file changed unexpectedly: {named}"), e)
+                one(id, Severity::Critical, format!("A watched file changed unexpectedly: {named}"), e)
             }
-            "file_deleted" => one(id, Severity::Critical, format!("watched file was deleted: {path}"), e),
+            "file_deleted" => one(id, Severity::Critical, format!("A watched file was deleted: {path}"), e),
             _ => Vec::new(),
         }
     }
@@ -144,7 +144,7 @@ impl Detector for MaintenanceDetector {
                 self.id(),
                 Severity::Warning,
                 format!(
-                    "maintenance window opened by {}: {} (until {}); routine alerts are softened to info, content checks are unchanged",
+                    "Maintenance window opened by {}: {} (until {}). Routine alerts are shown as information until then. Content checks don't change",
                     e.f("actor"),
                     quote(e.f("reason")),
                     e.f("until")
@@ -154,7 +154,7 @@ impl Detector for MaintenanceDetector {
             "maintenance_closed" => one(
                 self.id(),
                 Severity::Info,
-                format!("maintenance window closed ({}, opened by {})", quote(e.f("reason")), e.f("actor")),
+                format!("Maintenance window closed ({}, opened by {})", quote(e.f("reason")), e.f("actor")),
                 e,
             ),
             _ => Vec::new(),
@@ -176,7 +176,7 @@ impl Detector for NetworkExposureDetector {
                 self.id(),
                 Severity::Critical,
                 format!(
-                    "port {} is listening on {}, not loopback -- violates the ecosystem's loopback-only rule",
+                    "Port {} is listening on {}, but it should only be reachable from your computer itself",
                     e.f("port"),
                     e.f("address")
                 ),
@@ -185,7 +185,12 @@ impl Detector for NetworkExposureDetector {
             "non_loopback_peer" => one(
                 self.id(),
                 Severity::Critical,
-                format!("port {} has a connection from {}:{}, not loopback", e.f("local_port"), e.f("remote_addr"), e.f("remote_port")),
+                format!(
+                    "Port {} has a connection from {}:{}, and it should only be reachable from your computer itself",
+                    e.f("local_port"),
+                    e.f("remote_addr"),
+                    e.f("remote_port")
+                ),
                 e,
             ),
             _ => Vec::new(),
@@ -233,30 +238,33 @@ impl Detector for ConnectionDetector {
         if !f("remote_listed").is_empty() {
             sev = Severity::Critical;
             summary = format!(
-                "{process} {did}, an address on threat lists ({}): known malware, botnet or criminal networks. \
-                 This was a real, completed connection. Find out why {process} talks to it before anything else; to cut it off: sudo ufw insert 1 {cut} {} comment 'blocked after a Heimdall alert'",
+                "{process} {did}, an address on threat lists ({}) for known malware, botnets, or criminal networks. This was a real, completed connection. Find out why {process} uses this address before you do anything else. To block it: sudo ufw insert 1 {cut} {} comment 'blocked after a Heimdall alert'",
                 f("remote_listed"),
                 f("remote_addr")
             );
         } else if f("blocked") == "1" {
             sev = Severity::Critical;
-            summary =
-                format!("app {} has its network switched off but {process} {did}: restart the app so the rule applies", quote(f("app")));
+            summary = format!(
+                "Network access is turned off for the app {}, but {process} {did}. Restart the app so the rule applies",
+                quote(f("app"))
+            );
         } else if let Some(name) = (process == "heimdalld").then(peer).flatten() {
-            summary = format!("heimdalld exchanged alerts with the enrolled mesh peer {name} at {dest}");
+            summary = format!("heimdalld exchanged alerts with your other computer {name} (a mesh peer) at {dest}");
         } else if ECOSYSTEM_PROCS.contains(&process) {
             sev = Severity::Critical;
             summary = if inbound {
-                format!("{process} (an ecosystem program) {did}, off the machine: the rule is loopback only")
+                format!("{process} {did}, but it should only connect within your computer")
             } else {
-                format!("{process} (an ecosystem program) connected off the machine to {dest}: the rule is loopback only")
+                format!("{process} connected to {dest}, but it should only connect within your computer")
             };
         } else if process == "ollama" {
             sev = Severity::Warning;
             summary = if inbound {
-                format!("ollama {did}, off the machine (its API is for this computer only)")
+                format!("ollama {did}, but only your computer should use it")
             } else {
-                format!("ollama connected off the machine to {dest} (a model download does this; nothing else should)")
+                format!(
+                    "ollama connected to {dest}, outside your computer. That's normal for a model download, but nothing else should do it"
+                )
             };
         } else if f("learning") == "1" {
             return Vec::new();
@@ -284,16 +292,13 @@ impl Detector for PackageVulnerabilityDetector {
             _ => Severity::Info,
         };
         let about = crate::audit::pkg::about(f("advisory"), f("cves"), f("type"), " ");
-        let what = format!("{} {} has a known {} vulnerability ({about})", f("package"), f("installed"), f("severity"));
+        let what = format!("{} {} has a known security flaw rated {} ({about})", f("package"), f("installed"), f("severity"));
         let todo = if f("no_fix") == "true" {
-            format!("there is no fixed version yet; if you do not need it, removing it closes the hole (sudo pacman -Rs {})", f("package"))
+            format!("There's no fixed version yet. If you don't need it, remove it (sudo pacman -Rs {})", f("package"))
         } else {
-            format!(
-                "it is fixed in {}: update with sudo pacman -Syu (if that version is not offered yet, the repositories have not caught up; check again tomorrow)",
-                f("fixed")
-            )
+            format!("It's fixed in {}. To update: sudo pacman -Syu (if that version isn't offered yet, try again tomorrow)", f("fixed"))
         };
-        one(self.id(), sev, format!("{what}: {todo}"), e)
+        one(self.id(), sev, format!("{what}. {todo}"), e)
     }
 }
 
@@ -315,7 +320,7 @@ impl Detector for PackageMalwareDetector {
             self.id(),
             Severity::Critical,
             format!(
-                "{}, installed by package {} {}, is known to ClamAV as {}: do not run it; see where the package came from (pacman -Qi {}) and remove it (sudo pacman -Rns {}), unless ClamAV is wrong about a package of Arch's own repositories",
+                "ClamAV detects {}, from package {} {}, as malware ({}). Don't run it. Check where the package came from (pacman -Qi {}) and remove it (sudo pacman -Rns {}), unless it's from Arch's own repositories and ClamAV is wrong",
                 f("path"),
                 f("package"),
                 f("version"),
@@ -350,9 +355,9 @@ impl Detector for KernelVulnerabilityDetector {
         } else {
             Severity::Info
         };
-        let which = if running { "the running kernel" } else { "an installed kernel" };
+        let which = if running { "The kernel you're using" } else { "An installed kernel" };
         let mut s = format!(
-            "{which} ({}) has {} known hole(s) that newer kernels fix, {} scored high; worst {} ({}): {}.",
+            "{which} ({}) has {} known security flaw(s) fixed in newer kernels, {} of them rated high. The worst is {} ({}): {}.",
             f("kernel"),
             f("count"),
             f("high"),
@@ -361,17 +366,17 @@ impl Detector for KernelVulnerabilityDetector {
             f("worst_summary")
         );
         if exploited {
-            s += &format!(" Known to be exploited: {}.", f("exploited"));
+            s += &format!(" Attackers are known to use {}.", f("exploited"));
         }
         if f("same_line") != "0" && !f("same_line").is_empty() {
             s += &format!(
-                " {} of them are fixed in {} on its own line: sudo pacman -Syu when that version is offered, then restart into it.",
+                " {} of them are fixed in {} of the same kernel line: run sudo pacman -Syu when that version is offered, then restart into it.",
                 f("same_line"),
                 f("line_fix")
             );
         }
         if f("same_line") != f("count") {
-            s += &format!(" The rest are fixed only in newer kernel lines (from {}): booting the newer kernel closes them.", f("fixed"));
+            s += &format!(" The rest are only fixed in newer kernel lines (from {}). Start a newer kernel to get those fixes.", f("fixed"));
         }
         one(self.id(), sev, s, e)
     }
@@ -412,15 +417,7 @@ impl Detector for CrossViewDetector {
         if e.kind != "crossview" {
             return Vec::new();
         }
-        one(
-            self.id(),
-            Severity::Critical,
-            format!(
-                "{}: the system answers for it when asked directly but leaves it out of its own list, which is how a rootkit hides what it runs",
-                e.text
-            ),
-            e,
-        )
+        one(self.id(), Severity::Critical, format!("{}. Your system is hiding it from the normal list, as a rootkit would", e.text), e)
     }
 }
 
@@ -439,12 +436,12 @@ impl Detector for WifiDetector {
         let ssid = quote(e.f("ssid"));
         match e.f("verdict") {
             "unsafe" => one(self.id(), Severity::Critical, format!(
-                "Wi-Fi {ssid} is not safe: {}. Disconnect, or use a VPN for everything (Proton VPN) and do not sign in to anything without it", e.f("reasons")), e),
-            "caution" => one(self.id(), Severity::Warning, format!("Wi-Fi {ssid} needs care: {}. A VPN is a good idea here", e.f("reasons")), e),
-            "safe" => one(self.id(), Severity::Info, format!("Wi-Fi {ssid} checked: nothing wrong found"), e),
+                "Wi-Fi {ssid} isn't safe: {}. Disconnect, or use a VPN for everything (such as Proton VPN), and don't sign in to anything without it", e.f("reasons")), e),
+            "caution" => one(self.id(), Severity::Warning, format!("Be careful on Wi-Fi {ssid}: {}. It's a good idea to use a VPN here", e.f("reasons")), e),
+            "safe" => one(self.id(), Severity::Info, format!("Wi-Fi {ssid} was checked, and no problems were found"), e),
             // other devices can see this computer there, but the protections the guard verified cover it: nothing to do
             "protected" => one(self.id(), Severity::Info, format!(
-                "Wi-Fi {ssid} is protected: other devices there can see this computer, but it does not announce itself, its firewall turns their connections away (it answers pings) and it uses its own hardware address"), e),
+                "Wi-Fi {ssid} is protected. Other devices there can see your computer, but it doesn't announce itself, its firewall blocks their connections (it answers pings), and it uses a separate hardware address"), e),
             _ => Vec::new(),
         }
     }
@@ -494,7 +491,7 @@ impl LanDetector {
             // worth knowing, not a warning, and not counted against the devices of the hour
             self.inbound_seen.insert(src.to_string(), e.time);
             return one(self.id(), Severity::Info, format!(
-                "the router of this Wi-Fi network ({src}) reached for this computer: {}. Routers that keep a list of their devices do this; it is noted once per connection",
+                "The router of this Wi-Fi network ({src}) contacted your computer: {}. Routers that keep a list of their devices do this. You're only told once per connection",
                 inbound_what(e.f("proto"), e.f("dst_port"), e.f("icmp_type"))), e);
         }
         self.inbound_times.retain(within);
@@ -519,7 +516,7 @@ impl LanDetector {
         if near >= SWEEP_DEVICES && !self.inbound_swept.as_ref().is_some_and(within) {
             self.inbound_swept = Some(e.time);
             return one(self.id(), Severity::Warning, format!(
-                "{near} devices on Wi-Fi tried to reach this computer within {} minutes (the latest: {who}): many at once can be one device sweeping the network with made-up addresses, or someone scanning it. They are listed on the network's page in Settings (Devices on this network); on a network you do not control, disconnect or use a VPN",
+                "{near} devices on Wi-Fi tried to reach your computer within {} minutes (the latest: {who}). It may be one device that uses made-up addresses, or someone scanning the network. To see them, open the network's page in Settings (Devices on this network). If this isn't your network, disconnect or use a VPN",
                 SWEEP_WINDOW / 60_000_000_000), e);
         }
         if self.inbound_times.len() > INBOUND_LISTED_PER_HOUR {
@@ -527,12 +524,12 @@ impl LanDetector {
         }
         let what = inbound_what(e.f("proto"), e.f("dst_port"), e.f("icmp_type"));
         let gate = if what == "a ping" {
-            "This computer answers pings (ufw does by default), and nothing else gets in that way"
+            "Your computer answers pings (ufw does by default), and nothing else gets in that way"
         } else {
-            "The firewall drops it unless a rule allows it"
+            "The firewall blocks it unless a rule allows it"
         };
         one(self.id(), Severity::Info, format!(
-            "a device on Wi-Fi ({who}) tried to reach this computer: {what}. {gate}; if you do not know the device, see Settings > Wi-Fi & Network"), e)
+            "A device on Wi-Fi ({who}) tried to reach your computer: {what}. {gate}. If you don't know the device, check Settings > Wi-Fi & network"), e)
     }
 }
 
@@ -540,8 +537,8 @@ impl LanDetector {
 pub fn inbound_what(proto: &str, port: &str, icmp_type: &str) -> String {
     match (proto, port) {
         _ if (proto == "ICMP" && icmp_type == "8") || (proto == "ICMPv6" && icmp_type == "128") => "a ping".into(),
-        ("UDP", "137") => "a NetBIOS question for this computer's name (port 137)".into(),
-        ("UDP", "5353") => "a multicast DNS question asked of this computer directly (port 5353)".into(),
+        ("UDP", "137") => "a NetBIOS question for your computer's name (port 137)".into(),
+        ("UDP", "5353") => "a multicast DNS question to your computer directly (port 5353)".into(),
         (_, "5355") => "an LLMNR name question (port 5355)".into(),
         ("UDP", "1900") => "a UPnP question (port 1900)".into(),
         ("UDP", "161") => "an SNMP question for its details (port 161)".into(),
@@ -561,10 +558,10 @@ impl Detector for LanDetector {
         let id = self.id();
         match e.kind.as_str() {
             "router_changed" => one(id, Severity::Critical, format!(
-                "on {} the router's hardware address changed from {} to {} while you were connected: someone may be impersonating the router (ARP spoofing). Disconnect, or make sure the VPN is on",
+                "On {}, the router's hardware address changed from {} to {} while you were connected. Someone may be impersonating the router (ARP spoofing). Disconnect, or make sure your VPN is on",
                 quote(f("ssid")), f("expected_mac"), f("new_mac")), e),
             "router_impersonated" => one(id, Severity::Critical, format!(
-                "on {}, {} answers with the router's hardware address {}: a sign of ARP spoofing. Disconnect, or make sure the VPN is on",
+                "On {}, {} is using the router's hardware address {}. That's a sign of ARP spoofing. Disconnect, or make sure your VPN is on",
                 quote(f("ssid")), f("other_ip"), f("expected_mac")), e),
             "rogue_router" => {
                 // a second DHCP server or IPv6 router, or a trusted network's router fingerprint changing (sources::rogue):
@@ -572,52 +569,52 @@ impl Detector for LanDetector {
                 let place = if f("ssid").is_empty() { format!("the network on {}", f("iface")) } else { quote(f("ssid")) };
                 if f("judged") == "info" {
                     return one(id, Severity::Info, format!(
-                        "on {place}, one thing about the router changed since last time: {}. Maybe a firmware update or a new setting; Heimdall warns if more changes at once",
+                        "On {place}, one thing about the router has changed since last time: {}. It may be a firmware update or a new setting. You'll get a warning if more changes at once",
                         f("what")), e);
                 }
                 let sev = if f("judged") == "critical" { Severity::Critical } else { Severity::Warning };
                 let advice = if f("learned") == "true" {
-                    "This contradicts the router remembered for this network: if you did not replace the router, disconnect or make sure the VPN is on (a new router is taken as this network's own after 3 connections)"
+                    "This doesn't match the router that's remembered for this network. If you didn't replace the router, disconnect or make sure your VPN is on (a new router is accepted after 3 connections)"
                 } else {
-                    "If you do not control this network, disconnect or make sure the VPN is on"
+                    "If this isn't your network, disconnect or make sure your VPN is on"
                 };
                 one(id, sev, format!(
-                    "on {place}, {} (confidence {}): another device may be posing as the router to see or change your traffic (man in the middle). Nothing was blocked. {advice}",
+                    "On {place}: {} (confidence {}). Another device may be posing as the router to see or change your traffic (man in the middle). Nothing was blocked. {advice}",
                     f("what"), f("confidence")), e)
             }
             // HEI-21 (lan::store::name_moves): both addresses private is listed, not notified (phones and laptops change their
             // private address and keep default names); a maker's address is where posing as another device pays
             "lan_device_changed" if f("change") == "name_shared" && local_mac(f("mac")) && local_mac(f("was_mac")) => one(id, Severity::Info, format!(
-                "on {}, two devices with private hardware addresses answer to the name {}: {}, known by it, and {} at {}, new to it. Phones, tablets and laptops often keep one default name and change their private address from time to time",
+                "On {}, two devices with private hardware addresses use the name {}: {}, which had it first, and {} at {}, which is new. Phones, tablets, and laptops often keep a default name and change their private address from time to time",
                 quote(f("ssid")), quote(f("was_name")), f("was_mac"), f("mac"), f("ip")), e),
             "lan_device_changed" if f("change") == "name_shared" => one(id, Severity::Warning, format!(
-                "on {}, two devices answer to the name {}: {}, known by it, and {} at {}, new to it. Two devices left with the same default name do this; so does a device posing as another to receive what is meant for it. If you do not know {}, look at it in Settings > Wi-Fi & Network > Devices",
+                "On {}, two devices use the name {}: {}, which had it first, and {} at {}, which is new. That happens when two devices keep the same default name, or when a device poses as another to get what's meant for it. If you don't know {}, check it in Settings > Wi-Fi & network > Devices",
                 quote(f("ssid")), quote(f("was_name")), f("was_mac"), f("mac"), f("ip"), f("mac")), e),
             "lan_device_changed" if f("change") == "name_moved" && local_mac(f("mac")) && local_mac(f("was_mac")) => one(id, Severity::Info, format!(
-                "on {}, {} now answers from the private hardware address {} at {} (it had {}): phones, tablets and laptops change their private address from time to time, so this is most likely the same device",
+                "On {}, {} now uses the private hardware address {} at {} (it was {}). Phones, tablets, and laptops change their private address from time to time, so it's most likely the same device",
                 quote(f("ssid")), quote(f("was_name")), f("mac"), f("ip"), f("was_mac")), e),
             "lan_device_changed" if f("change") == "name_moved" => one(id, Severity::Warning, format!(
-                "on {}, the name {} is now announced by another device, {} at {}, and {}, which had it, is not seen: the device was replaced, or another one is posing as it while it is away. If you did not replace it, look at the devices in Settings > Wi-Fi & Network > Devices",
+                "On {}, the name {} is now used by another device, {} at {}. {}, which had the name, isn't there. Either the device was replaced, or another one is posing as it while it's away. If you didn't replace it, check the devices in Settings > Wi-Fi & network > Devices",
                 quote(f("ssid")), quote(f("was_name")), f("mac"), f("ip"), f("was_mac")), e),
             "lan_device_changed" => {
                 // a known device's address answered by another device that also answers for its own (lan::store::takeovers)
                 let was =
                     if f("was_name").is_empty() { f("was_mac").to_string() } else { format!("{} ({})", f("was_name"), f("was_mac")) };
                 one(id, Severity::Critical, format!(
-                    "on {}, the address {} of {was} is now answered by hardware address {}, which also answers for {}: one device answering for another is how someone gets between the devices of a network (ARP spoofing). Nothing was blocked. Look at the devices in Settings > Wi-Fi & Network > Devices; if you do not know {}, restart the router and change the Wi-Fi password",
+                    "On {}, the address {} of {was} is now answered by the hardware address {}, which also answers for {}. Someone can use this to get between the devices on a network (ARP spoofing). Nothing was blocked. Check the devices in Settings > Wi-Fi & network > Devices. If you don't know {}, restart the router and change the Wi-Fi password",
                     quote(f("ssid")), f("ip"), f("mac"), f("other_ip"), f("mac")), e)
             }
             "new_lan_device" => {
-                let what = if f("name").is_empty() { "a device" } else { f("name") };
+                let what = if f("name").is_empty() { "unknown name" } else { f("name") };
                 let mut about = Vec::new();
                 if !f("vendor").is_empty() {
                     about.push(format!("made by {}", f("vendor")));
                 } else if f("private_mac") == "true" {
-                    about.push("using a private address (usually a phone, tablet or laptop)".to_string());
+                    about.push("using a private address (usually a phone, tablet, or laptop)".to_string());
                 }
                 about.push(format!("at {}", f("ip")));
                 one(id, Severity::Warning, format!(
-                    "a new device joined {}: {what}, {}. If you do not know it, look at it in Settings > Wi-Fi & Network > Devices",
+                    "A new device joined {}: {what}, {}. If you don't know it, check it in Settings > Wi-Fi & network > Devices",
                     quote(f("ssid")), about.join(", ")), e)
             }
             "sinkhole.start" => {
@@ -638,7 +635,7 @@ impl Detector for LanDetector {
                 Vec::new() // a Limbo guest's sinkhole responder, during its run
             }
             "new_listener" => one(id, Severity::Warning, format!(
-                "a program started listening for connections from the network on {}/{}. The firewall blocks it unless a rule allows it; to see which program: sudo ss -tulpn | grep ':{} '",
+                "An app started accepting connections from the network on {}/{}. If your firewall is on, it blocks them unless a rule allows them. To see which app: sudo ss -tulpn | grep ':{} '",
                 f("proto"), f("port"), f("port")), e),
             "wifi_inbound" => self.inbound(e),
             _ => Vec::new(),
@@ -716,28 +713,28 @@ impl Detector for LimboNetworkDetector {
                     "host_probe" => one(
                         id,
                         Severity::Critical,
-                        format!("guest {g} reached for this computer itself ({w}): a sandboxed program probing its host"),
+                        format!("Limbo guest {g} tried to reach your computer itself ({w}). An app in a sandbox has no reason to do that"),
                         e,
                     ),
                     "lan_probe" => {
-                        one(id, Severity::Critical, format!("guest {g} reached for the home network, the router or another guest ({w})"), e)
+                        one(id, Severity::Critical, format!("Limbo guest {g} tried to reach your home network, the router, or another guest ({w})"), e)
                     }
                     "scan" => one(
                         id,
                         Severity::Warning,
-                        format!("guest {g} was refused many different destinations in a short time ({w}): it looks like a scan"),
+                        format!("Limbo guest {g} tried many different addresses in a short time, and all were blocked ({w}). That looks like a scan"),
                         e,
                     ),
                     "ipv6" => one(
                         id,
                         Severity::Warning,
-                        format!("guest {g} tried to send IPv6 off its own link ({w}); it has no IPv6, so this was dropped"),
+                        format!("Limbo guest {g} tried to send IPv6 traffic ({w}). It doesn't have IPv6, so nothing was sent"),
                         e,
                     ),
                     r => one(
                         id,
                         Severity::Warning,
-                        format!("guest {g}: Limbo reported unusual network refusals (reason {}, {w})", quote(r)),
+                        format!("Limbo guest {g}: unusual network traffic was blocked (reason {}, {w})", quote(r)),
                         e,
                     ),
                 }
@@ -746,7 +743,7 @@ impl Detector for LimboNetworkDetector {
                 id,
                 Severity::Info,
                 format!(
-                    "guest {g} used its budget of {} network events; Limbo records no more new destinations for it (anomalies still are)",
+                    "Limbo guest {g} reached its limit of {} recorded network events. New destinations won't be recorded anymore, but unusual ones will",
                     or_dash(e.f("limit"))
                 ),
                 e,
@@ -759,7 +756,7 @@ impl Detector for LimboNetworkDetector {
                     return Vec::new();
                 }
                 seen.insert(key);
-                one(id, Severity::Warning, format!("guest {g} reached for {target} through Limbo's sinkhole: the program in it (a sample, or a tool a crafted file took over) calls out. The sinkhole answered; nothing left this computer"), e)
+                one(id, Severity::Warning, format!("Limbo guest {g} tried to reach {target}. The app in it (a file being analyzed, or a tool that the file took over) is trying to go online. Limbo's sinkhole answered, and nothing left your computer"), e)
             }
             "sinkhole.stop" => {
                 self.calls_home.remove(e.f("guest"));
@@ -806,15 +803,19 @@ impl Detector for LimboExchangeDetector {
                 self.id(),
                 Severity::Warning,
                 format!(
-                "guest {g} tried to hand out a file ClamAV knows as malware ({path}, signature {}); Limbo held it and did not hand it out",
-                quote(&clip(e.f("signature"), 80))),
+                    "Limbo guest {g} tried to hand out a file that ClamAV detects as malware ({path}, signature {}). Limbo held it back",
+                    quote(&clip(e.f("signature"), 80))
+                ),
                 &ev,
             );
         }
         one(
             self.id(),
             Severity::Info,
-            format!("guest {g}: a file could not be scanned, so it stayed in the guest's outbox ({path}: {})", clip(e.f("reason"), 120)),
+            format!(
+                "Limbo guest {g}: a file couldn't be scanned, so it stayed in the guest's outbox ({path}: {})",
+                clip(e.f("reason"), 120)
+            ),
             &ev,
         )
     }
@@ -858,7 +859,7 @@ mod tests {
         assert_eq!(warnings.len(), 1, "{all:?}");
         assert_eq!(warnings[0].0, SWEEP_DEVICES - 1);
         assert!(
-            warnings[0].1.summary.contains("6 devices on Wi-Fi tried to reach this computer within 10 minutes")
+            warnings[0].1.summary.contains("6 devices on Wi-Fi tried to reach your computer within 10 minutes")
                 && warnings[0].1.summary.contains("192.0.2.35")
         );
         let next = d.inspect(&knock("192.0.2.99", 3660));

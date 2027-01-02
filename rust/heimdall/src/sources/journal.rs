@@ -328,10 +328,9 @@ impl JournalSource {
                     code: CODE_UNFOLLOWED.into(),
                     path: "the system journal".into(),
                     detail: format!(
-                        "journalctl does not stay ({status}): until it does, what the firewall blocks and who fails to sign in over SSH is \
-                         not seen"
+                        "journalctl keeps stopping ({status}). Until that's fixed, Heimdall can't see what the firewall blocks or who fails to sign in over SSH"
                     ),
-                    remedy: "it is started again and again; see what journalctl says: journalctl -u heimdall | grep 'firewall watch'"
+                    remedy: "it's restarted again and again. To see what journalctl says: journalctl -u heimdall | grep 'firewall watch'"
                         .into(),
                 }));
             }
@@ -458,7 +457,7 @@ fn wifi_inbound(msg: &str, t: Time, router: bool) -> Option<Event> {
         session_id: String::new(),
         time: t,
         kind: "wifi_inbound".into(),
-        text: format!("a device {src} tried to reach this computer over Wi-Fi ({} {})", g("PROTO"), g("DPT")),
+        text: format!("a device {src} tried to reach your computer over Wi-Fi ({} {})", g("PROTO"), g("DPT")),
         fields,
     })
 }

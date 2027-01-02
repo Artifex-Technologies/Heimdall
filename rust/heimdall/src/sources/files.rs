@@ -98,7 +98,7 @@ pub fn wifi_line(line: &[u8]) -> Option<Event> {
             ("bssid".to_string(), r.bssid),
             ("security".to_string(), sanitize(&r.security, true)),
             ("verdict".to_string(), r.verdict),
-            ("reasons".to_string(), sanitize(&reasons.join(" | "), true)),
+            ("reasons".to_string(), sanitize(&reasons.join("; "), true)),
             ("problems".to_string(), reasons.len().to_string()),
         ]),
     })
@@ -801,9 +801,9 @@ impl RaSource {
         for a in now.iter().filter(|a| !self.bpf_seen.contains(&key(a))) {
             let named = if a.name.is_empty() { String::new() } else { format!(" {}", crate::gotext::quote(&a.name)) };
             let text = if a.hook == "xdp" {
-                format!("an eBPF program{named} (id {}) is attached to {}'s XDP hook", a.id, a.iface)
+                format!("An eBPF program{named} (id {}) is attached to {}'s XDP hook", a.id, a.iface)
             } else {
-                format!("an eBPF program{named} (id {}) is attached to {} ({})", a.id, a.iface, a.hook)
+                format!("An eBPF program{named} (id {}) is attached to {} ({})", a.id, a.iface, a.hook)
             };
             out.push(ra_event(
                 text,
@@ -1372,10 +1372,10 @@ mod tests {
         }
         let texts = |ev: Vec<Event>| ev.iter().map(|e| format!("{} {} | {}", e.f("signal"), e.f("provider"), e.text)).collect::<Vec<_>>();
         w.bpf_list = one;
-        assert_eq!(texts(w.poll()), ["bpf-attach bpf:wlan0 | an eBPF program (id 42) is attached to wlan0's XDP hook"]);
+        assert_eq!(texts(w.poll()), ["bpf-attach bpf:wlan0 | An eBPF program (id 42) is attached to wlan0's XDP hook"]);
         assert!(w.poll().is_empty(), "once while attached");
         w.bpf_list = two;
-        assert_eq!(texts(w.poll()), ["bpf-attach bpf:wlan0 | an eBPF program \"cls_main\" (id 7) is attached to wlan0 (tc ingress)"]);
+        assert_eq!(texts(w.poll()), ["bpf-attach bpf:wlan0 | An eBPF program \"cls_main\" (id 7) is attached to wlan0 (tc ingress)"]);
         w.bpf_list = || Err(std::io::Error::other("no netlink"));
         assert!(w.poll().is_empty());
         w.bpf_list = two;

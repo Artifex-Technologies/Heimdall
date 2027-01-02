@@ -110,7 +110,7 @@ func (d *BaselineDriftDetector) Inspect(e Event) []Finding {
 					// "everything" alert level), but it does not interrupt anyone
 					Severity: SeverityInfo,
 					Summary: fmt.Sprintf(
-						"%s is %.2f, %.1f standard deviations from this host's own learned baseline (mean %.2f, stddev %.2f) -- statistically unusual for this machine, not just over a fixed threshold",
+						"%s is %.2f, %.1f standard deviations from what's usual for your computer (mean %.2f, stddev %.2f)",
 						key, val, z, stats.Mean(), stats.StdDev(),
 					),
 					Event: e,

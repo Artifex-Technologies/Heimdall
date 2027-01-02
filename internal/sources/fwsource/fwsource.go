@@ -192,7 +192,7 @@ func wifiInbound(msg string, t time.Time, router bool) (detect.Event, bool) {
 		f["router"] = "true"
 	}
 	return detect.Event{Source: "host-wifi", Time: t, Kind: "wifi_inbound", Fields: f,
-		Text: fmt.Sprintf("a device %s tried to reach this computer over Wi-Fi (%s %s)", ip, kv["PROTO"], kv["DPT"])}, true
+		Text: fmt.Sprintf("a device %s tried to reach your computer over Wi-Fi (%s %s)", ip, kv["PROTO"], kv["DPT"])}, true
 }
 
 // sourceMAC is the sender's hardware address from the log's MAC= (destination, source, then the frame type), "" without one.

@@ -256,7 +256,7 @@ impl<V: Views> CrossView<V> {
             out.insert(
                 format!("pid {pid}"),
                 (
-                    format!("process {pid}{shown} runs but /proc does not list it"),
+                    format!("Process {pid}{shown} is running, but /proc doesn't list it"),
                     Fields::from([
                         ("what".to_string(), "process".to_string()),
                         ("pid".to_string(), pid.to_string()),
@@ -275,7 +275,7 @@ impl<V: Views> CrossView<V> {
                 out.insert(
                     format!("inode {inode}"),
                     (
-                        format!("a {proto} socket {how} {addr} (inode {inode}) is in the kernel's socket table but not in {file}"),
+                        format!("A {proto} socket {how} {addr} (inode {inode}) is in the kernel's socket table but not in {file}"),
                         Fields::from([
                             ("what".to_string(), "socket".to_string()),
                             ("socket".to_string(), what.clone()),
@@ -394,8 +394,8 @@ mod tests {
         assert_eq!(
             texts(&ev),
             [
-                "crossview socket | a tcp socket listening on 0.0.0.0:31337 (inode 99) is in the kernel's socket table but not in /proc/net/tcp",
-                "crossview process | process 4242 (kworkerd) runs but /proc does not list it",
+                "crossview socket | A tcp socket listening on 0.0.0.0:31337 (inode 99) is in the kernel's socket table but not in /proc/net/tcp",
+                "crossview process | Process 4242 (kworkerd) is running, but /proc doesn't list it",
             ]
         );
         assert_eq!((ev[1].f("pid"), ev[1].f("program"), ev[0].f("inode")), ("4242", "kworkerd", "99"));

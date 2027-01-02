@@ -105,10 +105,10 @@ fn a_signed_list_that_does_not_verify_is_named() {
     };
     r.write("/etc/heimdall/trust/manifest.json", "{\"files\": {}}\n");
     let said = release(&r);
-    let why = "the signed list cannot be used (the signed list of approved files does not match its signature (changed by someone without the key))";
-    assert!(said.contains(&format!("{why}, so nothing to restore\n")), "{said}");
+    let why = "the signed list can't be used (the signed list of approved files doesn't match its signature (someone without the key changed it))";
+    assert!(said.contains(&format!("{why}, so there's nothing to restore\n")), "{said}");
     r.sh("rm \"$R/etc/heimdall/trust/manifest.json\"");
-    assert!(release(&r).contains("no signed list (heimdalld trust init), so nothing to restore\n"));
+    assert!(release(&r).contains("no signed list (heimdalld trust init), so there's nothing to restore\n"));
 }
 
 /// Programs in a folder of root's and in the owner's home, and a file that decides how an agent behaves; by each way back. The owner's
@@ -307,18 +307,24 @@ fn what_somebody_laid_there_meanwhile_is_not_written_over() {
     let told = [
         format!("still held, for you to judge: {program}: open {program}: file exists (if something is there now, move it away first)\n"),
         format!("still held, for you to judge: {skill}\n"),
-        format!("not restored: {program}: it is held (found during a containment: a test): sudo heimdalld immunity release "),
-        format!("not restored: {skill}: what was there is held, and something else is there now: move it away, or sudo heimdalld trust restore {skill} replaces it\n"),
+        format!("not restored: {program}: it's in quarantine (found during a containment: a test). To put it back as it was: sudo heimdalld immunity release "),
+        format!("not restored: {skill}: the file that was there is in quarantine, and something else is there now. Move that away, or replace it with sudo heimdalld trust restore {skill}\n"),
         "put back /opt/agent/other (proof: ".into(),
     ];
     told.iter().for_each(|line| assert!(o.stdout.contains(line), "{line}: {o:?}"));
-    assert!(o.stderr.contains("is not as approved, so the lock stays; run the release again when it is\n") && there(&r, LOCK), "{o:?}");
+    assert!(
+        o.stderr.contains("isn't as you approved it, so the lock stays. Run the release again when it is\n") && there(&r, LOCK),
+        "{o:?}"
+    );
     assert!(!o.stdout.contains("released: Sarina"), "{o:?}");
 
     // (one of them is enough, though it is none that decides how she behaves)
     assert_eq!(heimdalld(&r, &["trust", "restore", skill]).code, 0);
     let o = heimdalld(&r, &["contain", "release"]);
-    assert!(o.code == 1 && o.stderr.contains(&format!("{program} is not as approved, so the lock stays")) && there(&r, LOCK), "{o:?}");
+    assert!(
+        o.code == 1 && o.stderr.contains(&format!("{program} isn't as you approved it, so the lock stays")) && there(&r, LOCK),
+        "{o:?}"
+    );
     r.sh(&format!("rm \"$R{program}\""));
     let o = heimdalld(&r, &["contain", "release"]);
     assert_eq!((o.code, was(&r, program), r.read_str(skill)), (0, before, approved), "{o:?}");
@@ -361,8 +367,8 @@ fn the_approved_file_takes_the_place_of_a_changed_one() {
 fn by_hand(sha: &str, path: &str) -> String {
     let sha = &sha[..12];
     format!(
-        "sudo heimdalld immunity release {sha} puts it back as it was; if it cannot, sudo heimdalld immunity forget {sha}, \
-         then sudo heimdalld trust restore {path} lays the signed copy"
+        "To put it back as it was: sudo heimdalld immunity release {sha}. If that doesn't work: sudo heimdalld immunity forget \
+         {sha}, then sudo heimdalld trust restore {path} to put the signed copy there"
     )
 }
 
@@ -383,7 +389,7 @@ fn trust_restore_leaves_what_is_held() {
     let o = heimdalld(&r, &["trust", "restore"]);
     let restored = [other, same].map(|p| format!("restored {p} (it was deleted)\n")).concat();
     assert_eq!((o.code, o.stdout), (1, restored));
-    let why = format!("it is held (found during a containment: a test): {}", by_hand(&sha, program));
+    let why = format!("it's in quarantine (found during a containment: a test). {}", by_hand(&sha, program));
     assert_eq!(o.stderr, format!("heimdalld trust: not restored: {program}: {why}\n"));
     assert!(!there(&r, program));
     assert_eq!(heimdalld(&r, &["immunity", "release", &sha[..12]]).code, 0);
@@ -418,7 +424,7 @@ fn whatever_stays_held_is_told() {
     });
     // (she would run without a file that decides how she behaves: until he takes it off the list, the lock stays)
     let o = heimdalld(&r, &["contain", "release"]);
-    assert!(o.code == 1 && o.stderr.contains(&format!("{threat} is not as approved, so the lock stays")) && there(&r, LOCK), "{o:?}");
+    assert!(o.code == 1 && o.stderr.contains(&format!("{threat} isn't as you approved it, so the lock stays")) && there(&r, LOCK), "{o:?}");
     r.write("/etc/heimdall/trust/watch.json", "{}");
     std::fs::remove_file(r.host(&files[3])).unwrap();
     change(&r, |e| {
@@ -436,7 +442,7 @@ fn whatever_stays_held_is_told() {
         held(his, "the same file is held from /home/owner/his too (odd)"),
         format!("not restored: {known}: ClamAV knows it as Test.Evil: it stays"),
         format!("not restored: {threat}: it was confirmed as a threat: it stays"),
-        "released: Sarina may start again".into(),
+        "released: Sarina can start again".into(),
     ];
     want.sort_unstable();
     lines.retain(|l| !l.starts_with("put back /opt/agent/proven (proof: ") && !l.starts_with("asking ClamAV about a file"));
@@ -461,7 +467,10 @@ fn whatever_stays_held_is_told() {
     r.write(INDEX, "{").write(LOCK, "");
     for args in [["contain", "release"], ["trust", "restore"]] {
         let o = heimdalld(&r, &args);
-        assert!(o.code == 1 && o.stderr.contains("what is held cannot be read, so nothing is put back") && there(&r, LOCK), "{o:?}");
+        assert!(
+            o.code == 1 && o.stderr.contains("couldn't read what's in quarantine, so nothing was put back") && there(&r, LOCK),
+            "{o:?}"
+        );
     }
 }
 
@@ -481,7 +490,7 @@ fn a_program_she_ran_comes_back_after_an_emergency() {
     let o = r.run(&rust_bin(), &["contain", "emergency", "--yes"], &opts(start));
     let held: Vec<_> = entries(&r).iter().map(|e| (e["original"].clone(), e["status"].clone(), e["source"].clone())).collect();
     assert_eq!((held, there(&r, program)), (vec![(program.into(), "held".into(), "containment".into())], false), "{o:?}");
-    assert!(o.stderr.contains(&format!("approved files put back: none; not {program}: it is held (")), "{o:?}");
+    assert!(o.stderr.contains(&format!("approved files put back: none; not {program}: it's in quarantine (")), "{o:?}");
     let o = heimdalld(&r, &["contain", "release"]);
     assert_eq!((o.code, was(&r, program)), (0, before), "{o:?}");
 }
@@ -582,7 +591,7 @@ fn a_signed_place_that_is_not_the_first_one_is_not_left_empty() {
         // (one that does not say whose file it was takes it for theirs, which does not go into root's empty folder: the signed copy does)
         let of = |p: &str| match (older, p == program) {
             ("copies_as", true) => format!("restored {p} (it was deleted)\n"),
-            _ => format!("put back {p} (proof: the owner signed exactly this content (trust list))\n"),
+            _ => format!("put back {p} (proof: you signed exactly this content (trust list))\n"),
         };
         let back = [theirs, program].iter().all(|p| o.stdout.contains(&of(p)) && there(&r, p));
         assert!(o.code == 0 && back && was(&r, program).starts_with("0:0 755 "), "older: {older}, {o:?}");
@@ -714,7 +723,7 @@ fn a_release_lifts_no_lock_of_another_containment() {
         change(&r, |e| e["unscanned"] = true.into());
         r.tool("clamscan", &format!("{meanwhile}\n{CLAMSCAN}"));
         let o = heimdalld(&r, &["contain", "release"]);
-        let said = "another containment has begun meanwhile, so the lock stays; run the release again when it is over\n";
+        let said = "another containment has started, so the lock stays. Run the release again when it's finished\n";
         assert_eq!((o.code == 0, !there(&r, LOCK), there(&r, program)), (ends_well, ends_well, ends_well), "{meanwhile}: {o:?}");
         assert_eq!((o.stderr.contains(said), o.stdout.contains("released: ")), (!ends_well, ends_well), "{meanwhile}: {o:?}");
         r.tool("clamscan", CLAMSCAN);
@@ -738,10 +747,10 @@ fn a_release_that_ends_early_says_what_became_of_the_lock() {
     made.write(LOCK, "").sh("rm \"$R\"/opt/agent/*");
     let another = "echo '{}' > /etc/heimdall/x; mv /etc/heimdall/x /etc/heimdall/contained";
     let in_the_way = "mkdir /opt/agent/b";
-    let failed = "restoring failed, but another release has lifted the lock: ";
+    let failed = "couldn't restore everything, but another release has already lifted the lock: ";
     for (meanwhile, said) in [
-        (another.to_string(), "another containment has begun meanwhile, so the lock stays; run the release again when it is over\n"),
-        (in_the_way.into(), "restoring failed, the lock stays: "),
+        (another.to_string(), "another containment has started, so the lock stays. Run the release again when it's finished\n"),
+        (in_the_way.into(), "couldn't restore everything, the lock stays: "),
         (format!("{in_the_way}; rm /etc/heimdall/contained"), failed),
     ] {
         let (r, o) = after(&made, "contain release", &format!("link {}", files[0]), &meanwhile);
@@ -752,7 +761,7 @@ fn a_release_that_ends_early_says_what_became_of_the_lock() {
     let r = signed("release-no-lock", build, &files);
     r.sh("rm \"$R/opt/agent/a\"; mkdir \"$R/opt/agent/a\"");
     let o = heimdalld(&r, &["contain", "release"]);
-    assert!(o.code == 1 && o.stderr.contains("heimdalld contain: restoring failed, and there is no lock: "), "{o:?}");
+    assert!(o.code == 1 && o.stderr.contains("heimdalld contain: couldn't restore everything, and there is no lock: "), "{o:?}");
 }
 
 /// Between the last look at the lock and its removal nobody lays another: a release waits until it is its turn. Whoever lays the lock

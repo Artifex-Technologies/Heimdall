@@ -462,7 +462,7 @@ fn about(code: &str, what: &str, remedy: &str) -> Alert {
 
 /// The entries of the peers file that are no peer.
 pub fn left_out(n: usize, path: &str) -> String {
-    format!("{n} of the peers in {path} left out: no valid name, fingerprint or address")
+    format!("{n} of the peers in {path} were left out, because they have no valid name, fingerprint, or address")
 }
 
 /// The peers file as the listener reads it, for every connection. One that is refused after the start keeps every peer out, and only
@@ -523,8 +523,7 @@ impl PeersFile {
             (self.log)(&format!("mesh: {} is in order again", self.path));
         }
         if let Some(w) = tell {
-            let remedy = "correct the file (sudo heimdalld mesh list shows who is in it): it is read again at the next connection, \
-                          without a restart";
+            let remedy = "correct the file (sudo heimdalld mesh list shows who is in it). It's read again at the next connection, so you don't need to restart Heimdall";
             (self.out)(about(CODE_OFF, &format!("the mesh: {w}"), remedy));
         }
         peers
@@ -921,14 +920,14 @@ impl Node {
             let (to, log, faults) = (p.clone(), self.log.clone(), Faults::new(&self.out));
             match std::thread::Builder::new().name("mesh-send".into()).spawn(move || send_on(cfg, to, rx, log, faults)) {
                 Ok(_) => queues.push(tx),
-                Err(e) => self.off(&format!("nothing is sent to {} until heimdalld starts anew: {e}", p.name)),
+                Err(e) => self.off(&format!("nothing is sent to {} until heimdalld restarts: {e}", p.name)),
             }
         }
         if !self.listen.is_empty() {
             let ok = gonet_one_ip(&self.listen);
             if !ok {
                 return Err((
-                    "mesh_listen must be one IP address and port of this computer (not 0.0.0.0 or ::), e.g. the address on your own WireGuard or LAN interface".into(),
+                    "mesh_listen must be one IP address and port of your computer (not 0.0.0.0 or ::), for example the address of its WireGuard or LAN interface".into(),
                     next,
                 ));
             }
@@ -946,7 +945,7 @@ impl Node {
             let listens = std::thread::Builder::new().name("mesh-listen".into()).spawn(move || serve(ln, sh, log));
             match listens {
                 Ok(_) => (self.log)(&format!("mesh: listening on {} for {} enrolled peer(s)", self.listen, peers.len())),
-                Err(e) => self.off(&format!("not listening on {} until heimdalld starts anew: {e}", self.listen)),
+                Err(e) => self.off(&format!("not listening on {} until heimdalld restarts: {e}", self.listen)),
             }
         }
         let min = rank(&self.min_severity);
@@ -988,7 +987,7 @@ impl Faults {
     fn apart(&self, lost: &str, f: impl FnOnce()) -> bool {
         let went = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).is_ok();
         if !went {
-            self.tell(CODE_FAULT, &format!("a fault in heimdalld {lost}; the mesh goes on"), "", FAULT_REMEDY);
+            self.tell(CODE_FAULT, &format!("a fault in heimdalld {lost}; the mesh keeps running"), "", FAULT_REMEDY);
         }
         went
     }
@@ -1072,9 +1071,8 @@ impl Listener {
         let peer = self.peers.at(ip);
         let place = peer.and_then(|who| self.kept.take(who).ok());
         if place.is_none() && (peer.is_some() || full == Full::All) {
-            let what = "the mesh: too many connections at once, so a peer may be kept out for now";
-            let remedy = "let only your peers' addresses reach the port of mesh_listen (the firewall rule in docs/MESH.md); who is \
-                          connected: sudo ss -tnp | grep heimdalld";
+            let what = "the mesh: there are too many connections at once, so a peer may be kept out for now";
+            let remedy = "only let your peers' addresses reach the port of mesh_listen (the firewall rule in docs/MESH.md). To see who is connected: sudo ss -tnp | grep heimdalld";
             self.faults.tell(CODE_OFF, what, "", remedy);
         }
         place
@@ -1106,8 +1104,9 @@ fn take_in(sh: &Arc<Listener>, tcp: TcpStream) {
         its.faults.apart(LOST, || serve_one(tcp, &its, Instant::now() + CONN_TIME));
     };
     if let Err(e) = std::thread::Builder::new().name("mesh-conn".into()).spawn(call) {
-        let what = "the mesh: a connection was turned away, no thread could be started for it";
-        let remedy = "find what uses up the threads or the memory (systemctl status heimdall, ps -eLf); a peer tries again by itself";
+        let what = "the mesh: a connection was rejected, because no thread could be started for it";
+        let remedy =
+            "find out what's using up the threads or the memory (systemctl status heimdall, ps -eLf); a peer tries again by itself";
         sh.faults.tell(CODE_OFF, what, &format!(": {e}"), remedy);
     }
 }
@@ -1386,8 +1385,11 @@ mod tests {
         // every open place is taken: another address gets none, which may be a peer's that changed
         assert!(from("198.51.100.2").is_none() && from("2001:db8:0:3::1").is_none());
         let told = std::mem::take(&mut *said.lock().unwrap());
-        assert!(told.len() == 1 && told[0].starts_with("the mesh daemon_part_off: the mesh: too many connections at once"), "{told:?}");
-        assert!(told[0].contains("; who is connected: "), "{told:?}");
+        assert!(
+            told.len() == 1 && told[0].starts_with("the mesh daemon_part_off: the mesh: there are too many connections at once"),
+            "{told:?}"
+        );
+        assert!(told[0].contains("To see who is connected: "), "{told:?}");
         // a peer's own address gets one; others in its network have a share apart from it
         assert_eq!(many("2001:db8:0:1::77").len(), KEPT_EACH);
         let c = (many("2001:db8:0:1:5::7"), from("2001:db8:0:1::1").unwrap(), from("192.0.2.1").unwrap());

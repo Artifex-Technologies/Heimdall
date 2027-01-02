@@ -138,9 +138,9 @@ pub fn translate(go: &str) -> Result<String, String> {
                     ('<' | '>', _) => e.to_string(),
                     (e, _) if e.is_ascii_punctuation() => format!("\\{e}"),
                     (e, true) if matches!(e, 'S' | 'D' | 'W') => {
-                        return Err(format!("\\{e} inside a character class is not supported (write the class out)"))
+                        return Err(format!("\\{e} inside a character class isn't supported (write the class out)"))
                     }
-                    (e, _) => return Err(format!("the escape \\{e} is not supported in rules")),
+                    (e, _) => return Err(format!("the escape \\{e} isn't supported in rules")),
                 };
                 out.push_str(&rep);
                 class_start = false;
@@ -156,7 +156,7 @@ pub fn translate(go: &str) -> Result<String, String> {
             }
             '[' => {
                 if chars.peek() == Some(&':') {
-                    return Err("POSIX classes ([[:alpha:]]) are not supported in rules".into());
+                    return Err("POSIX classes ([[:alpha:]]) aren't supported in rules".into());
                 }
                 // Go reads '[' inside a class as itself; Rust would open a nested class
                 out.push_str(r"\[");
@@ -185,10 +185,10 @@ pub fn translate(go: &str) -> Result<String, String> {
                     chars.next();
                 }
                 if flags.starts_with('P') || flags.starts_with('<') {
-                    return Err("named groups are not supported in rules".into());
+                    return Err("named groups aren't supported in rules".into());
                 }
                 if !flags.chars().all(|f| matches!(f, 'i' | 'm' | 's' | 'U' | '-')) {
-                    return Err(format!("the flags (?{flags}) are not supported in rules (Go has i, m, s, U)"));
+                    return Err(format!("the flags (?{flags}) aren't supported in rules (Go has i, m, s, U)"));
                 }
                 out.push_str(&flags);
             }
@@ -199,7 +199,7 @@ pub fn translate(go: &str) -> Result<String, String> {
         }
     }
     if in_class {
-        return Err("a character class is not closed".into());
+        return Err("a character class isn't closed".into());
     }
     Ok(out)
 }
@@ -207,7 +207,7 @@ pub fn translate(go: &str) -> Result<String, String> {
 /// Compiles a Go-syntax pattern with Go's meaning.
 pub fn compile(go: &str) -> Result<Regex, String> {
     let rust = translate(go)?;
-    regex::RegexBuilder::new(&rust).size_limit(4 << 20).dfa_size_limit(1 << 20).build().map_err(|e| format!("does not compile: {e}"))
+    regex::RegexBuilder::new(&rust).size_limit(4 << 20).dfa_size_limit(1 << 20).build().map_err(|e| format!("doesn't compile: {e}"))
 }
 
 fn str_list(v: &Value, what: &str) -> Result<Vec<String>, String> {
@@ -223,7 +223,7 @@ fn str_list(v: &Value, what: &str) -> Result<Vec<String>, String> {
 
 /// Loads and checks a rule file: the rules, or every problem found.
 pub fn load(b: &[u8]) -> Result<RuleSet, Vec<String>> {
-    let doc = gojson::parse(b).map_err(|e| vec![format!("the rule file is not JSON: {e}")])?;
+    let doc = gojson::parse(b).map_err(|e| vec![format!("the rule file isn't JSON: {e}")])?;
     let Value::Object(top) = &doc else { return Err(vec!["the rule file must be an object".into()]) };
     let mut problems = Vec::new();
     let mut format = None;
@@ -342,7 +342,7 @@ fn load_rule(item: &Value) -> Result<Rule, RuleError> {
     let rule = Rule { id: id.clone().unwrap_or_default(), detector: detector.unwrap_or_default(), pattern, folded, needs, re };
     for ex in &yes {
         if !rule.re.is_match(ex) {
-            problems.push(format!("the example {ex:?} does not match"));
+            problems.push(format!("the example {ex:?} doesn't match"));
         } else if !rule.may_match(ex, &fold(ex)) {
             problems.push(format!("the example {ex:?} matches but holds none of the needed words: the prefilter would hide it"));
         }
@@ -409,7 +409,7 @@ mod tests {
             ),
             (
                 r#"{"format":"heimdall-text-rules/1","rules":[{"id":"a","detector":"injection-phrase","pattern":"(?i)abc","needs":["abc"],"match":["abd"]}]}"#,
-                "does not match",
+                "doesn't match",
             ),
             (
                 r#"{"format":"heimdall-text-rules/1","rules":[{"id":"a","detector":"injection-phrase","pattern":"(?i)abc","needs":["abc"],"match":["abc"],"no_match":["xabcx"]}]}"#,
@@ -421,7 +421,7 @@ mod tests {
             ),
             (
                 r#"{"format":"heimdall-text-rules/1","rules":[{"id":"a","detector":"credential-shape","pattern":"abc(","needs":["abc"],"match":["abc"]}]}"#,
-                "does not compile",
+                "doesn't compile",
             ),
             (
                 r#"{"format":"heimdall-text-rules/1","rules":[{"id":"a","detector":"credential-shape","pattern":"abc","needs":["abc"],"match":["abc"],"neds":[]}]}"#,

@@ -8,6 +8,6 @@ Type = Path
 Target = usr/bin/heimdalld
 
 [Action]
-Description = Looking whether Heimdall is on as it should be...
+Description = Checking whether Heimdall is turned on...
 When = PostTransaction
 Exec = /usr/bin/heimdall-enable-defaults --if-missed

@@ -1,5 +1,5 @@
 [Unit]
-Description=Heimdall -- check whether the Wi-Fi network just joined is safe
+Description=Heimdall: check whether the Wi-Fi network you just joined is safe
 Documentation=https://github.com/Artifex-Technologies/Heimdall
 After=NetworkManager.service
 

@@ -25,11 +25,11 @@ var AgentAccounts = []string{"sarina"}
 // except in tests. The main barrier stays the owner's sudo password; this names an agent that got past it.
 func Guard(procRoot string, terminal bool) error {
 	if !terminal {
-		return errors.New("a decision is made by a person at a terminal (standard input is not one)")
+		return errors.New("only a person at a terminal can decide this (standard input isn't a terminal)")
 	}
 	for _, a := range AgentAccounts {
 		if os.Getenv("SUDO_USER") == a {
-			return fmt.Errorf("the account %s asked through sudo: an agent never decides its own requests", a)
+			return fmt.Errorf("the account %s asked through sudo: an AI agent can't decide about its own requests", a)
 		}
 	}
 	agentUIDs := map[string]bool{}
@@ -42,17 +42,17 @@ func Guard(procRoot string, terminal bool) error {
 	for i := 0; i < 64 && pid > 1; i++ {
 		ppid, uids, err := status(procRoot, pid)
 		if err != nil {
-			return fmt.Errorf("cannot check who started this command (%v); refusing", err)
+			return fmt.Errorf("couldn't check who started this command (%v), so nothing was decided", err)
 		}
 		for _, u := range uids {
 			if agentUIDs[u] {
-				return fmt.Errorf("process %d runs as an agent account: an agent never decides its own requests", pid)
+				return fmt.Errorf("process %d runs as an agent's account: an AI agent can't decide about its own requests", pid)
 			}
 		}
 		if name := program(procRoot, pid); name != "" {
 			for _, a := range AgentPrograms {
 				if name == a {
-					return fmt.Errorf("this command was started (through process %d) by %s: an agent never decides its own requests", pid, a)
+					return fmt.Errorf("this command was started (through process %d) by %s: an AI agent can't decide about its own requests", pid, a)
 				}
 			}
 		}

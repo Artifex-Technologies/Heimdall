@@ -1,5 +1,5 @@
 [Unit]
-Description=Heimdall -- networking on when someone is signed in, off when nobody is and that is the setting
+Description=Heimdall: networking is on while someone is signed in, and off otherwise if that's the setting
 Documentation=file:///usr/share/doc/heimdall/NET_GATE.md
 After=NetworkManager.service dbus.service
 # A sign-in writes the session records several times within a second, and each write starts this. systemd's usual limit

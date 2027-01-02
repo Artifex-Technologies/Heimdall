@@ -386,7 +386,7 @@ func (s System) firstFile(paths ...string) string {
 	return ""
 }
 
-const sshFixKeys = "put 'PasswordAuthentication no' and 'KbdInteractiveAuthentication no' at the top of /etc/ssh/sshd_config (sshd keeps the first value it reads; a Match block that turns them on needs the same), check with sudo sshd -t, then sudo systemctl reload sshd. Copy your key over first (ssh-copy-id) so you are not locked out"
+const sshFixKeys = "put 'PasswordAuthentication no' and 'KbdInteractiveAuthentication no' at the top of /etc/ssh/sshd_config (sshd keeps the first value it reads; a Match block that turns them on needs the same), check with sudo sshd -t, then sudo systemctl reload sshd. Copy your key over first (ssh-copy-id) so you don't lock yourself out"
 
 // sshGaps is the SSH server check (see the top of this file).
 func (s System) sshGaps() []Gap {
@@ -401,9 +401,9 @@ func (s System) sshGaps() []Gap {
 		}
 		if !c.read {
 			if level == "warning" {
-				gaps = append(gaps, Gap{ID: "ssh-settings-unread", Now: state + "; Heimdall may not read /etc/ssh/sshd_config", Level: "info",
-					Why: "could not be checked whether it takes passwords; an SSH server that does can be guessed at by anyone who reaches it",
-					Fix: "sudo sshd -T | grep -iE '^(passwordauthentication|kbdinteractiveauthentication|permitrootlogin|permitemptypasswords|usepam) ' (passwordauthentication yes means passwords are taken: " + sshFixKeys + ")"})
+				gaps = append(gaps, Gap{ID: "ssh-settings-unread", Now: state + "; Heimdall isn't allowed to read /etc/ssh/sshd_config", Level: "info",
+					Why: "Heimdall couldn't check whether it accepts passwords. If it does, anyone who can reach it can guess them",
+					Fix: "sudo sshd -T | grep -iE '^(passwordauthentication|kbdinteractiveauthentication|permitrootlogin|permitemptypasswords|usepam) ' (passwordauthentication yes means it accepts passwords: " + sshFixKeys + ")"})
 			}
 			return gaps
 		}
@@ -434,31 +434,31 @@ func (s System) sshGaps() []Gap {
 			}
 			gaps = append(gaps, Gap{ID: "ssh-sshole", CVE: SSHoleCVE, Level: l,
 				Now: state + ": OpenSSH " + ver + " built on musl, " + strings.Join(on, ", "),
-				Why: "this is the build SSHole (" + SSHoleCVE + ") is in: it takes an over-long password for a locked account (one whose stored password is \"*\"), so anyone who reaches the server may sign in as that account. OpenSSH 10.6p2 fixes it",
-				Fix: "update OpenSSH to 10.6p2 or newer; until then turn password logins off: " + sshFixKeys})
+				Why: "this build has the SSHole flaw (" + SSHoleCVE + "). It accepts an overlong password for a locked account (one whose stored password is \"*\"), so anyone who can reach the server may be able to sign in as that account. OpenSSH 10.6p2 fixes it",
+				Fix: "update OpenSSH to 10.6p2 or newer. Until then, turn off password logins: " + sshFixKeys})
 		}
 		if pw || kbd {
-			why := "anyone who reaches the server can keep guessing passwords, and a weak or reused one is then all that stands between them and a shell; keys cannot be guessed"
+			why := "anyone who can reach the server can keep guessing passwords, and a weak or reused one gives them a shell. Keys can't be guessed"
 			if !sshole {
 				switch {
 				case pam:
-					why += ". Not open to SSHole (" + SSHoleCVE + "): it signs in through PAM"
+					why += ". Not affected by SSHole (" + SSHoleCVE + "): it signs in through PAM"
 				case libc == "glibc":
-					why += ". Not open to SSHole (" + SSHoleCVE + "): it is built on glibc"
+					why += ". Not affected by SSHole (" + SSHoleCVE + "): it's built on glibc"
 				case ver != "" && libc == "musl":
-					why += ". Not open to SSHole (" + SSHoleCVE + "): OpenSSH " + ver + " has the fix"
+					why += ". Not affected by SSHole (" + SSHoleCVE + "): OpenSSH " + ver + " has the fix"
 				}
 			}
 			gaps = append(gaps, Gap{ID: "ssh-password-login", Now: state + " with password logins on (" + strings.Join(on, ", ") + ")", Level: level,
 				Why: why, Fix: "PasswordAuthentication no; use keys: " + sshFixKeys})
 			if c.on("permitrootlogin", "prohibit-password") {
 				gaps = append(gaps, Gap{ID: "ssh-root-password", Now: state + " and lets root sign in with a password (PermitRootLogin yes)", Level: level,
-					Why: "root's password alone opens the whole computer to anyone who reaches the server",
+					Why: "with root's password alone, anyone who can reach the server controls your whole computer",
 					Fix: "put 'PermitRootLogin prohibit-password' (or no) at the top of /etc/ssh/sshd_config, check with sudo sshd -t, then sudo systemctl reload sshd"})
 			}
 			if c.on("permitemptypasswords", "no") {
 				gaps = append(gaps, Gap{ID: "ssh-empty-passwords", Now: state + " and lets accounts with an empty password sign in (PermitEmptyPasswords yes)", Level: level,
-					Why: "an account without a password can be signed in to by anyone who reaches the server",
+					Why: "anyone who can reach the server can sign in to an account without a password",
 					Fix: "put 'PermitEmptyPasswords no' at the top of /etc/ssh/sshd_config, check with sudo sshd -t, then sudo systemctl reload sshd"})
 			}
 		}
@@ -481,7 +481,7 @@ func (s System) sshGaps() []Gap {
 		}
 		if !noPasswords {
 			gaps = append(gaps, Gap{ID: "ssh-dropbear-password", Now: state + " with password logins on (no -s in its options)", Level: level,
-				Why: "anyone who reaches the server can keep guessing passwords, and a weak or reused one is then all that stands between them and a shell; keys cannot be guessed",
+				Why: "anyone who can reach the server can keep guessing passwords, and a weak or reused one gives them a shell. Keys can't be guessed",
 				Fix: "add -s to DROPBEAR_OPTS in /etc/conf.d/dropbear (or DROPBEAR_EXTRA_ARGS in /etc/default/dropbear) and restart dropbear, after copying your key to ~/.ssh/authorized_keys"})
 		}
 	}

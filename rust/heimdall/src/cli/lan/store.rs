@@ -357,11 +357,11 @@ pub fn set_kind(path: &str, mac: &str, kind: &str) -> Result<String, String> {
     let m = mac.to_ascii_uppercase();
     if !mac_form(&m) {
         let q = crate::gotext::quote(mac);
-        return Err(format!("{q} is not a hardware address (six pairs of hex digits with colons): nothing changed"));
+        return Err(format!("{q} isn't a hardware address (six pairs of hex digits with colons). Nothing was changed"));
     }
     if kind != "guess" && !OWNER_KINDS.contains(&kind) {
         let q = crate::gotext::quote(kind);
-        return Err(format!("unknown kind {q} ({}, or guess): nothing changed", OWNER_KINDS.join(", ")));
+        return Err(format!("there's no kind {q} ({}, or guess). Nothing was changed", OWNER_KINDS.join(", ")));
     }
     let mut kinds = load_kinds(path).unwrap_or_default();
     if kind == "guess" {

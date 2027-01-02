@@ -142,7 +142,7 @@ pub fn flac(d: &[u8], r: &mut Removed) -> Result<Vec<u8>, String> {
                 }
                 note(r, &if names.is_empty() { "Tags (Vorbis comments)".to_string() } else { format!("Tags ({})", names.join(", ")) });
             }
-            5 => note(r, "Cue sheet (disc catalogue numbers)"),
+            5 => note(r, "Cue sheet (disc catalog numbers)"),
             6 => note(r, "Cover picture"),
             _ => note(r, "Other metadata"),
         }
@@ -167,7 +167,7 @@ pub fn flac(d: &[u8], r: &mut Removed) -> Result<Vec<u8>, String> {
 
 pub fn wav(d: &[u8], r: &mut Removed) -> Result<Vec<u8>, String> {
     if d.len() < 12 || &d[..4] != b"RIFF" || &d[8..12] != b"WAVE" {
-        return Err("not a WAV (RF64 and others are not cleaned)".into());
+        return Err("not a WAV (RF64 and others can't be cleaned)".into());
     }
     let end = (u32::from_le_bytes(d[4..8].try_into().unwrap()) as usize).saturating_add(8).min(d.len());
     let mut body = b"WAVE".to_vec();

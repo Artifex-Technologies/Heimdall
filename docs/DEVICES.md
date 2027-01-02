@@ -1,6 +1,6 @@
 # Devices on the home network
 
-Heimdall keeps a list of the devices on each network you trust: what each one is, who made it, its name, when it first showed up and when it was last seen. Settings shows the list under **Wi-Fi & Network > Devices**. Each device that is new to the network raises a warning, because on a shared network you want to know who joins.
+Heimdall keeps a list of the devices on each network you trust: what each one is, who made it, its name, when it first showed up and when it was last seen. Settings shows the list under **Wi-Fi & network > Devices**. Each device that is new to the network raises a warning, because on a shared network you want to know who joins.
 
 ## When it looks
 
@@ -78,7 +78,7 @@ What a device *is* (TV, speaker, printer, phone, computer, console, smart-home g
 
 ### When the guess is wrong
 
-I can say what a device is myself: in Settings (**Wi-Fi & Network > Devices**, the device's page, "This device is") or on a
+I can say what a device is myself: in Settings (**Wi-Fi & network > Devices**, the device's page, "This device is") or on a
 terminal:
 
 ```

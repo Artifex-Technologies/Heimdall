@@ -319,7 +319,7 @@ prints one line of JSON:
 ```
 
 Both daemons run `/usr/bin/heimdall-yara-check` when it is there (a regular executable file), with a clean environment and
-at most 30 seconds, as a draft is kept and as it is tested: its errors refuse the draft (`YARA-X does not compile it: ...`),
+at most 30 seconds, as a draft is kept and as it is tested: its errors refuse the draft (`YARA-X doesn't compile it: ...`),
 its warnings are kept marked `YARA-X:` (at most 20, 300 bytes each). Without it, drafts are judged as before by the lint
 and ClamAV. When it is there but gives no verdict (it failed, timed out, or printed something else), the draft is judged
 without it and the warning says so; it is never refused for that. Tests point `HEIMDALL_YARA_CHECK` at a stand-in.

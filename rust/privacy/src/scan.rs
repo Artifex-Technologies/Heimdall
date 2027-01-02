@@ -138,7 +138,11 @@ pub fn own(path: &Path, s: &Settings) -> Checked {
             c.error = regular;
             c.raise(
                 Verdict::Refused,
-                if regular { format!("it could not be read: {e}") } else { "it is not a regular file (a folder, device or pipe)".into() },
+                if regular {
+                    format!("it couldn't be read: {e}")
+                } else {
+                    "it isn't a regular file (it's a folder, device, or pipe)".into()
+                },
             );
             return c;
         }
@@ -147,7 +151,7 @@ pub fn own(path: &Path, s: &Settings) -> Checked {
     let mut head = vec![0u8; c.size.min(8192) as usize];
     if let Err(e) = crate::zip::Source::read_at(&f, 0, &mut head) {
         c.error = true;
-        c.raise(Verdict::Refused, format!("it could not be read: {e}"));
+        c.raise(Verdict::Refused, format!("it couldn't be read: {e}"));
         return c;
     }
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -158,11 +162,11 @@ pub fn own(path: &Path, s: &Settings) -> Checked {
     }
     if DATA.contains(&e.as_str()) {
         if let Some(p) = program(&head, &e) {
-            c.raise(Verdict::Refused, format!("it is named like a .{e} file but it is {p}"));
+            c.raise(Verdict::Refused, format!("it's named like a .{e} file, but it's {p}"));
         }
     }
     if FONTS.contains(&e.as_str()) && !font(&head, &e) && !c.reasons.iter().any(|r| r.contains("program") || r.contains("script")) {
-        c.raise(Verdict::Refused, format!("it is named like a font (.{e}) but it is not one"));
+        c.raise(Verdict::Refused, format!("it's named like a font (.{e}), but it isn't one"));
     }
     match guard::inspect_path(path, &guard::Limits::default()) {
         Ok(r) => {
@@ -178,7 +182,7 @@ pub fn own(path: &Path, s: &Settings) -> Checked {
         }
         Err(err) => {
             c.error = true;
-            c.raise(Verdict::Refused, format!("it could not be read: {err}"));
+            c.raise(Verdict::Refused, format!("it couldn't be read: {err}"));
             return c;
         }
     }
@@ -216,13 +220,13 @@ fn archive(c: &mut Checked, f: std::fs::File, name: &str, s: &Settings) {
     if let Some(r) = &out.refused {
         match r.why {
             Why::Bomb | Why::Escape | Why::Trick => c.raise(Verdict::Refused, r.reason.clone()),
-            Why::TooBig => c.raise(Verdict::Warn, format!("it is too big to check in full: {}", r.reason)),
-            _ => c.raise(Verdict::Warn, format!("Extract would refuse it: {}", r.reason)),
+            Why::TooBig => c.raise(Verdict::Warn, format!("it's too big to check in full: {}", r.reason)),
+            _ => c.raise(Verdict::Warn, format!("Heimdall wouldn't extract it: {}", r.reason)),
         }
     }
     let enc = out.skipped.iter().filter(|k| k.reason.starts_with("encrypted")).count();
     if enc > 0 {
-        c.raise(Verdict::Warn, format!("{enc} encrypted file{} inside could not be checked", if enc == 1 { "" } else { "s" }));
+        c.raise(Verdict::Warn, format!("{enc} encrypted file{} inside couldn't be checked", if enc == 1 { "" } else { "s" }));
     }
 }
 
@@ -236,11 +240,13 @@ pub fn with_clamav(items: &mut [Checked], sc: &clamav::Scanner) {
         let mut a = a;
         // where ClamAV does not say it stopped at a limit (clamd without AlertExceedsMax), the sizes say it
         if a == Clam::Clean && (c.size > sc.limits.max_file || c.unpacked > sc.limits.max_scan) {
-            a = Clam::NotFully("it is bigger than ClamAV's limits".into());
+            a = Clam::NotFully("it's bigger than ClamAV's limits".into());
         }
         match &a {
-            Clam::Infected(sig) if clamav::confident(sig) => c.raise(Verdict::Refused, format!("ClamAV knows it as malware ({sig})")),
-            Clam::Infected(sig) => c.raise(Verdict::Warn, format!("ClamAV warns about it ({sig}): possibly unwanted, not certain malware")),
+            Clam::Infected(sig) if clamav::confident(sig) => c.raise(Verdict::Refused, format!("ClamAV detects it as malware ({sig})")),
+            Clam::Infected(sig) => {
+                c.raise(Verdict::Warn, format!("ClamAV warns about it ({sig}). It may be unwanted, but it isn't certain to be malware"))
+            }
             Clam::NotFully(why) => c.raise(Verdict::Warn, format!("not fully scanned by ClamAV: {why}")),
             _ => {}
         }
@@ -305,7 +311,7 @@ pub fn text(c: &Checked) -> String {
         Clam::Clean => "clean".to_string(),
         Clam::Infected(sig) => format!("found {sig}"),
         Clam::NotFully(why) => format!("not fully scanned ({why})"),
-        Clam::Unavailable(None) => "not installed or not running".into(),
+        Clam::Unavailable(None) => "isn't installed or isn't running".into(),
         Clam::Unavailable(Some(why)) => why.clone(),
     };
     s.push_str(&format!("\n  ClamAV: {clam}"));

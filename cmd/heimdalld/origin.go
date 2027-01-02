@@ -31,13 +31,13 @@ func cmdOrigin(args []string) int {
 	r := ipintel.NewResolver(cfg.IPDatabases...)
 	threats := ipintel.NewLists(cfg.ThreatListDir)
 	if !r.Available() {
-		fmt.Fprintln(os.Stderr, "heimdalld: no IP database yet (run heimdall-intel-update); only private and reserved addresses can be named")
+		fmt.Fprintln(os.Stderr, "heimdalld: there's no IP database yet (run heimdall-intel-update). Only private and reserved addresses can be named")
 	}
 	rc := 0
 	for _, a := range fs.Args() {
 		ip := net.ParseIP(a)
 		if ip == nil {
-			fmt.Fprintf(os.Stderr, "%s: not an IP address\n", a)
+			fmt.Fprintf(os.Stderr, "%s: this isn't an IP address\n", a)
 			rc = 1
 			continue
 		}
@@ -86,7 +86,7 @@ func cmdIntelCheck(args []string) int {
 		if len(args) == 4 {
 			var err error
 			if exploited, err = kernelaudit.Exploited(args[3]); err != nil {
-				fmt.Fprintf(os.Stderr, "%s: %v (the list is made without it)\n", args[3], err)
+				fmt.Fprintf(os.Stderr, "%s: %v (the list was made without it)\n", args[3], err)
 			}
 		}
 		f, err := kernelaudit.Compact(args[1], exploited)
@@ -117,7 +117,7 @@ func cmdIntelCheck(args []string) int {
 		case "list":
 			var l *ipintel.List
 			if l, err = ipintel.ParseList("check", b); err == nil && l.Len() < 10 {
-				err = errors.New("fewer than 10 entries: probably an error page, not a list")
+				err = errors.New("fewer than 10 entries: probably an error page instead of a list")
 			}
 			if err == nil && len(args) == 3 {
 				if pb, perr := os.ReadFile(args[2]); perr == nil {

@@ -7,13 +7,13 @@ use crate::detect::Peer;
 use crate::mesh;
 
 const USAGE: &str = "usage:
-  heimdalld mesh id [--dir D]                         this computer's mesh fingerprint (give it to your other computers)
-  sudo heimdalld mesh init [--dir D]                  make this computer's mesh key (once)
+  heimdalld mesh id [--dir D]                         your computer's mesh fingerprint (give it to your other computers)
+  sudo heimdalld mesh init [--dir D]                  make your computer's mesh key (once)
   heimdalld mesh list [--peers F]                     the enrolled peers
   sudo heimdalld mesh enroll NAME FINGERPRINT IP:PORT [--peers F]
                                                       trust another of your computers (compare the fingerprint on its screen)
   sudo heimdalld mesh forget NAME [--peers F]         stop trusting it (at once for new connections)
-Off until mesh_listen is set in config.json or a peer is enrolled. See docs/MESH.md.";
+It's off until mesh_listen is set in config.json or a peer is enrolled. See docs/MESH.md.";
 
 const DEFAULT_DIR: &str = "/var/lib/heimdall/mesh";
 
@@ -72,13 +72,13 @@ fn run(args: &[String]) -> i32 {
                 0
             }
             Err(_) => {
-                eprintln!("no mesh key yet: sudo heimdalld mesh init");
+                eprintln!("there's no mesh key yet: sudo heimdalld mesh init");
                 1
             }
         },
         "init" => {
             if dir == DEFAULT_DIR && euid() != 0 {
-                eprintln!("heimdalld mesh init: needs root (sudo)");
+                eprintln!("heimdalld mesh init: this needs an administrator (use sudo)");
                 return 1;
             }
             let id = match mesh::load_or_create(&dir) {
@@ -122,7 +122,7 @@ fn run(args: &[String]) -> i32 {
             // whom Heimdall trusts is the owner's decision: root at a terminal for the real list, and never under an AI agent
             let guarded = if peers == mesh::DEFAULT_PEERS {
                 if euid() != 0 {
-                    eprintln!("heimdalld mesh: enrolling needs root (sudo)");
+                    eprintln!("heimdalld mesh: this needs an administrator (use sudo)");
                     return 1;
                 }
                 guard("/proc", stdin_is_terminal())
@@ -179,12 +179,12 @@ pub fn stdin_is_terminal() -> bool {
 /// stays the main barrier; this names an agent that got past it.
 pub fn guard(proc_root: &str, terminal: bool) -> Result<(), String> {
     if !terminal {
-        return Err("a decision is made by a person at a terminal (standard input is not one)".into());
+        return Err("only a person at a terminal can decide this (standard input isn't a terminal)".into());
     }
     let sudo_user = std::env::var("SUDO_USER").unwrap_or_default();
     for a in super::grant::AGENT_ACCOUNTS {
         if sudo_user == *a {
-            return Err(format!("the account {a} asked through sudo: an agent never decides its own requests"));
+            return Err(format!("the account {a} asked through sudo: an AI agent can't decide about its own requests"));
         }
     }
     let agent_uids: Vec<String> = super::grant::AGENT_ACCOUNTS.iter().filter_map(|a| account(a)).map(|(u, _)| u.to_string()).collect();
@@ -207,7 +207,7 @@ mod tests {
     #[test]
     fn the_guard_wants_a_terminal() {
         let _alone = crate::cli::apart::FORKS.write().unwrap_or_else(|p| p.into_inner());
-        assert_eq!(guard("/proc", false), Err("a decision is made by a person at a terminal (standard input is not one)".into()));
-        assert!(guard("/nonexistent", true).unwrap_err().starts_with("cannot check who started this command (open /nonexistent/"));
+        assert_eq!(guard("/proc", false), Err("only a person at a terminal can decide this (standard input isn't a terminal)".into()));
+        assert!(guard("/nonexistent", true).unwrap_err().starts_with("couldn't check who started this command (open /nonexistent/"));
     }
 }

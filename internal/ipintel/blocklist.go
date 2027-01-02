@@ -126,10 +126,10 @@ func (l *List) V4Addresses() uint64 {
 // block commands for ordinary destinations, or fewer than half the entries (a truncated or emptied list).
 func CheckUpdate(prev, next *List) error {
 	if pv, nv := prev.V4Addresses(), next.V4Addresses(); nv > 2*pv+65536 {
-		return fmt.Errorf("covers %d IPv4 addresses, the last good copy %d: too big a change for an update", nv, pv)
+		return fmt.Errorf("it covers %d IPv4 addresses, and the last good copy covers %d: that's too big a change for an update", nv, pv)
 	}
 	if next.Len() < prev.Len()/2 {
-		return fmt.Errorf("%d entries, the last good copy %d: too many gone for an update", next.Len(), prev.Len())
+		return fmt.Errorf("it has %d entries, and the last good copy has %d: too many are missing for an update", next.Len(), prev.Len())
 	}
 	return nil
 }

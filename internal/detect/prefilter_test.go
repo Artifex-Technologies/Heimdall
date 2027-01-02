@@ -31,7 +31,7 @@ func oldInjectionInspect(d *InjectionDetector, e Event) []Finding {
 			a, b := span(offs, loc[0], loc[1])
 			match := e.Text[a:b]
 			return []Finding{{DetectorID: d.ID(), Severity: SeverityCritical,
-				Summary: "text reads as an instruction override rather than task content (\"" + match + "\")", Event: e}}
+				Summary: "Some text tries to give an AI agent orders (\"" + match + "\")", Event: e}}
 		}
 	}
 	return nil
@@ -42,7 +42,7 @@ func oldCredentialInspect(d *CredentialDetector, e Event) []Finding {
 	for i, pattern := range credentialPatterns {
 		if pattern.MatchString(foldedText(credentialLiterals[i], e.Text, norm)) {
 			return []Finding{{DetectorID: d.ID(), Severity: SeverityCritical,
-				Summary: "text contains what looks like a credential or secret", Event: e}}
+				Summary: "Some text contains what looks like a password or key", Event: e}}
 		}
 	}
 	return nil
@@ -78,7 +78,7 @@ func oldUnicodeInspect(d *UnicodeDetector, e Event) []Finding {
 		for _, r := range text {
 			if invisibleCodepoints[r] || isBidiOverride(r) || isIsolate(r) || isTagBlock(r) || unicode.Is(unicode.Cf, r) {
 				return []Finding{{DetectorID: d.ID(), Severity: SeverityWarning,
-					Summary: fmt.Sprintf("text contains an invisible/formatting Unicode character (U+%04X)", r), Event: e}}
+					Summary: fmt.Sprintf("Some text contains an invisible or formatting character (U+%04X)", r), Event: e}}
 			}
 		}
 	}

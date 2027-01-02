@@ -38,7 +38,7 @@ func TestInboundAlertsAddUpPerAddress(t *testing.T) {
 	for p := 0; p < 10; p++ {
 		scan = append(scan, d.Inspect(knock("firewall_block", "203.0.113.9", string(rune('a'+p)), t0.Add(time.Duration(p)*time.Second)))...)
 	}
-	if len(scan) != 1 || !strings.Contains(scan[0].Summary, "port scan") || strings.Contains(scan[0].Summary, "ufw insert") {
+	if len(scan) != 1 || !strings.Contains(scan[0].Summary, "Port scan:") || strings.Contains(scan[0].Summary, "ufw insert") {
 		t.Fatalf("scan: %+v", scan)
 	}
 
@@ -94,7 +94,7 @@ func TestATVAnsweringIsNotAPortScan(t *testing.T) {
 			e.Fields["proto"] = c.proto
 			got = append(got, d.Inspect(e)...)
 		}
-		if len(got) != 1 || !strings.Contains(got[0].Summary, "port scan") {
+		if len(got) != 1 || !strings.Contains(got[0].Summary, "Port scan:") {
 			t.Errorf("%+v: %+v", c, got)
 		}
 	}

@@ -232,11 +232,11 @@ pub fn plain(d: &[u8], r: &mut Removed) -> Result<Vec<u8>, String> {
     let mut counts = Counts::default();
     let out = if let Some(little) = wide(d) {
         let units: Vec<u16> = d.chunks_exact(2).map(|b| unit(b, little)).collect();
-        let s = String::from_utf16(&units).ok().filter(|_| d.len() % 2 == 0).ok_or("part of it is not text, so it is not changed")?;
+        let s = String::from_utf16(&units).ok().filter(|_| d.len() % 2 == 0).ok_or("part of it isn't text, so it isn't changed")?;
         let bytes = |u: u16| if little { u.to_le_bytes() } else { u.to_be_bytes() };
         clean_text(&s, &mut counts).map(|s| s.encode_utf16().flat_map(bytes).collect())
     } else {
-        let s = std::str::from_utf8(d).map_err(|_| "part of it is not UTF-8 text, so it is not changed")?;
+        let s = std::str::from_utf8(d).map_err(|_| "part of it isn't UTF-8 text, so it isn't changed")?;
         clean_text(s, &mut counts).map(String::into_bytes)
     };
     counts.say(r);

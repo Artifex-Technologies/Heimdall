@@ -32,10 +32,10 @@ use rustix::process::Signal;
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::{Command, Stdio};
 
-const USAGE: &str = "heimdalld respond: hold a remote-access tool the owner has not approved, and undo it (see docs/REMOTE_ACCESS.md)
-  heimdalld respond list                 the holds, and whether Heimdall holds by itself (/etc/heimdall/remote-access-holds.json)
-  heimdalld respond on|off               switch automatic holds on or off (root; on starts heimdall-respond.path too)
-  heimdalld respond release ID|all       put back what a hold stopped, froze, disabled or moved (root)
+const USAGE: &str = "heimdalld respond: hold remote access tools you haven't approved, and undo it (see docs/REMOTE_ACCESS.md)
+  heimdalld respond list                 the holds, and whether automatic holds are on (/etc/heimdall/remote-access-holds.json)
+  heimdalld respond on|off               turn automatic holds on or off (sudo; on starts heimdall-respond.path too)
+  heimdalld respond release ID|all       put back what a hold stopped, froze, disabled, or moved (sudo)
   heimdalld respond run-requests         carry out the daemon's requests (root; heimdall-respond.service runs it)
 ";
 
@@ -71,14 +71,14 @@ pub fn main(args: &[String]) -> Option<i32> {
         [] | ["list"] => list(&Holds::default_holds()),
         [w @ ("on" | "off")] => {
             if !root() {
-                eprintln!("heimdalld respond: switching holds on or off needs root (sudo)");
+                eprintln!("heimdalld respond: this needs an administrator (use sudo)");
                 return Some(1);
             }
             switch(holds::SWITCH_PATH, *w == "on")
         }
         ["release", which] => {
             if !root() {
-                eprintln!("heimdalld respond: releasing needs root (sudo)");
+                eprintln!("heimdalld respond: this needs an administrator (use sudo)");
                 return Some(1);
             }
             release(&Holds::default_holds(), &Store::default_store(), which)
@@ -546,7 +546,7 @@ fn find(p: &Provider, ev: &Evidence, ident: &mut Identifier) -> Found {
             let u = innermost_unit(&cg).unwrap_or_default();
             if !units.contains(&u) {
                 f.left.push(format!(
-                    "{} (pid {pid}) left running: it runs inside the system service {u}, which Heimdall does not stop",
+                    "{} (pid {pid}) left running: it runs inside the system service {u}, which Heimdall doesn't stop",
                     plain(exe)
                 ));
             }
@@ -845,7 +845,7 @@ fn hold(holds: &Holds, imm: &Store, p: &Provider, ev: &Evidence) -> Result<Outco
     }
     if let Some((i, first)) = record(&mut hs, &mut at, steps) {
         holds.save(&hs)?;
-        let why = format!("held by Heimdall: {} is a remote-access tool the owner has not approved (hold {})", p.name, hs[i].id);
+        let why = format!("held by Heimdall: {} is a remote access tool you haven't approved (hold {})", p.name, hs[i].id);
         for st in &mut hs[i].steps[first..] {
             // (apart, for a limited time: the folder is an account's own, HEI-119)
             let tmp = store::Temp::new();
@@ -914,7 +914,7 @@ fn step_line(st: &Step) -> String {
             format!("{} (pid {}{at}, {}): {did}{failed}", st.path, st.pid, process_place(&st.unit))
         }
         "connections" => format!(
-            "{} (pid {}): {} connection(s) and listening socket(s) cut; that cannot be put back{failed}",
+            "{} (pid {}): {} connection(s) and listening socket(s) cut off; that can't be undone{failed}",
             st.path,
             st.pid,
             st.sockets.len()
@@ -986,7 +986,7 @@ fn run_requests(dir: &str, holds: &Holds, imm: &Store) -> i32 {
         };
         let approved = approvals.approved(&p.id);
         if !holds::holdable(p, approved) {
-            let why = if approved { "the owner approved it" } else { "the kernel's own servers are never held" };
+            let why = if approved { "you approved it" } else { "the kernel's own servers are never held" };
             log(&format!("not holding {}: {why}", p.name));
             continue;
         }
@@ -1010,7 +1010,7 @@ fn run_requests(dir: &str, holds: &Holds, imm: &Store) -> i32 {
                     log(&format!("  {l}"));
                 }
                 crate::cli::immunity::notify(&format!(
-                    "Heimdall held {}, a remote-access tool you have not approved. heimdalld respond list shows what it did; sudo heimdalld respond release {} puts it back.",
+                    "Heimdall is holding {}, a remote access tool you haven't approved. To see what it did: heimdalld respond list. To undo it: sudo heimdalld respond release {}",
                     p.name, h.id
                 ));
             }
@@ -1059,7 +1059,7 @@ fn release(holds: &Holds, imm: &Store, which: &str) -> i32 {
         match hs.iter().position(|h| h.id == which) {
             Some(i) => vec![i],
             None => {
-                eprintln!("heimdalld respond: no hold {} (heimdalld respond list)", crate::gotext::quote(which));
+                eprintln!("heimdalld respond: there's no hold {} (heimdalld respond list)", crate::gotext::quote(which));
                 return 2;
             }
         }
@@ -1141,14 +1141,14 @@ fn release_one(h: &mut Hold, imm: &Store) -> bool {
         }
     }
     for st in h.steps.iter().filter(|s| s.what == "connections") {
-        say(&format!("{} (pid {}): the connections cut stay closed; it makes new ones when it runs again", st.path, st.pid));
+        say(&format!("{} (pid {}): the connections that were cut off stay closed; it makes new ones when it runs again", st.path, st.pid));
     }
     if ok {
         h.status = RELEASED.into();
         h.released = Time::now();
         println!("released hold {}: {}", h.id, h.name);
     } else {
-        println!("hold {} is not fully released: sudo heimdalld respond release {} tries again", h.id, h.id);
+        println!("hold {} isn't fully released. To try again: sudo heimdalld respond release {}", h.id, h.id);
     }
     ok
 }
@@ -1168,7 +1168,7 @@ fn put_back(imm: &Store, st: &Step, by: &str) -> Result<String, String> {
             None => return Ok(format!("{}: was not moved", st.path)),
         }
     };
-    let Some(n) = Store::find(&es, &sha) else { return Err(format!("its copy ({sha}) is not in immunity's store any more")) };
+    let Some(n) = Store::find(&es, &sha) else { return Err(format!("its copy ({sha}) isn't in immunity's store anymore")) };
     match store::s(&es[n], "status").as_str() {
         store::HELD if !store::is_from(&es[n], &st.path) => Ok(format!("{}: already put back", st.path)),
         store::HELD => {
@@ -1181,9 +1181,11 @@ fn put_back(imm: &Store, st: &Step, by: &str) -> Result<String, String> {
             Ok(format!("{}: put back (mode {:04o}, owner {}:{})", st.path, st.mode, st.uid, st.gid))
         }
         store::RELEASED => Ok(format!("{}: already put back", st.path)),
-        store::REFERENCE => {
-            Ok(format!("{}: stays in quarantine: ClamAV knows it as {} (heimdalld immunity list)", st.path, store::s(&es[n], "clamav")))
-        }
+        store::REFERENCE => Ok(format!(
+            "{}: stays in quarantine, because ClamAV detects it as {} (heimdalld immunity list)",
+            st.path,
+            store::s(&es[n], "clamav")
+        )),
         other => Ok(format!("{}: stays in quarantine ({other}; heimdalld immunity list)", st.path)),
     }
 }
@@ -1200,7 +1202,7 @@ fn switch(path: &str, on: bool) -> i32 {
             Ok(line) => println!("{line}"),
             Err(e) => {
                 eprintln!("heimdalld respond: {e}");
-                eprintln!("heimdalld respond: the switch was not changed: {UNIT}, which carries out the holds, does not run");
+                eprintln!("heimdalld respond: nothing was changed, because {UNIT}, which carries out the holds, isn't running");
                 return 1;
             }
         }
@@ -1212,7 +1214,7 @@ fn switch(path: &str, on: bool) -> i32 {
     if on {
         println!("automatic holds: on ({path})");
     } else {
-        println!("automatic holds: off ({path}); what is held stays held until released (heimdalld respond release)");
+        println!("automatic holds: off ({path}); what's held stays held until you release it (heimdalld respond release)");
     }
     0
 }

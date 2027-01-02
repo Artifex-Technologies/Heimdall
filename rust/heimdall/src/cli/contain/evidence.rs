@@ -570,7 +570,7 @@ impl Evidence {
             let mut note = h.told(&format!(" ({kind}, {status})"));
             if unscanned(e) {
                 missed += 1;
-                note += "; ClamAV gave no answer about it yet, its analysis asks it";
+                note += "; ClamAV hasn't checked it yet, and will when it's analyzed";
             }
             if status == store::HELD || status == store::SUSPECT {
                 if let Err(e) = crate::immunity::queue(crate::immunity::REQUEST_DIR, "analyze", "analyze", sha) {

@@ -53,7 +53,7 @@ func NewSarina(baseURL, token, cwd string) (*Sarina, error) {
 	}
 	host := u.Hostname()
 	if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) {
-		return nil, fmt.Errorf("sarina_url host %q is not loopback; refusing (evidence would leave this machine)", host)
+		return nil, fmt.Errorf("sarina_url host %q isn't on your computer (loopback). Evidence would leave your computer, so nothing is sent", host)
 	}
 	return &Sarina{base: strings.TrimRight(baseURL, "/"), token: token, cwd: cwd, http: &http.Client{Timeout: 150 * time.Second}, retryDelay: defaultRetryDelay}, nil
 }
@@ -196,9 +196,9 @@ func (s *Sarina) consultIn(ctx context.Context, prompt string, spec sessionSpec)
 			got = strconv.Itoa(*sess.Tools)
 		}
 		if len(spec.allowlist) == 0 {
-			return "", &SarinaError{CodeToolsNonzero, "sarina did not confirm a tool-less session (tools=" + got + "); refusing to send evidence", "upgrade sarina-service to a build that supports tool_allowlist"}
+			return "", &SarinaError{CodeToolsNonzero, "Sarina didn't confirm a session without tools (tools=" + got + "), so no evidence was sent", "update sarina-service to a version that supports tool_allowlist"}
 		}
-		return "", &SarinaError{CodeToolsMismatch, "sarina did not confirm a session with only " + AnalysisTool + " (tools=" + got + "); refusing to send the file", "switch the tool on for sarina-service (Sarina's reverse add-on, or SARINA_REVERSE=on in /etc/sarina/service.env, and labyrinth-rea set up for its account; docs/IMMUNITY.md)"}
+		return "", &SarinaError{CodeToolsMismatch, "Sarina didn't confirm a session with only " + AnalysisTool + " (tools=" + got + "), so the file wasn't sent", "turn on the tool for sarina-service (Sarina's reverse add-on, or SARINA_REVERSE=on in /etc/sarina/service.env, and labyrinth-rea set up for its account; docs/IMMUNITY.md)"}
 	}
 	var chat struct {
 		FinalOutput string `json:"final_output"`
@@ -210,10 +210,10 @@ func (s *Sarina) consultIn(ctx context.Context, prompt string, spec sessionSpec)
 	// The service reports model-backend failures as a 200 whose final_output is
 	// an explanation, not an opinion; it must not be stored as one.
 	if chat.StopReason == "backend_error" {
-		return "", &SarinaError{CodeBackendError, "sarina's model backend failed: " + clip(chat.FinalOutput, maxDetail), "check OPENAI_BASE_URL and the model server that sarina-service uses"}
+		return "", &SarinaError{CodeBackendError, "Sarina's AI model failed: " + clip(chat.FinalOutput, maxDetail), "check OPENAI_BASE_URL and the model server that sarina-service uses"}
 	}
 	if strings.TrimSpace(chat.FinalOutput) == "" {
-		return "", &SarinaError{CodeBadResponse, "chat reply has an empty final_output", "check the model server; Sarina answered without text"}
+		return "", &SarinaError{CodeBadResponse, "chat reply has an empty final_output", "check the model server; Sarina answered without any text"}
 	}
 	return strings.ToValidUTF8(clip(chat.FinalOutput, spec.maxOut), ""), nil
 }
@@ -261,9 +261,9 @@ func (s *Sarina) once(ctx context.Context, method, path string, in, out any) err
 	if err != nil {
 		var ne net.Error
 		if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()) {
-			return &SarinaError{CodeTimeout, method + " " + path + " timed out", "Sarina may be busy on a slow model; check the model server, then retry"}
+			return &SarinaError{CodeTimeout, method + " " + path + " timed out", "Sarina may be busy with a slow model; check the model server, then try again"}
 		}
-		return &SarinaError{CodeUnreachable, "cannot connect to " + s.base + ": " + err.Error(), "start sarina-service and check sarina_url (curl " + s.base + "/healthz)"}
+		return &SarinaError{CodeUnreachable, "couldn't connect to " + s.base + ": " + err.Error(), "start sarina-service and check sarina_url (curl " + s.base + "/healthz)"}
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxReply+1))
@@ -271,7 +271,7 @@ func (s *Sarina) once(ctx context.Context, method, path string, in, out any) err
 	case resp.StatusCode == 401 || resp.StatusCode == 403:
 		return &SarinaError{CodeAuth, resp.Status, "set sarina_token or HEIMDALL_SARINA_TOKEN to Sarina's SARINA_SERVICE_TOKEN"}
 	case resp.StatusCode == 404 && (method != "POST" || strings.HasSuffix(path, "/chat")):
-		return &SarinaError{CodeEvicted, method + " " + path + ": session not found", "Sarina evicted the session (restart or --max-sessions); Heimdall opens a new one next time"}
+		return &SarinaError{CodeEvicted, method + " " + path + ": session not found", "Sarina closed the session (a restart, or too many sessions); Heimdall opens a new one next time"}
 	case resp.StatusCode >= 500:
 		return &SarinaError{CodeServerError, resp.Status + errDetail(raw), "see the sarina-service logs (journalctl -u sarina-service)"}
 	case resp.StatusCode >= 300:

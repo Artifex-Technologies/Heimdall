@@ -52,7 +52,7 @@ get_intel() { # url kind name
     mv -f "$itmp/$3" "$intel/$3"
     intel_ok=1
   else
-    echo "heimdall-intel-update: $3 not updated; the last good copy stays" >&2
+    echo "heimdall-intel-update: $3 wasn't updated; the last good copy stays" >&2
   fi
 }
 get_intel "https://www.spamhaus.org/drop/drop_v4.json" list spamhaus-drop.list
@@ -72,7 +72,7 @@ if [[ -z $(find "$intel" -maxdepth 1 -name linux-kernel.json -mtime -6 2>/dev/nu
       heimdalld intel-check kernel "$itmp/linux.zip" "$intel/linux-kernel.json" $kev; then
     intel_ok=1
   else
-    echo "heimdall-intel-update: the kernel CVE list not updated; the last good copy stays" >&2
+    echo "heimdall-intel-update: the kernel CVE list wasn't updated; the last good copy stays" >&2
   fi
   rm -f "$itmp/linux.zip" "$itmp/kev.json"
 fi
@@ -80,7 +80,7 @@ fi
 # ---- IP databases (monthly is enough: they change slowly)
 fresh() { [[ -n $(find "$dir" -maxdepth 1 -name '*.mmdb' -mtime -25 2>/dev/null | head -n1) ]]; }
 if fresh && [[ ${HEIMDALL_IPDB_FORCE:-0} != 1 ]]; then
-  [[ $intel_ok == 1 ]] || { echo "heimdall-intel-update: nothing could be fetched" >&2; exit 1; }
+  [[ $intel_ok == 1 ]] || { echo "heimdall-intel-update: nothing could be downloaded" >&2; exit 1; }
   exit 0
 fi
 ok=0
@@ -91,7 +91,7 @@ if [[ -r $token_file ]] && token=$(tr -dc 'A-Za-z0-9' <"$token_file") && [[ -n $
       -o "$tmp/ipinfo_lite.mmdb" "https://ipinfo.io/data/ipinfo_lite.mmdb" && install_checked "$tmp/ipinfo_lite.mmdb" ipinfo_lite.mmdb; then
     ok=1
   else
-    echo "heimdall-intel-update: IPinfo Lite download failed; trying DB-IP Lite" >&2
+    echo "heimdall-intel-update: couldn't download IPinfo Lite; trying DB-IP Lite" >&2
   fi
 fi
 if [[ $ok == 0 ]]; then
@@ -106,4 +106,4 @@ if [[ $ok == 0 ]]; then
     [[ $got == 1 ]] && install_checked "$tmp/dbip-$kind-lite.mmdb" "dbip-$kind-lite.mmdb" && ok=1
   done
 fi
-[[ $ok == 1 || $intel_ok == 1 ]] || { echo "heimdall-intel-update: nothing could be fetched" >&2; exit 1; }
+[[ $ok == 1 || $intel_ok == 1 ]] || { echo "heimdall-intel-update: nothing could be downloaded" >&2; exit 1; }

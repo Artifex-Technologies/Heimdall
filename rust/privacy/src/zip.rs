@@ -304,7 +304,7 @@ pub fn content(src: &dyn Source, e: &Entry, cap: u64, budget: &mut u64) -> Resul
             }
             out
         }
-        m => return Err(format!("compression method {m} is not read")),
+        m => return Err(format!("compression method {m} can't be read")),
     };
     *budget = budget.saturating_sub(out.len() as u64);
     Ok(out)
@@ -337,7 +337,7 @@ impl<W: Write> Writer<W> {
     /// An entry from compressed bytes as they are (`method` 0 or 8; crc and sizes of the content).
     pub fn raw(&mut self, name: &[u8], method: u16, crc: u32, usize: u64, data: &[u8]) -> std::io::Result<()> {
         if usize > 0xFFFF_FFFE || data.len() as u64 > 0xFFFF_FFFE || self.at > 0xFFFF_FFFE || name.len() > 0xFFFF {
-            return Err(std::io::Error::other("the copy would need ZIP64, which is not written"));
+            return Err(std::io::Error::other("the copy would need ZIP64, which isn't written"));
         }
         let flags: u16 = if std::str::from_utf8(name).is_ok() && !name.is_ascii() { UTF8 } else { 0 };
         let local = self.at as u32;

@@ -235,12 +235,14 @@ fn a_bulletin_is_reported_with_its_sentence() {
     let events = w.poll().unwrap();
     assert_eq!(
         events.iter().map(|e| e.text.as_str()).collect::<Vec<_>>(),
-        ["limbo-git 1.1.0-6 is installed and has a known high vulnerability (LSB-2027-001: A guest could read a folder; fixed in 1.1.0-7)"]
+        ["limbo-git 1.1.0-6 is installed and has a known security flaw rated high (LSB-2027-001: A guest could read a folder; fixed in 1.1.0-7)"]
     );
     let found = heimdall::event::Detector::inspect(&mut heimdall::detect::simple::PackageVulnerabilityDetector, &events[0]);
-    assert!(found[0].summary.starts_with(
-        "limbo-git 1.1.0-6 has a known High vulnerability (LSB-2027-001: A guest could read a folder): it is fixed in 1.1.0-7: update with"
-    ), "{}", found[0].summary);
+    assert!(
+        found[0].summary.starts_with("limbo-git 1.1.0-6 has a known security flaw rated High (LSB-2027-001: A guest could read a folder). It's fixed in 1.1.0-7. To update: "),
+        "{}",
+        found[0].summary
+    );
     assert!(w.poll().unwrap().is_empty(), "once");
     install("1.1.0-7");
     assert!(w.poll().unwrap().is_empty(), "quiet after the update");

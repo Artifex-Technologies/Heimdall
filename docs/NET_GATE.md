@@ -2,7 +2,7 @@
 
 Saved networks belong to the system, so NetworkManager connects to them at power-on, before a login screen is shown: a
 computer that is switched on is on the network, whoever is in front of it. I wanted that to be a choice. **Connect before
-sign-in** (Settings > Wi-Fi & Network) is one switch for the whole computer, Wi-Fi and Ethernet alike, changed only with
+sign-in** (Settings > Wi-Fi & network) is one switch for the whole computer, Wi-Fi and Ethernet alike, changed only with
 the administrator's password.
 
 - **On** (the default, unless the operating system says otherwise): as it always was. The gate switches nothing.
@@ -90,13 +90,13 @@ sign-out. Nobody was told. The measurements are below ("The proof of HEI-134"). 
 
 Whoever should know is told in three places:
 
-- the journal, as an error (`journalctl -b -p err -t heimdall-net-gate`): "the disk takes nothing (...: No space left on
-  device (os error 28)): networking is held off in memory until someone signs in";
+- the journal, as an error (`journalctl -b -p err -t heimdall-net-gate`): "the disk can't be written to (...: No space
+  left on device (os error 28)), so networking is only kept off in memory until someone signs in";
 - `get`: `"held":{"in":"memory","why":"/var/lib/NetworkManager/NetworkManager.state: No space left on device (os error
   28)"}`;
 - a notification for whoever signs in next, by the notifier that shows the Wi-Fi guard's events (`heimdall-wifi-notify`,
-  [WIFI_TRUST.md](WIFI_TRUST.md), "When a notice is shown"): "The disk could not be written before the sign-in" or,
-  critical, "Networks could connect before the sign-in". It reads `/run/heimdall-net-gate/held.json`.
+  [WIFI_TRUST.md](WIFI_TRUST.md), "When a notice is shown"): "Couldn't write to the disk before sign-in" or,
+  critical, "Networks could connect before sign-in". It reads `/run/heimdall-net-gate/held.json`.
 
 The copy is mounted through `nsenter --mount=/proc/1/ns/mnt`: the gate's units look at the mounts from a view of their own
 (`ProtectSystem=` and the rest), and NetworkManager would not see a mount made in there. I tried it: networking came up on.
@@ -315,7 +315,7 @@ network, so "not reachable" below is the network being off.
 1. **The setting on, a restart.** NetworkManager had an address 7 seconds after power-on with nobody signed in, and the
    guest was reachable at the login prompt. The gate wrote `open` and switched nothing.
 2. **`set no` over a remote shell.** Exit 0, nothing switched while that shell was open; when it closed, the last person
-   was gone: "nobody is signed in: networking is off until someone is", no address, not reachable.
+   was gone: "nobody is signed in: networking is off until someone signs in", no address, not reachable.
 3. **The setting off, a restart.** The boot unit finished 6.13 seconds after power-on ("nothing connects until someone
    signs in"), NetworkManager started at 6.92 seconds and came up with networking disabled. For the next 62 seconds, at the
    login prompt: networking disabled, no address, nobody signed in, not reachable (three tries).
@@ -335,7 +335,7 @@ the same day, below.
 
 ## On my PC (2026-11-30)
 
-The packaged gate (heimdall-git 1.0.0-100), the switch set to off in Settings > Wi-Fi & Network with my password, then a
+The packaged gate (heimdall-git 1.0.0-100), the switch set to off in Settings > Wi-Fi & network with my password, then a
 restart; the network is Wi-Fi, the login screen is Yggdrasil's (greetd):
 
 | Since power-on | What happened |

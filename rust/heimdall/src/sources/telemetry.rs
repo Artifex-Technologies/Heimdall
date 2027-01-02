@@ -112,11 +112,10 @@ impl Source for TelemetrySource {
                     code: CODE_NO_FILES.into(),
                     path: "heimdalld".into(),
                     detail: format!(
-                        "it can open no more files ({}): until it can, most of what it watches is not seen (connections, listening \
-                         programs, kernel modules, changed files)",
+                        "it can't open any more files ({}). Until it can, most of what it watches isn't seen (connections, apps that accept connections, kernel modules, and changed files)",
                         super::go_errno(e)
                     ),
-                    remedy: "sudo systemctl restart heimdall; if it happens again, report it with: sudo ls -l /proc/$(pidof heimdalld)/fd"
+                    remedy: "restart Heimdall (sudo systemctl restart heimdall). If it happens again, report it with: sudo ls -l /proc/$(pidof heimdalld)/fd"
                         .into(),
                 }));
             }

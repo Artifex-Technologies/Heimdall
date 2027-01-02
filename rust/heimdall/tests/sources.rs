@@ -248,7 +248,7 @@ fn an_agents_writes_are_events() {
     let mut det = heimdall::detect::AgentWatermarkDetector;
     let found: Vec<_> = evs.iter().flat_map(|e| heimdall::event::Detector::inspect(&mut det, e)).collect();
     assert_eq!(found.len(), 1, "{found:?}");
-    assert!(found[0].summary.starts_with(r#"an AI agent wrote "src/main.rs" (edit_file) with marks"#), "{}", found[0].summary);
+    assert!(found[0].summary.starts_with(r#"An AI agent wrote "src/main.rs" (edit_file) with hidden marks"#), "{}", found[0].summary);
     assert_eq!((found[0].event.f("marks"), found[0].event.f("content")), ("invisible", ""));
     std::fs::remove_dir_all(&d).unwrap();
 }

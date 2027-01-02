@@ -223,7 +223,7 @@ func (r Rules) update(id string, f func(*Rule) error) (Rule, error) {
 			return rs[i], r.save(rs)
 		}
 	}
-	return Rule{}, fmt.Errorf("no rule draft %q (heimdalld immunity rule list)", id)
+	return Rule{}, fmt.Errorf("there's no rule draft %q (heimdalld immunity rule list)", id)
 }
 
 // RuleScanner runs ClamAV with only the rule loaded: the paths it reports as matching. Errors only when the scan could not
@@ -269,7 +269,7 @@ func (r Rules) Test(id string, s Store, fpRoots []string, scan RuleScanner, now 
 		return Rule{}, fmt.Errorf("no rule draft %q", id)
 	}
 	if _, err := CheckRule(d.Text); err != nil || textSHA(d.Text) != d.TextSHA {
-		return Rule{}, errors.New("the draft changed or is malformed; draft it again")
+		return Rule{}, errors.New("the draft has changed or is damaged. Draft it again")
 	}
 	// the warnings again (YARA-X may have been installed since the draft); a rule YARA-X does not compile fails here
 	_, warn, yerr := r.judgeRule(d.Text)
@@ -325,7 +325,7 @@ func (r Rules) Test(id string, s Store, fpRoots []string, scan RuleScanner, now 
 func (r Rules) Approve(id, by string, now time.Time) (Rule, error) {
 	return r.update(id, func(x *Rule) error {
 		if x.Status != RuleTested || x.Test == nil || x.Test.TextSHA != textSHA(x.Text) || x.TextSHA != x.Test.TextSHA {
-			return errors.New("only a draft that matched its sample and none of this computer's programs can be approved: sudo heimdalld immunity rule test " + x.ID)
+			return errors.New("you can only approve a draft that matched its sample and none of your computer's programs: sudo heimdalld immunity rule test " + x.ID)
 		}
 		if _, err := CheckRule(x.Text); err != nil {
 			return err

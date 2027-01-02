@@ -249,12 +249,12 @@ func (s Store) Decide(id string, approve bool, by string, dur time.Duration, now
 		}
 	}
 	if idx < 0 {
-		return Decision{}, fmt.Errorf("no open request %q (heimdalld grant list)", id)
+		return Decision{}, fmt.Errorf("there's no open request %q (heimdalld grant list)", id)
 	}
 	r := rs[idx]
 	d, _, err := s.Load()
 	if err != nil {
-		return Decision{}, fmt.Errorf("%s is damaged, not changing it: %w", s.Decisions, err)
+		return Decision{}, fmt.Errorf("%s is damaged, so it wasn't changed: %w", s.Decisions, err)
 	}
 	dec := Decision{RequestID: r.ID, Kind: r.Kind, Detail: r.Detail, Status: StatusDenied, By: by, Time: now.UTC()}
 	if approve {
@@ -262,7 +262,7 @@ func (s Store) Decide(id string, approve bool, by string, dur time.Duration, now
 		switch r.Kind {
 		case KindEscalation:
 			if dur <= 0 || dur > MaxEscalationFor {
-				return Decision{}, fmt.Errorf("an escalation is approved for at most %s", MaxEscalationFor)
+				return Decision{}, fmt.Errorf("a hand-off can be approved for at most %s", MaxEscalationFor)
 			}
 			d.Escalations = append(d.Escalations, Escalation{RequestID: r.ID, Tier: r.Detail, SessionID: r.SessionID, Until: now.Add(dur).UTC(), By: by})
 		case KindAccessTier:
@@ -285,11 +285,11 @@ func (s Store) Decide(id string, approve bool, by string, dur time.Duration, now
 // SetTier is the owner setting the access tier cap directly (no request needed), 0-3.
 func (s Store) SetTier(n int, by string, now time.Time) error {
 	if n < 0 || n > 3 {
-		return errors.New("the access tier is 0, 1, 2 or 3")
+		return errors.New("the access tier must be 0, 1, 2, or 3")
 	}
 	d, _, err := s.Load()
 	if err != nil {
-		return fmt.Errorf("%s is damaged, not changing it: %w", s.Decisions, err)
+		return fmt.Errorf("%s is damaged, so it wasn't changed: %w", s.Decisions, err)
 	}
 	d.AccessTier = &n
 	d.prune(now)

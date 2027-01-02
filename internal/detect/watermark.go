@@ -115,16 +115,16 @@ func watermarkMarks(s string) (marks []string, kinds []string) {
 		}
 	}
 	if invisible > 0 {
-		m := fmt.Sprintf("%d invisible characters (zero-width, tag, direction or other format characters)", invisible)
+		m := fmt.Sprintf("%d invisible characters (zero-width, tag, direction, or other format characters)", invisible)
 		if t := asciiText(tags); t != "" {
-			m += fmt.Sprintf(", the tag characters reading %q", clipASCII(t))
+			m += fmt.Sprintf(", with tag characters that read %q", clipASCII(t))
 		}
 		marks, kinds = append(marks, m), append(kinds, "invisible")
 	}
 	if selectors > 0 {
-		m := fmt.Sprintf("%d variation selectors that are not emoji styling (each can carry a byte)", selectors)
+		m := fmt.Sprintf("%d variation selectors that don't belong to emoji (each can carry a byte)", selectors)
 		if t := asciiText(sel); t != "" {
-			m += fmt.Sprintf(", reading %q", clipASCII(t))
+			m += fmt.Sprintf(", which read %q", clipASCII(t))
 		}
 		marks, kinds = append(marks, m), append(kinds, "variation-selectors")
 	}
@@ -167,5 +167,5 @@ func (d *AgentWatermarkDetector) Inspect(e Event) []Finding {
 	}
 	ev.Fields["marks"] = strings.Join(kinds, ",")
 	return []Finding{{DetectorID: d.ID(), Severity: SeverityWarning, Event: ev, Summary: fmt.Sprintf(
-		"an AI agent wrote %q (%s) with marks a reader does not see: %s", e.Fields["path"], e.Fields["tool"], strings.Join(marks, "; "))}}
+		"An AI agent wrote %q (%s) with hidden marks in it: %s", e.Fields["path"], e.Fields["tool"], strings.Join(marks, "; "))}}
 }

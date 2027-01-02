@@ -91,7 +91,7 @@ fn entries_note(a: &zip::Archive, r: &mut Removed) {
         note(r, "Archive comments");
     }
     if a.entries.iter().any(|e| e.extra_len > 0) {
-        note(r, "Extra file details (exact times, owner ids)");
+        note(r, "Extra file details (exact times, owner IDs)");
     }
     if a.entries.iter().any(|e| e.date != zip::DOS_DATE || e.time != zip::DOS_TIME) {
         note(r, "File times");
@@ -108,7 +108,7 @@ fn visible(src: &dyn zip::Source, e: &zip::Entry, kind: Xml, counts: &mut text::
 
 fn check_zip(a: &zip::Archive) -> Result<(), String> {
     if a.entries.iter().any(|e| e.encrypted()) {
-        return Err("it has encrypted files; it is not changed".into());
+        return Err("it has encrypted files, so it isn't changed".into());
     }
     Ok(())
 }
@@ -139,10 +139,10 @@ pub fn office(d: &[u8], r: &mut Removed) -> Result<Vec<u8>, String> {
                     ("created", "Created and modified dates"),
                     ("modified", "Created and modified dates"),
                     ("lastprinted", "Last printed"),
-                    ("title", "Title, subject, keywords or description"),
-                    ("subject", "Title, subject, keywords or description"),
-                    ("keywords", "Title, subject, keywords or description"),
-                    ("description", "Title, subject, keywords or description"),
+                    ("title", "Title, subject, keywords, or description"),
+                    ("subject", "Title, subject, keywords, or description"),
+                    ("keywords", "Title, subject, keywords, or description"),
+                    ("description", "Title, subject, keywords, or description"),
                     ("category", "Category and status"),
                     ("contentstatus", "Category and status"),
                 ] {
@@ -184,7 +184,7 @@ pub fn office(d: &[u8], r: &mut Removed) -> Result<Vec<u8>, String> {
                     note(r, "Template path (it can hold your user name)");
                 }
                 if s {
-                    note(r, "Editing session ids (rsid list)");
+                    note(r, "Editing session IDs (rsid list)");
                 }
                 (t || s).then_some(x)
             }
@@ -247,7 +247,7 @@ pub fn odf(d: &[u8], r: &mut Removed) -> Result<Vec<u8>, String> {
                         "meta:template" => "Template path (it can hold your user name)",
                         "meta:printed-by" => "Printed by",
                         "meta:user-defined" => "Custom properties",
-                        "dc:title" | "dc:subject" | "dc:description" | "meta:keyword" => "Title, subject, keywords or description",
+                        "dc:title" | "dc:subject" | "dc:description" | "meta:keyword" => "Title, subject, keywords, or description",
                         "meta:hyperlink-behaviour" | "meta:auto-reload" => "Other properties",
                         _ => continue,
                     };
@@ -307,14 +307,14 @@ const PDF_DROP_KEYS: &[&[u8]] = &[b"Metadata", b"PieceInfo", b"LastModified"];
 pub fn pdf(d: &[u8], r: &mut Removed) -> Result<Vec<u8>, String> {
     let doc = pdf::Doc::scan(d);
     if doc.trailer_has(b"Encrypt") {
-        return Err("it is encrypted; encrypted PDFs are not changed".into());
+        return Err("it's encrypted, and encrypted PDFs aren't changed".into());
     }
     if !doc.complete {
-        return Err("part of it could not be read, so it is not changed".into());
+        return Err("part of it couldn't be read, so it isn't changed".into());
     }
-    let root = doc.trailer_ref(b"Root").ok_or("it has no catalogue (damaged?)")?;
+    let root = doc.trailer_ref(b"Root").ok_or("it has no catalog (damaged?)")?;
     if !doc.objs.contains_key(&root) {
-        return Err("its catalogue is missing (damaged?)".into());
+        return Err("its catalog is missing (damaged?)".into());
     }
     let info = doc.trailer_ref(b"Info");
     if let Some(i) = info.and_then(|i| doc.objs.get(&i)) {

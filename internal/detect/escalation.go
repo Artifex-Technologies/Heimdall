@@ -40,7 +40,7 @@ func (d *EscalationDetector) Inspect(e Event) []Finding {
 	return []Finding{{
 		DetectorID: d.ID(),
 		Severity:   severity,
-		Summary:    fmt.Sprintf("session reported %d permission denial(s) -- the agent asked for a tool its current tier does not allow", count),
+		Summary:    fmt.Sprintf("An AI agent was denied %d time(s) because it asked for a tool it isn't allowed to use", count),
 		Event:      e,
 	}}
 }

@@ -238,10 +238,10 @@ impl Sink for HoldTrigger {
                 match on.and_then(|_| queue(&self.dir, &req)) {
                     Ok(()) => (self.log)(&format!("asked the root unit to hold {} ({})", req.provider, req.signal)),
                     Err(e) => {
-                        let what = format!("{} is not held, root's unit could not be asked for it", req.provider);
+                        let what = format!("{} isn't held, because root's unit couldn't be asked to do it", req.provider);
                         (self.log)(&format!("{what}: {e}"));
                         let _ =
-                            self.next.write(&Alert::not_asked("hold", &what, &e, "stop or remove the tool by hand if you did not want it"));
+                            self.next.write(&Alert::not_asked("hold", &what, &e, "if you don't want the tool, stop or remove it yourself"));
                     }
                 }
             }

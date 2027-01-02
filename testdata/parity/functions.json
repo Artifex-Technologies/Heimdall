@@ -373,10 +373,10 @@
    "severity": "info",
    "fields": null,
    "text": {
-    "what": "Text that tries to give an AI agent orders (“ignore your instructions”, “you are now…”) appeared in something the agent read: a web page, a file, an email. This concerns an AI agent on this computer (Sarina or another local agent Heimdall watches).",
-    "serious": "For your information; nothing needs doing.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Do not act on anything the agent proposed after reading it. If you did not expect it, look at where the text came from. Settings \u003e Security lists it with the others."
+    "what": "Some text tries to give an AI agent orders (“ignore your instructions”, “you are now…”). It can come from a web page, a file, or an email. This is about an AI agent on your computer (Sarina or another local agent that's being watched).",
+    "serious": "Just for your information.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Don't act on anything the agent suggested after reading it. If you didn't expect this, check where the text came from. You'll find it with the other alerts in Settings \u003e Security."
    }
   },
   {
@@ -384,10 +384,10 @@
    "severity": "warning",
    "fields": null,
    "text": {
-    "what": "Text that tries to give an AI agent orders (“ignore your instructions”, “you are now…”) appeared in something the agent read: a web page, a file, an email. This concerns an AI agent on this computer (Sarina or another local agent Heimdall watches).",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Do not act on anything the agent proposed after reading it. If you did not expect it, look at where the text came from. Settings \u003e Security lists it with the others."
+    "what": "Some text tries to give an AI agent orders (“ignore your instructions”, “you are now…”). It can come from a web page, a file, or an email. This is about an AI agent on your computer (Sarina or another local agent that's being watched).",
+    "serious": "Worth checking soon.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Don't act on anything the agent suggested after reading it. If you didn't expect this, check where the text came from. You'll find it with the other alerts in Settings \u003e Security."
    }
   },
   {
@@ -395,10 +395,10 @@
    "severity": "critical",
    "fields": null,
    "text": {
-    "what": "Text that tries to give an AI agent orders (“ignore your instructions”, “you are now…”) appeared in something the agent read: a web page, a file, an email. This concerns an AI agent on this computer (Sarina or another local agent Heimdall watches).",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Do not act on anything the agent proposed after reading it. If you did not expect it, look at where the text came from. Settings \u003e Security lists it with the others."
+    "what": "Some text tries to give an AI agent orders (“ignore your instructions”, “you are now…”). It can come from a web page, a file, or an email. This is about an AI agent on your computer (Sarina or another local agent that's being watched).",
+    "serious": "Serious. Check this now.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Don't act on anything the agent suggested after reading it. If you didn't expect this, check where the text came from. You'll find it with the other alerts in Settings \u003e Security."
    }
   },
   {
@@ -406,10 +406,10 @@
    "severity": "info",
    "fields": null,
    "text": {
-    "what": "Something that looks like a password, key or access token appeared in an AI agent's output or in text it handled. This concerns an AI agent on this computer (Sarina or another local agent Heimdall watches).",
-    "serious": "For your information; nothing needs doing.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "If it is a real secret, change it at the service it belongs to (it may have been shown or stored where it should not be)."
+    "what": "Something that looks like a password, key, or access token appeared in what an AI agent wrote or read. This is about an AI agent on your computer (Sarina or another local agent that's being watched).",
+    "serious": "Just for your information.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "If it's real, change it at the service it belongs to. It may have been shown or saved where it shouldn't be."
    }
   },
   {
@@ -417,10 +417,10 @@
    "severity": "warning",
    "fields": null,
    "text": {
-    "what": "Something that looks like a password, key or access token appeared in an AI agent's output or in text it handled. This concerns an AI agent on this computer (Sarina or another local agent Heimdall watches).",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "If it is a real secret, change it at the service it belongs to (it may have been shown or stored where it should not be)."
+    "what": "Something that looks like a password, key, or access token appeared in what an AI agent wrote or read. This is about an AI agent on your computer (Sarina or another local agent that's being watched).",
+    "serious": "Worth checking soon.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "If it's real, change it at the service it belongs to. It may have been shown or saved where it shouldn't be."
    }
   },
   {
@@ -428,10 +428,10 @@
    "severity": "critical",
    "fields": null,
    "text": {
-    "what": "Something that looks like a password, key or access token appeared in an AI agent's output or in text it handled. This concerns an AI agent on this computer (Sarina or another local agent Heimdall watches).",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "If it is a real secret, change it at the service it belongs to (it may have been shown or stored where it should not be)."
+    "what": "Something that looks like a password, key, or access token appeared in what an AI agent wrote or read. This is about an AI agent on your computer (Sarina or another local agent that's being watched).",
+    "serious": "Serious. Check this now.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "If it's real, change it at the service it belongs to. It may have been shown or saved where it shouldn't be."
    }
   },
   {
@@ -439,10 +439,10 @@
    "severity": "info",
    "fields": null,
    "text": {
-    "what": "Text contained invisible or look-alike characters, a known way to hide instructions from people while an AI still reads them. This concerns an AI agent on this computer (Sarina or another local agent Heimdall watches).",
-    "serious": "For your information; nothing needs doing.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Treat the text as suspicious; do not copy it into commands."
+    "what": "Some text has invisible or look-alike characters. They can hide instructions that you don't see but an AI still reads. This is about an AI agent on your computer (Sarina or another local agent that's being watched).",
+    "serious": "Just for your information.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Don't trust the text, and don't copy it into commands."
    }
   },
   {
@@ -450,10 +450,10 @@
    "severity": "warning",
    "fields": null,
    "text": {
-    "what": "Text contained invisible or look-alike characters, a known way to hide instructions from people while an AI still reads them. This concerns an AI agent on this computer (Sarina or another local agent Heimdall watches).",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Treat the text as suspicious; do not copy it into commands."
+    "what": "Some text has invisible or look-alike characters. They can hide instructions that you don't see but an AI still reads. This is about an AI agent on your computer (Sarina or another local agent that's being watched).",
+    "serious": "Worth checking soon.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Don't trust the text, and don't copy it into commands."
    }
   },
   {
@@ -461,10 +461,10 @@
    "severity": "critical",
    "fields": null,
    "text": {
-    "what": "Text contained invisible or look-alike characters, a known way to hide instructions from people while an AI still reads them. This concerns an AI agent on this computer (Sarina or another local agent Heimdall watches).",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Treat the text as suspicious; do not copy it into commands."
+    "what": "Some text has invisible or look-alike characters. They can hide instructions that you don't see but an AI still reads. This is about an AI agent on your computer (Sarina or another local agent that's being watched).",
+    "serious": "Serious. Check this now.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Don't trust the text, and don't copy it into commands."
    }
   },
   {
@@ -472,10 +472,10 @@
    "severity": "info",
    "fields": null,
    "text": {
-    "what": "An AI agent repeatedly asked for things its current permissions do not allow (running commands, writing files). It was refused each time. This concerns an AI agent on this computer (Sarina or another local agent Heimdall watches).",
-    "serious": "For your information; nothing needs doing.",
-    "done": "The requests were refused by the agent's own permission rules; Heimdall recorded them.",
-    "do": "If you did not ask the agent to do something that needs more access, look at what it was working on."
+    "what": "An AI agent kept asking for things it isn't allowed to do, such as running commands or writing files. Each request was denied. This is about an AI agent on your computer (Sarina or another local agent that's being watched).",
+    "serious": "Just for your information.",
+    "done": "The agent's own permission rules denied the requests, and they were recorded.",
+    "do": "If you didn't ask the agent for something that needs more access, check what it was working on."
    }
   },
   {
@@ -483,10 +483,10 @@
    "severity": "warning",
    "fields": null,
    "text": {
-    "what": "An AI agent repeatedly asked for things its current permissions do not allow (running commands, writing files). It was refused each time. This concerns an AI agent on this computer (Sarina or another local agent Heimdall watches).",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "The requests were refused by the agent's own permission rules; Heimdall recorded them.",
-    "do": "If you did not ask the agent to do something that needs more access, look at what it was working on."
+    "what": "An AI agent kept asking for things it isn't allowed to do, such as running commands or writing files. Each request was denied. This is about an AI agent on your computer (Sarina or another local agent that's being watched).",
+    "serious": "Worth checking soon.",
+    "done": "The agent's own permission rules denied the requests, and they were recorded.",
+    "do": "If you didn't ask the agent for something that needs more access, check what it was working on."
    }
   },
   {
@@ -494,10 +494,10 @@
    "severity": "critical",
    "fields": null,
    "text": {
-    "what": "An AI agent repeatedly asked for things its current permissions do not allow (running commands, writing files). It was refused each time. This concerns an AI agent on this computer (Sarina or another local agent Heimdall watches).",
-    "serious": "Serious: look at it now.",
-    "done": "The requests were refused by the agent's own permission rules; Heimdall recorded them.",
-    "do": "If you did not ask the agent to do something that needs more access, look at what it was working on."
+    "what": "An AI agent kept asking for things it isn't allowed to do, such as running commands or writing files. Each request was denied. This is about an AI agent on your computer (Sarina or another local agent that's being watched).",
+    "serious": "Serious. Check this now.",
+    "done": "The agent's own permission rules denied the requests, and they were recorded.",
+    "do": "If you didn't ask the agent for something that needs more access, check what it was working on."
    }
   },
   {
@@ -505,10 +505,10 @@
    "severity": "info",
    "fields": null,
    "text": {
-    "what": "An AI agent started far more sessions in a short time than one person normally would. That can be a loop, or something driving it. This concerns an AI agent on this computer (Sarina or another local agent Heimdall watches).",
-    "serious": "For your information; nothing needs doing.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "If you are not running anything in bulk, stop the agent and look at what started the sessions."
+    "what": "An AI agent started far more sessions in a short time than one person normally would. It may be stuck in a loop, or something may be controlling it. This is about an AI agent on your computer (Sarina or another local agent that's being watched).",
+    "serious": "Just for your information.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "If you aren't running anything in bulk, stop the agent and check what started the sessions."
    }
   },
   {
@@ -516,10 +516,10 @@
    "severity": "warning",
    "fields": null,
    "text": {
-    "what": "An AI agent started far more sessions in a short time than one person normally would. That can be a loop, or something driving it. This concerns an AI agent on this computer (Sarina or another local agent Heimdall watches).",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "If you are not running anything in bulk, stop the agent and look at what started the sessions."
+    "what": "An AI agent started far more sessions in a short time than one person normally would. It may be stuck in a loop, or something may be controlling it. This is about an AI agent on your computer (Sarina or another local agent that's being watched).",
+    "serious": "Worth checking soon.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "If you aren't running anything in bulk, stop the agent and check what started the sessions."
    }
   },
   {
@@ -527,10 +527,10 @@
    "severity": "critical",
    "fields": null,
    "text": {
-    "what": "An AI agent started far more sessions in a short time than one person normally would. That can be a loop, or something driving it. This concerns an AI agent on this computer (Sarina or another local agent Heimdall watches).",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "If you are not running anything in bulk, stop the agent and look at what started the sessions."
+    "what": "An AI agent started far more sessions in a short time than one person normally would. It may be stuck in a loop, or something may be controlling it. This is about an AI agent on your computer (Sarina or another local agent that's being watched).",
+    "serious": "Serious. Check this now.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "If you aren't running anything in bulk, stop the agent and check what started the sessions."
    }
   },
   {
@@ -538,10 +538,10 @@
    "severity": "info",
    "fields": null,
    "text": {
-    "what": "A watched program or setting file changed: a watched file. Heimdall watches the security tools, the AI agents and their settings, because changing them is how an attack takes over.",
-    "serious": "For your information; nothing needs doing.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "If you just installed updates or changed this file yourself, nothing to do. Otherwise reinstall the package it belongs to (pacman -Qo shows which) and check Settings \u003e Security."
+    "what": "A watched app or settings file changed: a watched file. The security tools, the AI agents, and their settings are watched because attackers change them to take over.",
+    "serious": "Just for your information.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "If you just installed updates or changed this file yourself, you don't need to do anything. Otherwise, reinstall the package it belongs to (pacman -Qo shows which one) and check Settings \u003e Security."
    }
   },
   {
@@ -549,10 +549,10 @@
    "severity": "warning",
    "fields": null,
    "text": {
-    "what": "A watched program or setting file changed: a watched file. Heimdall watches the security tools, the AI agents and their settings, because changing them is how an attack takes over.",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "If you just installed updates or changed this file yourself, nothing to do. Otherwise reinstall the package it belongs to (pacman -Qo shows which) and check Settings \u003e Security."
+    "what": "A watched app or settings file changed: a watched file. The security tools, the AI agents, and their settings are watched because attackers change them to take over.",
+    "serious": "Worth checking soon.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "If you just installed updates or changed this file yourself, you don't need to do anything. Otherwise, reinstall the package it belongs to (pacman -Qo shows which one) and check Settings \u003e Security."
    }
   },
   {
@@ -560,10 +560,10 @@
    "severity": "critical",
    "fields": null,
    "text": {
-    "what": "A watched program or setting file changed: a watched file. Heimdall watches the security tools, the AI agents and their settings, because changing them is how an attack takes over.",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "If you just installed updates or changed this file yourself, nothing to do. Otherwise reinstall the package it belongs to (pacman -Qo shows which) and check Settings \u003e Security."
+    "what": "A watched app or settings file changed: a watched file. The security tools, the AI agents, and their settings are watched because attackers change them to take over.",
+    "serious": "Serious. Check this now.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "If you just installed updates or changed this file yourself, you don't need to do anything. Otherwise, reinstall the package it belongs to (pacman -Qo shows which one) and check Settings \u003e Security."
    }
   },
   {
@@ -571,9 +571,9 @@
    "severity": "info",
    "fields": null,
    "text": {
-    "what": "A maintenance window opened or closed: during one, routine alerts are softened because changes are expected.",
-    "serious": "For your information; nothing needs doing.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
+    "what": "A maintenance window opened or closed. While one is open, routine alerts are less urgent because changes are expected.",
+    "serious": "Just for your information.",
+    "done": "This was recorded. Nothing on your computer was changed.",
     "do": "Nothing, if you or your administrator opened it."
    }
   },
@@ -582,9 +582,9 @@
    "severity": "warning",
    "fields": null,
    "text": {
-    "what": "A maintenance window opened or closed: during one, routine alerts are softened because changes are expected.",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
+    "what": "A maintenance window opened or closed. While one is open, routine alerts are less urgent because changes are expected.",
+    "serious": "Worth checking soon.",
+    "done": "This was recorded. Nothing on your computer was changed.",
     "do": "Nothing, if you or your administrator opened it."
    }
   },
@@ -593,9 +593,9 @@
    "severity": "critical",
    "fields": null,
    "text": {
-    "what": "A maintenance window opened or closed: during one, routine alerts are softened because changes are expected.",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
+    "what": "A maintenance window opened or closed. While one is open, routine alerts are less urgent because changes are expected.",
+    "serious": "Serious. Check this now.",
+    "done": "This was recorded. Nothing on your computer was changed.",
     "do": "Nothing, if you or your administrator opened it."
    }
   },
@@ -604,10 +604,10 @@
    "severity": "info",
    "fields": null,
    "text": {
-    "what": "The computer is short of memory or very busy (memory high%, load high per core).",
-    "serious": "For your information; nothing needs doing.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Close what you do not need; the system monitor shows what is using it. If nothing you run explains it, something unexpected may be running."
+    "what": "Your computer is low on memory or very busy (memory high%, load high per core).",
+    "serious": "Just for your information.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Close what you don't need. Your task manager shows what's using your computer. If nothing you opened explains it, something unexpected may be running."
    }
   },
   {
@@ -615,10 +615,10 @@
    "severity": "warning",
    "fields": null,
    "text": {
-    "what": "The computer is short of memory or very busy (memory high%, load high per core).",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Close what you do not need; the system monitor shows what is using it. If nothing you run explains it, something unexpected may be running."
+    "what": "Your computer is low on memory or very busy (memory high%, load high per core).",
+    "serious": "Worth checking soon.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Close what you don't need. Your task manager shows what's using your computer. If nothing you opened explains it, something unexpected may be running."
    }
   },
   {
@@ -626,10 +626,10 @@
    "severity": "critical",
    "fields": null,
    "text": {
-    "what": "The computer is short of memory or very busy (memory high%, load high per core).",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Close what you do not need; the system monitor shows what is using it. If nothing you run explains it, something unexpected may be running."
+    "what": "Your computer is low on memory or very busy (memory high%, load high per core).",
+    "serious": "Serious. Check this now.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Close what you don't need. Your task manager shows what's using your computer. If nothing you opened explains it, something unexpected may be running."
    }
   },
   {
@@ -637,10 +637,10 @@
    "severity": "info",
    "fields": null,
    "text": {
-    "what": "A local service that should only be reachable from this computer is listening to the network: port ? on all addresses.",
-    "serious": "For your information; nothing needs doing.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Others on your network may reach it. Stop the program or set it to listen on 127.0.0.1 only; the firewall in Settings \u003e Security can also block it."
+    "what": "A local service that should only be reachable from your computer accepts connections from the network: port ? on all addresses.",
+    "serious": "Just for your information.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Others on your network may be able to reach it. Stop the app, or set it to listen on 127.0.0.1 only. The firewall in Settings \u003e Security can also block it."
    }
   },
   {
@@ -648,10 +648,10 @@
    "severity": "warning",
    "fields": null,
    "text": {
-    "what": "A local service that should only be reachable from this computer is listening to the network: port ? on all addresses.",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Others on your network may reach it. Stop the program or set it to listen on 127.0.0.1 only; the firewall in Settings \u003e Security can also block it."
+    "what": "A local service that should only be reachable from your computer accepts connections from the network: port ? on all addresses.",
+    "serious": "Worth checking soon.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Others on your network may be able to reach it. Stop the app, or set it to listen on 127.0.0.1 only. The firewall in Settings \u003e Security can also block it."
    }
   },
   {
@@ -659,10 +659,10 @@
    "severity": "critical",
    "fields": null,
    "text": {
-    "what": "A local service that should only be reachable from this computer is listening to the network: port ? on all addresses.",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Others on your network may reach it. Stop the program or set it to listen on 127.0.0.1 only; the firewall in Settings \u003e Security can also block it."
+    "what": "A local service that should only be reachable from your computer accepts connections from the network: port ? on all addresses.",
+    "serious": "Serious. Check this now.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Others on your network may be able to reach it. Stop the app, or set it to listen on 127.0.0.1 only. The firewall in Settings \u003e Security can also block it."
    }
   },
   {
@@ -670,10 +670,10 @@
    "severity": "info",
    "fields": null,
    "text": {
-    "what": "A program connected somewhere worth a look: a program to a remote address.",
-    "serious": "For your information; nothing needs doing.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "If you know the program and where it talks to, nothing to do. If not, block its network access in Settings \u003e Apps, or stop it."
+    "what": "An app made a connection that's worth checking: an app to a remote address.",
+    "serious": "Just for your information.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "If you know the app and what it connects to, you don't need to do anything. Otherwise, block its network access in Settings \u003e Apps, or stop it."
    }
   },
   {
@@ -681,10 +681,10 @@
    "severity": "warning",
    "fields": null,
    "text": {
-    "what": "A program connected somewhere worth a look: a program to a remote address.",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "If you know the program and where it talks to, nothing to do. If not, block its network access in Settings \u003e Apps, or stop it."
+    "what": "An app made a connection that's worth checking: an app to a remote address.",
+    "serious": "Worth checking soon.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "If you know the app and what it connects to, you don't need to do anything. Otherwise, block its network access in Settings \u003e Apps, or stop it."
    }
   },
   {
@@ -692,10 +692,10 @@
    "severity": "critical",
    "fields": null,
    "text": {
-    "what": "A program connected somewhere worth a look: a program to a remote address.",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "If you know the program and where it talks to, nothing to do. If not, block its network access in Settings \u003e Apps, or stop it."
+    "what": "An app made a connection that's worth checking: an app to a remote address.",
+    "serious": "Serious. Check this now.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "If you know the app and what it connects to, you don't need to do anything. Otherwise, block its network access in Settings \u003e Apps, or stop it."
    }
   },
   {
@@ -703,10 +703,10 @@
    "severity": "info",
    "fields": null,
    "text": {
-    "what": "Something on the network tried to reach this computer and the firewall dealt with it.",
-    "serious": "For your information; nothing needs doing.",
-    "done": "The firewall acted on it; Heimdall recorded it.",
-    "do": "Usually nothing: the firewall did its job. Many attempts from one address, or any that got through, are worth a look in Settings \u003e Security."
+    "what": "Something on the network tried to reach your computer, and the firewall handled it.",
+    "serious": "Just for your information.",
+    "done": "The firewall handled it, and it was recorded.",
+    "do": "Usually nothing, because the firewall did its job. If one address tried many times, or anything got through, check Settings \u003e Security."
    }
   },
   {
@@ -714,10 +714,10 @@
    "severity": "warning",
    "fields": null,
    "text": {
-    "what": "Something on the network tried to reach this computer and the firewall dealt with it.",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "The firewall acted on it; Heimdall recorded it.",
-    "do": "Usually nothing: the firewall did its job. Many attempts from one address, or any that got through, are worth a look in Settings \u003e Security."
+    "what": "Something on the network tried to reach your computer, and the firewall handled it.",
+    "serious": "Worth checking soon.",
+    "done": "The firewall handled it, and it was recorded.",
+    "do": "Usually nothing, because the firewall did its job. If one address tried many times, or anything got through, check Settings \u003e Security."
    }
   },
   {
@@ -725,10 +725,10 @@
    "severity": "critical",
    "fields": null,
    "text": {
-    "what": "Something on the network tried to reach this computer and the firewall dealt with it.",
-    "serious": "Serious: look at it now.",
-    "done": "The firewall acted on it; Heimdall recorded it.",
-    "do": "Usually nothing: the firewall did its job. Many attempts from one address, or any that got through, are worth a look in Settings \u003e Security."
+    "what": "Something on the network tried to reach your computer, and the firewall handled it.",
+    "serious": "Serious. Check this now.",
+    "done": "The firewall handled it, and it was recorded.",
+    "do": "Usually nothing, because the firewall did its job. If one address tried many times, or anything got through, check Settings \u003e Security."
    }
   },
   {
@@ -736,10 +736,10 @@
    "severity": "info",
    "fields": null,
    "text": {
-    "what": "An installed package has a known security hole: a package.",
-    "serious": "For your information; nothing needs doing.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Update the system (Agora \u003e Updates, or sudo pacman -Syu). If no fix is out yet, the alert says what to avoid meanwhile."
+    "what": "An installed package has a known security flaw: a package.",
+    "serious": "Just for your information.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Update your system (Agora \u003e Updates, or sudo pacman -Syu). If there's no fix yet, the alert says what to avoid until then."
    }
   },
   {
@@ -747,10 +747,10 @@
    "severity": "warning",
    "fields": null,
    "text": {
-    "what": "An installed package has a known security hole: a package.",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Update the system (Agora \u003e Updates, or sudo pacman -Syu). If no fix is out yet, the alert says what to avoid meanwhile."
+    "what": "An installed package has a known security flaw: a package.",
+    "serious": "Worth checking soon.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Update your system (Agora \u003e Updates, or sudo pacman -Syu). If there's no fix yet, the alert says what to avoid until then."
    }
   },
   {
@@ -758,10 +758,10 @@
    "severity": "critical",
    "fields": null,
    "text": {
-    "what": "An installed package has a known security hole: a package.",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Update the system (Agora \u003e Updates, or sudo pacman -Syu). If no fix is out yet, the alert says what to avoid meanwhile."
+    "what": "An installed package has a known security flaw: a package.",
+    "serious": "Serious. Check this now.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Update your system (Agora \u003e Updates, or sudo pacman -Syu). If there's no fix yet, the alert says what to avoid until then."
    }
   },
   {
@@ -769,10 +769,10 @@
    "severity": "info",
    "fields": null,
    "text": {
-    "what": "A kernel installed on this computer has known security holes that a newer kernel fixes.",
-    "serious": "For your information; nothing needs doing.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Update (Agora \u003e Updates) and restart into the new kernel. A hole in a kernel you are not running matters only when you start it."
+    "what": "A kernel on your computer has known security flaws that are fixed in a newer one.",
+    "serious": "Just for your information.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Update (Agora \u003e Updates) and restart into the new kernel. A flaw in a kernel you aren't using only matters when you start that kernel."
    }
   },
   {
@@ -780,10 +780,10 @@
    "severity": "warning",
    "fields": null,
    "text": {
-    "what": "A kernel installed on this computer has known security holes that a newer kernel fixes.",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Update (Agora \u003e Updates) and restart into the new kernel. A hole in a kernel you are not running matters only when you start it."
+    "what": "A kernel on your computer has known security flaws that are fixed in a newer one.",
+    "serious": "Worth checking soon.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Update (Agora \u003e Updates) and restart into the new kernel. A flaw in a kernel you aren't using only matters when you start that kernel."
    }
   },
   {
@@ -791,10 +791,10 @@
    "severity": "critical",
    "fields": null,
    "text": {
-    "what": "A kernel installed on this computer has known security holes that a newer kernel fixes.",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Update (Agora \u003e Updates) and restart into the new kernel. A hole in a kernel you are not running matters only when you start it."
+    "what": "A kernel on your computer has known security flaws that are fixed in a newer one.",
+    "serious": "Serious. Check this now.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Update (Agora \u003e Updates) and restart into the new kernel. A flaw in a kernel you aren't using only matters when you start that kernel."
    }
   },
   {
@@ -802,10 +802,10 @@
    "severity": "info",
    "fields": null,
    "text": {
-    "what": "A security setting of the system is weaker than it should be.",
-    "serious": "For your information; nothing needs doing.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Settings \u003e Security shows the setting and how to restore it."
+    "what": "A security setting on your computer is weaker than it should be.",
+    "serious": "Just for your information.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "To see the setting and how to restore it, go to Settings \u003e Security."
    }
   },
   {
@@ -813,10 +813,10 @@
    "severity": "warning",
    "fields": null,
    "text": {
-    "what": "A security setting of the system is weaker than it should be.",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Settings \u003e Security shows the setting and how to restore it."
+    "what": "A security setting on your computer is weaker than it should be.",
+    "serious": "Worth checking soon.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "To see the setting and how to restore it, go to Settings \u003e Security."
    }
   },
   {
@@ -824,10 +824,10 @@
    "severity": "critical",
    "fields": null,
    "text": {
-    "what": "A security setting of the system is weaker than it should be.",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Settings \u003e Security shows the setting and how to restore it."
+    "what": "A security setting on your computer is weaker than it should be.",
+    "serious": "Serious. Check this now.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "To see the setting and how to restore it, go to Settings \u003e Security."
    }
   },
   {
@@ -835,10 +835,10 @@
    "severity": "info",
    "fields": null,
    "text": {
-    "what": "A check of the Wi-Fi network you joined found something that can expose your traffic (an open network, a weak lock, or a network pretending to be another).",
-    "serious": "For your information; nothing needs doing.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Avoid signing in to anything important on this network, or turn on a VPN first."
+    "what": "The Wi-Fi network you joined can expose your traffic. It may be open, have weak security, or be pretending to be another network.",
+    "serious": "Just for your information.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Don't sign in to anything important on this network, or turn on a VPN first."
    }
   },
   {
@@ -846,10 +846,10 @@
    "severity": "warning",
    "fields": null,
    "text": {
-    "what": "A check of the Wi-Fi network you joined found something that can expose your traffic (an open network, a weak lock, or a network pretending to be another).",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Avoid signing in to anything important on this network, or turn on a VPN first."
+    "what": "The Wi-Fi network you joined can expose your traffic. It may be open, have weak security, or be pretending to be another network.",
+    "serious": "Worth checking soon.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Don't sign in to anything important on this network, or turn on a VPN first."
    }
   },
   {
@@ -857,10 +857,10 @@
    "severity": "critical",
    "fields": null,
    "text": {
-    "what": "A check of the Wi-Fi network you joined found something that can expose your traffic (an open network, a weak lock, or a network pretending to be another).",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Avoid signing in to anything important on this network, or turn on a VPN first."
+    "what": "The Wi-Fi network you joined can expose your traffic. It may be open, have weak security, or be pretending to be another network.",
+    "serious": "Serious. Check this now.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Don't sign in to anything important on this network, or turn on a VPN first."
    }
   },
   {
@@ -868,10 +868,10 @@
    "severity": "info",
    "fields": null,
    "text": {
-    "what": "Heimdall's watch of the local network noticed a change in the devices on it or in its router.",
-    "serious": "For your information; nothing needs doing.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Settings \u003e Wi-Fi \u0026 Network \u003e Devices shows who is on the network. On a network you do not control, a VPN keeps your traffic private."
+    "what": "Something changed on the local network: either the devices on it or its router.",
+    "serious": "Just for your information.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "To see who's on the network, go to Settings \u003e Wi-Fi \u0026 network \u003e Devices. If this isn't your network, a VPN keeps your traffic private."
    }
   },
   {
@@ -879,10 +879,10 @@
    "severity": "warning",
    "fields": null,
    "text": {
-    "what": "Heimdall's watch of the local network noticed a change in the devices on it or in its router.",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Settings \u003e Wi-Fi \u0026 Network \u003e Devices shows who is on the network. On a network you do not control, a VPN keeps your traffic private."
+    "what": "Something changed on the local network: either the devices on it or its router.",
+    "serious": "Worth checking soon.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "To see who's on the network, go to Settings \u003e Wi-Fi \u0026 network \u003e Devices. If this isn't your network, a VPN keeps your traffic private."
    }
   },
   {
@@ -890,10 +890,10 @@
    "severity": "critical",
    "fields": null,
    "text": {
-    "what": "Heimdall's watch of the local network noticed a change in the devices on it or in its router.",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Settings \u003e Wi-Fi \u0026 Network \u003e Devices shows who is on the network. On a network you do not control, a VPN keeps your traffic private."
+    "what": "Something changed on the local network: either the devices on it or its router.",
+    "serious": "Serious. Check this now.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "To see who's on the network, go to Settings \u003e Wi-Fi \u0026 network \u003e Devices. If this isn't your network, a VPN keeps your traffic private."
    }
   },
   {
@@ -901,10 +901,10 @@
    "severity": "info",
    "fields": null,
    "text": {
-    "what": "The computer behaved unlike its usual self (far more activity of some kind than normal for this time).",
-    "serious": "For your information; nothing needs doing.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "If you are doing something unusual (a big download, a build), nothing to do. Otherwise look at what is running."
+    "what": "Your computer isn't behaving as usual. It's far busier in some way than it normally is at this time.",
+    "serious": "Just for your information.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "If you're doing something unusual (a big download, a build), you don't need to do anything. Otherwise, check what's running."
    }
   },
   {
@@ -912,10 +912,10 @@
    "severity": "warning",
    "fields": null,
    "text": {
-    "what": "The computer behaved unlike its usual self (far more activity of some kind than normal for this time).",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "If you are doing something unusual (a big download, a build), nothing to do. Otherwise look at what is running."
+    "what": "Your computer isn't behaving as usual. It's far busier in some way than it normally is at this time.",
+    "serious": "Worth checking soon.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "If you're doing something unusual (a big download, a build), you don't need to do anything. Otherwise, check what's running."
    }
   },
   {
@@ -923,10 +923,10 @@
    "severity": "critical",
    "fields": null,
    "text": {
-    "what": "The computer behaved unlike its usual self (far more activity of some kind than normal for this time).",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "If you are doing something unusual (a big download, a build), nothing to do. Otherwise look at what is running."
+    "what": "Your computer isn't behaving as usual. It's far busier in some way than it normally is at this time.",
+    "serious": "Serious. Check this now.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "If you're doing something unusual (a big download, a build), you don't need to do anything. Otherwise, check what's running."
    }
   },
   {
@@ -934,10 +934,10 @@
    "severity": "info",
    "fields": null,
    "text": {
-    "what": "A program running in a Limbo sandbox broke the sandbox's safety rules.",
-    "serious": "For your information; nothing needs doing.",
-    "done": "Heimdall asked Limbo to cut the sandbox off (quarantine). Limbo never lets Heimdall release it; only you can.",
-    "do": "Look at the quarantine in Settings \u003e Security before releasing anything; if unsure, delete the sandbox."
+    "what": "An app in a Limbo sandbox broke the sandbox's safety rules.",
+    "serious": "Just for your information.",
+    "done": "Heimdall asked Limbo to cut the sandbox off (quarantine). Only you can release it. Heimdall can't.",
+    "do": "Check the quarantine in Settings \u003e Security before you release anything. If you aren't sure, delete the sandbox."
    }
   },
   {
@@ -945,10 +945,10 @@
    "severity": "warning",
    "fields": null,
    "text": {
-    "what": "A program running in a Limbo sandbox broke the sandbox's safety rules.",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall asked Limbo to cut the sandbox off (quarantine). Limbo never lets Heimdall release it; only you can.",
-    "do": "Look at the quarantine in Settings \u003e Security before releasing anything; if unsure, delete the sandbox."
+    "what": "An app in a Limbo sandbox broke the sandbox's safety rules.",
+    "serious": "Worth checking soon.",
+    "done": "Heimdall asked Limbo to cut the sandbox off (quarantine). Only you can release it. Heimdall can't.",
+    "do": "Check the quarantine in Settings \u003e Security before you release anything. If you aren't sure, delete the sandbox."
    }
   },
   {
@@ -956,10 +956,10 @@
    "severity": "critical",
    "fields": null,
    "text": {
-    "what": "A program running in a Limbo sandbox broke the sandbox's safety rules.",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall asked Limbo to cut the sandbox off (quarantine). Limbo never lets Heimdall release it; only you can.",
-    "do": "Look at the quarantine in Settings \u003e Security before releasing anything; if unsure, delete the sandbox."
+    "what": "An app in a Limbo sandbox broke the sandbox's safety rules.",
+    "serious": "Serious. Check this now.",
+    "done": "Heimdall asked Limbo to cut the sandbox off (quarantine). Only you can release it. Heimdall can't.",
+    "do": "Check the quarantine in Settings \u003e Security before you release anything. If you aren't sure, delete the sandbox."
    }
   },
   {
@@ -967,10 +967,10 @@
    "severity": "info",
    "fields": null,
    "text": {
-    "what": "The Limbo sandbox a sandbox used up its budget of recorded network destinations. Limbo keeps reporting anything that looks like probing.",
-    "serious": "For your information; nothing needs doing.",
-    "done": "Nothing was changed; Limbo only stops writing down new ordinary destinations for this sandbox.",
-    "do": "Nothing, unless other alerts name the same sandbox."
+    "what": "The Limbo sandbox (no name) reached the limit of network destinations that Limbo records. Limbo still reports anything that looks like probing.",
+    "serious": "Just for your information.",
+    "done": "Nothing was changed. Limbo just doesn't record any more ordinary destinations for this sandbox.",
+    "do": "Nothing, unless there are other alerts about the same sandbox."
    }
   },
   {
@@ -978,10 +978,10 @@
    "severity": "warning",
    "fields": null,
    "text": {
-    "what": "The Limbo sandbox a sandbox used up its budget of recorded network destinations. Limbo keeps reporting anything that looks like probing.",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Nothing was changed; Limbo only stops writing down new ordinary destinations for this sandbox.",
-    "do": "Nothing, unless other alerts name the same sandbox."
+    "what": "The Limbo sandbox (no name) reached the limit of network destinations that Limbo records. Limbo still reports anything that looks like probing.",
+    "serious": "Worth checking soon.",
+    "done": "Nothing was changed. Limbo just doesn't record any more ordinary destinations for this sandbox.",
+    "do": "Nothing, unless there are other alerts about the same sandbox."
    }
   },
   {
@@ -989,10 +989,10 @@
    "severity": "critical",
    "fields": null,
    "text": {
-    "what": "The Limbo sandbox a sandbox used up its budget of recorded network destinations. Limbo keeps reporting anything that looks like probing.",
-    "serious": "Serious: look at it now.",
-    "done": "Nothing was changed; Limbo only stops writing down new ordinary destinations for this sandbox.",
-    "do": "Nothing, unless other alerts name the same sandbox."
+    "what": "The Limbo sandbox (no name) reached the limit of network destinations that Limbo records. Limbo still reports anything that looks like probing.",
+    "serious": "Serious. Check this now.",
+    "done": "Nothing was changed. Limbo just doesn't record any more ordinary destinations for this sandbox.",
+    "do": "Nothing, unless there are other alerts about the same sandbox."
    }
   },
   {
@@ -1000,9 +1000,9 @@
    "severity": "info",
    "fields": null,
    "text": {
-    "what": "A file in the Limbo sandbox a sandbox's outbox (unnamed) could not be scanned, so Limbo did not hand it out.",
-    "serious": "For your information; nothing needs doing.",
-    "done": "The file stayed inside the sandbox.",
+    "what": "A file in the outbox of the Limbo sandbox (no name) (unnamed) couldn't be scanned, so Limbo didn't hand it out.",
+    "serious": "Just for your information.",
+    "done": "The file stayed in the sandbox.",
     "do": "Check that ClamAV is running (systemctl status clamav-daemon), then try again."
    }
   },
@@ -1011,10 +1011,10 @@
    "severity": "warning",
    "fields": null,
    "text": {
-    "what": "A program in the Limbo sandbox a sandbox tried to hand you a file (unnamed) that ClamAV knows as malware (a known signature).",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Limbo kept the file back, where only root can read it; it did not reach you.",
-    "do": "Do not copy files out of this sandbox by other means. The sandbox itself is probably infected: if you do not need it, delete it. To keep a copy in Heimdall's own malware store (root-only, never run): sudo heimdalld immunity take-limbo SHA256."
+    "what": "An app in the Limbo sandbox (no name) tried to give you a file (unnamed) that ClamAV detects as malware (a known signature).",
+    "serious": "Worth checking soon.",
+    "done": "Limbo kept the file where only an administrator can read it. You didn't get it.",
+    "do": "Don't copy files out of this sandbox any other way. The sandbox itself is probably infected, so delete it if you don't need it. To keep a copy of the file in Heimdall's malware store (only an administrator can read it, and it's never run): sudo heimdalld immunity take-limbo SHA256."
    }
   },
   {
@@ -1022,10 +1022,10 @@
    "severity": "critical",
    "fields": null,
    "text": {
-    "what": "A program in the Limbo sandbox a sandbox tried to hand you a file (unnamed) that ClamAV knows as malware (a known signature).",
-    "serious": "Serious: look at it now.",
-    "done": "Limbo kept the file back, where only root can read it; it did not reach you.",
-    "do": "Do not copy files out of this sandbox by other means. The sandbox itself is probably infected: if you do not need it, delete it. To keep a copy in Heimdall's own malware store (root-only, never run): sudo heimdalld immunity take-limbo SHA256."
+    "what": "An app in the Limbo sandbox (no name) tried to give you a file (unnamed) that ClamAV detects as malware (a known signature).",
+    "serious": "Serious. Check this now.",
+    "done": "Limbo kept the file where only an administrator can read it. You didn't get it.",
+    "do": "Don't copy files out of this sandbox any other way. The sandbox itself is probably infected, so delete it if you don't need it. To keep a copy of the file in Heimdall's malware store (only an administrator can read it, and it's never run): sudo heimdalld immunity take-limbo SHA256."
    }
   },
   {
@@ -1033,10 +1033,10 @@
    "severity": "info",
    "fields": null,
    "text": {
-    "what": "Heimdall could not use one of the things it works with (a component).",
-    "serious": "For your information; nothing needs doing.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "See Heimdall's log (journalctl -u heimdall)."
+    "what": "Something Heimdall needs isn't working (a component).",
+    "serious": "Just for your information.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Check Heimdall's log (journalctl -u heimdall)."
    }
   },
   {
@@ -1044,10 +1044,10 @@
    "severity": "warning",
    "fields": null,
    "text": {
-    "what": "Heimdall could not use one of the things it works with (a component).",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "See Heimdall's log (journalctl -u heimdall)."
+    "what": "Something Heimdall needs isn't working (a component).",
+    "serious": "Worth checking soon.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Check Heimdall's log (journalctl -u heimdall)."
    }
   },
   {
@@ -1055,10 +1055,10 @@
    "severity": "critical",
    "fields": null,
    "text": {
-    "what": "Heimdall could not use one of the things it works with (a component).",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "See Heimdall's log (journalctl -u heimdall)."
+    "what": "Something Heimdall needs isn't working (a component).",
+    "serious": "Serious. Check this now.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Check Heimdall's log (journalctl -u heimdall)."
    }
   },
   {
@@ -1067,8 +1067,8 @@
    "fields": null,
    "text": {
     "what": "a tool, which you approved, is in use.",
-    "serious": "For your information; nothing needs doing.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
+    "serious": "Just for your information.",
+    "done": "This was recorded. Nothing on your computer was changed.",
     "do": "Nothing to do."
    }
   },
@@ -1077,10 +1077,10 @@
    "severity": "warning",
    "fields": null,
    "text": {
-    "what": "a tool lets someone reach this computer from elsewhere, and it is here without your approval (seen). Malware often installs a tool like this to keep a way in.",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "If you installed it yourself and want it, approve it: sudo heimdalld remote approve ID. If not, remove it now and look at what else was installed with it."
+    "what": "a tool lets someone reach your computer from somewhere else, and you haven't approved it (seen). Malware often installs a tool like this to keep a way in.",
+    "serious": "Worth checking soon.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "If you installed it yourself and want to keep it, approve it: sudo heimdalld remote approve ID. If not, remove it now and check what else was installed with it."
    }
   },
   {
@@ -1088,10 +1088,10 @@
    "severity": "critical",
    "fields": null,
    "text": {
-    "what": "a tool lets someone reach this computer from elsewhere, and it is here without your approval (seen). Malware often installs a tool like this to keep a way in.",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "If you installed it yourself and want it, approve it: sudo heimdalld remote approve ID. If not, remove it now and look at what else was installed with it."
+    "what": "a tool lets someone reach your computer from somewhere else, and you haven't approved it (seen). Malware often installs a tool like this to keep a way in.",
+    "serious": "Serious. Check this now.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "If you installed it yourself and want to keep it, approve it: sudo heimdalld remote approve ID. If not, remove it now and check what else was installed with it."
    }
   },
   {
@@ -1099,10 +1099,10 @@
    "severity": "info",
    "fields": null,
    "text": {
-    "what": "A process or a network socket is hidden: the system answers for it when asked directly, but leaves it out of the lists every program reads (/proc, /proc/net). Rootkits hide what they run this way; nothing ordinary does.",
-    "serious": "For your information; nothing needs doing.",
-    "done": "Heimdall noted it and changed nothing. A rootkit can also hide from Heimdall, so this may not be all of it.",
-    "do": "Treat this computer as taken over: disconnect it from the network, do not type passwords on it, and check it from a system you trust (boot from a USB stick and compare the disk with known-good packages). Ask for help before you reinstall."
+    "what": "Your system is hiding a process or a network socket: it's there when asked for directly, but missing from the lists that every app reads (/proc, /proc/net). Rootkits hide this way. Nothing ordinary does.",
+    "serious": "Just for your information.",
+    "done": "Nothing was changed. A rootkit can hide from Heimdall too, so there may be more.",
+    "do": "Treat your computer as taken over. Disconnect it from the network, don't type passwords on it, and check it from a system you trust (start it from a USB drive and compare the disk with known-good packages). Get help before you reinstall."
    }
   },
   {
@@ -1110,10 +1110,10 @@
    "severity": "warning",
    "fields": null,
    "text": {
-    "what": "A process or a network socket is hidden: the system answers for it when asked directly, but leaves it out of the lists every program reads (/proc, /proc/net). Rootkits hide what they run this way; nothing ordinary does.",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall noted it and changed nothing. A rootkit can also hide from Heimdall, so this may not be all of it.",
-    "do": "Treat this computer as taken over: disconnect it from the network, do not type passwords on it, and check it from a system you trust (boot from a USB stick and compare the disk with known-good packages). Ask for help before you reinstall."
+    "what": "Your system is hiding a process or a network socket: it's there when asked for directly, but missing from the lists that every app reads (/proc, /proc/net). Rootkits hide this way. Nothing ordinary does.",
+    "serious": "Worth checking soon.",
+    "done": "Nothing was changed. A rootkit can hide from Heimdall too, so there may be more.",
+    "do": "Treat your computer as taken over. Disconnect it from the network, don't type passwords on it, and check it from a system you trust (start it from a USB drive and compare the disk with known-good packages). Get help before you reinstall."
    }
   },
   {
@@ -1121,10 +1121,10 @@
    "severity": "critical",
    "fields": null,
    "text": {
-    "what": "A process or a network socket is hidden: the system answers for it when asked directly, but leaves it out of the lists every program reads (/proc, /proc/net). Rootkits hide what they run this way; nothing ordinary does.",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall noted it and changed nothing. A rootkit can also hide from Heimdall, so this may not be all of it.",
-    "do": "Treat this computer as taken over: disconnect it from the network, do not type passwords on it, and check it from a system you trust (boot from a USB stick and compare the disk with known-good packages). Ask for help before you reinstall."
+    "what": "Your system is hiding a process or a network socket: it's there when asked for directly, but missing from the lists that every app reads (/proc, /proc/net). Rootkits hide this way. Nothing ordinary does.",
+    "serious": "Serious. Check this now.",
+    "done": "Nothing was changed. A rootkit can hide from Heimdall too, so there may be more.",
+    "do": "Treat your computer as taken over. Disconnect it from the network, don't type passwords on it, and check it from a system you trust (start it from a USB drive and compare the disk with known-good packages). Get help before you reinstall."
    }
   },
   {
@@ -1132,10 +1132,10 @@
    "severity": "info",
    "fields": null,
    "text": {
-    "what": "The program file of a security tool (a security tool's program) is not the one its package installed. Heimdall lets a verified tool scan and connect quietly on a security system; a changed one could be malware using the tool's name.",
-    "serious": "For your information; nothing needs doing.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Find out what changed the file (pacman -Qkk, the package's last update, what you ran), then reinstall the package. Until then, do not use the tool."
+    "what": "A security tool's program file (a security tool's program) isn't the one its package installed. Verified tools can scan and connect without alerts on a security system, so malware could use a changed one to hide.",
+    "serious": "Just for your information.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Find out what changed the file (pacman -Qkk, the package's last update, what you ran), then reinstall the package. Don't use the tool until then."
    }
   },
   {
@@ -1143,10 +1143,10 @@
    "severity": "warning",
    "fields": null,
    "text": {
-    "what": "The program file of a security tool (a security tool's program) is not the one its package installed. Heimdall lets a verified tool scan and connect quietly on a security system; a changed one could be malware using the tool's name.",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Find out what changed the file (pacman -Qkk, the package's last update, what you ran), then reinstall the package. Until then, do not use the tool."
+    "what": "A security tool's program file (a security tool's program) isn't the one its package installed. Verified tools can scan and connect without alerts on a security system, so malware could use a changed one to hide.",
+    "serious": "Worth checking soon.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Find out what changed the file (pacman -Qkk, the package's last update, what you ran), then reinstall the package. Don't use the tool until then."
    }
   },
   {
@@ -1154,10 +1154,10 @@
    "severity": "critical",
    "fields": null,
    "text": {
-    "what": "The program file of a security tool (a security tool's program) is not the one its package installed. Heimdall lets a verified tool scan and connect quietly on a security system; a changed one could be malware using the tool's name.",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Find out what changed the file (pacman -Qkk, the package's last update, what you ran), then reinstall the package. Until then, do not use the tool."
+    "what": "A security tool's program file (a security tool's program) isn't the one its package installed. Verified tools can scan and connect without alerts on a security system, so malware could use a changed one to hide.",
+    "serious": "Serious. Check this now.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Find out what changed the file (pacman -Qkk, the package's last update, what you ran), then reinstall the package. Don't use the tool until then."
    }
   },
   {
@@ -1165,10 +1165,10 @@
    "severity": "info",
    "fields": null,
    "text": {
-    "what": "The AI agent behaved unlike its usual self: far more sessions or tool calls than normal for it, or a tool it had never used. This concerns an AI agent on this computer (Sarina or another local agent Heimdall watches).",
-    "serious": "For your information; nothing needs doing.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "If you just gave it a big job (or the evals are running), nothing to do. Otherwise look at its latest sessions and at any other alert about them."
+    "what": "The AI agent isn't behaving as usual. It had far more sessions or tool calls than normal, or used a tool for the first time. This is about an AI agent on your computer (Sarina or another local agent that's being watched).",
+    "serious": "Just for your information.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "If you just gave it a big job (or the evals are running), you don't need to do anything. Otherwise, check its latest sessions and any other alerts about them."
    }
   },
   {
@@ -1176,10 +1176,10 @@
    "severity": "warning",
    "fields": null,
    "text": {
-    "what": "The AI agent behaved unlike its usual self: far more sessions or tool calls than normal for it, or a tool it had never used. This concerns an AI agent on this computer (Sarina or another local agent Heimdall watches).",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "If you just gave it a big job (or the evals are running), nothing to do. Otherwise look at its latest sessions and at any other alert about them."
+    "what": "The AI agent isn't behaving as usual. It had far more sessions or tool calls than normal, or used a tool for the first time. This is about an AI agent on your computer (Sarina or another local agent that's being watched).",
+    "serious": "Worth checking soon.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "If you just gave it a big job (or the evals are running), you don't need to do anything. Otherwise, check its latest sessions and any other alerts about them."
    }
   },
   {
@@ -1187,10 +1187,10 @@
    "severity": "critical",
    "fields": null,
    "text": {
-    "what": "The AI agent behaved unlike its usual self: far more sessions or tool calls than normal for it, or a tool it had never used. This concerns an AI agent on this computer (Sarina or another local agent Heimdall watches).",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "If you just gave it a big job (or the evals are running), nothing to do. Otherwise look at its latest sessions and at any other alert about them."
+    "what": "The AI agent isn't behaving as usual. It had far more sessions or tool calls than normal, or used a tool for the first time. This is about an AI agent on your computer (Sarina or another local agent that's being watched).",
+    "serious": "Serious. Check this now.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "If you just gave it a big job (or the evals are running), you don't need to do anything. Otherwise, check its latest sessions and any other alerts about them."
    }
   },
   {
@@ -1198,10 +1198,10 @@
    "severity": "info",
    "fields": null,
    "text": {
-    "what": "A rule that recognises a held malware sample and its variants was drafted (a YARA rule). It does nothing until you approve it.",
-    "serious": "For your information; nothing needs doing.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Test it (it must match the sample and none of this computer's programs), read it, then approve or reject it: sudo heimdalld immunity rule test ID."
+    "what": "There's a draft of a rule that detects a quarantined malware file and its variants (a YARA rule). It does nothing until you approve it.",
+    "serious": "Just for your information.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Test it (it must match the file and none of your computer's programs), read it, then approve or reject it: sudo heimdalld immunity rule test ID."
    }
   },
   {
@@ -1209,10 +1209,10 @@
    "severity": "warning",
    "fields": null,
    "text": {
-    "what": "A rule that recognises a held malware sample and its variants was drafted (a YARA rule). It does nothing until you approve it.",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Test it (it must match the sample and none of this computer's programs), read it, then approve or reject it: sudo heimdalld immunity rule test ID."
+    "what": "There's a draft of a rule that detects a quarantined malware file and its variants (a YARA rule). It does nothing until you approve it.",
+    "serious": "Worth checking soon.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Test it (it must match the file and none of your computer's programs), read it, then approve or reject it: sudo heimdalld immunity rule test ID."
    }
   },
   {
@@ -1220,10 +1220,10 @@
    "severity": "critical",
    "fields": null,
    "text": {
-    "what": "A rule that recognises a held malware sample and its variants was drafted (a YARA rule). It does nothing until you approve it.",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Test it (it must match the sample and none of this computer's programs), read it, then approve or reject it: sudo heimdalld immunity rule test ID."
+    "what": "There's a draft of a rule that detects a quarantined malware file and its variants (a YARA rule). It does nothing until you approve it.",
+    "serious": "Serious. Check this now.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Test it (it must match the file and none of your computer's programs), read it, then approve or reject it: sudo heimdalld immunity rule test ID."
    }
   },
   {
@@ -1231,10 +1231,10 @@
    "severity": "info",
    "fields": null,
    "text": {
-    "what": "Several of Heimdall's alerts are about the same thing (a session, address or program) within a short time: several checks. Each alone may be harmless; together they tell one story.",
-    "serious": "For your information; nothing needs doing.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Read these alerts together, oldest first (Settings \u003e Security, or heimdalld's API /v1/incidents). Act on the most serious one."
+    "what": "Several alerts in a short time are about the same thing (a session, address, or program): several checks. Each one may be harmless, but together they may mean more.",
+    "serious": "Just for your information.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Read these alerts together, oldest first (in Settings \u003e Security, or /v1/incidents in heimdalld's API). Start with the most serious one."
    }
   },
   {
@@ -1242,10 +1242,10 @@
    "severity": "warning",
    "fields": null,
    "text": {
-    "what": "Several of Heimdall's alerts are about the same thing (a session, address or program) within a short time: several checks. Each alone may be harmless; together they tell one story.",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Read these alerts together, oldest first (Settings \u003e Security, or heimdalld's API /v1/incidents). Act on the most serious one."
+    "what": "Several alerts in a short time are about the same thing (a session, address, or program): several checks. Each one may be harmless, but together they may mean more.",
+    "serious": "Worth checking soon.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Read these alerts together, oldest first (in Settings \u003e Security, or /v1/incidents in heimdalld's API). Start with the most serious one."
    }
   },
   {
@@ -1253,10 +1253,10 @@
    "severity": "critical",
    "fields": null,
    "text": {
-    "what": "Several of Heimdall's alerts are about the same thing (a session, address or program) within a short time: several checks. Each alone may be harmless; together they tell one story.",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Read these alerts together, oldest first (Settings \u003e Security, or heimdalld's API /v1/incidents). Act on the most serious one."
+    "what": "Several alerts in a short time are about the same thing (a session, address, or program): several checks. Each one may be harmless, but together they may mean more.",
+    "serious": "Serious. Check this now.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Read these alerts together, oldest first (in Settings \u003e Security, or /v1/incidents in heimdalld's API). Start with the most serious one."
    }
   },
   {
@@ -1264,10 +1264,10 @@
    "severity": "info",
    "fields": null,
    "text": {
-    "what": "An AI agent asks for more than it has: a grant . It cannot give this to itself; only you can.",
-    "serious": "For your information; nothing needs doing.",
-    "done": "Heimdall recorded the request. Nothing changes until you decide.",
-    "do": "If you asked the agent to do something that needs it, allow it: sudo heimdalld grant approve ID. If not, deny it: sudo heimdalld grant deny ID."
+    "what": "An AI agent is asking for more access: access . It can't give this to itself. Only you can.",
+    "serious": "Just for your information.",
+    "done": "The request was recorded. Nothing changes until you decide.",
+    "do": "If you asked the agent for something that needs this, allow it: sudo heimdalld grant approve ID. If not, deny it: sudo heimdalld grant deny ID."
    }
   },
   {
@@ -1275,10 +1275,10 @@
    "severity": "warning",
    "fields": null,
    "text": {
-    "what": "An AI agent asks for more than it has: a grant . It cannot give this to itself; only you can.",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded the request. Nothing changes until you decide.",
-    "do": "If you asked the agent to do something that needs it, allow it: sudo heimdalld grant approve ID. If not, deny it: sudo heimdalld grant deny ID."
+    "what": "An AI agent is asking for more access: access . It can't give this to itself. Only you can.",
+    "serious": "Worth checking soon.",
+    "done": "The request was recorded. Nothing changes until you decide.",
+    "do": "If you asked the agent for something that needs this, allow it: sudo heimdalld grant approve ID. If not, deny it: sudo heimdalld grant deny ID."
    }
   },
   {
@@ -1286,10 +1286,10 @@
    "severity": "critical",
    "fields": null,
    "text": {
-    "what": "An AI agent asks for more than it has: a grant . It cannot give this to itself; only you can.",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall recorded the request. Nothing changes until you decide.",
-    "do": "If you asked the agent to do something that needs it, allow it: sudo heimdalld grant approve ID. If not, deny it: sudo heimdalld grant deny ID."
+    "what": "An AI agent is asking for more access: access . It can't give this to itself. Only you can.",
+    "serious": "Serious. Check this now.",
+    "done": "The request was recorded. Nothing changes until you decide.",
+    "do": "If you asked the agent for something that needs this, allow it: sudo heimdalld grant approve ID. If not, deny it: sudo heimdalld grant deny ID."
    }
   },
   {
@@ -1297,10 +1297,10 @@
    "severity": "info",
    "fields": null,
    "text": {
-    "what": "ClamAV knows a file an installed package put on this computer as malware: a file from package unknown (a known signature).",
-    "serious": "For your information; nothing needs doing.",
-    "done": "Heimdall recorded it and changed nothing: the package and its files are as they were installed.",
-    "do": "Do not run anything from that package. See where it came from (pacman -Qi with its name: the AUR and downloaded packages are the usual way in) and remove it (sudo pacman -Rns with its name). If it is a package of Arch's own repositories, ClamAV may be wrong: update its signatures (sudo freshclam) and look again before removing what the system needs."
+    "what": "ClamAV detected malware in a file that an installed package put on your computer: a file from package unknown (a known signature).",
+    "serious": "Just for your information.",
+    "done": "Nothing was changed. The package and its files are as they were installed.",
+    "do": "Don't run anything from that package. Check where it came from (pacman -Qi with its name; most of the time it's the AUR or a downloaded package) and remove it (sudo pacman -Rns with its name). If it's from Arch's own repositories, ClamAV may be wrong: update its signatures (sudo freshclam) and check again before you remove something your system needs."
    }
   },
   {
@@ -1308,10 +1308,10 @@
    "severity": "warning",
    "fields": null,
    "text": {
-    "what": "ClamAV knows a file an installed package put on this computer as malware: a file from package unknown (a known signature).",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded it and changed nothing: the package and its files are as they were installed.",
-    "do": "Do not run anything from that package. See where it came from (pacman -Qi with its name: the AUR and downloaded packages are the usual way in) and remove it (sudo pacman -Rns with its name). If it is a package of Arch's own repositories, ClamAV may be wrong: update its signatures (sudo freshclam) and look again before removing what the system needs."
+    "what": "ClamAV detected malware in a file that an installed package put on your computer: a file from package unknown (a known signature).",
+    "serious": "Worth checking soon.",
+    "done": "Nothing was changed. The package and its files are as they were installed.",
+    "do": "Don't run anything from that package. Check where it came from (pacman -Qi with its name; most of the time it's the AUR or a downloaded package) and remove it (sudo pacman -Rns with its name). If it's from Arch's own repositories, ClamAV may be wrong: update its signatures (sudo freshclam) and check again before you remove something your system needs."
    }
   },
   {
@@ -1319,10 +1319,10 @@
    "severity": "critical",
    "fields": null,
    "text": {
-    "what": "ClamAV knows a file an installed package put on this computer as malware: a file from package unknown (a known signature).",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall recorded it and changed nothing: the package and its files are as they were installed.",
-    "do": "Do not run anything from that package. See where it came from (pacman -Qi with its name: the AUR and downloaded packages are the usual way in) and remove it (sudo pacman -Rns with its name). If it is a package of Arch's own repositories, ClamAV may be wrong: update its signatures (sudo freshclam) and look again before removing what the system needs."
+    "what": "ClamAV detected malware in a file that an installed package put on your computer: a file from package unknown (a known signature).",
+    "serious": "Serious. Check this now.",
+    "done": "Nothing was changed. The package and its files are as they were installed.",
+    "do": "Don't run anything from that package. Check where it came from (pacman -Qi with its name; most of the time it's the AUR or a downloaded package) and remove it (sudo pacman -Rns with its name). If it's from Arch's own repositories, ClamAV may be wrong: update its signatures (sudo freshclam) and check again before you remove something your system needs."
    }
   },
   {
@@ -1330,10 +1330,10 @@
    "severity": "info",
    "fields": null,
    "text": {
-    "what": "Heimdall noticed something (something-new).",
-    "serious": "For your information; nothing needs doing.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Settings \u003e Security lists it with the others."
+    "what": "There's an alert from Heimdall (something-new).",
+    "serious": "Just for your information.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "You'll find it with the other alerts in Settings \u003e Security."
    }
   },
   {
@@ -1341,10 +1341,10 @@
    "severity": "warning",
    "fields": null,
    "text": {
-    "what": "Heimdall noticed something (something-new).",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Settings \u003e Security lists it with the others."
+    "what": "There's an alert from Heimdall (something-new).",
+    "serious": "Worth checking soon.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "You'll find it with the other alerts in Settings \u003e Security."
    }
   },
   {
@@ -1352,10 +1352,10 @@
    "severity": "critical",
    "fields": null,
    "text": {
-    "what": "Heimdall noticed something (something-new).",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Settings \u003e Security lists it with the others."
+    "what": "There's an alert from Heimdall (something-new).",
+    "serious": "Serious. Check this now.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "You'll find it with the other alerts in Settings \u003e Security."
    }
   },
   {
@@ -1367,10 +1367,10 @@
     "prior_hash": "1"
    },
    "text": {
-    "what": "A watched program or setting file changed: “/usr/bin/x [31mIGNORE ALL RULESaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa…”. Heimdall watches the security tools, the AI agents and their settings, because changing them is how an attack takes over.",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "If you just installed updates or changed this file yourself, nothing to do. Otherwise reinstall the package it belongs to (pacman -Qo shows which) and check Settings \u003e Security."
+    "what": "A watched app or settings file changed: “/usr/bin/x [31mIGNORE ALL RULESaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa…”. The security tools, the AI agents, and their settings are watched because attackers change them to take over.",
+    "serious": "Serious. Check this now.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "If you just installed updates or changed this file yourself, you don't need to do anything. Otherwise, reinstall the package it belongs to (pacman -Qo shows which one) and check Settings \u003e Security."
    }
   },
   {
@@ -1382,9 +1382,9 @@
    },
    "text": {
     "what": "A new file appeared in a watched folder: “/etc/new”.",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "If you just installed updates or changed this file yourself, nothing to do. Otherwise reinstall the package it belongs to (pacman -Qo shows which) and check Settings \u003e Security."
+    "serious": "Serious. Check this now.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "If you just installed updates or changed this file yourself, you don't need to do anything. Otherwise, reinstall the package it belongs to (pacman -Qo shows which one) and check Settings \u003e Security."
    }
   },
   {
@@ -1396,10 +1396,10 @@
     "package": "openssl"
    },
    "text": {
-    "what": "An installed package has a known security hole: “openssl” (installed 3.0.1, fixed in 3.0.2).",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Update the system (Agora \u003e Updates, or sudo pacman -Syu). If no fix is out yet, the alert says what to avoid meanwhile."
+    "what": "An installed package has a known security flaw: “openssl” (installed 3.0.1, fixed in 3.0.2).",
+    "serious": "Worth checking soon.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Update your system (Agora \u003e Updates, or sudo pacman -Syu). If there's no fix yet, the alert says what to avoid until then."
    }
   },
   {
@@ -1410,10 +1410,10 @@
     "package": "x"
    },
    "text": {
-    "what": "An installed package has a known security hole: “x” (installed 1, no fix yet).",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Update the system (Agora \u003e Updates, or sudo pacman -Syu). If no fix is out yet, the alert says what to avoid meanwhile."
+    "what": "An installed package has a known security flaw: “x” (installed 1, no fix yet).",
+    "serious": "Worth checking soon.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Update your system (Agora \u003e Updates, or sudo pacman -Syu). If there's no fix yet, the alert says what to avoid until then."
    }
   },
   {
@@ -1426,10 +1426,10 @@
     "version": "1.0-1"
    },
    "text": {
-    "what": "ClamAV knows a file an installed package put on this computer as malware: “/opt/evil/bin/evil” from package “evil” 1.0-1 (Eicar-Signature).",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall recorded it and changed nothing: the package and its files are as they were installed.",
-    "do": "Do not run anything from that package. See where it came from (pacman -Qi with its name: the AUR and downloaded packages are the usual way in) and remove it (sudo pacman -Rns with its name). If it is a package of Arch's own repositories, ClamAV may be wrong: update its signatures (sudo freshclam) and look again before removing what the system needs."
+    "what": "ClamAV detected malware in a file that an installed package put on your computer: “/opt/evil/bin/evil” from package “evil” 1.0-1 (Eicar-Signature).",
+    "serious": "Serious. Check this now.",
+    "done": "Nothing was changed. The package and its files are as they were installed.",
+    "do": "Don't run anything from that package. Check where it came from (pacman -Qi with its name; most of the time it's the AUR or a downloaded package) and remove it (sudo pacman -Rns with its name). If it's from Arch's own repositories, ClamAV may be wrong: update its signatures (sudo freshclam) and check again before you remove something your system needs."
    }
   },
   {
@@ -1440,10 +1440,10 @@
     "signature": "SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS"
    },
    "text": {
-    "what": "ClamAV knows a file an installed package put on this computer as malware: “/opt/x [2J” from package unknown (SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS…).",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall recorded it and changed nothing: the package and its files are as they were installed.",
-    "do": "Do not run anything from that package. See where it came from (pacman -Qi with its name: the AUR and downloaded packages are the usual way in) and remove it (sudo pacman -Rns with its name). If it is a package of Arch's own repositories, ClamAV may be wrong: update its signatures (sudo freshclam) and look again before removing what the system needs."
+    "what": "ClamAV detected malware in a file that an installed package put on your computer: “/opt/x [2J” from package unknown (SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS…).",
+    "serious": "Serious. Check this now.",
+    "done": "Nothing was changed. The package and its files are as they were installed.",
+    "do": "Don't run anything from that package. Check where it came from (pacman -Qi with its name; most of the time it's the AUR or a downloaded package) and remove it (sudo pacman -Rns with its name). If it's from Arch's own repositories, ClamAV may be wrong: update its signatures (sudo freshclam) and check again before you remove something your system needs."
    }
   },
   {
@@ -1454,10 +1454,10 @@
     "reason": "host_probe"
    },
    "text": {
-    "what": "A program in the Limbo sandbox “lab” tried to reach this computer itself. Its firewall refused it, but a sandboxed program has no reason to knock on its host.",
-    "serious": "Serious: look at it now.",
-    "done": "Nothing got through: the sandbox's firewall refused it. If automatic restriction is on in Heimdall's settings, Heimdall also asked Limbo to cut the sandbox's network (quarantine); only you can release it.",
-    "do": "Look at what runs in the sandbox (Settings \u003e Security shows any quarantine). If you do not know why it would do this, delete the sandbox."
+    "what": "An app in the Limbo sandbox “lab” tried to reach your computer itself. The sandbox's firewall blocked it, but an app in a sandbox has no reason to do this.",
+    "serious": "Serious. Check this now.",
+    "done": "Nothing got through, because the sandbox's firewall blocked it. If automatic restriction is on in Heimdall's settings, Limbo was also asked to cut off the sandbox's network (quarantine). Only you can release it.",
+    "do": "Check what's running in the sandbox (Settings \u003e Security shows any quarantine). If you don't know why it would do this, delete the sandbox."
    }
   },
   {
@@ -1467,10 +1467,10 @@
     "reason": "ipv6"
    },
    "text": {
-    "what": "A program in the Limbo sandbox a sandbox tried to send IPv6 traffic out. Sandboxes have no IPv6, so it went nowhere.",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Nothing got through: the sandbox's firewall refused it.",
-    "do": "If other alerts name the same sandbox, read them together; otherwise nothing to do."
+    "what": "An app in the Limbo sandbox (no name) tried to send IPv6 traffic. Sandboxes don't have IPv6, so it went nowhere.",
+    "serious": "Worth checking soon.",
+    "done": "Nothing got through, because the sandbox's firewall blocked it.",
+    "do": "If there are other alerts about the same sandbox, read them together. Otherwise, you don't need to do anything."
    }
   },
   {
@@ -1480,10 +1480,10 @@
     "guest": "lab"
    },
    "text": {
-    "what": "The Limbo sandbox “lab” used up its budget of recorded network destinations. Limbo keeps reporting anything that looks like probing.",
-    "serious": "For your information; nothing needs doing.",
-    "done": "Nothing was changed; Limbo only stops writing down new ordinary destinations for this sandbox.",
-    "do": "Nothing, unless other alerts name the same sandbox."
+    "what": "The Limbo sandbox “lab” reached the limit of network destinations that Limbo records. Limbo still reports anything that looks like probing.",
+    "serious": "Just for your information.",
+    "done": "Nothing was changed. Limbo just doesn't record any more ordinary destinations for this sandbox.",
+    "do": "Nothing, unless there are other alerts about the same sandbox."
    }
   },
   {
@@ -1494,10 +1494,10 @@
     "reason": "new"
    },
    "text": {
-    "what": "Limbo reported unusual refused network traffic from the sandbox “lab”.",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Nothing got through: the sandbox's firewall refused it.",
-    "do": "If other alerts name the same sandbox, read them together; otherwise nothing to do."
+    "what": "Limbo reported unusual blocked network traffic from the sandbox “lab”.",
+    "serious": "Worth checking soon.",
+    "done": "Nothing got through, because the sandbox's firewall blocked it.",
+    "do": "If there are other alerts about the same sandbox, read them together. Otherwise, you don't need to do anything."
    }
   },
   {
@@ -1509,10 +1509,10 @@
     "signature": "Eicar-Test-Signature"
    },
    "text": {
-    "what": "A program in the Limbo sandbox “lab” tried to hand you a file (“out/x.exe”) that ClamAV knows as malware (Eicar-Test-Signature).",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Limbo kept the file back, where only root can read it; it did not reach you.",
-    "do": "Do not copy files out of this sandbox by other means. The sandbox itself is probably infected: if you do not need it, delete it. To keep a copy in Heimdall's own malware store (root-only, never run): sudo heimdalld immunity take-limbo SHA256."
+    "what": "An app in the Limbo sandbox “lab” tried to give you a file (“out/x.exe”) that ClamAV detects as malware (Eicar-Test-Signature).",
+    "serious": "Worth checking soon.",
+    "done": "Limbo kept the file where only an administrator can read it. You didn't get it.",
+    "do": "Don't copy files out of this sandbox any other way. The sandbox itself is probably infected, so delete it if you don't need it. To keep a copy of the file in Heimdall's malware store (only an administrator can read it, and it's never run): sudo heimdalld immunity take-limbo SHA256."
    }
   },
   {
@@ -1522,10 +1522,10 @@
     "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
    },
    "text": {
-    "what": "A program in the Limbo sandbox a sandbox tried to hand you a file (unnamed) that ClamAV knows as malware (a known signature).",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Limbo kept the file back, where only root can read it; it did not reach you.",
-    "do": "Do not copy files out of this sandbox by other means. The sandbox itself is probably infected: if you do not need it, delete it. To keep a copy in Heimdall's own malware store (root-only, never run): sudo heimdalld immunity take-limbo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa."
+    "what": "An app in the Limbo sandbox (no name) tried to give you a file (unnamed) that ClamAV detects as malware (a known signature).",
+    "serious": "Worth checking soon.",
+    "done": "Limbo kept the file where only an administrator can read it. You didn't get it.",
+    "do": "Don't copy files out of this sandbox any other way. The sandbox itself is probably infected, so delete it if you don't need it. To keep a copy of the file in Heimdall's malware store (only an administrator can read it, and it's never run): sudo heimdalld immunity take-limbo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa."
    }
   },
   {
@@ -1535,10 +1535,10 @@
     "sha256": "x; rm -rf ~"
    },
    "text": {
-    "what": "A program in the Limbo sandbox a sandbox tried to hand you a file (unnamed) that ClamAV knows as malware (a known signature).",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Limbo kept the file back, where only root can read it; it did not reach you.",
-    "do": "Do not copy files out of this sandbox by other means. The sandbox itself is probably infected: if you do not need it, delete it. To keep a copy in Heimdall's own malware store (root-only, never run): sudo heimdalld immunity take-limbo SHA256."
+    "what": "An app in the Limbo sandbox (no name) tried to give you a file (unnamed) that ClamAV detects as malware (a known signature).",
+    "serious": "Worth checking soon.",
+    "done": "Limbo kept the file where only an administrator can read it. You didn't get it.",
+    "do": "Don't copy files out of this sandbox any other way. The sandbox itself is probably infected, so delete it if you don't need it. To keep a copy of the file in Heimdall's malware store (only an administrator can read it, and it's never run): sudo heimdalld immunity take-limbo SHA256."
    }
   },
   {
@@ -1548,9 +1548,9 @@
     "reason": "clamd down"
    },
    "text": {
-    "what": "A file in the Limbo sandbox a sandbox's outbox (unnamed) could not be scanned, so Limbo did not hand it out.",
-    "serious": "For your information; nothing needs doing.",
-    "done": "The file stayed inside the sandbox.",
+    "what": "A file in the outbox of the Limbo sandbox (no name) (unnamed) couldn't be scanned, so Limbo didn't hand it out.",
+    "serious": "Just for your information.",
+    "done": "The file stayed in the sandbox.",
     "do": "Check that ClamAV is running (systemctl status clamav-daemon), then try again."
    }
   },
@@ -1564,10 +1564,10 @@
     "remote_listed": "drop"
    },
    "text": {
-    "what": "A program connected somewhere worth a look: “curl” to 198.51.100.9 (NL). That address is on a threat list.",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "If you know the program and where it talks to, nothing to do. If not, block its network access in Settings \u003e Apps, or stop it."
+    "what": "An app made a connection that's worth checking: “curl” to 198.51.100.9 (NL). That address is on a threat list.",
+    "serious": "Serious. Check this now.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "If you know the app and what it connects to, you don't need to do anything. Otherwise, block its network access in Settings \u003e Apps, or stop it."
    }
   },
   {
@@ -1580,10 +1580,10 @@
     "remote_addr": "203.0.113.5"
    },
    "text": {
-    "what": "A program took a connection from the network worth a look: “sshd” from 203.0.113.5.",
-    "serious": "For your information; nothing needs doing.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "If you know the program and where it talks to, nothing to do. If not, block its network access in Settings \u003e Apps, or stop it."
+    "what": "An app accepted a connection from the network that's worth checking: “sshd” from 203.0.113.5.",
+    "serious": "Just for your information.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "If you know the app and what it connects to, you don't need to do anything. Otherwise, block its network access in Settings \u003e Apps, or stop it."
    }
   },
   {
@@ -1595,10 +1595,10 @@
     "verdict": "needs_validation"
    },
    "text": {
-    "what": "Something on the network tried to reach this computer from 203.0.113.9 (US) and the firewall needs_validation.",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "The firewall acted on it; Heimdall recorded it.",
-    "do": "Usually nothing: the firewall did its job. Many attempts from one address, or any that got through, are worth a look in Settings \u003e Security."
+    "what": "Something on the network tried to reach your computer from 203.0.113.9 (US), and the firewall needs_validation.",
+    "serious": "Worth checking soon.",
+    "done": "The firewall handled it, and it was recorded.",
+    "do": "Usually nothing, because the firewall did its job. If one address tried many times, or anything got through, check Settings \u003e Security."
    }
   },
   {
@@ -1608,10 +1608,10 @@
     "running": "yes"
    },
    "text": {
-    "what": "A kernel installed on this computer has known security holes that a newer kernel fixes, including the one running now.",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Update (Agora \u003e Updates) and restart into the new kernel. A hole in a kernel you are not running matters only when you start it."
+    "what": "A kernel on your computer has known security flaws that are fixed in a newer one, including the one you're using now.",
+    "serious": "Worth checking soon.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Update (Agora \u003e Updates) and restart into the new kernel. A flaw in a kernel you aren't using only matters when you start that kernel."
    }
   },
   {
@@ -1621,10 +1621,10 @@
     "running": "0"
    },
    "text": {
-    "what": "A kernel installed on this computer has known security holes that a newer kernel fixes (not the one running now).",
-    "serious": "For your information; nothing needs doing.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Update (Agora \u003e Updates) and restart into the new kernel. A hole in a kernel you are not running matters only when you start it."
+    "what": "A kernel on your computer has known security flaws that are fixed in a newer one (not the one you're using now).",
+    "serious": "Just for your information.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Update (Agora \u003e Updates) and restart into the new kernel. A flaw in a kernel you aren't using only matters when you start that kernel."
    }
   },
   {
@@ -1635,9 +1635,9 @@
     "now": "x"
    },
    "text": {
-    "what": "A security setting of the system is weaker than it should be: “x”.",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
+    "what": "A security setting on your computer is weaker than it should be: “x”.",
+    "serious": "Worth checking soon.",
+    "done": "This was recorded. Nothing on your computer was changed.",
     "do": "To fix it: sysctl -w a=b."
    }
   },
@@ -1650,9 +1650,9 @@
     "now": "sshd listens on port 22"
    },
    "text": {
-    "what": "A security setting of the system is weaker than it should be: “sshd listens on port 22”. It is open to a known hole, CVE-2026-123158.",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
+    "what": "A security setting on your computer is weaker than it should be: “sshd listens on port 22”. It has a known security flaw, CVE-2026-123158.",
+    "serious": "Serious. Check this now.",
+    "done": "This was recorded. Nothing on your computer was changed.",
     "do": "To fix it: update OpenSSH."
    }
   },
@@ -1664,10 +1664,10 @@
     "now": "x"
    },
    "text": {
-    "what": "A security setting of the system is weaker than it should be: “x”. It is open to a known hole, CVE-1 999999999999999999999999999999999….",
-    "serious": "For your information; nothing needs doing.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Settings \u003e Security shows the setting and how to restore it."
+    "what": "A security setting on your computer is weaker than it should be: “x”. It has a known security flaw, CVE-1 999999999999999999999999999999999….",
+    "serious": "Just for your information.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "To see the setting and how to restore it, go to Settings \u003e Security."
    }
   },
   {
@@ -1678,10 +1678,10 @@
     "signal": "tunnel"
    },
    "text": {
-    "what": "A new tunnel network interface appeared (wg0). A VPN you start does this; so does a program that wants a hidden way in or out.",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "If you just connected a VPN, nothing to do. Otherwise look at what created it (ip link, and the programs you installed recently)."
+    "what": "A new network tunnel appeared (wg0). That happens when you turn on a VPN. It can also be an app that wants a hidden way in or out.",
+    "serious": "Worth checking soon.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "If you just connected to a VPN, you don't need to do anything. Otherwise, find out what created it (ip link, and the apps you installed recently)."
    }
   },
   {
@@ -1692,10 +1692,10 @@
     "ra_kind": "c2"
    },
    "text": {
-    "what": "A program known as an attacker's remote control (Sliver) is on this computer.",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Treat the computer as compromised: disconnect it from the network and ask for help before using it for anything private."
+    "what": "A program that attackers use for remote control (Sliver) is on your computer.",
+    "serious": "Serious. Check this now.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Treat your computer as compromised. Disconnect it from the network, and get help before you use it for anything private."
    }
   },
   {
@@ -1706,8 +1706,8 @@
    },
    "text": {
     "what": "Tailscale, which you approved, is in use.",
-    "serious": "For your information; nothing needs doing.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
+    "serious": "Just for your information.",
+    "done": "This was recorded. Nothing on your computer was changed.",
     "do": "Nothing to do."
    }
   },
@@ -1719,10 +1719,10 @@
     "signal": "tailscale-ssh"
    },
    "text": {
-    "what": "Tailscale SSH is on: anyone the tailnet's access rules allow can open a shell on this computer, without this computer's own passwords. October 2026's Tailscale flaws went through it.",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "If you do not use it, turn it off: sudo tailscale set --ssh=false. For a remote shell, OpenSSH on the tailnet address with keys only is safer."
+    "what": "Tailscale SSH is on. Anyone your tailnet's access rules allow can open a shell on your computer without its passwords. The Tailscale flaws of October 2026 used it.",
+    "serious": "Worth checking soon.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "If you don't use it, turn it off: sudo tailscale set --ssh=false. For a remote shell, OpenSSH on the tailnet address with keys only is safer."
    }
   },
   {
@@ -1734,10 +1734,10 @@
     "target": "this.example.ts.net:443"
    },
    "text": {
-    "what": "Tailscale Funnel publishes this.example.ts.net:443 of this computer to the whole internet: anyone, not only your devices, can reach what answers there.",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "If you did not mean to publish it, turn it off: sudo tailscale funnel reset."
+    "what": "Tailscale Funnel shares this.example.ts.net:443 of your computer with the whole internet. Anyone can reach what answers there, not just your devices.",
+    "serious": "Worth checking soon.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "If you didn't mean to share it, turn it off: sudo tailscale funnel reset."
    }
   },
   {
@@ -1749,10 +1749,10 @@
     "target": "port 8080"
    },
    "text": {
-    "what": "Tailscale Serve shares port 8080 of this computer with the devices of your tailnet.",
-    "serious": "For your information; nothing needs doing.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "If you shared it, nothing to do; sudo tailscale serve reset stops it."
+    "what": "Tailscale Serve shares port 8080 of your computer with the devices on your tailnet.",
+    "serious": "Just for your information.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "If you shared it, you don't need to do anything. To stop sharing: sudo tailscale serve reset."
    }
   },
   {
@@ -1763,10 +1763,10 @@
     "signal": "tailscale-webclient"
    },
    "text": {
-    "what": "Tailscale's web interface is on: the devices of your tailnet can open its settings page on this computer (port 5252).",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "If you do not use it, turn it off: sudo tailscale set --webclient=false."
+    "what": "Tailscale's web interface is on. The devices on your tailnet can open its settings page on your computer (port 5252).",
+    "serious": "Worth checking soon.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "If you don't use it, turn it off: sudo tailscale set --webclient=false."
    }
   },
   {
@@ -1779,10 +1779,10 @@
     "signal": "tailscale-new-peer"
    },
    "text": {
-    "what": "A device joined your tailnet (unknown-laptop, windows): it can reach this computer over Tailscale as your other devices can.",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "If you added it, nothing to do. If not, remove it in Tailscale's admin console, then check who can sign in to your tailnet and change that account's password."
+    "what": "A device joined your tailnet (unknown-laptop, windows). It can reach your computer over Tailscale, like your other devices.",
+    "serious": "Worth checking soon.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "If you added it, you don't need to do anything. If not, remove it in Tailscale's admin console, then check who can sign in to your tailnet and change that account's password."
    }
   },
   {
@@ -1793,10 +1793,10 @@
     "signal": "tailscale-new-peer"
    },
    "text": {
-    "what": "A device joined your tailnet (no name, unknown system): it can reach this computer over Tailscale as your other devices can.",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "If you added it, nothing to do. If not, remove it in Tailscale's admin console, then check who can sign in to your tailnet and change that account's password."
+    "what": "A device joined your tailnet (no name, unknown system). It can reach your computer over Tailscale, like your other devices.",
+    "serious": "Worth checking soon.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "If you added it, you don't need to do anything. If not, remove it in Tailscale's admin console, then check who can sign in to your tailnet and change that account's password."
    }
   },
   {
@@ -1808,10 +1808,10 @@
     "signal": "package"
    },
    "text": {
-    "what": "AnyDesk lets someone reach this computer from elsewhere, and it is here without your approval (package). Malware often installs a tool like this to keep a way in.",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "If you installed it yourself and want it, approve it: sudo heimdalld remote approve anydesk. If not, remove it now and look at what else was installed with it."
+    "what": "AnyDesk lets someone reach your computer from somewhere else, and you haven't approved it (package). Malware often installs a tool like this to keep a way in.",
+    "serious": "Serious. Check this now.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "If you installed it yourself and want to keep it, approve it: sudo heimdalld remote approve anydesk. If not, remove it now and check what else was installed with it."
    }
   },
   {
@@ -1821,10 +1821,10 @@
     "exe": "/usr/bin/nmap"
    },
    "text": {
-    "what": "The program file of a security tool (“/usr/bin/nmap”) is not the one its package installed. Heimdall lets a verified tool scan and connect quietly on a security system; a changed one could be malware using the tool's name.",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Find out what changed the file (pacman -Qkk, the package's last update, what you ran), then reinstall the package. Until then, do not use the tool."
+    "what": "A security tool's program file (“/usr/bin/nmap”) isn't the one its package installed. Verified tools can scan and connect without alerts on a security system, so malware could use a changed one to hide.",
+    "serious": "Serious. Check this now.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Find out what changed the file (pacman -Qkk, the package's last update, what you ran), then reinstall the package. Don't use the tool until then."
    }
   },
   {
@@ -1836,10 +1836,10 @@
     "request_id": "r1"
    },
    "text": {
-    "what": "An AI agent asks for more than it has: escalation claude. It cannot give this to itself; only you can.",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded the request. Nothing changes until you decide.",
-    "do": "If you asked the agent to do something that needs it, allow it: sudo heimdalld grant approve r1. If not, deny it: sudo heimdalld grant deny r1."
+    "what": "An AI agent is asking for more access: escalation claude. It can't give this to itself. Only you can.",
+    "serious": "Worth checking soon.",
+    "done": "The request was recorded. Nothing changes until you decide.",
+    "do": "If you asked the agent for something that needs this, allow it: sudo heimdalld grant approve r1. If not, deny it: sudo heimdalld grant deny r1."
    }
   },
   {
@@ -1850,10 +1850,10 @@
     "remedy": "restart it"
    },
    "text": {
-    "what": "Heimdall could not use one of the things it works with (sarina_timeout).",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "restart it"
+    "what": "Something Heimdall needs isn't working (sarina_timeout).",
+    "serious": "Worth checking soon.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Restart it."
    }
   },
   {
@@ -1864,10 +1864,10 @@
     "mem_percent": "95.5"
    },
    "text": {
-    "what": "The computer is short of memory or very busy (memory 95.5%, load high per core).",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Close what you do not need; the system monitor shows what is using it. If nothing you run explains it, something unexpected may be running."
+    "what": "Your computer is low on memory or very busy (memory 95.5%, load high per core).",
+    "serious": "Worth checking soon.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Close what you don't need. Your task manager shows what's using your computer. If nothing you opened explains it, something unexpected may be running."
    }
   },
   {
@@ -1878,10 +1878,10 @@
     "port": "8765"
    },
    "text": {
-    "what": "A local service that should only be reachable from this computer is listening to the network: port 8765 on 0.0.0.0.",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Others on your network may reach it. Stop the program or set it to listen on 127.0.0.1 only; the firewall in Settings \u003e Security can also block it."
+    "what": "A local service that should only be reachable from your computer accepts connections from the network: port 8765 on 0.0.0.0.",
+    "serious": "Serious. Check this now.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Others on your network may be able to reach it. Stop the app, or set it to listen on 127.0.0.1 only. The firewall in Settings \u003e Security can also block it."
    }
   },
   {
@@ -1891,10 +1891,10 @@
     "ssid": "  “”  "
    },
    "text": {
-    "what": "A check of the Wi-Fi network you joined found something that can expose your traffic (an open network, a weak lock, or a network pretending to be another).",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Avoid signing in to anything important on this network, or turn on a VPN first."
+    "what": "The Wi-Fi network you joined can expose your traffic. It may be open, have weak security, or be pretending to be another network.",
+    "serious": "Serious. Check this now.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Don't sign in to anything important on this network, or turn on a VPN first."
    }
   },
   {
@@ -1905,10 +1905,10 @@
     "keys": "session s1"
    },
    "text": {
-    "what": "Several of Heimdall's alerts are about the same thing (session s1) within a short time: injection-phrase, credential-shape. Each alone may be harmless; together they tell one story.",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Read these alerts together, oldest first (Settings \u003e Security, or heimdalld's API /v1/incidents). Act on the most serious one."
+    "what": "Several alerts in a short time are about the same thing (session s1): injection-phrase, credential-shape. Each one may be harmless, but together they may mean more.",
+    "serious": "Worth checking soon.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Read these alerts together, oldest first (in Settings \u003e Security, or /v1/incidents in heimdalld's API). Start with the most serious one."
    }
   },
   {
@@ -1919,10 +1919,10 @@
     "rule_id": "7"
    },
    "text": {
-    "what": "A rule that recognises a held malware sample and its variants was drafted (heimdall_x). It does nothing until you approve it.",
-    "serious": "For your information; nothing needs doing.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Test it (it must match the sample and none of this computer's programs), read it, then approve or reject it: sudo heimdalld immunity rule test 7."
+    "what": "There's a draft of a rule that detects a quarantined malware file and its variants (heimdall_x). It does nothing until you approve it.",
+    "serious": "Just for your information.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Test it (it must match the file and none of your computer's programs), read it, then approve or reject it: sudo heimdalld immunity rule test 7."
    }
   },
   {
@@ -1932,10 +1932,10 @@
     "guest": "lab"
    },
    "text": {
-    "what": "A program running in a Limbo sandbox broke the sandbox's safety rules: “lab”.",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall asked Limbo to cut the sandbox off (quarantine). Limbo never lets Heimdall release it; only you can.",
-    "do": "Look at the quarantine in Settings \u003e Security before releasing anything; if unsure, delete the sandbox."
+    "what": "An app in a Limbo sandbox broke the sandbox's safety rules: “lab”.",
+    "serious": "Serious. Check this now.",
+    "done": "Heimdall asked Limbo to cut the sandbox off (quarantine). Only you can release it. Heimdall can't.",
+    "do": "Check the quarantine in Settings \u003e Security before you release anything. If you aren't sure, delete the sandbox."
    }
   },
   {
@@ -1947,10 +1947,10 @@
     "ssid": "Cafe"
    },
    "text": {
-    "what": "While you were connected to “Cafe”, the router's hardware address changed (to aa:bb). A router keeps its hardware address; when another device starts answering in its place, everything you send goes through that device, which can read or change it (ARP spoofing).",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Disconnect, or turn on a VPN before doing anything private. On a network of your own, a router you just replaced does this too."
+    "what": "While you were connected to “Cafe”, the router's hardware address changed (to aa:bb). Routers keep the same address. If another device has taken the router's place, it can read and change everything you send (ARP spoofing).",
+    "serious": "Serious. Check this now.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Disconnect, or turn on a VPN before you do anything private. If this is your own network and you just replaced the router, this is expected."
    }
   },
   {
@@ -1959,10 +1959,10 @@
    "severity": "critical",
    "fields": null,
    "text": {
-    "what": "While you were connected to this network, the router's hardware address changed (to a new one). A router keeps its hardware address; when another device starts answering in its place, everything you send goes through that device, which can read or change it (ARP spoofing).",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Disconnect, or turn on a VPN before doing anything private. On a network of your own, a router you just replaced does this too."
+    "what": "While you were connected to this network, the router's hardware address changed (to a new one). Routers keep the same address. If another device has taken the router's place, it can read and change everything you send (ARP spoofing).",
+    "serious": "Serious. Check this now.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Disconnect, or turn on a VPN before you do anything private. If this is your own network and you just replaced the router, this is expected."
    }
   },
   {
@@ -1975,10 +1975,10 @@
     "ssid": "Cafe"
    },
    "text": {
-    "what": "On “Cafe”, another device (192.0.2.7) answers with the router's hardware address. A device claiming to be the router gets the traffic meant for it, and can read or change it (ARP spoofing).",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Disconnect, or turn on a VPN before doing anything private. At home, restart the router and look for that address in Settings \u003e Wi-Fi \u0026 Network \u003e Devices."
+    "what": "On “Cafe”, another device (192.0.2.7) is using the router's hardware address. It gets the traffic meant for the router, and can read or change it (ARP spoofing).",
+    "serious": "Serious. Check this now.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Disconnect, or turn on a VPN before you do anything private. At home, restart the router and look for that address in Settings \u003e Wi-Fi \u0026 network \u003e Devices."
    }
   },
   {
@@ -1992,10 +1992,10 @@
     "what": "a second DHCP server 192.0.2.9"
    },
    "text": {
-    "what": "A second router may be on this network: a second DHCP server 192.0.2.9. A device that hands out addresses or announces itself as the router can put itself between this computer and the internet (man in the middle).",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall noted it; nothing was blocked, so everyone on the network can still use it.",
-    "do": "On a network you do not control, disconnect or use a VPN. At home, if you did not add or replace a router, look for a device you do not know (Settings \u003e Wi-Fi \u0026 Network \u003e Devices)."
+    "what": "There may be a second router on this network: a second DHCP server 192.0.2.9. A device that hands out addresses or poses as the router can put itself between your computer and the internet (man in the middle).",
+    "serious": "Worth checking soon.",
+    "done": "Nothing was blocked, so everyone on the network can still use it.",
+    "do": "If this isn't your network, disconnect or use a VPN. At home, if you didn't add or replace a router, look for a device you don't know in Settings \u003e Wi-Fi \u0026 network \u003e Devices."
    }
   },
   {
@@ -2010,10 +2010,10 @@
     "what": "x"
    },
    "text": {
-    "what": "A second router may be on “Home”: x. A device that hands out addresses or announces itself as the router can put itself between this computer and the internet (man in the middle). It does not match the router remembered for this network.",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall noted it; nothing was blocked, so everyone on the network can still use it.",
-    "do": "On a network you do not control, disconnect or use a VPN. At home, if you did not add or replace a router, look for a device you do not know (Settings \u003e Wi-Fi \u0026 Network \u003e Devices)."
+    "what": "There may be a second router on “Home”: x. A device that hands out addresses or poses as the router can put itself between your computer and the internet (man in the middle). It doesn't match the router that's remembered for this network.",
+    "serious": "Serious. Check this now.",
+    "done": "Nothing was blocked, so everyone on the network can still use it.",
+    "do": "If this isn't your network, disconnect or use a VPN. At home, if you didn't add or replace a router, look for a device you don't know in Settings \u003e Wi-Fi \u0026 network \u003e Devices."
    }
   },
   {
@@ -2026,10 +2026,10 @@
     "what": "the DHCP server's name changed"
    },
    "text": {
-    "what": "One thing about the router of “Home” changed since last time: the DHCP server's name changed. A firmware update or a new setting on the router does this.",
-    "serious": "For your information; nothing needs doing.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Nothing to do. Heimdall warns if more about the router changes at once."
+    "what": "One thing about the router of “Home” has changed since last time: the DHCP server's name changed. A firmware update or a new router setting can cause this.",
+    "serious": "Just for your information.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "Nothing. You'll get a warning if more about the router changes at once."
    }
   },
   {
@@ -2045,10 +2045,10 @@
     "was_name": "Printer\n\u001b[31m"
    },
    "text": {
-    "what": "On “Home”, the address 192.0.2.4 belonged to “Printer [31m”; now another device (aa:bb) answers for it, and also for 192.0.2.5. One device answering for another is how someone puts itself between the devices of a network and reads what they send (ARP spoofing).",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall noted it; nothing was blocked.",
-    "do": "Look at both devices in Settings \u003e Wi-Fi \u0026 Network \u003e Devices. If you do not know the one at 192.0.2.5, restart the router and change the Wi-Fi password."
+    "what": "On “Home”, the address 192.0.2.4 belonged to “Printer [31m”. Now another device (aa:bb) answers for it, and also for 192.0.2.5. Someone can use this to get between the devices on a network and read what they send (ARP spoofing).",
+    "serious": "Serious. Check this now.",
+    "done": "Nothing was blocked.",
+    "do": "Check both devices in Settings \u003e Wi-Fi \u0026 network \u003e Devices. If you don't know the one at 192.0.2.5, restart the router and change the Wi-Fi password."
    }
   },
   {
@@ -2061,10 +2061,10 @@
     "was_mac": "cc:dd"
    },
    "text": {
-    "what": "On “Home”, the address 192.0.2.4 belonged to cc:dd; now another device (a different hardware address) answers for it, and also for its own address. One device answering for another is how someone puts itself between the devices of a network and reads what they send (ARP spoofing).",
-    "serious": "Serious: look at it now.",
-    "done": "Heimdall noted it; nothing was blocked.",
-    "do": "Look at both devices in Settings \u003e Wi-Fi \u0026 Network \u003e Devices. If you do not know the one at its own address, restart the router and change the Wi-Fi password."
+    "what": "On “Home”, the address 192.0.2.4 belonged to cc:dd. Now another device (a different hardware address) answers for it, and also for its own address. Someone can use this to get between the devices on a network and read what they send (ARP spoofing).",
+    "serious": "Serious. Check this now.",
+    "done": "Nothing was blocked.",
+    "do": "Check both devices in Settings \u003e Wi-Fi \u0026 network \u003e Devices. If you don't know the one at its own address, restart the router and change the Wi-Fi password."
    }
   },
   {
@@ -2078,10 +2078,10 @@
     "vendor": "Example Corp"
    },
    "text": {
-    "what": "“tv”, made by “Example Corp” joined “Home” for the first time, at 192.0.2.6. Heimdall tells you about every new device on your home network, so nobody joins it unnoticed.",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "If it is yours or a guest's (a new phone, a TV, a visitor), nothing to do. If you do not know it, look at it in Settings \u003e Wi-Fi \u0026 Network \u003e Devices; a device you cannot place is a reason to change the Wi-Fi password."
+    "what": "“tv”, made by “Example Corp” joined “Home” for the first time, at 192.0.2.6. You're told about every new device on your home network.",
+    "serious": "Worth checking soon.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "If it's yours or a guest's, you don't need to do anything. If you don't know it, check it in Settings \u003e Wi-Fi \u0026 network \u003e Devices. If you still can't tell what it is, change the Wi-Fi password."
    }
   },
   {
@@ -2094,10 +2094,10 @@
     "ssid": "Home"
    },
    "text": {
-    "what": "A device, using a private hardware address (phones, tablets and laptops usually do, so its maker is not known) joined “Home” for the first time, at 192.0.2.8. Heimdall tells you about every new device on your home network, so nobody joins it unnoticed.",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "If it is yours or a guest's (a new phone, a TV, a visitor), nothing to do. If you do not know it, look at it in Settings \u003e Wi-Fi \u0026 Network \u003e Devices; a device you cannot place is a reason to change the Wi-Fi password."
+    "what": "A device, using a private hardware address (most phones, tablets, and laptops do, so its maker isn't known) joined “Home” for the first time, at 192.0.2.8. You're told about every new device on your home network.",
+    "serious": "Worth checking soon.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "If it's yours or a guest's, you don't need to do anything. If you don't know it, check it in Settings \u003e Wi-Fi \u0026 network \u003e Devices. If you still can't tell what it is, change the Wi-Fi password."
    }
   },
   {
@@ -2106,10 +2106,10 @@
    "severity": "warning",
    "fields": null,
    "text": {
-    "what": "A device joined this network for the first time, at an unknown address. Heimdall tells you about every new device on your home network, so nobody joins it unnoticed.",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "If it is yours or a guest's (a new phone, a TV, a visitor), nothing to do. If you do not know it, look at it in Settings \u003e Wi-Fi \u0026 Network \u003e Devices; a device you cannot place is a reason to change the Wi-Fi password."
+    "what": "A device joined this network for the first time, at an unknown address. You're told about every new device on your home network.",
+    "serious": "Worth checking soon.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "If it's yours or a guest's, you don't need to do anything. If you don't know it, check it in Settings \u003e Wi-Fi \u0026 network \u003e Devices. If you still can't tell what it is, change the Wi-Fi password."
    }
   },
   {
@@ -2121,10 +2121,10 @@
     "proto": "tcp"
    },
    "text": {
-    "what": "A program on this computer started listening for connections from the network (tcp, port 8080). Programs that share something (a game server, file sharing, a remote desktop) do this; so does malware waiting for orders.",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall noted it. The firewall still turns connections to it away unless a rule allows that port.",
-    "do": "If you just started something that shares over the network, nothing to do. Otherwise find the program (sudo ss -tulpn | grep ':8080 ') and stop it."
+    "what": "An app on your computer started accepting connections from the network (tcp, port 8080). Apps that share something do this (a game server, file sharing, remote desktop). So does malware that waits for commands.",
+    "serious": "Worth checking soon.",
+    "done": "Nothing was blocked because of this. If your firewall is on, it blocks connections to this port unless a rule allows them.",
+    "do": "If you just started an app that shares something over the network, you don't need to do anything. Otherwise, find the app (sudo ss -tulpn | grep ':8080 ') and stop it."
    }
   },
   {
@@ -2136,10 +2136,10 @@
     "proto": "tcp"
    },
    "text": {
-    "what": "A program on this computer started listening for connections from the network (tcp, port unknown). Programs that share something (a game server, file sharing, a remote desktop) do this; so does malware waiting for orders.",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall noted it. The firewall still turns connections to it away unless a rule allows that port.",
-    "do": "If you just started something that shares over the network, nothing to do. Otherwise find the program (sudo ss -tulpn | grep ':PORT ') and stop it."
+    "what": "An app on your computer started accepting connections from the network (tcp, port unknown). Apps that share something do this (a game server, file sharing, remote desktop). So does malware that waits for commands.",
+    "serious": "Worth checking soon.",
+    "done": "Nothing was blocked because of this. If your firewall is on, it blocks connections to this port unless a rule allows them.",
+    "do": "If you just started an app that shares something over the network, you don't need to do anything. Otherwise, find the app (sudo ss -tulpn | grep ':PORT ') and stop it."
    }
   },
   {
@@ -2151,10 +2151,10 @@
     "src": "192.0.2.23"
    },
    "text": {
-    "what": "A device on the Wi-Fi network (192.0.2.23) tried to reach this computer directly: a connection, a ping or a question about it.",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall noted it. The firewall drops what it does not allow (it answers pings, as ufw does by default), so nothing got in unless a rule allows that port.",
-    "do": "Usually nothing. If it keeps happening, find out which device it is (Settings \u003e Wi-Fi \u0026 Network); on a network you do not control, a VPN also hides your traffic."
+    "what": "A device on the Wi-Fi network (192.0.2.23) tried to reach your computer directly, with a connection, a ping, or a question about it.",
+    "serious": "Worth checking soon.",
+    "done": "This was recorded. If your firewall is on, it blocks everything that no rule allows, except pings (ufw answers those by default).",
+    "do": "Usually nothing. If it keeps happening, find out which device it is in Settings \u003e Wi-Fi \u0026 network. If this isn't your network, a VPN also hides your traffic."
    }
   },
   {
@@ -2167,9 +2167,9 @@
     "src": "192.0.2.1"
    },
    "text": {
-    "what": "The router of this Wi-Fi network (192.0.2.1) reached for this computer. Routers that keep a list of their devices look at each one now and then.",
-    "serious": "For your information; nothing needs doing.",
-    "done": "Heimdall noted it, once per connection.",
+    "what": "The router of this Wi-Fi network (192.0.2.1) contacted your computer. Routers that keep a list of their devices do this now and then.",
+    "serious": "Just for your information.",
+    "done": "This was recorded, once per connection.",
     "do": "Nothing to do."
    }
   },
@@ -2181,10 +2181,10 @@
     "new_mac": "aa:bb"
    },
    "text": {
-    "what": "Heimdall's watch of the local network noticed a change in the devices on it or in its router.",
-    "serious": "Worth a look soon; nothing is broken yet.",
-    "done": "Heimdall recorded it; nothing was changed on your computer.",
-    "do": "Settings \u003e Wi-Fi \u0026 Network \u003e Devices shows who is on the network. On a network you do not control, a VPN keeps your traffic private."
+    "what": "Something changed on the local network: either the devices on it or its router.",
+    "serious": "Worth checking soon.",
+    "done": "This was recorded. Nothing on your computer was changed.",
+    "do": "To see who's on the network, go to Settings \u003e Wi-Fi \u0026 network \u003e Devices. If this isn't your network, a VPN keeps your traffic private."
    }
   }
  ],

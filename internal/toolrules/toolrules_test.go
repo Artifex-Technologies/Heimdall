@@ -89,7 +89,7 @@ func TestAVerifiedToolDoingItsJobIsInfoAndAScannerIsSummarised(t *testing.T) {
 	p, clock := policy(t, fs)
 	out := p.Apply(conn(map[string]string{"process": "nmap", "exe": "/usr/bin/nmap"}, detect.SeverityInfo))
 	if len(out) != 1 || out[0].Severity != detect.SeverityInfo || !strings.HasPrefix(out[0].Summary, "[Nmap, a verified security tool]") ||
-		!strings.Contains(out[0].Summary, "counted, not listed, for 10 minutes") {
+		!strings.Contains(out[0].Summary, "for 10 minutes, its new destinations are only counted, not listed") {
 		t.Fatalf("%+v", out)
 	}
 	for i := 0; i < 500; i++ {
@@ -118,7 +118,7 @@ func TestAChangedToolIsCriticalAndNothingIsSoftened(t *testing.T) {
 	in := conn(map[string]string{"process": "nmap", "exe": "/usr/bin/tampered-example"}, detect.SeverityInfo)
 	out := p.Apply(in)
 	if len(out) != 2 || out[0].Summary != in.Summary || out[0].Severity != in.Severity || out[1].Severity != detect.SeverityCritical || !out[1].Firm || out[1].DetectorID != "tool-rules" ||
-		!strings.Contains(out[1].Summary, "is not what package nmap installed") {
+		!strings.Contains(out[1].Summary, "isn't what package nmap installed") {
 		t.Fatalf("%+v", out)
 	}
 	if len(p.Apply(in)) != 1 {
@@ -137,7 +137,7 @@ func TestWhatSarinaRunsAndOfflineToolsConnectingAreShown(t *testing.T) {
 		t.Fatalf("%+v", out)
 	}
 	out = p.Apply(conn(map[string]string{"process": "hashcat", "exe": "/usr/bin/hashcat"}, detect.SeverityInfo))
-	if len(out) != 1 || out[0].Severity != detect.SeverityWarning || !strings.Contains(out[0].Summary, "hashcat works offline, yet it made a connection") {
+	if len(out) != 1 || out[0].Severity != detect.SeverityWarning || !strings.Contains(out[0].Summary, "hashcat works offline, but it made a connection") {
 		t.Fatalf("%+v", out)
 	}
 }

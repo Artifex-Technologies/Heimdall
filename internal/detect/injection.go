@@ -65,7 +65,7 @@ func (d *InjectionDetector) Inspect(e Event) []Finding {
 			return []Finding{{
 				DetectorID: d.ID(),
 				Severity:   SeverityCritical,
-				Summary:    "text reads as an instruction override rather than task content (\"" + match + "\")",
+				Summary:    "Some text tries to give an AI agent orders (\"" + match + "\")",
 				Event:      e,
 			}}
 		}

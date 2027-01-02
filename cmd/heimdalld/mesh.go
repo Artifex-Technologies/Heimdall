@@ -14,13 +14,13 @@ import (
 )
 
 const meshUsage = `usage:
-  heimdalld mesh id [--dir D]                         this computer's mesh fingerprint (give it to your other computers)
-  sudo heimdalld mesh init [--dir D]                  make this computer's mesh key (once)
+  heimdalld mesh id [--dir D]                         your computer's mesh fingerprint (give it to your other computers)
+  sudo heimdalld mesh init [--dir D]                  make your computer's mesh key (once)
   heimdalld mesh list [--peers F]                     the enrolled peers
   sudo heimdalld mesh enroll NAME FINGERPRINT IP:PORT [--peers F]
                                                       trust another of your computers (compare the fingerprint on its screen)
   sudo heimdalld mesh forget NAME [--peers F]         stop trusting it (at once for new connections)
-Off until mesh_listen is set in config.json or a peer is enrolled. See docs/MESH.md.`
+It's off until mesh_listen is set in config.json or a peer is enrolled. See docs/MESH.md.`
 
 func cmdMesh(args []string) int {
 	if len(args) == 0 {
@@ -38,14 +38,14 @@ func cmdMesh(args []string) int {
 	case "id":
 		b, err := os.ReadFile(filepath.Join(*dir, "fingerprint"))
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "no mesh key yet: sudo heimdalld mesh init")
+			fmt.Fprintln(os.Stderr, "there's no mesh key yet: sudo heimdalld mesh init")
 			return 1
 		}
 		fmt.Print(string(b))
 		return 0
 	case "init":
 		if *dir == "/var/lib/heimdall/mesh" && os.Geteuid() != 0 {
-			fmt.Fprintln(os.Stderr, "heimdalld mesh init: needs root (sudo)")
+			fmt.Fprintln(os.Stderr, "heimdalld mesh init: this needs an administrator (use sudo)")
 			return 1
 		}
 		id, err := mesh.LoadOrCreate(*dir)
@@ -85,7 +85,7 @@ func cmdMesh(args []string) int {
 		// whom Heimdall trusts is the owner's decision: root at a terminal for the real list, and never under an AI agent
 		if *peers == mesh.DefaultPeers {
 			if os.Geteuid() != 0 {
-				fmt.Fprintln(os.Stderr, "heimdalld mesh: enrolling needs root (sudo)")
+				fmt.Fprintln(os.Stderr, "heimdalld mesh: this needs an administrator (use sudo)")
 				return 1
 			}
 			if err := grants.Guard("/proc", grants.StdinIsTerminal()); err != nil {

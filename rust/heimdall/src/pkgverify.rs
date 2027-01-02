@@ -162,7 +162,7 @@ mod tests {
     struct NothingSigned;
     impl crate::detect::TrustJudge for NothingSigned {
         fn judge(&self, _: &str, _: &str, _: bool) -> (String, String) {
-            ("unsigned".into(), "it is not on the signed list".into())
+            ("unsigned".into(), "it isn't on the signed list".into())
         }
     }
 
@@ -185,7 +185,7 @@ mod tests {
         {
             let (severity, summary) = told("file_modified", path, hash, now);
             assert_eq!(severity, Severity::Critical, "{path} {hash} {now}");
-            assert!(summary.ends_with("it decides how an AI agent behaves"), "{summary}");
+            assert!(summary.ends_with("It decides how an AI agent behaves"), "{summary}");
         }
         assert_eq!(told("file_deleted", addon, "", "").0, Severity::Critical, "(the judge says when one may go)");
     }

@@ -119,7 +119,7 @@ func Run(o Options) (Report, error) {
 	}
 	r.Iface = iface
 	if _, err := exec.LookPath("iw"); err != nil {
-		return r, errors.New("the iw program is missing (pacman -S iw)")
+		return r, errors.New("the iw tool is missing (pacman -S iw)")
 	}
 	station := func() string {
 		return run(ctx, "iw", "dev", iface, "link") + run(ctx, "iw", "dev", iface, "station", "dump")
@@ -256,7 +256,7 @@ func speedTest(ctx context.Context, internet string) *Speed {
 		s.Loaded = &loaded
 		return s
 	}
-	s.Error = "the download servers could not be reached"
+	s.Error = "couldn't reach the download servers"
 	if lastErr != nil {
 		s.Error += " (" + shortErr(lastErr) + ")"
 	}

@@ -360,7 +360,7 @@ impl Service {
                 self.dirty = true;
                 self.cfg = c;
             }
-            Err(e) => eprintln!("heimdall-multilink: {e}; keeping the settings I had"),
+            Err(e) => eprintln!("heimdall-multilink: {e}; keeping the earlier settings"),
         }
     }
 
@@ -522,7 +522,7 @@ impl Service {
                         s.closed += n;
                     }
                 }
-                Err(e) => eprintln!("heimdall-multilink: the {fam} connections left on {label} could not be closed: {e}"),
+                Err(e) => eprintln!("heimdall-multilink: couldn't close the {fam} connections left on {label}: {e}"),
             }
         }
     }
@@ -652,7 +652,7 @@ impl Service {
         let best = self.cfg.mode == Mode::Best;
         let mut closes = Vec::new();
         let (want4, want6) = if let Some(v) = self.seen.vpn.clone() {
-            self.set_state(State::Paused, format!("a VPN carries everything ({v}): there is nothing to spread"));
+            self.set_state(State::Paused, format!("a VPN carries all traffic ({v}), so there's nothing to spread"));
             // the VPN's tunnel goes over whichever link it likes; after it, best mode picks again from scratch
             for m in self.best.iter_mut() {
                 m.in_use = None;

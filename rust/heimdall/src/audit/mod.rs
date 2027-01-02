@@ -112,7 +112,7 @@ impl Audits {
                 code: CODE_FAULT.into(),
                 path: job.into(),
                 detail: format!(
-                    "a fault in heimdalld ended it before it was done: what it looks for may be missing until it is tried again in {}",
+                    "it stopped because of a fault in heimdalld. Problems it looks for may be missed until it's tried again in {}",
                     crate::gotext::duration(self.every.as_nanos() as i64)
                 ),
                 remedy: FAULT_REMEDY.into(),

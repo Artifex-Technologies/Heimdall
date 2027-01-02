@@ -28,19 +28,19 @@ func (d *KernelVulnerabilityDetector) Inspect(e Event) []Finding {
 	case running || f["exploited"] != "":
 		sev = SeverityWarning
 	}
-	which := "an installed kernel"
+	which := "An installed kernel"
 	if running {
-		which = "the running kernel"
+		which = "The kernel you're using"
 	}
-	s := fmt.Sprintf("%s (%s) has %s known hole(s) that newer kernels fix, %s scored high; worst %s (%s): %s.", which, f["kernel"], f["count"], f["high"], f["worst"], f["worst_score"], f["worst_summary"])
+	s := fmt.Sprintf("%s (%s) has %s known security flaw(s) fixed in newer kernels, %s of them rated high. The worst is %s (%s): %s.", which, f["kernel"], f["count"], f["high"], f["worst"], f["worst_score"], f["worst_summary"])
 	if f["exploited"] != "" {
-		s += " Known to be exploited: " + f["exploited"] + "."
+		s += " Attackers are known to use " + f["exploited"] + "."
 	}
 	if f["same_line"] != "0" && f["same_line"] != "" {
-		s += fmt.Sprintf(" %s of them are fixed in %s on its own line: sudo pacman -Syu when that version is offered, then restart into it.", f["same_line"], f["line_fix"])
+		s += fmt.Sprintf(" %s of them are fixed in %s of the same kernel line: run sudo pacman -Syu when that version is offered, then restart into it.", f["same_line"], f["line_fix"])
 	}
 	if f["same_line"] != f["count"] {
-		s += " The rest are fixed only in newer kernel lines (from " + f["fixed"] + "): booting the newer kernel closes them."
+		s += " The rest are only fixed in newer kernel lines (from " + f["fixed"] + "). Start a newer kernel to get those fixes."
 	}
 	return []Finding{{DetectorID: d.ID(), Severity: sev, Event: e, Summary: s}}
 }

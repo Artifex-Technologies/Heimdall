@@ -149,12 +149,12 @@ func (r *Report) Judge() {
 	case sig >= -67:
 		add("signal", "good", "Good signal", where+". Enough for streaming and video calls.")
 	case sig >= -75:
-		add("signal", "warn", "Fair signal", where+". Speed drops and calls may stutter. Closer to the router, or fewer walls and floors between, helps.")
+		add("signal", "warn", "Fair signal", where+". Speeds drop and calls may stutter. Moving closer to the router, or having fewer walls and floors in between, helps.")
 	default:
-		add("signal", "bad", "Weak signal", where+". This alone makes Wi-Fi slow and unreliable. Move closer to the router, or add a mesh point or extender between.")
+		add("signal", "bad", "Weak signal", where+". This alone makes Wi-Fi slow and unreliable. Move closer to the router, or add a mesh point or extender in between.")
 	}
 	if l.Band == "2.4 GHz" && r.Own5GHz {
-		add("band", "warn", "On 2.4 GHz", "Your network also offers 5 GHz, which is much faster and less crowded at this distance. Forgetting and rejoining, or giving 5 GHz its own network name on the router, moves this computer there.")
+		add("band", "warn", "On 2.4 GHz", "Your network also has 5 GHz, which is much faster and less crowded at this distance. To use it, forget the network and join it again, or give 5 GHz its own network name on the router.")
 	}
 
 	// the channel
@@ -179,11 +179,11 @@ func (r *Report) Judge() {
 		for _, ch := range r.Better {
 			s = append(s, fmt.Sprint(ch))
 		}
-		better = " Channel " + strings.Join(s, " or ") + " is quieter here; the channel is set on the router."
+		better = " Channel " + strings.Join(s, " or ") + " is quieter here. You can change the channel on the router."
 	}
 	switch {
 	case busy[1] > 0 && r.Heard >= busy[1]:
-		add("channel", "bad", "Crowded channel", fmt.Sprintf("%d other networks share channel %d loudly enough to take turns with yours: %s.%s", r.Heard, l.Channel, names(), better))
+		add("channel", "bad", "Crowded channel", fmt.Sprintf("%d other networks use channel %d and are loud enough to take turns with yours: %s.%s", r.Heard, l.Channel, names(), better))
 	case busy[0] > 0 && r.Heard >= busy[0]:
 		add("channel", "warn", "Busy channel", fmt.Sprintf("%d other networks share channel %d: %s.%s", r.Heard, l.Channel, names(), better))
 	case r.Heard > 0:
@@ -194,7 +194,7 @@ func (r *Report) Judge() {
 
 	if len(r.FromRouter) > 0 {
 		last := &r.Findings[len(r.Findings)-1]
-		last.Detail += fmt.Sprintf(" %s also comes from your own router (a second network on the same radio); it is not counted.", strings.Join(r.FromRouter, " and "))
+		last.Detail += fmt.Sprintf(" %s also comes from your own router (a second network on the same radio), so it isn't counted.", strings.Join(r.FromRouter, " and "))
 	}
 
 	// resending
@@ -205,11 +205,11 @@ func (r *Report) Judge() {
 		}
 		switch {
 		case r.RetriesPct >= 25:
-			add("retries", "bad", "Much resending", fmt.Sprintf("%.0f%% of what this computer sent had to be sent again %s: interference, a crowded channel or a weak signal.", r.RetriesPct, span))
+			add("retries", "bad", "A lot has to be resent", fmt.Sprintf("%.0f%% of what your computer sent had to be sent again %s. Interference, a crowded channel, or a weak signal causes this.", r.RetriesPct, span))
 		case r.RetriesPct >= 10:
-			add("retries", "warn", "Some resending", fmt.Sprintf("%.0f%% sent again %s. A little is normal; this much slows things down.", r.RetriesPct, span))
+			add("retries", "warn", "Some has to be resent", fmt.Sprintf("%.0f%% was sent again %s. A little is normal, but this much slows things down.", r.RetriesPct, span))
 		default:
-			add("retries", "good", "Little resending", fmt.Sprintf("%.1f%% sent again %s.", r.RetriesPct, span))
+			add("retries", "good", "Little has to be resent", fmt.Sprintf("%.1f%% was sent again %s.", r.RetriesPct, span))
 		}
 	}
 
@@ -218,12 +218,12 @@ func (r *Report) Judge() {
 	routerBad := false
 	switch {
 	case !rt.OK && r.Internet.OK:
-		add("router", "info", "The router does not answer ping", "Some routers ignore it; the internet answers, so the link works.")
+		add("router", "info", "The router doesn't answer pings", "Some routers ignore them. The internet answers, so the link works.")
 	case !rt.OK:
-		add("router", "bad", "No answer from the router", "The router did not answer at all. Restarting it, or rejoining the network, is the first thing to try.")
+		add("router", "bad", "No answer from the router", "The router didn't answer at all. Try restarting it or joining the network again.")
 		routerBad = true
 	case rt.LossPct >= 5 || rt.MedianMs >= 40:
-		add("router", "bad", "Poor link to the router", fmt.Sprintf("%.0f%% lost, typically %.0f ms (good is a few ms with nothing lost). The problem is between this computer and the router.", rt.LossPct, rt.MedianMs))
+		add("router", "bad", "Poor link to the router", fmt.Sprintf("%.0f%% lost, typically %.0f ms (good is a few ms with nothing lost). The problem is between your computer and the router.", rt.LossPct, rt.MedianMs))
 		routerBad = true
 	case rt.LossPct >= 2 || rt.MedianMs >= 15:
 		add("router", "warn", "Slow link to the router", fmt.Sprintf("%.0f%% lost, typically %.0f ms (good is a few ms).", rt.LossPct, rt.MedianMs))
@@ -232,13 +232,13 @@ func (r *Report) Judge() {
 		add("router", "good", "Good link to the router", fmt.Sprintf("Typically %.1f ms, nothing lost.", rt.MedianMs))
 	}
 	if rt.OK && r.PowerSave && rt.MaxMs > 30 && rt.MaxMs > 5*rt.MedianMs {
-		add("powersave", "info", "Power saving makes some answers late", fmt.Sprintf("The Wi-Fi adapter naps between the router's beacons, so a few answers took up to %.0f ms. Downloads do not suffer; online games may feel it as a hitch now and then.", rt.MaxMs))
+		add("powersave", "info", "Power saving makes some answers late", fmt.Sprintf("The Wi-Fi adapter saves power between the router's beacons, so a few answers took up to %.0f ms. Downloads aren't affected, but online games may stutter now and then.", rt.MaxMs))
 	}
 	in := r.Internet
 	beyond := false
 	switch {
 	case !in.OK:
-		add("internet", "bad", "No answer from the internet", "The internet did not answer. If the router answers, the problem is the router's own connection or the internet provider.")
+		add("internet", "bad", "No answer from the internet", "The internet didn't answer. If the router answers, the problem is the router's own connection or your internet provider.")
 		beyond = rt.OK
 	case in.LossPct >= 5 || in.MedianMs >= 100:
 		add("internet", "bad", "Poor internet connection", fmt.Sprintf("%.0f%% lost, typically %.0f ms.", in.LossPct, in.MedianMs))
@@ -247,7 +247,7 @@ func (r *Report) Judge() {
 		add("internet", "warn", "Slow answers from the internet", fmt.Sprintf("%.0f%% lost, typically %.0f ms.", in.LossPct, in.MedianMs))
 		beyond = !routerBad
 	default:
-		add("internet", "good", "Internet answers quickly", fmt.Sprintf("Typically %.0f ms, nothing lost.", in.MedianMs))
+		add("internet", "good", "The internet answers quickly", fmt.Sprintf("Typically %.0f ms, nothing lost.", in.MedianMs))
 	}
 
 	// other devices
@@ -256,30 +256,30 @@ func (r *Report) Judge() {
 	busyNet := routerBad && signalOK && quiet && rt.OK
 	switch {
 	case busyNet && r.DevicesHere > 0:
-		add("devices", "warn", "Busy network", fmt.Sprintf("The signal is good and the channel quiet, yet the router answers slowly: other devices are probably using the Wi-Fi heavily (a download, a game update, video). %d devices are on now (Wi-Fi & Network > Devices).", r.DevicesHere))
+		add("devices", "warn", "Busy network", fmt.Sprintf("The signal is good and the channel is quiet, but the router answers slowly. Other devices are probably using the Wi-Fi heavily (a download, a game update, or video). %d devices are on now (Wi-Fi & network > Devices).", r.DevicesHere))
 	case busyNet:
-		add("devices", "warn", "Busy network", "The signal is good and the channel quiet, yet the router answers slowly: other devices are probably using the Wi-Fi heavily (a download, a game update, video).")
+		add("devices", "warn", "Busy network", "The signal is good and the channel is quiet, but the router answers slowly. Other devices are probably using the Wi-Fi heavily (a download, a game update, or video).")
 	case r.DevicesHere > 0:
-		add("devices", "info", fmt.Sprintf("%d devices on now", r.DevicesHere), "How many is not a problem by itself; what they are doing is.")
+		add("devices", "info", fmt.Sprintf("%d devices on now", r.DevicesHere), "The number isn't a problem by itself. It depends on what the devices are doing.")
 	}
 
 	// speed
 	if s := r.Speed; s != nil {
 		switch {
 		case s.Error != "":
-			add("speed", "info", "Speed test did not run", s.Error)
+			add("speed", "info", "The speed test didn't run", s.Error)
 		case s.DownMbps < 10:
-			add("speed", "warn", fmt.Sprintf("%.0f Mbps download", s.DownMbps), "Slow: video in HD needs about 5-10 Mbps per stream. Measured from "+s.Server+"; a busy server can make it look slower than the line is.")
+			add("speed", "warn", fmt.Sprintf("%.0f Mbps download", s.DownMbps), "That's slow: HD video needs about 5-10 Mbps per stream. Measured from "+s.Server+". A busy server can make your connection look slower than it is.")
 		default:
-			add("speed", "good", fmt.Sprintf("%.0f Mbps download", s.DownMbps), "Measured from "+s.Server+" (the update server this computer uses); a busy server can make it look slower than the line is.")
+			add("speed", "good", fmt.Sprintf("%.0f Mbps download", s.DownMbps), "Measured from "+s.Server+" (the update server your computer uses). A busy server can make your connection look slower than it is.")
 		}
 		if s.Loaded != nil && s.Loaded.OK && in.OK {
 			rise := s.Loaded.MedianMs - in.MedianMs
 			switch {
 			case rise >= 100:
-				add("bufferbloat", "warn", "Slow answers while the line is full", fmt.Sprintf("Answers took %.0f ms longer during the download. When one device fills the connection, everything else waits: games lag and calls stutter. Routers with \"smart queue\" (SQM) settings fix this.", rise))
+				add("bufferbloat", "warn", "Slow answers while the connection is full", fmt.Sprintf("Answers took %.0f ms longer during the download. When one device fills the connection, everything else waits, so games lag and calls stutter. Routers with \"smart queue\" (SQM) settings fix this.", rise))
 			case rise >= 30:
-				add("bufferbloat", "info", "Some delay while the line is full", fmt.Sprintf("Answers took %.0f ms longer during the download.", rise))
+				add("bufferbloat", "info", "Some delay while the connection is full", fmt.Sprintf("Answers took %.0f ms longer during the download.", rise))
 			}
 		}
 	}
@@ -317,9 +317,9 @@ func summaryFor(f Finding, beyond bool) string {
 		return "The link to the router is the problem"
 	case "internet":
 		if beyond {
-			return "Your Wi-Fi is fine; the problem is past the router (the internet provider or the router's connection)"
+			return "Your Wi-Fi is fine. The problem is past the router (your internet provider or the router's connection)"
 		}
-		return "The internet connection is slow"
+		return "Your internet connection is slow"
 	case "band":
 		return "Faster on 5 GHz"
 	}

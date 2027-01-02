@@ -366,15 +366,14 @@ impl VaultSource {
                 _ => drop(self.gone.insert(root.clone(), (now, true))),
             }
             let disk = match why.kind() {
-                std::io::ErrorKind::NotFound => " (if it lies on a disk that is not plugged in or mounted, that is why)",
+                std::io::ErrorKind::NotFound => " (it may be on a disk that isn't connected)",
                 _ => "",
             };
             out.push(Msg::Issue(Issue {
                 code: CODE_GONE.into(),
                 path: root,
-                detail: format!("this vault's folder cannot be opened, so none of its notes is checked: {}{disk}", super::go_errno(&why)),
-                remedy: "nothing, if it is meant to be away: it is looked at as soon as it is there. Else put it back as a folder (not a \
-                         link) that heimdalld's user may read, or correct vault_dirs in /etc/heimdall/config.json"
+                detail: format!("this vault's folder can't be opened, so its notes aren't checked: {}{disk}", super::go_errno(&why)),
+                remedy: "nothing, if it's meant to be away: it's checked as soon as it's there again. Otherwise, put it back as a folder (not a link) that heimdalld's user can read, or correct vault_dirs in /etc/heimdall/config.json"
                     .into(),
             }));
         }
@@ -389,7 +388,7 @@ impl VaultSource {
                     code: CODE_INCOMPLETE.into(),
                     path: self.w.roots.join(", "),
                     detail: format!(
-                        "not every folder and note can be watched and read ({}): all of them are looked at every 10 minutes until they can",
+                        "some folders or notes can't be watched and read ({}). All of them are checked every 10 minutes until they can be",
                         super::go_errno(&e)
                     ),
                     remedy: "fewer folders in vault_dirs, or more inotify watches (sysctl fs.inotify.max_user_watches)".into(),

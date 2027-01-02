@@ -54,26 +54,25 @@ func (d *ConnectionDetector) Inspect(e Event) []Finding {
 	switch {
 	case f["remote_listed"] != "":
 		sev = SeverityCritical
-		summary = fmt.Sprintf("%s %s, an address on threat lists (%s): known malware, botnet or criminal networks. "+
-			"This was a real, completed connection. Find out why %s talks to it before anything else; to cut it off: sudo ufw insert 1 %s %s comment 'blocked after a Heimdall alert'",
+		summary = fmt.Sprintf("%s %s, an address on threat lists (%s) for known malware, botnets, or criminal networks. This was a real, completed connection. Find out why %s uses this address before you do anything else. To block it: sudo ufw insert 1 %s %s comment 'blocked after a Heimdall alert'",
 			f["process"], did, f["remote_listed"], f["process"], cut, f["remote_addr"])
 	case f["blocked"] == "1":
 		sev = SeverityCritical
-		summary = fmt.Sprintf("app %q has its network switched off but %s %s: restart the app so the rule applies", f["app"], f["process"], did)
+		summary = fmt.Sprintf("Network access is turned off for the app %q, but %s %s. Restart the app so the rule applies", f["app"], f["process"], did)
 	case f["process"] == "heimdalld" && d.MeshPeer != nil && meshPeer(d.MeshPeer, f["remote_addr"]) != "":
-		summary = fmt.Sprintf("heimdalld exchanged alerts with the enrolled mesh peer %s at %s", meshPeer(d.MeshPeer, f["remote_addr"]), dest)
+		summary = fmt.Sprintf("heimdalld exchanged alerts with your other computer %s (a mesh peer) at %s", meshPeer(d.MeshPeer, f["remote_addr"]), dest)
 	case ecosystemProcs[f["process"]] && in:
 		sev = SeverityCritical
-		summary = fmt.Sprintf("%s (an ecosystem program) %s, off the machine: the rule is loopback only", f["process"], did)
+		summary = fmt.Sprintf("%s %s, but it should only connect within your computer", f["process"], did)
 	case ecosystemProcs[f["process"]]:
 		sev = SeverityCritical
-		summary = fmt.Sprintf("%s (an ecosystem program) connected off the machine to %s: the rule is loopback only", f["process"], dest)
+		summary = fmt.Sprintf("%s connected to %s, but it should only connect within your computer", f["process"], dest)
 	case f["process"] == "ollama" && in:
 		sev = SeverityWarning
-		summary = fmt.Sprintf("ollama %s, off the machine (its API is for this computer only)", did)
+		summary = fmt.Sprintf("ollama %s, but only your computer should use it", did)
 	case f["process"] == "ollama":
 		sev = SeverityWarning
-		summary = fmt.Sprintf("ollama connected off the machine to %s (a model download does this; nothing else should)", dest)
+		summary = fmt.Sprintf("ollama connected to %s, outside your computer. That's normal for a model download, but nothing else should do it", dest)
 	case f["learning"] == "1":
 		return nil // (a listed destination is reported even while learning: the case above comes first)
 	}

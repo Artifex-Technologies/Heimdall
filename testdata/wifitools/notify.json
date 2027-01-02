@@ -1,7 +1,7 @@
 [
   {
-    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Wi-Fi is not safe: Cafe <free>] [well-known sites resolve to addresses outside their own networks: x secure connections are being intercepted third\nDisconnect, or turn on a VPN before you do anything else.]\n",
-    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Wi-Fi is not safe: Cafe <free> well-known sites resolve to addresses outside their own networks: x secure connections are being intercepted third\nDisconnect, or turn on a VPN before you do anything else.\n",
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Wi-Fi isn't safe: Cafe <free>] [Well-known sites resolve to addresses outside their own networks: x. Secure connections are being intercepted. Third.\nDisconnect, or turn on a VPN before you do anything else.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Wi-Fi isn't safe: Cafe <free> Well-known sites resolve to addresses outside their own networks: x. Secure connections are being intercepted. Third.\nDisconnect, or turn on a VPN before you do anything else.\n",
     "code": 0,
     "files": {
       "/home/owner/.local/": "755 dir",
@@ -16,8 +16,8 @@
     "step": "notify-unsafe-seen"
   },
   {
-    "argv": "notify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on Hotel] [open network\nA VPN is a good idea here.]\n",
-    "calls": "notify-send -a Heimdall -u normal -i network-wireless -- Be careful on Hotel open network\nA VPN is a good idea here.\n",
+    "argv": "notify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on Hotel] [Open network.\nIt's a good idea to use a VPN here.]\n",
+    "calls": "notify-send -a Heimdall -u normal -i network-wireless -- Be careful on Hotel Open network.\nIt's a good idea to use a VPN here.\n",
     "code": 0,
     "files": {
       "/home/owner/.local/": "755 dir",
@@ -28,8 +28,8 @@
     "step": "notify-caution"
   },
   {
-    "argv": "notify-send [-a] [Heimdall] [-u] [low] [-i] [network-wireless] [--] [Wi-Fi checked: Home] [Heimdall found nothing wrong with this network.]\n",
-    "calls": "notify-send -a Heimdall -u low -i network-wireless -- Wi-Fi checked: Home Heimdall found nothing wrong with this network.\n",
+    "argv": "notify-send [-a] [Heimdall] [-u] [low] [-i] [network-wireless] [--] [Wi-Fi checked: Home] [No problems were found with this network.]\n",
+    "calls": "notify-send -a Heimdall -u low -i network-wireless -- Wi-Fi checked: Home No problems were found with this network.\n",
     "code": 0,
     "files": {
       "/home/owner/.local/": "755 dir",
@@ -40,8 +40,8 @@
     "step": "notify-safe-first"
   },
   {
-    "argv": "notify-send [-a] [Heimdall] [-u] [low] [-i] [network-wireless] [--] [Wi-Fi checked: Home] [Heimdall found nothing wrong with this network.]\n",
-    "calls": "notify-send -a Heimdall -u low -i network-wireless -- Wi-Fi checked: Home Heimdall found nothing wrong with this network.\n",
+    "argv": "notify-send [-a] [Heimdall] [-u] [low] [-i] [network-wireless] [--] [Wi-Fi checked: Home] [No problems were found with this network.]\n",
+    "calls": "notify-send -a Heimdall -u low -i network-wireless -- Wi-Fi checked: Home No problems were found with this network.\n",
     "code": 0,
     "files": {
       "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"8f1dbf2e0fbbd7b5\": \"safe\", \"last\": \"t3\", \"3a78695388b38b5c\": \"safe\"}"
@@ -56,8 +56,8 @@
     "step": "notify-safe-known"
   },
   {
-    "argv": "notify-send [-a] [Heimdall] [-u] [low] [-i] [network-wireless] [--] [Wi-Fi checked: Home] [Heimdall found nothing wrong with this network.]\n",
-    "calls": "notify-send -a Heimdall -u low -i network-wireless -- Wi-Fi checked: Home Heimdall found nothing wrong with this network.\n",
+    "argv": "notify-send [-a] [Heimdall] [-u] [low] [-i] [network-wireless] [--] [Wi-Fi checked: Home] [No problems were found with this network.]\n",
+    "calls": "notify-send -a Heimdall -u low -i network-wireless -- Wi-Fi checked: Home No problems were found with this network.\n",
     "code": 0,
     "files": {
       "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"3a78695388b38b5c\": \"safe\", \"last\": \"t3\"}"
@@ -143,8 +143,8 @@
     "step": "notify-guard-no-time"
   },
   {
-    "argv": "notify-send [-a] [Heimdall] [-u] [normal] [-i] [network-vpn] [--] [Wi-Fi: Cafe] [m]\nnotify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Wi-Fi is not safe: Cafe <free>] [well-known sites resolve to addresses outside their own networks: x secure connections are being intercepted third\nDisconnect, or turn on a VPN before you do anything else.]\n",
-    "calls": "notify-send -a Heimdall -u normal -i network-vpn -- Wi-Fi: Cafe m\nnotify-send -a Heimdall -u critical -i network-wireless-disconnected -- Wi-Fi is not safe: Cafe <free> well-known sites resolve to addresses outside their own networks: x secure connections are being intercepted third\nDisconnect, or turn on a VPN before you do anything else.\n",
+    "argv": "notify-send [-a] [Heimdall] [-u] [normal] [-i] [network-vpn] [--] [Wi-Fi: Cafe] [m]\nnotify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Wi-Fi isn't safe: Cafe <free>] [Well-known sites resolve to addresses outside their own networks: x. Secure connections are being intercepted. Third.\nDisconnect, or turn on a VPN before you do anything else.]\n",
+    "calls": "notify-send -a Heimdall -u normal -i network-vpn -- Wi-Fi: Cafe m\nnotify-send -a Heimdall -u critical -i network-wireless-disconnected -- Wi-Fi isn't safe: Cafe <free> Well-known sites resolve to addresses outside their own networks: x. Secure connections are being intercepted. Third.\nDisconnect, or turn on a VPN before you do anything else.\n",
     "code": 0,
     "files": {
       "/home/owner/.local/": "755 dir",
@@ -160,8 +160,8 @@
     "step": "notify-odd-ctrl"
   },
   {
-    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from \u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x] [\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x]\nnotify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on \u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x] [\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x two\nA VPN is a good idea here.]\n",
-    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from \u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x \u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\nnotify-send -a Heimdall -u normal -i network-wireless -- Be careful on \u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x \u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x two\nA VPN is a good idea here.\n",
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from \u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x] [\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x]\nnotify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on \u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x] [\u00c9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x. Two.\nIt's a good idea to use a VPN here.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from \u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x \u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\nnotify-send -a Heimdall -u normal -i network-wireless -- Be careful on \u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x \u00c9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x\u00e9x. Two.\nIt's a good idea to use a VPN here.\n",
     "code": 0,
     "files": {
       "/home/owner/.local/": "755 dir",
@@ -172,8 +172,8 @@
     "step": "notify-odd-long"
   },
   {
-    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from \ud83d\ude00 \u0301  ] [\ud83d\ude00 \u0301 \ufeff \ue000]\nnotify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on \ud83d\ude00 \u0301  ] [\ud83d\ude00 \u0301 \ufeff \ue000 two\nA VPN is a good idea here.]\n",
-    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from \ud83d\ude00 \u0301   \ud83d\ude00 \u0301 \ufeff \ue000\nnotify-send -a Heimdall -u normal -i network-wireless -- Be careful on \ud83d\ude00 \u0301   \ud83d\ude00 \u0301 \ufeff \ue000 two\nA VPN is a good idea here.\n",
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from \ud83d\ude00 \u0301  ] [\ud83d\ude00 \u0301 \ufeff \ue000]\nnotify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on \ud83d\ude00 \u0301  ] [\ud83d\ude00 \u0301 \ufeff \ue000. Two.\nIt's a good idea to use a VPN here.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from \ud83d\ude00 \u0301   \ud83d\ude00 \u0301 \ufeff \ue000\nnotify-send -a Heimdall -u normal -i network-wireless -- Be careful on \ud83d\ude00 \u0301   \ud83d\ude00 \u0301 \ufeff \ue000. Two.\nIt's a good idea to use a VPN here.\n",
     "code": 0,
     "files": {
       "/home/owner/.local/": "755 dir",
@@ -184,8 +184,8 @@
     "step": "notify-odd-emoji"
   },
   {
-    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from 12.5] [12.5]\nnotify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on 12.5] [12.5 two\nA VPN is a good idea here.]\n",
-    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from 12.5 12.5\nnotify-send -a Heimdall -u normal -i network-wireless -- Be careful on 12.5 12.5 two\nA VPN is a good idea here.\n",
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from 12.5] [12.5]\nnotify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on 12.5] [12.5. Two.\nIt's a good idea to use a VPN here.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from 12.5 12.5\nnotify-send -a Heimdall -u normal -i network-wireless -- Be careful on 12.5 12.5. Two.\nIt's a good idea to use a VPN here.\n",
     "code": 0,
     "files": {
       "/home/owner/.local/": "755 dir",
@@ -196,8 +196,8 @@
     "step": "notify-odd-number"
   },
   {
-    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from 123456789012345678901234567890] [123456789012345678901234567890]\nnotify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on 123456789012345678901234567890] [123456789012345678901234567890 two\nA VPN is a good idea here.]\n",
-    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from 123456789012345678901234567890 123456789012345678901234567890\nnotify-send -a Heimdall -u normal -i network-wireless -- Be careful on 123456789012345678901234567890 123456789012345678901234567890 two\nA VPN is a good idea here.\n",
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from 123456789012345678901234567890] [123456789012345678901234567890]\nnotify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on 123456789012345678901234567890] [123456789012345678901234567890. Two.\nIt's a good idea to use a VPN here.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from 123456789012345678901234567890 123456789012345678901234567890\nnotify-send -a Heimdall -u normal -i network-wireless -- Be careful on 123456789012345678901234567890 123456789012345678901234567890. Two.\nIt's a good idea to use a VPN here.\n",
     "code": 0,
     "files": {
       "/home/owner/.local/": "755 dir",
@@ -208,8 +208,8 @@
     "step": "notify-odd-bignum"
   },
   {
-    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from 1e+300] [1e+300]\nnotify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on 1e+300] [1e+300 two\nA VPN is a good idea here.]\n",
-    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from 1e+300 1e+300\nnotify-send -a Heimdall -u normal -i network-wireless -- Be careful on 1e+300 1e+300 two\nA VPN is a good idea here.\n",
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from 1e+300] [1e+300]\nnotify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on 1e+300] [1e+300. Two.\nIt's a good idea to use a VPN here.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from 1e+300 1e+300\nnotify-send -a Heimdall -u normal -i network-wireless -- Be careful on 1e+300 1e+300. Two.\nIt's a good idea to use a VPN here.\n",
     "code": 0,
     "files": {
       "/home/owner/.local/": "755 dir",
@@ -220,8 +220,8 @@
     "step": "notify-odd-float"
   },
   {
-    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from nan] [nan]\nnotify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on nan] [nan two\nA VPN is a good idea here.]\n",
-    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from nan nan\nnotify-send -a Heimdall -u normal -i network-wireless -- Be careful on nan nan two\nA VPN is a good idea here.\n",
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from nan] [nan]\nnotify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on nan] [Nan. Two.\nIt's a good idea to use a VPN here.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from nan nan\nnotify-send -a Heimdall -u normal -i network-wireless -- Be careful on nan Nan. Two.\nIt's a good idea to use a VPN here.\n",
     "code": 0,
     "files": {
       "/home/owner/.local/": "755 dir",
@@ -232,8 +232,8 @@
     "step": "notify-odd-nan"
   },
   {
-    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from ['a', 1, None, True, {'b': [1.5, -0.0]}]] [['a', 1, None, True, {'b': [1.5, -0.0]}]]\nnotify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on ['a', 1, None, True, {'b': [1.5, -0.0]}]] [['a', 1, None, True, {'b': [1.5, -0.0]}] two\nA VPN is a good idea here.]\n",
-    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from ['a', 1, None, True, {'b': [1.5, -0.0]}] ['a', 1, None, True, {'b': [1.5, -0.0]}]\nnotify-send -a Heimdall -u normal -i network-wireless -- Be careful on ['a', 1, None, True, {'b': [1.5, -0.0]}] ['a', 1, None, True, {'b': [1.5, -0.0]}] two\nA VPN is a good idea here.\n",
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from ['a', 1, None, True, {'b': [1.5, -0.0]}]] [['a', 1, None, True, {'b': [1.5, -0.0]}]]\nnotify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on ['a', 1, None, True, {'b': [1.5, -0.0]}]] [['a', 1, None, True, {'b': [1.5, -0.0]}]. Two.\nIt's a good idea to use a VPN here.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from ['a', 1, None, True, {'b': [1.5, -0.0]}] ['a', 1, None, True, {'b': [1.5, -0.0]}]\nnotify-send -a Heimdall -u normal -i network-wireless -- Be careful on ['a', 1, None, True, {'b': [1.5, -0.0]}] ['a', 1, None, True, {'b': [1.5, -0.0]}]. Two.\nIt's a good idea to use a VPN here.\n",
     "code": 0,
     "files": {
       "/home/owner/.local/": "755 dir",
@@ -244,8 +244,8 @@
     "step": "notify-odd-list"
   },
   {
-    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from {\"it's\": 'q\"', 'k': '\\x07\u00ff\u0100'}] [{\"it's\": 'q\"', 'k': '\\x07\u00ff\u0100'}]\nnotify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on {\"it's\": 'q\"', 'k': '\\x07\u00ff\u0100'}] [{\"it's\": 'q\"', 'k': '\\x07\u00ff\u0100'} two\nA VPN is a good idea here.]\n",
-    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from {\"it's\": 'q\"', 'k': '\\x07\u00ff\u0100'} {\"it's\": 'q\"', 'k': '\\x07\u00ff\u0100'}\nnotify-send -a Heimdall -u normal -i network-wireless -- Be careful on {\"it's\": 'q\"', 'k': '\\x07\u00ff\u0100'} {\"it's\": 'q\"', 'k': '\\x07\u00ff\u0100'} two\nA VPN is a good idea here.\n",
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from {\"it's\": 'q\"', 'k': '\\x07\u00ff\u0100'}] [{\"it's\": 'q\"', 'k': '\\x07\u00ff\u0100'}]\nnotify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on {\"it's\": 'q\"', 'k': '\\x07\u00ff\u0100'}] [{\"it's\": 'q\"', 'k': '\\x07\u00ff\u0100'}. Two.\nIt's a good idea to use a VPN here.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from {\"it's\": 'q\"', 'k': '\\x07\u00ff\u0100'} {\"it's\": 'q\"', 'k': '\\x07\u00ff\u0100'}\nnotify-send -a Heimdall -u normal -i network-wireless -- Be careful on {\"it's\": 'q\"', 'k': '\\x07\u00ff\u0100'} {\"it's\": 'q\"', 'k': '\\x07\u00ff\u0100'}. Two.\nIt's a good idea to use a VPN here.\n",
     "code": 0,
     "files": {
       "/home/owner/.local/": "755 dir",
@@ -256,8 +256,8 @@
     "step": "notify-odd-dict"
   },
   {
-    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from None] [None]\nnotify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on None] [None two\nA VPN is a good idea here.]\n",
-    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from None None\nnotify-send -a Heimdall -u normal -i network-wireless -- Be careful on None None two\nA VPN is a good idea here.\n",
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from None] [None]\nnotify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on None] [None. Two.\nIt's a good idea to use a VPN here.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from None None\nnotify-send -a Heimdall -u normal -i network-wireless -- Be careful on None None. Two.\nIt's a good idea to use a VPN here.\n",
     "code": 0,
     "files": {
       "/home/owner/.local/": "755 dir",
@@ -268,8 +268,8 @@
     "step": "notify-odd-null"
   },
   {
-    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from False] [False]\nnotify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on False] [False two\nA VPN is a good idea here.]\n",
-    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from False False\nnotify-send -a Heimdall -u normal -i network-wireless -- Be careful on False False two\nA VPN is a good idea here.\n",
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from False] [False]\nnotify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on False] [False. Two.\nIt's a good idea to use a VPN here.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from False False\nnotify-send -a Heimdall -u normal -i network-wireless -- Be careful on False False. Two.\nIt's a good idea to use a VPN here.\n",
     "code": 0,
     "files": {
       "/home/owner/.local/": "755 dir",
@@ -280,8 +280,8 @@
     "step": "notify-odd-false"
   },
   {
-    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from Wi-Fi] []\nnotify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on this network] [ two\nA VPN is a good idea here.]\n",
-    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from Wi-Fi \nnotify-send -a Heimdall -u normal -i network-wireless -- Be careful on this network  two\nA VPN is a good idea here.\n",
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from Wi-Fi] []\nnotify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on this network] [ Two.\nIt's a good idea to use a VPN here.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from Wi-Fi \nnotify-send -a Heimdall -u normal -i network-wireless -- Be careful on this network  Two.\nIt's a good idea to use a VPN here.\n",
     "code": 0,
     "files": {
       "/home/owner/.local/": "755 dir",
@@ -292,8 +292,8 @@
     "step": "notify-odd-empty"
   },
   {
-    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from --help] [--help]\nnotify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on --help] [--help two\nA VPN is a good idea here.]\n",
-    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from --help --help\nnotify-send -a Heimdall -u normal -i network-wireless -- Be careful on --help --help two\nA VPN is a good idea here.\n",
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from --help] [--help]\nnotify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on --help] [--help. Two.\nIt's a good idea to use a VPN here.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from --help --help\nnotify-send -a Heimdall -u normal -i network-wireless -- Be careful on --help --help. Two.\nIt's a good idea to use a VPN here.\n",
     "code": 0,
     "files": {
       "/home/owner/.local/": "755 dir",
@@ -316,8 +316,8 @@
     "step": "notify-long-message"
   },
   {
-    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Wi-Fi is not safe: s] [a b c\nDisconnect, or turn on a VPN before you do anything else.]\n",
-    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Wi-Fi is not safe: s a b c\nDisconnect, or turn on a VPN before you do anything else.\n",
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Wi-Fi isn't safe: s] [A. B. C.\nDisconnect, or turn on a VPN before you do anything else.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Wi-Fi isn't safe: s A. B. C.\nDisconnect, or turn on a VPN before you do anything else.\n",
     "code": 0,
     "files": {
       "/home/owner/.local/": "755 dir",
@@ -328,8 +328,8 @@
     "step": "notify-reasons-string"
   },
   {
-    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Wi-Fi is not safe: s] [r1 r2\nDisconnect, or turn on a VPN before you do anything else.]\n",
-    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Wi-Fi is not safe: s r1 r2\nDisconnect, or turn on a VPN before you do anything else.\n",
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Wi-Fi isn't safe: s] [R1. R2.\nDisconnect, or turn on a VPN before you do anything else.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Wi-Fi isn't safe: s R1. R2.\nDisconnect, or turn on a VPN before you do anything else.\n",
     "code": 0,
     "files": {
       "/home/owner/.local/": "755 dir",
@@ -358,8 +358,8 @@
     "step": "notify-time-true"
   },
   {
-    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Wi-Fi is not safe: s] [\nDisconnect, or turn on a VPN before you do anything else.]\n",
-    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Wi-Fi is not safe: s \nDisconnect, or turn on a VPN before you do anything else.\n",
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Wi-Fi isn't safe: s] [\nDisconnect, or turn on a VPN before you do anything else.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Wi-Fi isn't safe: s \nDisconnect, or turn on a VPN before you do anything else.\n",
     "code": 0,
     "files": {
       "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"last\": NaN, \"043a718774c572bd\": \"unsafe\"}"
@@ -391,8 +391,8 @@
     "step": "notify-bad-public-latin1"
   },
   {
-    "argv": "notify-send [-a] [Heimdall] [-u] [low] [-i] [network-wireless] [--] [Wi-Fi checked: x] [Heimdall found nothing wrong with this network.]\n",
-    "calls": "notify-send -a Heimdall -u low -i network-wireless -- Wi-Fi checked: x Heimdall found nothing wrong with this network.\n",
+    "argv": "notify-send [-a] [Heimdall] [-u] [low] [-i] [network-wireless] [--] [Wi-Fi checked: x] [No problems were found with this network.]\n",
+    "calls": "notify-send -a Heimdall -u low -i network-wireless -- Wi-Fi checked: x No problems were found with this network.\n",
     "code": 0,
     "files": {
       "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"time\": \"b\", \"ssid\": \"x\", \"verdict\": \"safe\", \"guard\": \"b\", \"2d711642b726b044\": \"safe\", \"last\": \"b\"}"
@@ -411,8 +411,8 @@
     "step": "notify-bad-public-deep"
   },
   {
-    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Wi-Fi is not safe: x] [\nDisconnect, or turn on a VPN before you do anything else.]\n",
-    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Wi-Fi is not safe: x \nDisconnect, or turn on a VPN before you do anything else.\n",
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Wi-Fi isn't safe: x] [\nDisconnect, or turn on a VPN before you do anything else.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Wi-Fi isn't safe: x \nDisconnect, or turn on a VPN before you do anything else.\n",
     "code": 0,
     "files": {
       "/home/owner/.local/state/heimdall/wifi-notified.json": "644 {\"2d711642b726b044\": \"unsafe\", \"last\": \"t\"}"
@@ -424,8 +424,8 @@
     "step": "notify-public-folder"
   },
   {
-    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Wi-Fi is not safe: Cafe <free>] [well-known sites resolve to addresses outside their own networks: x secure connections are being intercepted third\nDisconnect, or turn on a VPN before you do anything else.]\n",
-    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Wi-Fi is not safe: Cafe <free> well-known sites resolve to addresses outside their own networks: x secure connections are being intercepted third\nDisconnect, or turn on a VPN before you do anything else.\n",
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Wi-Fi isn't safe: Cafe <free>] [Well-known sites resolve to addresses outside their own networks: x. Secure connections are being intercepted. Third.\nDisconnect, or turn on a VPN before you do anything else.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Wi-Fi isn't safe: Cafe <free> Well-known sites resolve to addresses outside their own networks: x. Secure connections are being intercepted. Third.\nDisconnect, or turn on a VPN before you do anything else.\n",
     "code": 0,
     "files": {
       "/home/owner/xdg/": "755 dir",
@@ -435,8 +435,8 @@
     "step": "notify-xdg"
   },
   {
-    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Wi-Fi is not safe: Cafe <free>] [well-known sites resolve to addresses outside their own networks: x secure connections are being intercepted third\nDisconnect, or turn on a VPN before you do anything else.]\n",
-    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Wi-Fi is not safe: Cafe <free> well-known sites resolve to addresses outside their own networks: x secure connections are being intercepted third\nDisconnect, or turn on a VPN before you do anything else.\n",
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Wi-Fi isn't safe: Cafe <free>] [Well-known sites resolve to addresses outside their own networks: x. Secure connections are being intercepted. Third.\nDisconnect, or turn on a VPN before you do anything else.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Wi-Fi isn't safe: Cafe <free> Well-known sites resolve to addresses outside their own networks: x. Secure connections are being intercepted. Third.\nDisconnect, or turn on a VPN before you do anything else.\n",
     "code": 0,
     "files": {
       "/home/owner/.local/": "755 dir",
@@ -447,8 +447,8 @@
     "step": "notify-xdg-empty"
   },
   {
-    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Wi-Fi is not safe: Cafe <free>] [well-known sites resolve to addresses outside their own networks: x secure connections are being intercepted third\nDisconnect, or turn on a VPN before you do anything else.]\n",
-    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Wi-Fi is not safe: Cafe <free> well-known sites resolve to addresses outside their own networks: x secure connections are being intercepted third\nDisconnect, or turn on a VPN before you do anything else.\n",
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Wi-Fi isn't safe: Cafe <free>] [Well-known sites resolve to addresses outside their own networks: x. Secure connections are being intercepted. Third.\nDisconnect, or turn on a VPN before you do anything else.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Wi-Fi isn't safe: Cafe <free> Well-known sites resolve to addresses outside their own networks: x. Secure connections are being intercepted. Third.\nDisconnect, or turn on a VPN before you do anything else.\n",
     "code": 0,
     "files": {
       "/home/owner/.local/": "755 dir",
@@ -471,8 +471,8 @@
     "step": "notify-no-notify-send"
   },
   {
-    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from Wi-Fi] []\nnotify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Wi-Fi is not safe: Cafe <free>] [well-known sites resolve to addresses outside their own networks: x secure connections are being intercepted third\nDisconnect, or turn on a VPN before you do anything else.]\n",
-    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from Wi-Fi \nnotify-send -a Heimdall -u critical -i network-wireless-disconnected -- Wi-Fi is not safe: Cafe <free> well-known sites resolve to addresses outside their own networks: x secure connections are being intercepted third\nDisconnect, or turn on a VPN before you do anything else.\n",
+    "argv": "notify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Disconnected from Wi-Fi] []\nnotify-send [-a] [Heimdall] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Wi-Fi isn't safe: Cafe <free>] [Well-known sites resolve to addresses outside their own networks: x. Secure connections are being intercepted. Third.\nDisconnect, or turn on a VPN before you do anything else.]\n",
+    "calls": "notify-send -a Heimdall -u critical -i network-wireless-disconnected -- Disconnected from Wi-Fi \nnotify-send -a Heimdall -u critical -i network-wireless-disconnected -- Wi-Fi isn't safe: Cafe <free> Well-known sites resolve to addresses outside their own networks: x. Secure connections are being intercepted. Third.\nDisconnect, or turn on a VPN before you do anything else.\n",
     "code": 1,
     "stderr": "oops\noops\nheimdall-wifi-notify: RuntimeError: notify-send could not show it (exit 3)\n",
     "stdout": "shown\nshown\n",

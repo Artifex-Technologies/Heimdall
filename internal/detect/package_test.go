@@ -19,7 +19,7 @@ func TestPackageMalwareIsCritical(t *testing.T) {
 		}
 		if tc.want == 1 {
 			s := got[0].Summary
-			if got[0].Severity != SeverityCritical || !strings.HasPrefix(s, "/opt/evil/bin/evil, installed by package evil 1.0-1, is known to ClamAV as Eicar-Signature") || !strings.Contains(s, "sudo pacman -Rns evil") {
+			if got[0].Severity != SeverityCritical || !strings.HasPrefix(s, "ClamAV detects /opt/evil/bin/evil, from package evil 1.0-1, as malware (Eicar-Signature)") || !strings.Contains(s, "sudo pacman -Rns evil") {
 				t.Errorf("%+v", got[0])
 			}
 		}

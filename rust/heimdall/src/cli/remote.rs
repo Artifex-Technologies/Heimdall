@@ -68,15 +68,15 @@ fn run(args: &[String], path: &str) -> i32 {
         return 2;
     }
     if !rustix::process::geteuid().is_root() {
-        eprintln!("heimdalld remote: approving needs root (sudo)");
+        eprintln!("heimdalld remote: this needs an administrator (use sudo)");
         return 1;
     }
     let Some(p) = c.providers.iter().rev().find(|p| p.id == args[1]) else {
-        eprintln!("heimdalld remote: no such tool (heimdalld remote list)");
+        eprintln!("heimdalld remote: Heimdall doesn't know that tool (heimdalld remote list)");
         return 2;
     };
     if args[0] == "approve" && p.kind == "c2" {
-        eprintln!("heimdalld remote: {} is a command-and-control implant and can never be approved", p.name);
+        eprintln!("heimdalld remote: {} is malware that lets an attacker control a computer, so it can never be approved", p.name);
         return 2;
     }
     match set_approved(path, &p.id, args[0] == "approve") {

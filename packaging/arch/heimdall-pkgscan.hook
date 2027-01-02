@@ -8,7 +8,7 @@ Type = Package
 Target = *
 
 [Action]
-Description = Queueing the packages for Heimdall's ClamAV scan (it runs afterwards, at idle priority)...
+Description = Queuing the packages for Heimdall's ClamAV scan (it runs later, at idle priority)...
 When = PostTransaction
 Exec = /usr/bin/heimdalld pkgscan queue
 NeedsTargets

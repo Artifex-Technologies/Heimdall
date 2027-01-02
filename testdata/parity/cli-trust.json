@@ -210,31 +210,31 @@
   {
    "in": "WATCH",
    "mode": "",
-   "error": "unknown trust mode \"WATCH\" (off, watch or enforce)",
+   "error": "unknown trust mode \"WATCH\" (off, watch, or enforce)",
    "file": ""
   },
   {
    "in": "",
    "mode": "",
-   "error": "unknown trust mode \"\" (off, watch or enforce)",
+   "error": "unknown trust mode \"\" (off, watch, or enforce)",
    "file": ""
   },
   {
    "in": "on",
    "mode": "",
-   "error": "unknown trust mode \"on\" (off, watch or enforce)",
+   "error": "unknown trust mode \"on\" (off, watch, or enforce)",
    "file": ""
   },
   {
    "in": "watch enforce",
    "mode": "",
-   "error": "unknown trust mode \"watch enforce\" (off, watch or enforce)",
+   "error": "unknown trust mode \"watch enforce\" (off, watch, or enforce)",
    "file": ""
   },
   {
    "in": "\"x\"\u0001é",
    "mode": "",
-   "error": "unknown trust mode \"\\\"x\\\"\\x01é\" (off, watch or enforce)",
+   "error": "unknown trust mode \"\\\"x\\\"\\x01é\" (off, watch, or enforce)",
    "file": ""
   }
  ],

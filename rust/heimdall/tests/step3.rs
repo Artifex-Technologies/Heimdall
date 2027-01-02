@@ -505,7 +505,7 @@ fn an_account_asks_for_a_release_through_the_api() {
     let own = "only release_if_proven can be asked for here: analyze, take_limbo and sarina are Heimdall's own\n";
     for (method, uid, body, status, says) in [
         ("GET", 4242, String::new(), 405, "method not allowed, use POST\n"),
-        ("POST", 4244, release(1), 403, "forbidden: this account may not use Heimdall's API (api_users, api_groups)\n"),
+        ("POST", 4244, release(1), 403, "forbidden: this account isn't allowed to use Heimdall's API (api_users, api_groups)\n"),
         ("POST", 4242, "{}".into(), 400, "release_if_proven: the held file's 64-character SHA-256 (GET /v1/quarantine)\n"),
         (
             "POST",
@@ -539,11 +539,11 @@ fn an_account_asks_for_a_release_through_the_api() {
     for uid in [4242, 4243] {
         (2..=10).for_each(|n| assert_eq!(ask(&a, "POST", uid, &release(n)).status, 200));
         let r = ask(&a, "POST", uid, &release(11));
-        assert_eq!((r.status, r.body.as_str()), (429, "10 requests of this account wait already: ask again when they are done\n"));
+        assert_eq!((r.status, r.body.as_str()), (429, "this account already has 10 requests waiting. Try again when they're finished\n"));
         assert_eq!(ask(&a, "POST", uid, &release(10)).status, 200);
     }
     let r = ask(&a, "POST", 0, &release(1));
-    assert_eq!((r.status, r.body.as_str()), (503, "20 requests wait already: ask again when they are done\n"));
+    assert_eq!((r.status, r.body.as_str()), (503, "20 requests are already waiting. Try again when they're finished\n"));
     assert_eq!(waits(), 20);
     // what cannot be written is said, not swallowed
     std::fs::write(dir.join("file"), "").unwrap();

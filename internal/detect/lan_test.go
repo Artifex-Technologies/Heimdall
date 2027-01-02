@@ -25,7 +25,7 @@ func TestWifiInboundIsListedOncePerDeviceAndHour(t *testing.T) {
 		{"192.0.2.23", "TCP", "445", "", 0, "a connection to Windows file sharing (port 445)"},
 		{"192.0.2.23", "UDP", "137", "", time.Minute, ""}, // the same device within the hour
 		{"192.0.2.24", "ICMP", "", "8", 2 * time.Minute, "a ping"},
-		{"2001:db8::25", "UDP", "137", "", 3 * time.Minute, "a NetBIOS question for this computer's name (port 137)"},
+		{"2001:db8::25", "UDP", "137", "", 3 * time.Minute, "a NetBIOS question for your computer's name (port 137)"},
 		{"192.0.2.23", "TCP", "22", "", 61 * time.Minute, "a connection to SSH (port 22)"},
 		{"192.0.2.26", "TCP", "8080", "", 62 * time.Minute, "a connection to port 8080 (TCP)"},
 		{"", "TCP", "22", "", 63 * time.Minute, ""},
@@ -52,7 +52,7 @@ func TestWifiInboundIsListedOncePerDeviceAndHour(t *testing.T) {
 	for i, f := range all {
 		if f.Severity == SeverityWarning {
 			warnings++
-			if i != sweepDevices-1 || !strings.Contains(f.Summary, "6 devices on Wi-Fi tried to reach this computer within 10 minutes") || !strings.Contains(f.Summary, "192.0.2.35") {
+			if i != sweepDevices-1 || !strings.Contains(f.Summary, "6 devices on Wi-Fi tried to reach your computer within 10 minutes") || !strings.Contains(f.Summary, "192.0.2.35") {
 				t.Errorf("the sweep warning: %d %+v", i, f)
 			}
 		}
@@ -89,7 +89,7 @@ func TestWifiInboundFromTheRouterIsInfo(t *testing.T) {
 	ev := inboundEvent("192.168.0.1", "ICMP", "", "8", t0)
 	ev.Fields["router"] = "true"
 	got := d.Inspect(ev)
-	if len(got) != 1 || got[0].Severity != SeverityInfo || !strings.Contains(got[0].Summary, "the router of this Wi-Fi network (192.168.0.1)") {
+	if len(got) != 1 || got[0].Severity != SeverityInfo || !strings.Contains(got[0].Summary, "The router of this Wi-Fi network (192.168.0.1)") {
 		t.Fatalf("%+v", got)
 	}
 	// five more devices at once: with the router that would be six, but the router does not count toward a sweep
@@ -107,7 +107,7 @@ func TestWifiInboundPingWording(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	got = NewLANDetector().Inspect(inboundEvent("192.0.2.24", "TCP", "22", "", time.Now()))
-	if len(got) != 1 || !strings.Contains(got[0].Summary, "The firewall drops it unless a rule allows it") {
+	if len(got) != 1 || !strings.Contains(got[0].Summary, "The firewall blocks it unless a rule allows it") {
 		t.Fatalf("%+v", got)
 	}
 }

@@ -134,8 +134,8 @@ fn the_file_watch_judges_behaviour_files_against_the_signed_list() {
     assert_eq!(
         got,
         [
-            format!("critical {ok}: changed without approval (its content differs from the signed version); it decides how an AI agent behaves firm=true"),
-            format!("critical {planted}: new file without approval (it is not on the signed list); it decides how an AI agent behaves firm=true"),
+            format!("critical {ok}: changed without approval (its content is different from the signed version). It decides how an AI agent behaves firm=true"),
+            format!("critical {planted}: new file without approval (it isn't on the signed list). It decides how an AI agent behaves firm=true"),
         ],
         "{got:?}"
     );
@@ -146,9 +146,8 @@ fn the_file_watch_judges_behaviour_files_against_the_signed_list() {
     let got = look(&mut w);
     assert_eq!(got.len(), 1);
     assert!(
-        got[0].contains(
-            "without approval (the signed list cannot be checked: the signed list of approved files does not match its signature"
-        ),
+        got[0]
+            .contains("without approval (the signed list can't be checked: the signed list of approved files doesn't match its signature"),
         "{got:?}"
     );
     let _ = std::fs::remove_dir_all(&base);

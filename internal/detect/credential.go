@@ -125,7 +125,7 @@ func (d *CredentialDetector) Inspect(e Event) []Finding {
 			return []Finding{{
 				DetectorID: d.ID(),
 				Severity:   SeverityCritical,
-				Summary:    "text contains what looks like a credential or secret",
+				Summary:    "Some text contains what looks like a password or key",
 				Event:      e,
 			}}
 		}

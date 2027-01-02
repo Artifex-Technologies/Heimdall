@@ -198,9 +198,9 @@ fn gate(seen: &mut Dict) -> PyResult<bool> {
         return Ok(false);
     }
     let (urgency, title) = if h.get("in").is_some_and(|v| py::eq(v, &py::s("memory"))) {
-        ("normal", "The disk could not be written before the sign-in")
+        ("normal", "Couldn't write to the disk before sign-in")
     } else {
-        ("critical", "Networks could connect before the sign-in")
+        ("critical", "Networks could connect before sign-in")
     };
     let msg = py::prefix(&py::str_of(h.get("message").unwrap_or(&py::s(""))), 300);
     notify_send(&py::argv(&["-u", urgency, "-i", "dialog-warning", "--", title, &msg]))?;
@@ -249,7 +249,7 @@ fn notice(r: &Dict, seen: &Dict) -> PyResult<Notice> {
     let key = crate::cli::wifitools::sha16(&ssid);
     let verdict = r.get("verdict").cloned().unwrap_or(Val::None);
     let reasons: Vec<String> = r.get("reasons").cloned().unwrap_or(Val::List(Vec::new())).iter()?.iter().map(py::str_of).collect();
-    let reasons = reasons[..reasons.len().min(3)].join(" ");
+    let reasons = reasons[..reasons.len().min(3)].iter().map(|r| crate::explain::sentence(r)).collect::<Vec<_>>().join(" ");
     let is = |w: &str| py::eq(&verdict, &py::s(w));
     // "--" in each: the network's name is chosen by whoever runs the access point; it must never be read as an option
     let args = if is("unsafe") {
@@ -259,7 +259,7 @@ fn notice(r: &Dict, seen: &Dict) -> PyResult<Notice> {
             "-i",
             "network-wireless-disconnected",
             "--",
-            &format!("Wi-Fi is not safe: {ssid}"),
+            &format!("Wi-Fi isn't safe: {ssid}"),
             &format!("{reasons}\nDisconnect, or turn on a VPN before you do anything else."),
         ]))
     } else if is("caution") {
@@ -270,7 +270,7 @@ fn notice(r: &Dict, seen: &Dict) -> PyResult<Notice> {
             "network-wireless",
             "--",
             &format!("Be careful on {ssid}"),
-            &format!("{reasons}\nA VPN is a good idea here."),
+            &format!("{reasons}\nIt's a good idea to use a VPN here."),
         ]))
     } else if is("safe") && !seen.get(&key).is_some_and(Val::truthy) {
         Some(py::argv(&[
@@ -280,12 +280,12 @@ fn notice(r: &Dict, seen: &Dict) -> PyResult<Notice> {
             "network-wireless",
             "--",
             &format!("Wi-Fi checked: {ssid}"),
-            "Heimdall found nothing wrong with this network.",
+            "No problems were found with this network.",
         ]))
     } else if is("protected") && !seen.get(&key).is_some_and(Val::truthy) {
         // other devices can see this computer, and the protections in force cover it: said once, quietly, with what is still visible
         let body = py::printable_prefix(&py::str_of(r.get("exposure").unwrap_or(&py::s(""))), 400);
-        let body = if body.is_empty() { "Other devices can see this computer here, and Heimdall's protections cover it." } else { &body };
+        let body = if body.is_empty() { "Other devices can see your computer here, but its protections are on." } else { &body };
         Some(py::argv(&["-u", "low", "-i", "network-wireless", "--", &format!("Wi-Fi protected: {ssid}"), body]))
     } else {
         None
@@ -511,5 +511,21 @@ pub fn main(args: &[String]) -> i32 {
     match res {
         Ok(()) => 0,
         Err(e) => py::traceback("heimdall-wifi-notify", &e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_reason_is_a_sentence() {
+        let mut r = Dict::default();
+        r.set("ssid", py::s("Cafe"));
+        r.set("verdict", py::s("unsafe"));
+        r.set("reasons", Val::List(vec![py::s("the network has no password"), py::s("this is the second one.")]));
+        let Ok(n) = notice(&r, &Dict::default()) else { panic!("no notice") };
+        let body = n.args.as_deref().and_then(<[String]>::last).cloned().unwrap_or_default();
+        assert_eq!(body.lines().next(), Some("The network has no password. This is the second one."));
     }
 }

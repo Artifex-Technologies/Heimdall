@@ -34,7 +34,7 @@ func cmdTrust(args []string) int {
 	}
 	needRoot := func() bool {
 		if os.Geteuid() != 0 && os.Getenv("HEIMDALL_TRUST_DIR") == "" {
-			fmt.Fprintln(os.Stderr, "heimdalld trust: this needs root (sudo): only root holds the signing key")
+			fmt.Fprintln(os.Stderr, "heimdalld trust: this needs an administrator (use sudo): only root holds the signing key")
 			return false
 		}
 		return true
@@ -67,16 +67,16 @@ func cmdTrust(args []string) int {
 			}
 		}
 		if created {
-			fmt.Println("made the signing key; trust is off until you choose: heimdalld trust mode watch")
+			fmt.Println("made the signing key. Trust is off until you turn it on: heimdalld trust mode watch")
 		} else {
-			fmt.Println("the signing key exists already (kept)")
+			fmt.Println("the signing key already exists (kept)")
 		}
 		return 0
 	case "status":
 		m, err := st.Load()
 		fmt.Printf("mode: %s\n", st.Mode())
 		if err != nil {
-			fmt.Printf("signed list: cannot be checked (%v)\n", err)
+			fmt.Printf("signed list: can't be checked (%v)\n", err)
 		} else {
 			fmt.Printf("signed list: %d file(s), signed %s\n", len(m.Files), m.SignedAt.Local().Format("2006-01-02 15:04"))
 		}
@@ -104,7 +104,7 @@ func cmdTrust(args []string) int {
 		}
 		if m != trust.Off {
 			if _, err := st.Load(); err != nil {
-				fmt.Fprintln(os.Stderr, "heimdalld trust: the signed list cannot be checked; run heimdalld trust init first:", err)
+				fmt.Fprintln(os.Stderr, "heimdalld trust: the signed list can't be checked. Run heimdalld trust init first:", err)
 				return 1
 			}
 		}
@@ -166,7 +166,7 @@ func cmdTrust(args []string) int {
 				return 1
 			}
 			if len(back) == 0 {
-				fmt.Println("every signed file is as approved")
+				fmt.Println("every signed file is as you approved it")
 			}
 		}
 		return 0
@@ -258,7 +258,7 @@ func cmdTrust(args []string) int {
 			fmt.Fprintln(os.Stderr, "heimdalld trust:", err)
 			return 1
 		}
-		fmt.Println("watch list updated; heimdalld picks it up when it restarts")
+		fmt.Println("the watch list was updated. heimdalld uses it after it restarts")
 		return 0
 	}
 	trustUsage()
@@ -277,16 +277,16 @@ func without(list []string, x string) []string {
 
 func trustUsage() {
 	fmt.Fprint(os.Stderr, strings.TrimLeft(`
-heimdalld trust: the signed list of files that decide how the AI agents behave (see docs/TRUST.md)
-  heimdalld trust init [--user NAME]     make the signing key (root) and the default watch list for that user's Sarina files
-  heimdalld trust status                 mode, how many files are signed, what is watched
-  heimdalld trust mode off|watch|enforce off: nothing changes; watch: an unsigned change is a critical alert, a signed one quiet;
-                                         enforce: Sarina also refuses an unsigned file (root)
-  heimdalld trust sign PATH...           approve the current content of files or folders (root)
-  heimdalld trust sign --watched         approve everything watched, as it is now (the starting point) (root)
-  heimdalld trust forget PATH...         take files off the list, e.g. after deleting them (root)
-  heimdalld trust restore [PATH...]      put back the approved content of changed or deleted signed files (root)
-  heimdalld trust verify [PATH...]       is each file as approved? (exit 1 when not)
-  heimdalld trust watch add|remove PATH... change what is watched (root)
+heimdalld trust: the signed list of files that decide how AI agents behave (see docs/TRUST.md)
+  heimdalld trust init [--user NAME]     make the signing key and the default watch list for that user's Sarina files (sudo)
+  heimdalld trust status                 the mode, how many files are signed, and what's watched
+  heimdalld trust mode off|watch|enforce off: nothing changes; watch: an unsigned change is a critical alert, a signed one is quiet;
+                                         enforce: Sarina also refuses an unsigned file (sudo)
+  heimdalld trust sign PATH...           approve the current content of files or folders (sudo)
+  heimdalld trust sign --watched         approve everything that's watched, as it is now (the starting point) (sudo)
+  heimdalld trust forget PATH...         take files off the list, for example after you deleted them (sudo)
+  heimdalld trust restore [PATH...]      put back the approved content of changed or deleted signed files (sudo)
+  heimdalld trust verify [PATH...]       is each file as you approved it? (exit 1 if not)
+  heimdalld trust watch add|remove PATH... change what's watched (sudo)
 `, "\n"))
 }

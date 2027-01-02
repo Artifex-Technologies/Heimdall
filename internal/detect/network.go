@@ -21,7 +21,7 @@ func (d *NetworkExposureDetector) Inspect(e Event) []Finding {
 			DetectorID: d.ID(),
 			Severity:   SeverityCritical,
 			Summary: fmt.Sprintf(
-				"port %s is listening on %s, not loopback -- violates the ecosystem's loopback-only rule",
+				"Port %s is listening on %s, but it should only be reachable from your computer itself",
 				e.Fields["port"], e.Fields["address"],
 			),
 			Event: e,
@@ -31,7 +31,7 @@ func (d *NetworkExposureDetector) Inspect(e Event) []Finding {
 			DetectorID: d.ID(),
 			Severity:   SeverityCritical,
 			Summary: fmt.Sprintf(
-				"port %s has a connection from %s:%s, not loopback",
+				"Port %s has a connection from %s:%s, and it should only be reachable from your computer itself",
 				e.Fields["local_port"], e.Fields["remote_addr"], e.Fields["remote_port"],
 			),
 			Event: e,

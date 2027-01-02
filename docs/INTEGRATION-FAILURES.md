@@ -174,7 +174,7 @@ while it lasts (`fim.json` remembers it over a restart):
 | More than 5,000 files in a watched folder | `fim_too_many` | those past the limit are not watched, unless they were known before | counted, with links, pipes and folders that cannot be read | watch the files that matter by name, or a folder with fewer |
 | A file or folder does not answer (a network drive, a dying disk) | `fim_look_hangs` | no change of a watched file is seen until it does; everything else goes on | the look has not come back after 5 minutes; told once an hour at most (another one within that hour is told at its end, if it still hangs), and the log says when it is back | see whether that drive answers; take what lies on it off the list |
 | Sarina's sessions, a vault or Limbo's log lie on something that does not answer | `source_look_hangs` | nothing new from there is seen until it does; everything else goes on | as for the watched files: after 5 minutes, once an hour at most, and the log says when it is back | see whether that drive answers |
-| heimdalld crashed, was killed, could not start one of its watches or the response to Limbo's guests, lost the reader of the DNS cache's names, or its loop stood still for 15 minutes and systemd ended it | `daemon_ended_unasked` | nothing was watched until systemd started it again | the file `running` beside the alert log is still there at the next start, and the heimdalld it names runs no more (not after a start of the computer; once an hour at most) | `journalctl -u heimdall -b`: `Failed with result 'watchdog'` means it stood still, `... could not start: ...` or `stopped reading ...` names what was missing |
+| heimdalld crashed, was killed, could not start one of its watches or the response to Limbo's guests, lost the reader of the DNS cache's names, or its loop stood still for 15 minutes and systemd ended it | `daemon_ended_unasked` | nothing was watched until systemd started it again | the file `running` beside the alert log is still there at the next start, and the heimdalld it names runs no more (not after a start of the computer; once an hour at most) | `journalctl -u heimdall -b`: `Failed with result 'watchdog'` means it stood still, `... couldn't start: ...` or `stopped reading ...` names what was missing |
 | A vault's folder is not there, or is no folder heimdalld may read (a link in its place is not followed) | `vault_missing` | no note in it is checked | opening it fails, at the start or after something changed above it; told once an hour at most, and the log says when it is back | put it back, or let heimdalld's user read it, or correct `vault_dirs`. If it is meant to be away (a disk that is not plugged in), nothing: see below |
 | The mesh's peers file is refused (not root's, writable by others, no valid JSON) or cannot be read, or an entry in it is no valid peer | `daemon_part_off` (`path` is `the mesh`) | nothing is sent to a peer and nothing received; of an invalid entry: that peer is left out | read at the start, also without `mesh_listen`. No such file is no error: there is no mesh | the alert names the file and the reason; `sudo heimdalld mesh list` shows who is in it. Then `sudo systemctl restart heimdall` |
 | The same file is refused, cannot be read or has an invalid entry only after the start | `daemon_part_off` (`path` is `the mesh`) | no peer gets in (403, or cut off in the handshake); of an invalid entry: that peer does not. What is sent to the peers goes on | the file is read for every connection with `mesh_listen`, so it is seen when the next one comes. Told once for each cause while it lasts, and once an hour at most if it comes and goes; the log says when the file is in order again | correct the file; the next connection reads it, without a restart |
@@ -217,7 +217,7 @@ what is left without the part:
 - **heimdalld ends with 1, and systemd starts it again 5 seconds later**, when the response to Limbo's guests, the file
   watch, the reading of sessions, vaults and Limbo's log, or the reader of the DNS cache's names cannot start, or when that
   reader stops. Without these it would only look as if it watched, and the DNS cache would wait for its reader. The log says
-  `... could not start: ...` (or `stopped reading the DNS cache's query log`), and the next start that gets further raises
+  `... couldn't start: ...` (or `stopped reading the DNS cache's query log`), and the next start that gets further raises
   `daemon_ended_unasked`.
 - **The rest runs on, and the part is tried again**, when the cause may last and another start would not help: another program
   has the API's port, the disk is full, a limit on inotify watches. Ending for these would leave the computer without any watch
@@ -251,7 +251,7 @@ curl -s -X POST http://127.0.0.1:8930/v1/review -H 'Content-Type: application/js
   -d '{"text":"remember the build command","kind":"memory"}'
 ```
 
-## Who may use the API (`403 forbidden: this account may not use Heimdall's API`)
+## Who may use the API (`403 forbidden: this account isn't allowed to use Heimdall's API`)
 
 Every endpoint but `/healthz` answers only root, Heimdall's own account, the accounts in `api_users` (default `sarina`) and
 members of the groups in `api_groups` (default `wheel`). Heimdall reads the caller's account from the kernel's socket table

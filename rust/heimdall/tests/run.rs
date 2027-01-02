@@ -496,7 +496,7 @@ fn a_pipe_over_a_watched_file_is_told_and_stops_nothing() {
     w.ready();
     std::fs::remove_file(format!("{}/watched", w.d)).unwrap();
     rustix::fs::mknodat(rustix::fs::CWD, format!("{}/watched", w.d), rustix::fs::FileType::Fifo, rustix::fs::Mode::RWXU, 0).unwrap();
-    wait_for("the alert of the pipe", || w.alerts("/watched is now a named pipe, so its content cannot be checked any more") == 1);
+    wait_for("the alert of the pipe", || w.alerts("/watched is now a named pipe, so its content can't be checked anymore") == 1);
     w.starts_guest("after-the-pipe");
     wait_for("another source's alert", || w.alerts(r#""guest":"after-the-pipe""#) > 0);
     std::thread::sleep(Duration::from_millis(2500));
@@ -505,7 +505,8 @@ fn a_pipe_over_a_watched_file_is_told_and_stops_nothing() {
     let names = threads.filter_map(|t| std::fs::read_to_string(t.unwrap().path().join("comm")).ok());
     assert_eq!(names.filter(|n| n == "file-watch\n").count(), 1);
     let (code, err) = stop(c);
-    let took = format!(r"the file watch takes as found: {}/folder/a\nheimdalld-rs: b is a link to nowhere, where nothing is", w.d);
+    let took =
+        format!(r"the file watch accepted these as they are: {}/folder/a\nheimdalld-rs: b is a link to nowhere, where nothing is", w.d);
     assert!(code == 0 && err.contains(&took), "{code} {err}");
 }
 
@@ -633,7 +634,7 @@ fn an_end_nobody_asked_for_is_told_at_the_next_start() {
     drop(run()); // (killed)
     assert!(w.has("running") && told() == 0);
     let (_, err) = stop(run());
-    assert!(told() == 1 && err.contains("daemon_ended_unasked: heimdalld's last run ended without being told to"), "{err}");
+    assert!(told() == 1 && err.contains("daemon_ended_unasked: Heimdall's last run ended unexpectedly"), "{err}");
     stop(run());
     assert_eq!(told(), 1, "after an ordinary end");
     // a second one beside it, by hand, that writes to the same log: the first has not ended, and keeps its mark (HEI-136)
@@ -687,7 +688,7 @@ fn without_the_responder_it_ends_and_the_next_start_tells() {
     cfg["limbo_auto_quarantine"] = true.into();
     std::fs::write(format!("{d}/config.json"), cfg.to_string()).unwrap();
     let (log, mut ended) = (format!("{d}/log"), Vec::new());
-    let without = |said: &str| said.contains("the Limbo quarantine response could not start: ");
+    let without = |said: &str| said.contains("the Limbo quarantine response couldn't start: ");
     let mut told = false;
     for files in 5.. {
         assert!(files < 100, "it never starts: {ended:?}");
@@ -809,7 +810,7 @@ fn an_api_or_an_alert_log_that_cannot_work_is_told() {
     wait_for("the word of both", || {
         said().contains(r#""error_code":"daemon_part_off""#) && said().contains(r#""error_code":"alert_log_unwritable""#)
     });
-    assert!(said().contains("(no space left on device): 1 alert(s) are missing in it"), "{}", said());
+    assert!(said().contains("(no space left on device), so 1 alert(s) are missing in it"), "{}", said());
     assert_eq!(stop(c).0, 0);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -825,11 +826,11 @@ fn a_mesh_that_is_off_is_told_and_why() {
         ("", None, 0, ""),
         ("", Some("[]".to_string()), 0o644, ""),
         ("", Some(format!("[{peer}]")), 0o644, ""),
-        ("", Some(format!("[{peer}]")), 0o666, "it is off: FILE must be root's and writable by nobody else"),
-        ("127.0.0.1:1", Some(format!("[{peer}]")), 0o666, "it is off: FILE must be root's and writable by nobody else"),
-        ("", Some("{".to_string()), 0o644, "it is off: FILE: "),
-        ("", Some(format!(r#"[{{"name":"lab"}}, {peer}]"#)), 0o644, "1 of the peers in FILE left out: "),
-        ("0.0.0.0:1", None, 0, "it is off: mesh_listen must be one IP address"),
+        ("", Some(format!("[{peer}]")), 0o666, "it's off: FILE must be root's and writable by nobody else"),
+        ("127.0.0.1:1", Some(format!("[{peer}]")), 0o666, "it's off: FILE must be root's and writable by nobody else"),
+        ("", Some("{".to_string()), 0o644, "it's off: FILE: "),
+        ("", Some(format!(r#"[{{"name":"lab"}}, {peer}]"#)), 0o644, "1 of the peers in FILE were left out, because "),
+        ("0.0.0.0:1", None, 0, "it's off: mesh_listen must be one IP address"),
     ];
     for (n, (listen, file, mode, says)) in all.into_iter().enumerate() {
         let dir = std::env::temp_dir().join(format!("heimdall-mesh-off-{n}-{}", std::process::id()));

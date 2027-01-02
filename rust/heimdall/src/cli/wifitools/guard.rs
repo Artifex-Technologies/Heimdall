@@ -48,9 +48,9 @@ const STABLE_ID: &str = "connection.stable-id";
 const EACH_TIME: &str = "${RANDOM}";
 /// What the guard checks is in force on a network, and how status names it.
 const PROTECTIONS: [(&str, &str); 5] = [
-    ("firewall", "the firewall drops connections in"),
-    ("not_announcing", "not announcing this computer"),
-    ("own_address", "its own hardware address here"),
+    ("firewall", "the firewall blocks connections in"),
+    ("not_announcing", "not announcing your computer"),
+    ("own_address", "a separate hardware address here"),
     ("no_name", "no computer name sent"),
     ("vpn", "the VPN"),
 ];
@@ -76,65 +76,66 @@ const NM_PATH: &str = "/org/freedesktop/NetworkManager";
 const CHECK_WAS: &str = "connectivity_check_was";
 /// The notice that a hidden network is saved, beside the connection's one note (last.json): the notifier shows it once per
 /// profile (HEI-29).
-const HIDDEN_NOTE: &str = "This computer now calls this network's name wherever it goes, so devices nearby can learn the name and pretend to be the network. Your own network? Let the router show its name. Otherwise forget it here, and join it by hand, typing its name, when you are there.";
+const HIDDEN_NOTE: &str = "Your computer now sends this network's name wherever it goes, so devices nearby can learn the name and pretend to be the network. If it's your own network, let the router show its name. Otherwise, forget it here, and join it by typing its name when you're there.";
 
 /// The Python program's docstring, printed (with a newline) for a missing or unknown command.
 pub const DOC: &str = r#"heimdall-wifi-guard: trusted and untrusted Wi-Fi networks, and the VPN with a kill switch.
 
-Each Wi-Fi network is untrusted, trusted or home:
-  - untrusted (every network you have not marked): before the connection comes up, nothing may leave this computer except the
-    address request (DHCP) and the VPN's own traffic (a small nftables table of its own, beside ufw; removed when you leave the
-    network); once up, the VPN connects, and if it cannot, or drops later, the Wi-Fi is disconnected (no traffic ever goes out
-    unprotected). With no VPN set up yet, untrusted networks are only made quiet (no lockdown, nothing dropped) and you are told,
-    once a day per network.
-  - trusted (sudo heimdall-wifi-guard trust, while on it): no more "untrusted" notices, and that is all. Every protection stays:
-    the firewall, not announcing this computer, its own hardware address for the network, no computer name sent, and the VPN if
-    one is set up. A trusted network is recognized by its saved profile, its name and its lock (WPA2/WPA3-Personal): only a
-    device that knows the password can finish the connection, so a phone hotspot that changes its hardware address stays
-    trusted. Open, Enhanced Open (OWE), WEP and enterprise networks cannot be trusted.
-  - home (sudo heimdall-wifi-guard trust --home): the device list (heimdalld lan scan), discovery (Avahi), no router watch and no
-    VPN. It is also bound to the router's hardware address, as trust was before the levels. --real-address also sends the
-    computer's real hardware address and name there.
-On every network except home, this computer does not announce itself: Heimdall's own nftables table, in place from boot on,
-drops its discovery traffic on Wi-Fi (mDNS, LLMNR, SSDP, NetBIOS, WS-Discovery, KDE Connect, Syncthing, Steam and Dropbox
-discovery; Avahi keeps running, and what it announces stays in), the profile stops sending the computer's name and uses a
-hardware address of its own for the network. The same table logs (does not allow) each device on the network itself that
-starts a connection, sends a packet or pings this computer over Wi-Fi, once per device an hour: heimdalld reports it. The
+Each Wi-Fi network is untrusted, trusted, or home:
+  - untrusted (every network you haven't marked): before the connection comes up, nothing may leave your computer except the
+    address request (DHCP) and the VPN's own traffic (a small separate nftables table, beside ufw; removed when you leave the
+    network). Once it's up, the VPN connects. If it can't, or if it drops later, the Wi-Fi is disconnected (no traffic ever
+    goes out unprotected). Without a VPN set up, your computer only stays quiet on untrusted networks (no lockdown, nothing
+    blocked), and you're told once a day per network.
+  - trusted (sudo heimdall-wifi-guard trust, while you're on it): no more "untrusted" notices, and that's all. Every protection
+    stays: the firewall, not announcing your computer, a separate hardware address for the network, no computer name sent, and
+    the VPN if one is set up. A trusted network is recognized by its saved profile, its name, and its security
+    (WPA2/WPA3-Personal): only a device that knows the password can finish the connection, so a phone hotspot that changes its
+    hardware address stays trusted. Open, Enhanced Open (OWE), WEP, and enterprise networks can't be trusted.
+  - home (sudo heimdall-wifi-guard trust --home): the device list (heimdalld lan scan) and discovery (Avahi), no router watch,
+    and no VPN. It's also bound to the router's hardware address. --real-address also sends your computer's real hardware
+    address and name there.
+On every network except home, your computer doesn't announce itself. Heimdall's own nftables table, in place from startup on,
+blocks its discovery traffic on Wi-Fi (mDNS, LLMNR, SSDP, NetBIOS, WS-Discovery, KDE Connect, Syncthing, Steam, and Dropbox
+discovery; Avahi keeps running, and what it announces stays in). The profile stops sending the computer's name and uses a
+separate hardware address for the network. The same table logs (but doesn't allow) each device on the network itself that
+starts a connection, sends a packet, or pings your computer over Wi-Fi, once per device an hour, and heimdalld reports it. The
 firewall (ufw) itself is never changed.
-On every Wi-Fi network, home too: TCP timestamps are off and Bluetooth is not discoverable (paired devices and pairing from
-this computer keep working); both are put back when you leave. On untrusted and trusted networks NetworkManager's online
-check (plain HTTP) runs at connect, to find a sign-in page, and is off once the network is online, not every few minutes;
-where the VPN's lockdown holds (the VPN set up) that check stays off the Wi-Fi. At home it stays on, as NetworkManager has
-it: the network icon then shows an outage, and NetworkManager moves to a link that has internet (a cable, the phone's).
-Wired (Ethernet) networks are untrusted too, unless made home: their profile gets the same private settings (a made-up hardware
-address, no computer name, DHCP identifiers from that address, IPv6 privacy addresses). Nothing else changes on them (no
-lockdown, quiet table or VPN; TCP timestamps, Bluetooth and the online check stay as they are). A home wired network is bound
-to its router's hardware address, since a wired profile joins whatever network its cable is plugged into; one whose router
-keeps an address for this computer needs --real-address.
+On every Wi-Fi network, home too: TCP timestamps are off and Bluetooth isn't discoverable (paired devices and pairing from
+your computer keep working). Both are put back when you leave. On untrusted and trusted networks, NetworkManager's online
+check (plain HTTP) runs when you connect, to find a sign-in page, and is off once the network is online, so it doesn't run
+every few minutes. Where the VPN's lockdown holds (a VPN is set up), that check stays off the Wi-Fi. At home it stays on, as
+NetworkManager has it: the network icon then shows an outage, and NetworkManager moves to a connection that has internet (a
+cable, or the phone's).
+Wired (Ethernet) networks are untrusted too, unless you make them home: their profile gets the same private settings (a made-up
+hardware address, no computer name, DHCP identifiers from that address, and IPv6 privacy addresses). Nothing else changes on
+them (no lockdown, quiet table, or VPN; TCP timestamps, Bluetooth, and the online check stay as they are). A home wired network
+is bound to its router's hardware address, because a wired profile joins whatever network its cable is plugged into. If its
+router keeps an address for your computer, it needs --real-address.
 
-  heimdall-wifi-guard status                    each network's level, the VPN, what is in force now
-  heimdall-wifi-guard trust                     trust the Wi-Fi network you are on now: quiet, every protection stays (root)
-  heimdall-wifi-guard trust --home              make it your home network: the device list, discovery, no VPN (root);
-                                                with no Wi-Fi connected (or --uuid naming it), the wired network you are on
-  heimdall-wifi-guard trust --home --real-address   ... and send the real hardware address and computer name there (root)
-  heimdall-wifi-guard trust --uuid UUID [--home]    the same, only if UUID is the connection that is up now (root)
-  heimdall-wifi-guard untrust NAME|UUID         back to untrusted; the profile goes back to a private address and no name (root)
-  heimdall-wifi-guard discoverable [on|off] [--uuid UUID]   may this computer announce itself there? (on/off: root)
+  heimdall-wifi-guard status                    each network's level, the VPN, and what's in force now
+  heimdall-wifi-guard trust                     trust the Wi-Fi network you're on now: quiet, every protection stays (sudo)
+  heimdall-wifi-guard trust --home              make it your home network: the device list, discovery, no VPN (sudo);
+                                                with no Wi-Fi connected (or --uuid naming it), the wired network you're on
+  heimdall-wifi-guard trust --home --real-address   ... and send the real hardware address and computer name there (sudo)
+  heimdall-wifi-guard trust --uuid UUID [--home]    the same, but only if UUID is the connection that's up now (sudo)
+  heimdall-wifi-guard untrust NAME|UUID         back to untrusted; the profile goes back to a private address and no name (sudo)
+  heimdall-wifi-guard discoverable [on|off] [--uuid UUID]   can your computer announce itself there? (on/off: sudo)
   heimdall-wifi-guard kind [KIND] [--uuid UUID]  what kind of trusted network it is: home-router, mesh, phone-hotspot,
-                                                travel, other (setting it: root)
-  heimdall-wifi-guard address [random|stable] [--uuid UUID]   its made-up hardware address: a new one each connection
-                                                (random) or the same one each time (stable, the default) (setting it: root)
-  heimdall-wifi-guard vpn-import FILE.conf      set up the VPN from a WireGuard file (from your Proton VPN account) (root)
-  heimdall-wifi-guard vpn-remove                remove it (root)
-  heimdall-wifi-guard sign-in                   on a network with a sign-in page: open it for 5 minutes, then the VPN (root)
+                                                travel, other (to set it: sudo)
+  heimdall-wifi-guard address [random|stable] [--uuid UUID]   its made-up hardware address: a new one for each connection
+                                                (random) or the same one each time (stable, the default) (to set it: sudo)
+  heimdall-wifi-guard vpn-import FILE.conf      set up the VPN from a WireGuard file (from your Proton VPN account) (sudo)
+  heimdall-wifi-guard vpn-remove                remove it (sudo)
+  heimdall-wifi-guard sign-in                   on a network with a sign-in page: open it for 5 minutes, then the VPN (sudo)
 NetworkManager's dispatcher calls the rest (pre-up, up, down, online, vpn-down), and heimdall-wifi-quiet.service boot.
 "#;
 
 /// `pair-phone`'s help (newer than the port: the main help stays the one the Python program printed).
 const PAIR_DOC: &str = "heimdall-wifi-guard pair-phone HOTSPOT   pair the phone on the cable now with its Wi-Fi hotspot's network name:
-                                        while it is on the cable, this computer leaves that hotspot alone (root)
-heimdall-wifi-guard pair-phone --undo    forget the pairing of the phone on the cable (root)
-iPhones need no pairing: they tell their name over USB, and name their hotspot after it.";
+                                        while it's on the cable, your computer doesn't use that hotspot (sudo)
+heimdall-wifi-guard pair-phone --undo    forget the pairing of the phone on the cable (sudo)
+iPhones don't need pairing: they give their name over USB, and their hotspot has the same name.";
 
 /// `sys.exit(message)`: the message on standard error, exit 1.
 fn exit(msg: impl Into<String>) -> PyErr {
@@ -271,10 +272,10 @@ pub fn address_mode(value: &str) -> &'static str {
 /// What `address_mode` means, for `status`; `wired`: a wired profile, which joins whatever network its cable is plugged into.
 fn address_says(mode: &str, wired: bool) -> &'static str {
     match (mode, wired) {
-        ("random", _) => "a new made-up one each connection",
-        ("stable", false) => "made up, the same on each connection to this network",
+        ("random", _) => "a new made-up one for each connection",
+        ("stable", false) => "made up, the same for each connection to this network",
         ("stable", true) => "made up, the same on every network this profile joins",
-        ("real", _) => "this computer's real hardware address",
+        ("real", _) => "your computer's real hardware address",
         _ => "one typed in",
     }
 }
@@ -342,11 +343,11 @@ pub fn lock_name(key: &str) -> String {
 /// Why a network with this lock cannot be trusted.
 fn untrustable(key: &str) -> &'static str {
     match key {
-        "" => "it is open: there is no password, so anyone can make a network of the same name",
-        "owe" => "it is Enhanced Open (OWE): encrypted, but nobody has to know a password, so anyone can make a network of the same name",
+        "" => "it's open. There's no password, so anyone can make a network with the same name",
+        "owe" => "it uses Enhanced Open (OWE). It's encrypted, but nobody has to know a password, so anyone can make a network with the same name",
         "none" | "ieee8021x" => "it uses WEP, which is broken",
-        "wpa-eap" | "wpa-eap-suite-b-192" => "it is an enterprise network (a sign-in per person), which cannot be trusted yet",
-        _ => "only networks with a password (WPA2/WPA3-Personal) can be",
+        "wpa-eap" | "wpa-eap-suite-b-192" => "it's an enterprise network (each person signs in with their own account), and those can't be trusted yet",
+        _ => "only networks with a password (WPA2/WPA3-Personal) can be trusted",
     }
 }
 
@@ -497,7 +498,7 @@ fn conf_value(path: &str, key: &str) -> String {
 /// The discovery packets the quiet table held back, as status says it ("off" without the table).
 pub fn counters_text(code: i32, out: &str) -> String {
     if code == 0 && out.contains(&format!("\"{QUIET_MARK_OPEN}\"")) {
-        return "on, discoverable here: discovery traffic is let out".into();
+        return "on, discoverable here: discovery traffic is allowed out".into();
     }
     if code != 0 || !out.contains(&format!("\"{QUIET_MARK}\"")) {
         return "off".into();
@@ -509,18 +510,18 @@ pub fn counters_text(code: i32, out: &str) -> String {
             n += digits.parse::<u128>().unwrap_or(0);
         }
     }
-    format!("on, {n} discovery packet(s) held back since it was loaded")
+    format!("on, {n} discovery packet(s) blocked since it was loaded")
 }
 
 /// What a network can still see of this computer, in a line (p: the protections in force).
 fn exposure(p: &Dict) -> String {
     let disc = matches!(p.get("discoverable"), Some(Val::Bool(true)));
     let seen =
-        format!("that this computer is there{}", if disc { ", its name and the services it announces (discoverable here)" } else { "" });
+        format!("that your computer is there{}", if disc { ", its name, and the services it announces (discoverable here)" } else { "" });
     if p.get("vpn").is_some_and(Val::truthy) {
-        format!("{seen} and how much it sends; the VPN hides where it goes")
+        format!("{seen} and how much it sends. The VPN hides where it goes")
     } else {
-        format!("{seen}, the names of the sites it visits (DNS is not encrypted) and how much it sends; a VPN would hide the last two")
+        format!("{seen}, the names of the sites it visits (DNS isn't encrypted), and how much it sends. A VPN would hide the last two")
     }
 }
 
@@ -650,7 +651,7 @@ impl Guard {
 
     fn root(&self) -> PyResult<()> {
         if unsafe { libc::geteuid() } != 0 {
-            return Err(exit(format!("this needs root: sudo heimdall-wifi-guard {}", self.argv.join(" "))));
+            return Err(exit(format!("this needs an administrator: sudo heimdall-wifi-guard {}", self.argv.join(" "))));
         }
         Ok(())
     }
@@ -855,7 +856,7 @@ impl Guard {
             self.note(
                 "same-phone",
                 ssid,
-                &format!("{phone} is connected by cable, so this computer leaves its Wi-Fi hotspot ({ssid}) alone: both go through the same phone, and one connection is enough. The hotspot can connect again when the cable is out."),
+                &format!("{phone} is connected by cable, so your computer doesn't use its Wi-Fi hotspot ({ssid}). Both go through the same phone, and one connection is enough. The hotspot can connect again when you unplug the cable."),
             )?;
         }
         if self.active_wifi()?.is_some_and(|(_, u, _)| u == uuid) {
@@ -939,10 +940,10 @@ impl Guard {
         }
         self.root()?;
         let Some((iface, _)) = self.cabled_phones()?.into_iter().next() else {
-            return Err(exit("pair-phone: no phone is connected by cable: plug it in and switch on its USB sharing first"));
+            return Err(exit("pair-phone: no phone is connected by cable. Plug it in and turn on its USB sharing first"));
         };
         let Some(serial) = self.usb_serial(&iface) else {
-            return Err(exit("pair-phone: the phone on the cable has no serial number to remember it by: nothing changed"));
+            return Err(exit("pair-phone: the phone on the cable has no serial number to remember it by, so nothing was changed"));
         };
         let mut pairs = self.load(&self.phones)?;
         if args[0] == "--undo" {
@@ -950,17 +951,17 @@ impl Guard {
                 self.save(&self.phones, &pairs, 0o644)?;
                 println!("The phone on the cable is no longer paired with a hotspot.");
             } else {
-                println!("The phone on the cable was not paired with a hotspot.");
+                println!("The phone on the cable wasn't paired with a hotspot.");
             }
             return Ok(());
         }
         let ssid = args[0].clone();
         if ssid.is_empty() || ssid.len() > 32 || ssid.chars().any(char::is_control) {
-            return Err(exit("pair-phone: a Wi-Fi network's name is 1 to 32 bytes, no control characters: nothing changed"));
+            return Err(exit("pair-phone: a Wi-Fi network's name has 1 to 32 bytes and no control characters. Nothing was changed"));
         }
         pairs.set(&serial, py::s(&ssid));
         self.save(&self.phones, &pairs, 0o644)?;
-        println!("Paired: while this phone is on the cable, this computer leaves the Wi-Fi network {ssid} alone.");
+        println!("Paired. While this phone is on the cable, your computer doesn't use the Wi-Fi network {ssid}.");
         self.phone_cable_up(&iface)
     }
 
@@ -1032,7 +1033,7 @@ impl Guard {
             timeout: None,
         })?;
         if p.code != 0 {
-            return Err(PyErr::new("RuntimeError", format!("the lockdown could not be set: {}", py::strip(&p.stderr))));
+            return Err(PyErr::new("RuntimeError", format!("the lockdown couldn't be set: {}", py::strip(&p.stderr))));
         }
         self.set_state(&[("locked", Val::Bool(true))]) // Heimdall's Wi-Fi check reads this: its online tests are held too
     }
@@ -1248,10 +1249,10 @@ impl Guard {
     fn boot(&self) -> PyResult<i32> {
         self.root()?;
         if self.quiet_table(true, false)? {
-            println!("the quiet table is in place: nothing announces this computer on Wi-Fi until a home network comes up");
+            println!("the quiet table is in place: nothing announces your computer on Wi-Fi until a home network comes up");
             return Ok(0);
         }
-        eprintln!("heimdall-wifi-guard: the quiet table could not be loaded (sudo heimdall-wifi-guard quiet-check says why)");
+        eprintln!("heimdall-wifi-guard: couldn't load the quiet table. To see why: sudo heimdall-wifi-guard quiet-check");
         Ok(1)
     }
 
@@ -1554,7 +1555,7 @@ impl Guard {
         if home {
             let mac = self.router_mac(iface)?;
             if mac.is_empty() || level_of(entry.as_ref(), None, None, Some(&mac)) == "home" {
-                return Ok(()); // home, or its router did not answer: left as it is
+                return Ok(()); // home, or its router didn't answer: left as it is
             }
             let real = !self.phone_link(iface) && !self.own_address(iface)?;
             self.private_profile(uuid, true, Some(iface))?;
@@ -1562,7 +1563,7 @@ impl Guard {
                 self.note(
                     "wired",
                     &name,
-                    "This is your home network's wired profile, but the router is a different one: this computer used its real hardware address and name here. From the next connection on it uses one of its own; back home: sudo heimdall-wifi-guard trust --home --real-address",
+                    "This wired network uses your home network's profile, but the router is a different one. Your computer used its real hardware address and name here. From the next connection on, it uses a separate address. When you're back home: sudo heimdall-wifi-guard trust --home --real-address",
                 )?;
             }
             return Ok(());
@@ -1574,7 +1575,7 @@ impl Guard {
                 "wired",
                 uuid,
                 &name,
-                "Untrusted wired network: from the next connection on, this computer uses a hardware address of its own here and sends no name. Your home network, where the router keeps an address for this computer? sudo heimdall-wifi-guard trust --home --real-address",
+                "Untrusted wired network: from the next connection on, your computer uses a separate hardware address here and doesn't send its name. If this is your home network and the router keeps an address for your computer: sudo heimdall-wifi-guard trust --home --real-address",
             )?;
         }
         Ok(())
@@ -1639,7 +1640,7 @@ impl Guard {
                 "router-changed",
                 uuid,
                 &ssid,
-                "Your home network's router is different (or did not answer). It is still recognized by its password, so it stays trusted, but the device list is paused and this computer stays private here. If it is a phone hotspot (they change their address when they restart): sudo heimdall-wifi-guard trust. If you replaced the router: sudo heimdall-wifi-guard trust --home",
+                "Your home network's router is different (or didn't answer). The network is still recognized by its password, so it stays trusted, but the device list is paused and your computer stays private here. If it's a phone hotspot (they change their address when they restart): sudo heimdall-wifi-guard trust. If you replaced the router: sudo heimdall-wifi-guard trust --home",
             )?;
         } else if named != "untrusted" && level == "untrusted" {
             let named_as = "This network has the name of a trusted one, but ";
@@ -1649,15 +1650,17 @@ impl Guard {
                 _ => Dict::new(),
             };
             let why = if repinned {
-                format!("{named_as}its saved password changed since you trusted it: treating it as untrusted{again}")
+                format!("{named_as}its saved password has changed since you trusted it, so it's treated as untrusted{again}")
             } else if !e.contains_key("level") {
                 // an entry from before the levels: bound to its router
-                let r = if mac.is_empty() { "its router did not answer" } else { "its router is different" };
-                format!("{named_as}{r}: treating it as untrusted.")
+                let r = if mac.is_empty() { "its router didn't answer" } else { "its router is different" };
+                format!("{named_as}{r}, so it's treated as untrusted.")
             } else if !py::eq(e.get("ssid").unwrap_or(&Val::None), &py::s(&ssid)) {
-                format!("The saved profile of a trusted network now names another network ({ssid}): treating it as untrusted{again}")
+                format!(
+                    "The saved profile of a trusted network now has another network's name ({ssid}), so it's treated as untrusted{again}"
+                )
             } else {
-                format!("{named_as}not its lock ({} now): treating it as untrusted.", lock_name(&key))
+                format!("{named_as}not its security (it's {} now), so it's treated as untrusted.", lock_name(&key))
             };
             self.note("router-changed", &ssid, &why)?;
         }
@@ -1679,11 +1682,13 @@ impl Guard {
         ])?;
         if !vpn.truthy() {
             if level == "untrusted" && !told {
-                let quiet = if disc { "" } else { "this computer is not announcing itself, but " };
+                let quiet = if disc { "" } else { "your computer isn't announcing itself, but " };
                 self.note(
                     "no-vpn",
                     &ssid,
-                    &format!("Untrusted network: {quiet}there is no VPN set up to protect traffic (heimdall-wifi-guard vpn-import)."),
+                    &format!(
+                        "Untrusted network: {quiet}there's no VPN to protect your traffic. To set one up: heimdall-wifi-guard vpn-import."
+                    ),
                 )?;
             }
             // nothing holds NetworkManager's plain online check back here: at connect, then off once online (HEI-26)
@@ -1699,7 +1704,7 @@ impl Guard {
             p.set("vpn", Val::Bool(true));
             self.set_state(&[("protections", Val::Dict(p))])?;
             if level == "untrusted" && !told {
-                self.note("vpn-up", &ssid, "Untrusted network: all traffic goes through the VPN.")?;
+                self.note("vpn-up", &ssid, "Untrusted network: all your traffic goes through the VPN.")?;
             }
             return Ok(());
         }
@@ -1707,7 +1712,7 @@ impl Guard {
         self.note(
             "dropped",
             &ssid,
-            "The VPN could not connect, so the Wi-Fi was disconnected (nothing went out unprotected). On a network with a sign-in page: sudo heimdall-wifi-guard sign-in.",
+            "The VPN couldn't connect, so the Wi-Fi was disconnected (nothing was sent unprotected). If the network has a sign-in page: sudo heimdall-wifi-guard sign-in.",
         )
     }
 
@@ -1723,7 +1728,7 @@ impl Guard {
                 let ssid = self.ssid_of(&w)?;
                 let i = arg(&sget("iface"))?;
                 self.sh(&["nmcli", "device", "disconnect", &i])?;
-                self.note("dropped", &ssid, "The VPN dropped, so the Wi-Fi was disconnected (nothing goes out unprotected).")?;
+                self.note("dropped", &ssid, "The VPN disconnected, so the Wi-Fi was disconnected too (nothing is sent unprotected).")?;
             }
             return Ok(());
         }
@@ -1777,7 +1782,7 @@ impl Guard {
             }
             if args[i] != "--home" && args[i] != "--real-address" {
                 return Err(exit(format!(
-                    "trust: unknown option {} (trust [--home [--real-address]] [--uuid UUID]): nothing changed",
+                    "trust: unknown option {} (trust [--home [--real-address]] [--uuid UUID]), so nothing was changed",
                     py::repr_str(&args[i])
                 )));
             }
@@ -1799,20 +1804,20 @@ impl Guard {
             return Err(exit("not connected to Wi-Fi or a wired network"));
         }
         if want.is_some_and(|w| w != uuid) {
-            return Err(exit("the network connected now is not the one asked for: nothing changed"));
+            return Err(exit("That isn't the network you're connected to now, so nothing was changed."));
         }
         if wired {
             return self.trust_wired(&iface, &uuid, &ssid, home, real);
         }
         let key = self.profile_key(&uuid)?;
         if !TRUSTABLE.contains(&key.as_str()) {
-            return Err(exit(format!("{ssid} cannot be trusted: {}", untrustable(&key))));
+            return Err(exit(format!("{ssid} can't be trusted: {}", untrustable(&key))));
         }
         let mut mac = String::new();
         if home {
             mac = self.router_mac(&iface)?;
             if mac.is_empty() {
-                return Err(exit("the router's hardware address could not be read; try again in a moment"));
+                return Err(exit("couldn't read the router's hardware address. Try again in a moment"));
             }
         }
         let mut t = self.load(&self.trusted)?;
@@ -1903,23 +1908,23 @@ impl Guard {
             }
         }
         if !home {
-            println!("Trusted {ssid} ({}): no more notices that it is untrusted.", lock_name(&key));
+            println!("{ssid} is trusted now ({}). You won't be told anymore that it's untrusted.", lock_name(&key));
             if was == "home" {
-                let v = if vpn { " and the VPN" } else { "" };
-                println!("It is not your home network any more: the device list and discovery are off here now. Reconnect to it (nmcli connection up {uuid}) so that its own hardware address here, no computer name sent{v} apply too.");
+                let v = if vpn { ", and the VPN" } else { "" };
+                println!("It isn't your home network anymore, so the device list and discovery are off here now. Reconnect to it (nmcli connection up {uuid}) so the rest applies too: a separate hardware address here, no computer name sent{v}.");
             } else {
                 let v = if vpn { ", the VPN" } else { "" };
-                println!("Protections unchanged: the firewall, not announcing this computer, its own hardware address here, no computer name sent{v}.");
+                println!("The protections stay as they are: the firewall, not announcing your computer, a separate hardware address here, no computer name sent{v}.");
             }
-            let wpa3 = if key == "sae" { "" } else { ", and WPA3 if the network offers it," };
-            println!("Anyone who knows its password can make a copy of this network: a long password{wpa3} keeps it yours.");
+            let wpa3 = if key == "sae" { "" } else { ", and WPA3 if the network offers it" };
+            println!("Anyone who knows its password can make a copy of this network. To keep it yours, use a long password{wpa3}.");
             return Ok(());
         }
-        println!("Home network: {ssid} (router {mac}). The device list and discovery are on here, and the VPN is not used.");
+        println!("Home network: {ssid} (router {mac}). The device list and discovery are on here, and the VPN isn't used.");
         if real {
-            println!("From the next connection on, this computer uses its real hardware address and sends its name here.");
+            println!("From the next connection on, your computer uses its real hardware address and sends its name here.");
         } else {
-            println!("This computer still uses its own hardware address here and sends no name (--real-address changes that).");
+            println!("Your computer still uses a separate hardware address here and doesn't send its name (--real-address changes that).");
         }
         Ok(())
     }
@@ -1929,11 +1934,11 @@ impl Guard {
     /// hardware address and name, for a router that keeps an address for this computer.
     fn trust_wired(&self, iface: &str, uuid: &str, name: &str, home: bool, real: bool) -> PyResult<()> {
         if !home {
-            return Err(exit(format!("{name} is a wired network: trust alone changes nothing there (there are no notices to stop). Your home network: sudo heimdall-wifi-guard trust --home, with --real-address if its router keeps an address for this computer")));
+            return Err(exit(format!("{name} is a wired network, and trust alone changes nothing there (there are no notices to stop). If it's your home network: sudo heimdall-wifi-guard trust --home, with --real-address if its router keeps an address for your computer")));
         }
         let mac = self.router_mac(iface)?;
         if mac.is_empty() {
-            return Err(exit("the router's hardware address could not be read; try again in a moment"));
+            return Err(exit("couldn't read the router's hardware address. Try again in a moment"));
         }
         let mut t = self.load(&self.trusted)?;
         let mut routers = match t.get(uuid) {
@@ -1981,11 +1986,11 @@ impl Guard {
             }
             self.sh(&a)?;
         }
-        println!("Home network (wired): {name} (router {mac}). The device list may look around here.");
+        println!("Home network (wired): {name} (router {mac}). The device list can look for devices here.");
         if real {
-            println!("From the next connection on (nmcli connection up {uuid}), this computer uses its real hardware address and sends its name here. On another router (the same profile plugged in elsewhere) it goes back to one of its own.");
+            println!("From the next connection on (nmcli connection up {uuid}), your computer uses its real hardware address and sends its name here. With another router (the same profile plugged in elsewhere), it goes back to a separate one.");
         } else {
-            println!("This computer still uses a hardware address of its own here and sends no name. If the router keeps an address for this computer: sudo heimdall-wifi-guard trust --home --real-address");
+            println!("Your computer still uses a separate hardware address here and doesn't send its name. If the router keeps an address for your computer: sudo heimdall-wifi-guard trust --home --real-address");
         }
         Ok(())
     }
@@ -2055,17 +2060,17 @@ impl Guard {
             }
         }
         if gone.is_empty() {
-            println!("no trusted network by that name");
+            println!("there's no trusted network with that name");
             return Ok(());
         }
-        println!("no longer trusted: {} network(s); from the next connection on they are untrusted", gone.len());
+        println!("no longer trusted: {} network(s). From the next connection on, they're untrusted", gone.len());
         for (u, n) in wired.iter().zip(&names) {
-            println!("{n} (wired): from the next connection on (nmcli connection up {u}) it uses a hardware address of its own and sends no name.");
+            println!("{n} (wired): from the next connection on (nmcli connection up {u}), it uses a separate hardware address and doesn't send your computer's name.");
         }
         if !now.is_empty() && gone.contains(&now) {
             let stays = if kept.contains_key(&now) { " (it stays discoverable, as you chose)" } else { "" };
-            let vpn = if self.vpn()?.truthy() { " and the VPN" } else { "" };
-            println!("{ssid} is untrusted now: the device list and discovery are off here{stays}. Reconnect (nmcli connection up {now}) for the rest: its own hardware address, no computer name sent{vpn}.");
+            let vpn = if self.vpn()?.truthy() { ", and the VPN" } else { "" };
+            println!("{ssid} is untrusted now. The device list and discovery are off here{stays}. Reconnect (nmcli connection up {now}) for the rest: a separate hardware address, no computer name sent{vpn}.");
         }
         Ok(())
     }
@@ -2083,7 +2088,7 @@ impl Guard {
             }
             let Some(k) = KINDS.iter().find(|k| **k == args[i]).filter(|_| want.is_none()) else {
                 return Err(exit(format!(
-                    "kind: unknown word {} (kind [{}] [--uuid UUID]): nothing changed",
+                    "kind: unknown word {} (kind [{}] [--uuid UUID]), so nothing was changed",
                     py::repr_str(&args[i]),
                     KINDS.join("|")
                 )));
@@ -2093,7 +2098,7 @@ impl Guard {
         }
         if let Some(u) = &uuid {
             if !is_uuid(u) {
-                return Err(exit(format!("kind: {} is not a connection UUID: nothing changed", py::repr_str(u))));
+                return Err(exit(format!("kind: {} isn't a connection UUID, so nothing was changed", py::repr_str(u))));
             }
         }
         if want.is_some() {
@@ -2109,7 +2114,7 @@ impl Guard {
         let mut t = self.load(&self.trusted)?;
         let e = t.get(&uuid).cloned();
         if level_of(e.as_ref(), None, None, None) == "untrusted" {
-            return Err(exit(format!("kind: {uuid} is not a trusted network (heimdall-wifi-guard trust first): nothing changed")));
+            return Err(exit(format!("kind: {uuid} isn't a trusted network (heimdall-wifi-guard trust first), so nothing was changed")));
         }
         let Some(Val::Dict(mut d)) = e else { return Ok(()) };
         let ssid = match d.get("ssid") {
@@ -2127,7 +2132,7 @@ impl Guard {
         }
         t.set(&uuid, Val::Dict(d));
         self.save(&self.trusted, &t, 0o644)?;
-        println!("{ssid}: kind {want}. Heimdall judges a different router on it by this.");
+        println!("{ssid}: kind {want}. Heimdall uses this to judge a different router on it.");
         Ok(())
     }
 
@@ -2145,7 +2150,7 @@ impl Guard {
             }
             if !(args[i] == "on" || args[i] == "off") || want.is_some() {
                 return Err(exit(format!(
-                    "discoverable: unknown word {} (discoverable [on|off] [--uuid UUID]): nothing changed",
+                    "discoverable: unknown word {} (discoverable [on|off] [--uuid UUID]), so nothing was changed",
                     py::repr_str(&args[i])
                 )));
             }
@@ -2154,7 +2159,7 @@ impl Guard {
         }
         if let Some(u) = &uuid {
             if !is_uuid(u) {
-                return Err(exit(format!("discoverable: {} is not a connection UUID: nothing changed", py::repr_str(u))));
+                return Err(exit(format!("discoverable: {} isn't a connection UUID, so nothing was changed", py::repr_str(u))));
             }
         }
         if want.is_some() {
@@ -2167,7 +2172,7 @@ impl Guard {
         }
         let ssid = py::strip(&self.out(&["nmcli", "-g", "802-11-wireless.ssid", "connection", "show", "uuid", &uuid])?).to_string();
         if ssid.is_empty() {
-            return Err(exit(format!("{uuid} is not a saved Wi-Fi network: nothing changed")));
+            return Err(exit(format!("{uuid} isn't a saved Wi-Fi network, so nothing was changed")));
         }
         let mut t = self.load(&self.trusted)?;
         let e = t.get(&uuid).cloned();
@@ -2220,11 +2225,11 @@ impl Guard {
             self.set_state(&[("protections", Val::Dict(p))])?;
         }
         if home {
-            println!("{ssid} is your home network: this computer announces itself there anyway.");
+            println!("{ssid} is your home network, so your computer announces itself there anyway.");
         } else if want == "on" {
-            println!("{ssid}: discoverable. This computer announces itself there (its name and services, through Avahi); every other protection stays.");
+            println!("{ssid}: discoverable. Your computer announces itself there (its name and services, through Avahi). Every other protection stays on.");
         } else {
-            println!("{ssid}: not discoverable. This computer does not announce itself there.");
+            println!("{ssid}: not discoverable. Your computer doesn't announce itself there.");
         }
         Ok(())
     }
@@ -2247,7 +2252,7 @@ impl Guard {
             }
             if !(args[i] == "random" || args[i] == "stable") || want.is_some() {
                 return Err(exit(format!(
-                    "address: unknown word {} (address [random|stable] [--uuid UUID]): nothing changed",
+                    "address: unknown word {} (address [random|stable] [--uuid UUID]), so nothing was changed",
                     py::repr_str(&args[i])
                 )));
             }
@@ -2256,7 +2261,7 @@ impl Guard {
         }
         if let Some(u) = &uuid {
             if !is_uuid(u) {
-                return Err(exit(format!("address: {} is not a connection UUID: nothing changed", py::repr_str(u))));
+                return Err(exit(format!("address: {} isn't a connection UUID, so nothing was changed", py::repr_str(u))));
             }
         }
         if want.is_some() {
@@ -2276,7 +2281,7 @@ impl Guard {
         let wired = match self.connection_type(&uuid)?.as_str() {
             WIFI => false,
             WIRED => true,
-            _ => return Err(exit(format!("{uuid} is not a saved Wi-Fi or wired network: nothing changed"))),
+            _ => return Err(exit(format!("{uuid} isn't a saved Wi-Fi or wired network, so nothing was changed"))),
         };
         let name = if wired { self.profile_name(&uuid)? } else { self.ssid_of(&uuid)? };
         let dev = if wired { WIRED } else { WIFI };
@@ -2288,7 +2293,7 @@ impl Guard {
         };
         if mode == "real" && level_of(self.entry(&uuid)?.as_ref(), None, None, None) == "home" {
             return Err(exit(format!(
-                "{name} is your home network, and this computer uses its real hardware address and name there (trust --home --real-address): nothing changed. For one of its own there: sudo heimdall-wifi-guard untrust {uuid}, then trust --home"
+                "{name} is your home network, and your computer uses its real hardware address and name there (trust --home --real-address), so nothing was changed. To use a separate address there: sudo heimdall-wifi-guard untrust {uuid}, then trust --home"
             )));
         }
         if wired {
@@ -2299,7 +2304,7 @@ impl Guard {
             };
             if self.phone_link(&i) {
                 return Err(exit(format!(
-                    "{name} is an iPhone's USB link: it keeps the address the phone gives it (a made-up one stops the connection): nothing changed"
+                    "{name} is an iPhone's USB connection. It keeps the address the phone gives it, because a made-up one stops the connection. Nothing was changed"
                 )));
             }
         }
@@ -2310,16 +2315,16 @@ impl Guard {
         let p = self.sh(&a)?;
         if p.code != 0 {
             let why = if p.stderr.is_empty() { &p.stdout } else { &p.stderr };
-            return Err(exit(format!("NetworkManager did not take it: {}", py::strip(why))));
+            return Err(exit(format!("NetworkManager didn't accept it: {}", py::strip(why))));
         }
         let wired_note = if wired { " (wired)" } else { "" };
         if want == "random" {
-            println!("{name}{wired_note}: a new made-up hardware address on each connection, from the next one on (nmcli connection up {uuid}). The network cannot tell one visit from the next; a sign-in page there asks again each time.");
+            println!("{name}{wired_note}: a new made-up hardware address for each connection, starting with the next one (nmcli connection up {uuid}). The network can't tell one visit from the next, so a sign-in page there asks you again each time.");
         } else if wired {
-            println!("{name} (wired): a made-up hardware address, the same on each connection, from the next one on (nmcli connection up {uuid}). It is the same on every network this profile joins.");
+            println!("{name} (wired): a made-up hardware address that's the same for each connection, starting with the next one (nmcli connection up {uuid}). Every network this profile joins sees the same address.");
         } else {
             println!(
-                "{name}: a made-up hardware address, the same on each connection to it, from the next one on (nmcli connection up {uuid})."
+                "{name}: a made-up hardware address that's the same for each connection to it, starting with the next one (nmcli connection up {uuid})."
             );
         }
         Ok(())
@@ -2331,7 +2336,7 @@ impl Guard {
         let text = py::text(b)?;
         let endpoints = parse_wg(&text)?;
         if endpoints.is_empty() {
-            return Err(exit(format!("no Endpoint in {path}: is it a WireGuard configuration?")));
+            return Err(exit(format!("there's no Endpoint in {path}. Is it a WireGuard configuration?")));
         }
         let mut conf = self.load(&self.conf)?;
         if conf.get("vpn").is_some_and(Val::truthy) {
@@ -2345,7 +2350,7 @@ impl Guard {
         std::fs::remove_file(&tmp).map_err(|e| PyErr::os(&e, &tmp))?;
         let out = res?.stdout;
         let Some(uuid) = find_uuid(&out) else {
-            return Err(exit(format!("NetworkManager did not say which connection it made: {out}")));
+            return Err(exit(format!("NetworkManager didn't say which connection it made: {out}")));
         };
         self.sh_t(
             &py::argv(&["nmcli", "connection", "modify", &uuid, "connection.id", VPN_NAME, "connection.autoconnect", "no"]),
@@ -2359,7 +2364,7 @@ impl Guard {
         v.set("endpoints", Val::List(endpoints));
         conf.set("vpn", Val::Dict(v));
         self.save(&self.conf, &conf, 0o644)?;
-        println!("VPN set up ({n} endpoint(s)). It turns on by itself on untrusted Wi-Fi; if it fails there, the Wi-Fi is disconnected.");
+        println!("The VPN is set up ({n} endpoint(s)). It turns on by itself on untrusted Wi-Fi. If it can't connect there, the Wi-Fi is disconnected.");
         Ok(())
     }
 
@@ -2379,7 +2384,7 @@ impl Guard {
         if on_wifi(&st) && !at_home(&st) {
             self.online(true);
         }
-        println!("VPN removed; untrusted networks are now only kept quiet");
+        println!("The VPN was removed. On untrusted networks, your computer now only stays quiet");
         Ok(())
     }
 
@@ -2388,7 +2393,7 @@ impl Guard {
         let w = self.active_wifi()?;
         let vpn = self.vpn()?;
         let Some((iface, _, ssid)) = w.filter(|w| !w.1.is_empty() && vpn.truthy()) else {
-            return Err(exit("nothing to do: not on Wi-Fi, or no VPN set up"));
+            return Err(exit("nothing to do: you're not on Wi-Fi, or there's no VPN set up"));
         };
         let flag = self.run.join("signing-in");
         py::write_text(&flag, "")?;
@@ -2400,7 +2405,7 @@ impl Guard {
     fn signing_in(&self, vpn: &Val, iface: &str, ssid: &str) -> PyResult<()> {
         self.online(false); // NetworkManager's check, which sees the sign-in done, back if it was off (HEI-26)
         self.unlock()?;
-        println!("The network is open for up to 5 minutes: sign in on its page now (the browser opens it, or try http://neverssl.com).");
+        println!("The network is open for up to 5 minutes. Sign in on its page now (your browser opens it, or try http://neverssl.com).");
         let deadline = std::time::Instant::now() + Duration::from_secs(300);
         while std::time::Instant::now() < deadline {
             if py::strip(&self.out(&["nmcli", "-t", "-f", "CONNECTIVITY", "general"])?) == "full" {
@@ -2411,12 +2416,12 @@ impl Guard {
         self.lock(vpn)?;
         let vu = arg(&vpn.index("uuid")?)?;
         if self.sh_t(&py::argv(&["nmcli", "connection", "up", &vu]), 45, false)?.code == 0 {
-            println!("Signed in; all traffic now goes through the VPN.");
-            self.note("vpn-up", ssid, "Signed in; all traffic goes through the VPN.")
+            println!("You're signed in. All traffic now goes through the VPN.");
+            self.note("vpn-up", ssid, "You're signed in. All traffic goes through the VPN.")
         } else {
             self.sh(&["nmcli", "device", "disconnect", iface])?;
-            self.note("dropped", ssid, "The VPN could not connect after signing in, so the Wi-Fi was disconnected.")?;
-            println!("The VPN could not connect, so the Wi-Fi was disconnected.");
+            self.note("dropped", ssid, "The VPN couldn't connect after you signed in, so the Wi-Fi was disconnected.")?;
+            println!("The VPN couldn't connect, so the Wi-Fi was disconnected.");
             Ok(())
         }
     }
@@ -2425,12 +2430,12 @@ impl Guard {
     /// log into them, which needs heimdalld running, the systemd-journal group and the watch not turned off in its config.
     fn inbound_watch(&self) -> PyResult<String> {
         if py::strip(&self.out(&["systemctl", "is-active", "heimdall.service"])?) != "active" {
-            return Ok("not reported: heimdalld is not running".into());
+            return Ok("not reported: heimdalld isn't running".into());
         }
         let groups = self.out(&["systemctl", "show", "-p", "SupplementaryGroups", "--value", "heimdall.service"])?;
         if !py::split_ws(&groups).contains(&"systemd-journal") {
             return Ok(
-                "not reported: heimdalld cannot read the kernel log (install packaging/arch/heimdall-firewall.conf.example as its drop-in)"
+                "not reported: heimdalld can't read the kernel log (install packaging/arch/heimdall-firewall.conf.example as its drop-in)"
                     .into(),
             );
         }
@@ -2488,7 +2493,7 @@ impl Guard {
                     .collect();
                 println!("protections: {}", parts.join("; "));
                 if matches!(p.get("discoverable"), Some(Val::Bool(true))) {
-                    println!("discoverable here: yes (this computer announces itself; heimdall-wifi-guard discoverable off)");
+                    println!("discoverable here: yes (your computer announces itself; to stop it: heimdall-wifi-guard discoverable off)");
                 }
                 if let Some(Val::List(allowed)) = p.get("allowed_in") {
                     if !allowed.is_empty() {
@@ -2527,7 +2532,7 @@ impl Guard {
             let mode = address_mode(&self.out(&["nmcli", "-g", "802-3-ethernet.cloned-mac-address", "connection", "show", &wu])?);
             println!("wired hardware address: {mode}, {}", address_says(mode, true));
         }
-        println!("devices reaching this computer: {}", self.inbound_watch()?);
+        println!("devices reaching your computer: {}", self.inbound_watch()?);
         if unsafe { libc::geteuid() } == 0 {
             println!("lockdown: {}", if self.locked()? { "on" } else { "off" });
             let p = self.sh(&["nft", "list", "table", "inet", QUIET])?;

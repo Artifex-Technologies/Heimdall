@@ -403,7 +403,7 @@ fn status(json: bool) -> i32 {
         println!("{u}: {} access point(s) of its own", v.len());
     }
     if let (Some(u), Some(s)) = (h.get("uuid"), h.get("ssid")) {
-        println!("held: \"{s}\" ({u}): an access point it has not joined; `pkexec {ME} allow {u}` joins it");
+        println!("held: \"{s}\" ({u}): an access point it hasn't joined before; `pkexec {ME} allow {u}` joins it");
     }
     0
 }
@@ -411,7 +411,7 @@ fn status(json: bool) -> i32 {
 fn root_only() -> Option<i32> {
     // SAFETY: geteuid has no preconditions
     (unsafe { libc::geteuid() } != 0).then(|| {
-        eprintln!("{ME}: run as root (pkexec {ME} ...)");
+        eprintln!("{ME}: this needs an administrator (pkexec {ME} ...)");
         1
     })
 }
@@ -426,7 +426,7 @@ fn allow(uuid: &str) -> i32 {
         return 1;
     };
     if held_uuid != uuid {
-        eprintln!("{ME}: {uuid} is not the network held now");
+        eprintln!("{ME}: {uuid} isn't the network that's held now");
         return 1;
     }
     let Some(key) = key() else { return 1 };
@@ -435,10 +435,10 @@ fn allow(uuid: &str) -> i32 {
     save(&b);
     unhold();
     if join(uuid, iface, bssid) {
-        println!("Joined, and that access point is the network's own from now on.");
+        println!("Joined. That access point belongs to the network from now on.");
         0
     } else {
-        eprintln!("{ME}: learned, but NetworkManager did not join it now");
+        eprintln!("{ME}: learned, but NetworkManager couldn't join it now");
         1
     }
 }
@@ -453,7 +453,7 @@ fn forget(uuid: &str) -> i32 {
     if held().get("uuid").map(String::as_str) == Some(uuid) {
         unhold();
     }
-    println!("Forgotten: its next join learns again.");
+    println!("Forgotten. The next time it joins, it learns its access point again.");
     0
 }
 
@@ -471,11 +471,19 @@ fn ask() -> i32 {
     }
     let _ = std::fs::write(&seen, id);
     let body = format!(
-        "\"{ssid}\" is in range through an access point this computer has never joined: another network of the same name, \
-         or a new access point of yours. It was not joined."
+        "\"{ssid}\" is in range through an access point your computer has never used. It may be another network with the same name, or a new access point of yours, so your computer didn't join it."
     );
     let out = Command::new("notify-send")
-        .args(["--app-name=Heimdall", "--icon=network-wireless", "-A", "join=Join it", "-A", "later=Not now", "Wi-Fi: not joined", &body])
+        .args([
+            "--app-name=Heimdall",
+            "--icon=network-wireless",
+            "-A",
+            "join=Join",
+            "-A",
+            "later=Not now",
+            "Didn't join a Wi-Fi network",
+            &body,
+        ])
         .stdin(Stdio::null())
         .output();
     if out.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "join") {

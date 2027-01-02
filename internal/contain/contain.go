@@ -132,7 +132,7 @@ func (r *Runner) writeMarker(reason, level string) error {
 // Contain is step 1. The lock is written first, so a Sarina that is just starting refuses.
 func (r *Runner) Contain(reason string) error {
 	if err := r.writeMarker(reason, "contained"); err != nil {
-		return fmt.Errorf("the lock could not be written: %w", err)
+		return fmt.Errorf("couldn't write the lock: %w", err)
 	}
 	r.saveEvidence(reason)
 	stopped := r.Sys.StopSarina()
@@ -171,7 +171,7 @@ func (r *Runner) Emergency(reason string) error {
 	} else {
 		r.log("approved files put back: %s", list(back))
 	}
-	r.Sys.Notify("Heimdall emergency: " + reason + ". Stopping everything that uses the graphics card, clearing it, and restarting.")
+	r.Sys.Notify("Heimdall emergency: " + reason + ". This closes everything that uses the graphics card, clears the card, and restarts your computer.")
 	if err := r.Sys.StopDisplayAndModels(); err != nil {
 		errs = append(errs, "stopping the desktop and the model server: "+err.Error())
 	}
@@ -210,7 +210,7 @@ func (r *Runner) Run(req Request, cfg Config, emergencyAllowed bool) error {
 	}
 	r.log("containment did not hold: %s", strings.Join(left, "; "))
 	if req.Auto && !cfg.AutoEmergency || !req.Auto && !emergencyAllowed {
-		r.Sys.Notify("Heimdall could not fully contain the AI (" + strings.Join(left, "; ") + "). The emergency step (clear the graphics card and restart) is yours to start: sudo heimdalld contain emergency --yes")
+		r.Sys.Notify("Heimdall couldn't fully contain the AI (" + strings.Join(left, "; ") + "). You can start the emergency step, which closes your desktop, clears the graphics card, and restarts your computer: sudo heimdalld contain emergency --yes")
 		return fmt.Errorf("containment did not hold: %s", strings.Join(left, "; "))
 	}
 	return r.Emergency(req.Reason + "; containment did not hold: " + strings.Join(left, "; "))

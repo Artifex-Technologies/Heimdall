@@ -132,7 +132,7 @@ pub fn installed(db_dir: &str) -> std::io::Result<BTreeMap<Vec<u8>, Vec<u8>>> {
 /// Reads the tracker's all.json.
 pub fn load_tracker(path: &str) -> Result<Vec<Group>, AuditError> {
     let b = crate::state::read(path).map_err(|e| AuditError::io("open", path, &e))?;
-    gojson::unmarshal(&b, Vec::<Group>::new()).map_err(|e| AuditError::other(format!("the security tracker file is not readable: {e}")))
+    gojson::unmarshal(&b, Vec::<Group>::new()).map_err(|e| AuditError::other(format!("couldn't read the security tracker file: {e}")))
 }
 
 /// Labyrinth's own security bulletins (HEI-140), in the tracker's format, beside the tracker's file: only
@@ -219,7 +219,7 @@ impl Watcher {
             let installed = gotext::lossy(&f.installed);
             let cves = f.group.issues.as_deref().unwrap_or_default().join(" ");
             let text = format!(
-                "{} {} is installed and has a known {} vulnerability ({}; {})",
+                "{} {} is installed and has a known security flaw rated {} ({}; {})",
                 f.package,
                 installed,
                 gotext::to_lower(&f.group.severity),

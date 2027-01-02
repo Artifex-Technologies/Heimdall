@@ -430,10 +430,10 @@ func List(dir string) *Store {
 func SetKind(path, mac, kind string) (string, error) {
 	m := upperASCII(mac)
 	if !macForm.MatchString(m) {
-		return "", fmt.Errorf("%q is not a hardware address (six pairs of hex digits with colons): nothing changed", mac)
+		return "", fmt.Errorf("%q isn't a hardware address (six pairs of hex digits with colons). Nothing was changed", mac)
 	}
 	if kind != "guess" && !ownerKind(kind) {
-		return "", fmt.Errorf("unknown kind %q (%s, or guess): nothing changed", kind, strings.Join(OwnerKinds, ", "))
+		return "", fmt.Errorf("there's no kind %q (%s, or guess). Nothing was changed", kind, strings.Join(OwnerKinds, ", "))
 	}
 	kinds := LoadKinds(path)
 	if kinds == nil {

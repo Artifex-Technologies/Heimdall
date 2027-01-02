@@ -72,11 +72,11 @@ finished torrent's folder moved in has its files checked. Each file is checked o
 `scheme:`), a protocol-relative `//host/`, a network share (`\\server\share`, `file://server/`). Local paths, `data:`,
 `file:///`, fragments, `mailto:` are not.
 
-**The notice** (desktop notification, from Heimdall): the title is "This file tries to contact a server when opened." (when
-something would do it by itself) or "This file has parts that can contact a server." (scripts, things the program asks about
+**The notice** (desktop notification, from Heimdall): the title is "This file tries to contact a server when you open it" (when
+something would do it by itself) or "This file has parts that can contact a server" (scripts, things the program asks about
 first). The text names the file (control, invisible and direction-changing characters written as `<U+202E>`, so a name
 cannot turn itself around; with a look-alike warning when it imitates another and that switch is on), the first finding and
-how many more, and "It was not changed." Buttons:
+how many more, and "The file wasn't changed." Buttons:
 
 - **Show details**: a page (Markdown, private, in the runtime folder) with every finding and address, opened in Saga MD
   (else the default program for Markdown).
@@ -260,7 +260,7 @@ AlertExceedsMax (another distribution), `scan` compares the sizes with clamd's l
 Unpacks into OUTDIR, which must not exist: it is made, 0700. The formats: ZIP (stored and deflated entries, ZIP64), tar (ustar,
 GNU long names, pax), tar compressed with gzip (in the program, flate2), xz, zstd or bzip2 (the system's `xz`, `zstd` and
 `bzip2`, which every Arch install has, each with a memory limit of 256 MiB), and a single compressed file. 7z and RAR are not
-opened ("Heimdall does not open 7z archives"). I looked at a pure-Rust xz reader (lzma-rs 0.3): it keeps a whole LZMA2 block in
+opened ("Heimdall can't open 7z archives"). I looked at a pure-Rust xz reader (lzma-rs 0.3): it keeps a whole LZMA2 block in
 memory before it hands out a byte, so the size could not be counted as it streams; the system's xz streams.
 
 The limits, counted on the bytes really unpacked (a header that says less is caught on the first byte too many; a header that
@@ -377,7 +377,7 @@ only what is under `/usr` (the decompressors), nothing else (not my home, not `/
 knows networks (version 4), and signals and abstract sockets where it knows scopes (version 6). It also takes an empty network
 namespace when the kernel allows it. The parent sets its limits before it starts: 1 GiB of memory (address space; enough for
 the 100,000 files `--allow-large` may open, which a test unpacks), 120 s of processor time, 256 MiB per file, 64 open files,
-no core dump, and kills it after 300 s. A worker that dies of those limits is a refusal ("the archive could not be unpacked safely"). I chose Landlock over bubblewrap: it is in the kernel (5.13 and later,
+no core dump, and kills it after 300 s. A worker that dies of those limits is a refusal ("the archive couldn't be unpacked safely"). I chose Landlock over bubblewrap: it is in the kernel (5.13 and later,
 also on the Raspberry Pi), needs nothing installed and costs a few system calls, not a process of its own. Without it (an old
 kernel) the unpacking runs under the limits and the namespace only, and says so on standard error. `scan` runs an archive's dry
 run in the same worker.
@@ -386,7 +386,7 @@ run in the same worker.
 
 The guard's `watch` (section 1) now also watches Desktop, Documents, Pictures, Music and Videos (switch `folders_guard`), still
 with inotify only. When a file arrives it gets the light checks at once (the guard's, its name, a program dressed as something
-else: a notice "This file is not safe to use." when refused, with Show details, Show in Minos, Dismiss). The heavy part follows
+else: a notice "This file isn't safe to use" when refused, with Show details, Show in Minos, Dismiss). The heavy part follows
 (an archive's dry run; ClamAV only when clamd runs: clamscan loads about a gigabyte of signatures for each run, not a background
 job; labyrinth-scan-watch already scans Downloads, Desktop and drives with it): a notice when it refuses the file or ClamAV
 names it. **While a game runs** (`yggdrasil-gametime status`, asked at most once a minute, only while something waits) the heavy

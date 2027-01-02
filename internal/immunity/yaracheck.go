@@ -27,7 +27,7 @@ const (
 	yaraCheckText  = 300 // bytes of each
 	// NoYARAVerdict is the warning kept when the checker is installed but gave no verdict (it failed, took too long, or
 	// printed something else): the draft is judged without it, never refused for it.
-	NoYARAVerdict = "YARA-X: the check gave no verdict (heimdall-yara-check failed); judged without it"
+	NoYARAVerdict = "YARA-X gave no verdict (heimdall-yara-check failed), so the rule was judged without it"
 )
 
 // YARAVerdict is heimdall-yara-check's answer.
@@ -125,7 +125,7 @@ func (r Rules) judgeRule(text string) (string, []string, error) {
 			warn = append(warn, "YARA-X: "+w)
 		}
 		if !v.OK {
-			return name, warn, errors.New("YARA-X does not compile it: " + strings.Join(v.Errors, "; "))
+			return name, warn, errors.New("YARA-X doesn't compile it: " + strings.Join(v.Errors, "; "))
 		}
 	}
 	return name, warn, nil

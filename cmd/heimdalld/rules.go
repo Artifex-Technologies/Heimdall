@@ -13,11 +13,11 @@ import (
 
 const ruleUsage = `usage:
   heimdalld immunity rule list                      the YARA rule drafts and their state
-  heimdalld immunity rule show ID                   one draft: the rule, who drafted it, its test
-  sudo heimdalld immunity rule draft SHA256 FILE    keep a rule you wrote for a held sample (Sarina drafts through the API)
-  sudo heimdalld immunity rule test ID [--fp DIR]... match it against the sample (must) and this computer's programs (must not)
+  heimdalld immunity rule show ID                   one draft: the rule, who drafted it, and its test
+  sudo heimdalld immunity rule draft SHA256 FILE    keep a rule you wrote for a file in quarantine (Sarina drafts through the API)
+  sudo heimdalld immunity rule test ID [--fp DIR]... test it on the sample (must match) and your computer's programs (must not)
   sudo heimdalld immunity rule approve ID           ClamAV loads it from now on (only after a passing test of this exact text)
-  sudo heimdalld immunity rule reject ID            refuse it; an approved rule is removed from ClamAV
+  sudo heimdalld immunity rule reject ID            reject it; an approved rule is removed from ClamAV
 See docs/IMMUNITY.md, "Rules".`
 
 // ruleDrafts is the drafts file root works on (HEIMDALL_RULE_DRAFTS and HEIMDALL_RULES_DIR in tests).
@@ -40,7 +40,7 @@ func cmdRule(args []string, st immunity.Store) int {
 	}
 	fs := flag.NewFlagSet("rule", flag.ContinueOnError)
 	var fp listFlag
-	fs.Var(&fp, "fp", "a folder of this computer's own programs the rule must not match (repeatable; default /usr/bin, /usr/local/bin, /usr/lib/systemd)")
+	fs.Var(&fp, "fp", "a folder of your computer's own programs that the rule must not match (repeatable; default /usr/bin, /usr/local/bin, /usr/lib/systemd)")
 	if err := fs.Parse(flagsFirst(args[1:])); err != nil {
 		return 2
 	}
@@ -79,7 +79,7 @@ func cmdRule(args []string, st immunity.Store) int {
 		fmt.Println("---\n" + strings.TrimRight(x.Text, "\n") + "\n---")
 		printRuleWarnings(x.Warnings)
 		if t := x.Test; t != nil {
-			fmt.Printf("test %s: matched the sample: %v; matched %d of this computer's files in %s", t.Time.Local().Format("2006-01-02 15:04"), t.MatchedSample, t.FPCount, strings.Join(t.Scanned, ", "))
+			fmt.Printf("test %s: matched the sample: %v; matched %d of your computer's files in %s", t.Time.Local().Format("2006-01-02 15:04"), t.MatchedSample, t.FPCount, strings.Join(t.Scanned, ", "))
 			if t.Error != "" {
 				fmt.Printf("; error: %s", t.Error)
 			}
@@ -92,7 +92,7 @@ func cmdRule(args []string, st immunity.Store) int {
 	}
 	// everything below needs the samples (root) or decides (the owner)
 	if os.Geteuid() != 0 && os.Getenv("HEIMDALL_IMMUNITY_DIR") == "" {
-		return fail(fmt.Errorf("this needs root (sudo)"))
+		return fail(fmt.Errorf("this needs an administrator (use sudo)"))
 	}
 	by := os.Getenv("SUDO_USER")
 	if by == "" {
@@ -113,7 +113,7 @@ func cmdRule(args []string, st immunity.Store) int {
 			}
 		}
 		if sha == "" {
-			return fail(fmt.Errorf("no held sample %s (heimdalld immunity list)", fs.Arg(0)))
+			return fail(fmt.Errorf("there's no sample %s in quarantine (heimdalld immunity list)", fs.Arg(0)))
 		}
 		d, err := r.Draft(sha, string(b), "written by "+by, 0, now)
 		if err != nil {
@@ -127,13 +127,13 @@ func cmdRule(args []string, st immunity.Store) int {
 		if len(roots) == 0 {
 			roots = immunity.DefaultFPRoots
 		}
-		fmt.Println("testing against the sample and", strings.Join(roots, ", "), "(this reads every file there; about half a minute for /usr/bin)")
+		fmt.Println("testing against the sample and", strings.Join(roots, ", "), "(this reads every file there, which takes about half a minute for /usr/bin)")
 		x, err := r.Test(fs.Arg(0), st, roots, immunity.ClamRuleScan, now)
 		if err != nil {
 			return fail(err)
 		}
 		t := x.Test
-		fmt.Printf("%s: matched the sample: %v; matched %d of this computer's files", x.Status, t.MatchedSample, t.FPCount)
+		fmt.Printf("%s: matched the sample: %v; matched %d of your computer's files", x.Status, t.MatchedSample, t.FPCount)
 		if t.Error != "" {
 			fmt.Printf("; error: %s", t.Error)
 		}
@@ -157,7 +157,7 @@ func cmdRule(args []string, st immunity.Store) int {
 		}
 		if args[0] == "approve" {
 			fmt.Println("---\n" + strings.TrimRight(x.Text, "\n") + "\n---")
-			if !confirm("ClamAV will report every file this rule matches as malware. Approve it? Type yes: ") {
+			if !confirm("ClamAV will report every file that matches this rule as malware. Approve it? Type yes: ") {
 				fmt.Println("nothing changed")
 				return 1
 			}
@@ -184,7 +184,7 @@ func printRuleWarnings(w []string) {
 	if len(w) == 0 {
 		return
 	}
-	fmt.Printf("warnings (%d; they do not stop the draft):\n", len(w))
+	fmt.Printf("warnings (%d; they don't stop the draft):\n", len(w))
 	for _, x := range w {
 		fmt.Println("  -", x)
 	}

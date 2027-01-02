@@ -191,9 +191,9 @@ pub fn verdict(rest: &str) -> Clam {
         let sig = sig.trim();
         if let Some(limit) = sig.strip_prefix("Heuristics.Limits.Exceeded") {
             return Clam::NotFully(match limit {
-                ".MaxFileSize" | ".MaxScanSize" => "it, or what is inside it, is too large to be scanned in full".into(),
+                ".MaxFileSize" | ".MaxScanSize" => "it, or something in it, is too large to be scanned in full".into(),
                 ".MaxFiles" => "it holds too many files to be scanned in full".into(),
-                ".MaxRecursion" => "it holds archives inside archives, too deep to be scanned in full".into(),
+                ".MaxRecursion" => "it has archives inside archives, too many levels to be scanned in full".into(),
                 ".MaxScanTime" => "it takes too long to be scanned in full".into(),
                 _ => format!("ClamAV stopped at one of its limits ({sig})"),
             });
@@ -202,10 +202,10 @@ pub fn verdict(rest: &str) -> Clam {
     }
     if rest == "Virus(es) detected ERROR" {
         // only the words for its exit code, also written for a file that is just too large: no virus is named by them
-        return Clam::NotFully("ClamAV reported something without saying what".into());
+        return Clam::NotFully("ClamAV found something but didn't say what".into());
     }
     if let Some(e) = rest.strip_suffix(" ERROR") {
-        return Clam::NotFully(format!("ClamAV could not scan it ({})", e.trim()));
+        return Clam::NotFully(format!("ClamAV couldn't scan it ({})", e.trim()));
     }
     Clam::NotFully(format!("ClamAV gave no clear answer ({rest})"))
 }
@@ -323,15 +323,15 @@ fn clamscan(prog: &Path, files: &[&Path], shares: &[Vec<usize>]) -> Vec<Clam> {
 
 /// One answer per file, and whether clamscan was ended by a signal (it crashed, or was killed).
 fn run(prog: &Path, daemon: bool, files: &[&Path]) -> (Vec<Clam>, bool) {
-    let mut res: Vec<Clam> = files.iter().map(|_| Clam::Unavailable(Some("ClamAV did not answer for it".into()))).collect();
+    let mut res: Vec<Clam> = files.iter().map(|_| Clam::Unavailable(Some("ClamAV didn't answer for it".into()))).collect();
     let mut open: Vec<(usize, std::fs::File)> = vec![];
     for (i, f) in files.iter().enumerate() {
         use std::os::unix::fs::OpenOptionsExt;
         match std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(f) {
             // a pipe reads as an empty file, which is no answer about it
             Ok(h) if h.metadata().is_ok_and(|m| m.is_file()) => open.push((i, h)),
-            Ok(_) => res[i] = Clam::Unavailable(Some("it is not a regular file".into())),
-            Err(e) => res[i] = Clam::Unavailable(Some(format!("it could not be opened: {e}"))),
+            Ok(_) => res[i] = Clam::Unavailable(Some("it isn't a regular file".into())),
+            Err(e) => res[i] = Clam::Unavailable(Some(format!("it couldn't be opened: {e}"))),
         }
     }
     if open.is_empty() {
@@ -439,7 +439,7 @@ fn clamd_answer(out: &crate::intake::Output) -> Clam {
 }
 
 fn no_start(e: &std::io::Error) -> Clam {
-    Clam::Unavailable(Some(format!("ClamAV could not start: {e}")))
+    Clam::Unavailable(Some(format!("ClamAV couldn't start: {e}")))
 }
 
 /// ClamAV ended without a word about a file: it took too long, or it could not run (no signatures yet, clamd gone...), and
@@ -450,7 +450,7 @@ fn no_answer(out: &crate::intake::Output) -> Clam {
     }
     let err = String::from_utf8_lossy(&out.stderr);
     let why = err.lines().map(str::trim).find(|l| !l.is_empty());
-    Clam::Unavailable(why.map(|l| format!("ClamAV could not run: {}", crate::lookalike::visible(l))))
+    Clam::Unavailable(why.map(|l| format!("ClamAV couldn't run: {}", crate::lookalike::visible(l))))
 }
 
 #[cfg(test)]
@@ -494,7 +494,7 @@ mod tests {
             scan(&sc, &[&f]).remove(0)
         };
         let Clam::NotFully(why) = ask(&[limit, virus]) else { panic!("over a limit is not fully scanned") };
-        assert_eq!(why, "it, or what is inside it, is too large to be scanned in full");
+        assert_eq!(why, "it, or something in it, is too large to be scanned in full");
         // ClamAV's line about the exit code alone: still a warning, and no virus is named
         let Clam::NotFully(why) = ask(&[virus]) else { panic!("an error is not fully scanned") };
         assert!(!why.contains("Virus"), "{why}");
@@ -586,7 +586,7 @@ done
         for (says, why) in [
             ("exit 0", None),
             ("echo '/proc/self/fd/7: OK'", None),
-            ("echo 'ERROR: Could not connect to clamd' >&2; exit 2", Some("ClamAV could not run: ERROR: Could not connect to clamd")),
+            ("echo 'ERROR: Could not connect to clamd' >&2; exit 2", Some("ClamAV couldn't run: ERROR: Could not connect to clamd")),
         ] {
             std::fs::write(d.join("says"), says).unwrap();
             assert_eq!(scan(&sc, &[&f]), [Clam::Unavailable(why.map(String::from))], "{says}");

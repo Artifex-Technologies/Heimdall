@@ -183,7 +183,7 @@ func TestAQuarantineIsExplainedWithoutAnAdvisor(t *testing.T) {
 	r := &Responder{Next: down, Limbo: lim}
 	r.Write(limboAlert("guest.start", "lab", detect.SeverityCritical))
 	r.Wait()
-	if !strings.Contains(lim.explained["q-9"], "only you can") {
+	if !strings.Contains(lim.explained["q-9"], "Only you can") {
 		t.Fatalf("no explanation attached: %q", lim.explained["q-9"])
 	}
 	for _, a := range down.got {
@@ -291,7 +291,7 @@ func TestSarinaIsRefusedUnlessItConfirmsAToolLessSession(t *testing.T) {
 			defer srv.Close()
 			s, _ := NewSarina(srv.URL, "", "/tmp")
 			out, err := s.Advise(context.Background(), limboAlert("guest.start", "lab", detect.SeverityCritical))
-			if err == nil || out != "" || !strings.Contains(err.Error(), "did not confirm a tool-less session") {
+			if err == nil || out != "" || !strings.Contains(err.Error(), "didn't confirm a session without tools") {
 				t.Fatalf("out=%q err=%v", out, err)
 			}
 			all := strings.Join(calls, "; ")

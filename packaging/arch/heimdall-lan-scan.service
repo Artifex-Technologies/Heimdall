@@ -1,5 +1,5 @@
 [Unit]
-Description=Heimdall -- the devices on a trusted home network (maker, name, first and last seen)
+Description=Heimdall: list the devices on a trusted home network (maker, name, first and last seen)
 Documentation=https://github.com/Artifex-Technologies/Heimdall/blob/main/docs/DEVICES.md
 After=NetworkManager.service
 

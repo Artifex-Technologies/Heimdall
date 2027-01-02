@@ -10,11 +10,11 @@ use crate::immunity::RULE;
 
 const USAGE: &str = "usage:
   heimdalld immunity rule list                      the YARA rule drafts and their state
-  heimdalld immunity rule show ID                   one draft: the rule, who drafted it, its test
-  sudo heimdalld immunity rule draft SHA256 FILE    keep a rule you wrote for a held sample (Sarina drafts through the API)
-  sudo heimdalld immunity rule test ID [--fp DIR]... match it against the sample (must) and this computer's programs (must not)
+  heimdalld immunity rule show ID                   one draft: the rule, who drafted it, and its test
+  sudo heimdalld immunity rule draft SHA256 FILE    keep a rule you wrote for a file in quarantine (Sarina drafts through the API)
+  sudo heimdalld immunity rule test ID [--fp DIR]... test it on the sample (must match) and your computer's programs (must not)
   sudo heimdalld immunity rule approve ID           ClamAV loads it from now on (only after a passing test of this exact text)
-  sudo heimdalld immunity rule reject ID            refuse it; an approved rule is removed from ClamAV
+  sudo heimdalld immunity rule reject ID            reject it; an approved rule is removed from ClamAV
 See docs/IMMUNITY.md, \"Rules\".";
 
 const DEFAULT_FP_ROOTS: &[&str] = &["/usr/bin", "/usr/local/bin", "/usr/lib/systemd"];
@@ -56,7 +56,7 @@ impl Drafts {
     fn update(&self, id: &str, f: impl FnOnce(&mut Val) -> Result<(), String>) -> Result<Val, String> {
         let mut all = self.load()?;
         let Some(n) = all.iter().position(|x| rs(x, "id") == id) else {
-            return Err(format!("no rule draft {} (heimdalld immunity rule list)", crate::gotext::quote(id)));
+            return Err(format!("there's no rule draft {} (heimdalld immunity rule list)", crate::gotext::quote(id)));
         };
         f(&mut all[n])?;
         let x = all[n].clone();
@@ -106,7 +106,7 @@ pub fn main(args: &[String], st: &Store) -> Option<i32> {
     let mut fs = FlagSet::new("rule");
     fs.list(
         "fp",
-        "a folder of this computer's own programs the rule must not match (repeatable; default /usr/bin, /usr/local/bin, /usr/lib/systemd)",
+        "a folder of your computer's own programs that the rule must not match (repeatable; default /usr/bin, /usr/local/bin, /usr/lib/systemd)",
     );
     if fs.parse(&crate::cli::mesh::flags_first(&args[1..])).is_err() {
         return Some(2);
@@ -174,7 +174,7 @@ pub fn main(args: &[String], st: &Store) -> Option<i32> {
         _ => {}
     }
     if !rustix::process::geteuid().is_root() && std::env::var("HEIMDALL_IMMUNITY_DIR").map(|v| v.is_empty()).unwrap_or(true) {
-        return fail("this needs root (sudo)");
+        return fail("this needs an administrator (use sudo)");
     }
     let by = std::env::var("SUDO_USER").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| "root".into());
     let now = Time::now();
@@ -189,7 +189,7 @@ pub fn main(args: &[String], st: &Store) -> Option<i32> {
             let a0 = arg(0);
             let sha = es.iter().map(|e| store::s(e, "sha256")).rfind(|s| s.starts_with(&a0) && a0.len() >= 8).unwrap_or_default();
             if sha.is_empty() {
-                return fail(&format!("no held sample {a0} (heimdalld immunity list)"));
+                return fail(&format!("there's no sample {a0} in quarantine (heimdalld immunity list)"));
             }
             match d.r.draft(&sha, &crate::gotext::lossy(&b), &format!("written by {by}"), 0, now) {
                 Ok(x) => {
@@ -205,7 +205,10 @@ pub fn main(args: &[String], st: &Store) -> Option<i32> {
             if roots.is_empty() {
                 roots = DEFAULT_FP_ROOTS.iter().map(|s| s.to_string()).collect();
             }
-            println!("testing against the sample and {} (this reads every file there; about half a minute for /usr/bin)", roots.join(", "));
+            println!(
+                "testing against the sample and {} (this reads every file there, which takes about half a minute for /usr/bin)",
+                roots.join(", ")
+            );
             let x = match test(&d, &arg(0), st, &roots, now) {
                 Ok(x) => x,
                 Err(e) => return fail(&e),
@@ -226,13 +229,17 @@ pub fn main(args: &[String], st: &Store) -> Option<i32> {
             let Some(x) = find(&arg(0)) else { return fail(&format!("no draft {}", arg(0))) };
             if args[0] == "approve" {
                 println!("---\n{}\n---", rs(&x, "text").trim_end_matches('\n'));
-                if !crate::cli::grant::confirm("ClamAV will report every file this rule matches as malware. Approve it? Type yes: ") {
+                if !crate::cli::grant::confirm("ClamAV will report every file that matches this rule as malware. Approve it? Type yes: ") {
                     println!("nothing changed");
                     return Some(1);
                 }
                 return match approve(&d, &rs(&x, "id"), &by, now) {
                     Ok(x) => {
-                        println!("approved; ClamAV loads {} on its next start or scan (YARA.{})", rs(&x, "installed"), rs(&x, "name"));
+                        println!(
+                            "approved. ClamAV loads {} the next time it starts or scans (YARA.{})",
+                            rs(&x, "installed"),
+                            rs(&x, "name")
+                        );
                         Some(0)
                     }
                     Err(e) => fail(&e),
@@ -291,7 +298,7 @@ fn print_warnings(w: &[String]) {
     if w.is_empty() {
         return;
     }
-    println!("warnings ({}; they do not stop the draft):", w.len());
+    println!("warnings ({}; they don't stop the draft):", w.len());
     for x in w {
         println!("  - {x}");
     }
@@ -327,7 +334,7 @@ fn print_test(t: &Val, with_time: bool) {
             Val::Time(t) => t.local().format("2006-01-02 15:04"),
             _ => String::new(),
         };
-        print!("test {time}: matched the sample: {matched}; matched {fp} of this computer's files in {}", strs(g("scanned")).join(", "));
+        print!("test {time}: matched the sample: {matched}; matched {fp} of your computer's files in {}", strs(g("scanned")).join(", "));
     }
     if !err.is_empty() {
         print!("; error: {err}");
@@ -346,7 +353,7 @@ fn test(d: &Drafts, id: &str, st: &Store, roots: &[String], now: Time) -> Result
     };
     let text = rs(&x, "text");
     if crate::immunity::check_rule(&text).is_err() || text_sha(&text) != rs(&x, "text_sha256") {
-        return Err("the draft changed or is malformed; draft it again".into());
+        return Err("the draft has changed or is damaged. Draft it again".into());
     }
     // the warnings again (YARA-X may have been installed since the draft); a rule YARA-X does not compile fails here
     let (judged, warn) = crate::rulelint::judge(&d.r.check, &text);
@@ -363,7 +370,7 @@ fn test(d: &Drafts, id: &str, st: &Store, roots: &[String], now: Time) -> Result
             set(&RULE, x, "warnings", warnings_val(&warn));
             Ok(())
         })?;
-        print!("failed: matched the sample: false; matched 0 of this computer's files");
+        print!("failed: matched the sample: false; matched 0 of your computer's files");
         return Ok(x);
     }
     let base = std::env::var("TMPDIR").ok().filter(|t| !t.is_empty()).unwrap_or_else(|| "/tmp".into());
@@ -424,7 +431,7 @@ fn test(d: &Drafts, id: &str, st: &Store, roots: &[String], now: Time) -> Result
         Ok(())
     })?;
     let status = rs(&x, "status");
-    print!("{status}: matched the sample: {matched}; matched {fp_count} of this computer's files");
+    print!("{status}: matched the sample: {matched}; matched {fp_count} of your computer's files");
     Ok(x)
 }
 
@@ -442,7 +449,7 @@ fn approve(d: &Drafts, id: &str, by: &str, now: Time) -> Result<Val, String> {
         };
         if rs(x, "status") != "tested" || tested.as_deref() != Some(text_sha(&text).as_str()) || tested.as_deref() != Some(rs(x, "text_sha256").as_str()) {
             return Err(format!(
-                "only a draft that matched its sample and none of this computer's programs can be approved: sudo heimdalld immunity rule test {}",
+                "you can only approve a draft that matched its sample and none of your computer's programs: sudo heimdalld immunity rule test {}",
                 rs(x, "id")
             ));
         }

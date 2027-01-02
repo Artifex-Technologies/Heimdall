@@ -7,7 +7,7 @@
 <policyconfig>
   <vendor>Heimdall</vendor>
   <action id="org.heimdall.dns-names">
-    <description>Change whether Heimdall reads the names of the addresses programs look up</description>
+    <description>Change whether Heimdall reads the names of the addresses that apps look up</description>
     <message>Authentication is required to change whether Heimdall reads the DNS cache's query log (names beside addresses)</message>
     <defaults>
       <allow_any>no</allow_any>

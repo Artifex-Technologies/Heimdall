@@ -1,5 +1,5 @@
 [Unit]
-Description=Heimdall -- packages pacman installed, waiting for a ClamAV scan
+Description=Heimdall: installed packages are waiting for a ClamAV scan
 
 [Path]
 # the pacman hook (heimdall-pkgscan.hook) leaves one list of names per transaction here; root's alone

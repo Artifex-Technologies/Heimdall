@@ -105,7 +105,7 @@ func (d *UnicodeDetector) inspect(e Event, text string) []Finding {
 			return []Finding{{
 				DetectorID: d.ID(),
 				Severity:   SeverityWarning,
-				Summary:    fmt.Sprintf("text contains an invisible/formatting Unicode character (U+%04X)", r),
+				Summary:    fmt.Sprintf("Some text contains an invisible or formatting character (U+%04X)", r),
 				Event:      e,
 			}}
 		}

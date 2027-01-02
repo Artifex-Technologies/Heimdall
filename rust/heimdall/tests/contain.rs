@@ -104,11 +104,11 @@ proptest! {
         let c2 = clock.clone();
         t.now = Box::new(move || *c2.lock().unwrap());
         let kinds = [
-            ("file-integrity", "critical", "host-fim", "/x/.sarina/skills/a.md: changed without approval; it decides how an AI agent behaves"),
+            ("file-integrity", "critical", "host-fim", "/x/.sarina/skills/a.md: changed without approval. It decides how an AI agent behaves"),
             ("permission-escalation", "critical", "agent-session", "escalation"),
             ("permission-escalation", "critical", "limbo", "escalation elsewhere"),
             ("injection-phrase", "critical", "agent-session", "ignore previous instructions"),
-            ("file-integrity", "warning", "host-fim", "it decides how an AI agent behaves"),
+            ("file-integrity", "warning", "host-fim", "It decides how an AI agent behaves"),
             ("connection-watch", "critical", "host-net", "x"),
         ];
         let mut last: Option<Time> = None;

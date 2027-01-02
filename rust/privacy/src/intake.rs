@@ -234,18 +234,18 @@ pub fn worker_main(args: &[String]) -> i32 {
     let file = match open_archive(&archive) {
         Ok(f) => f,
         Err(e) => {
-            print(&refuse(Why::Damaged, format!("it could not be read: {e}")));
+            print(&refuse(Why::Damaged, format!("it couldn't be read: {e}")));
             return 0;
         }
     };
     let fmt = match kind_of(&file) {
         Ok(Some(f)) => f,
         Ok(None) => {
-            print(&refuse(Why::Unsupported, "it is not an archive Heimdall can open".into()));
+            print(&refuse(Why::Unsupported, "it isn't an archive Heimdall can open".into()));
             return 0;
         }
         Err(k) => {
-            print(&refuse(Why::Unsupported, format!("Heimdall does not open {k} archives")));
+            print(&refuse(Why::Unsupported, format!("Heimdall can't open {k} archives")));
             return 0;
         }
     };
@@ -282,8 +282,8 @@ pub fn split_only(s: &str) -> Vec<String> {
 
 /// The parts of the path `--file` names, as the archive's own names are cleaned; an error when no file can have it.
 fn asked_file(name: &str) -> Result<Vec<String>, String> {
-    let parts = extract::clean_name(name.as_bytes())
-        .map_err(|_| format!("{} is not the path of a file in an archive", lookalike::visible(name)))?;
+    let parts =
+        extract::clean_name(name.as_bytes()).map_err(|_| format!("{} isn't the path of a file in an archive", lookalike::visible(name)))?;
     if parts.is_empty() {
         return Err("--file needs the path of a file in the archive".into());
     }
@@ -351,7 +351,7 @@ pub fn run_worker(exe: &Path, archive: &Path, outdir: Option<&Path>, only: &[Str
                 }
             };
             Outcome {
-                refused: Some(Refusal { why: Why::Bomb, reason: format!("the archive could not be unpacked safely ({how})"), over: None }),
+                refused: Some(Refusal { why: Why::Bomb, reason: format!("the archive couldn't be unpacked safely ({how})"), over: None }),
                 ..Outcome::default()
             }
         }
@@ -467,7 +467,7 @@ pub fn extract_command(
     scanner: &clamav::Scanner,
 ) -> Extracted {
     if file.is_some() && !only.is_empty() {
-        return Extracted::fail("--file asks for one file and --only for the files of a kind: only one of the two".into());
+        return Extracted::fail("use either --file (one file) or --only (files of a kind), not both".into());
     }
     if let Some(Err(e)) = file.map(asked_file) {
         return Extracted::fail(e);
@@ -476,10 +476,10 @@ pub fn extract_command(
         return Extracted::fail(format!("{}: {e}", lookalike::visible(&archive.display().to_string())));
     }
     if std::fs::symlink_metadata(outdir).is_ok() {
-        return Extracted::fail(format!("{} already exists; give a new folder", lookalike::visible(&outdir.display().to_string())));
+        return Extracted::fail(format!("{} already exists. Choose a new folder", lookalike::visible(&outdir.display().to_string())));
     }
     if let Err(e) = std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700).create(outdir) {
-        let made = Extracted::fail(format!("{} could not be made: {e}", lookalike::visible(&outdir.display().to_string())));
+        let made = Extracted::fail(format!("{} couldn't be made: {e}", lookalike::visible(&outdir.display().to_string())));
         return Extracted { why: Some(Cause::Archive(Why::Write, None)), ..made };
     }
     let _ = std::fs::set_permissions(outdir, std::os::unix::fs::PermissionsExt::from_mode(0o700));
@@ -607,8 +607,8 @@ mod tests {
             r.json(true).get("scan").and_then(Value::as_str).map(str::to_string)
         };
         let partial = Some("partial".to_string());
-        assert_eq!(with(&[Clam::Clean, Clam::NotFully("it is bigger than ClamAV's limits".into())]), partial);
-        assert_eq!(with(&[Clam::Clean, Clam::Unavailable(Some("ClamAV did not answer for it".into()))]), partial);
+        assert_eq!(with(&[Clam::Clean, Clam::NotFully("it's bigger than ClamAV's limits".into())]), partial);
+        assert_eq!(with(&[Clam::Clean, Clam::Unavailable(Some("ClamAV didn't answer for it".into()))]), partial);
         assert_eq!(with(&[Clam::Clean, Clam::Infected("X".into())]), None);
         assert_eq!(with(&[Clam::Unavailable(None), Clam::Unavailable(None)]), None, "no ClamAV: each file says unavailable");
         assert_eq!(with(&[]), None);

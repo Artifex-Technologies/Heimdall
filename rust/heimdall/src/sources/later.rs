@@ -19,7 +19,7 @@ const AGAIN: Duration = Duration::from_secs(60);
 /// The alert for a part that is not there until heimdalld starts anew.
 pub fn off(part: &str, why: &str) -> Alert {
     let fields = Fields::from([("path".to_string(), part.to_string())]);
-    Alert::integration(CODE_OFF, &format!("{part}: {why}"), "see what the message names, then: sudo systemctl restart heimdall", &fields)
+    Alert::integration(CODE_OFF, &format!("{part}: {why}"), "see what the message says, then: sudo systemctl restart heimdall", &fields)
 }
 
 type Start<'a> = Box<dyn FnMut() -> std::io::Result<Box<dyn Source>> + 'a>;
@@ -70,9 +70,9 @@ impl Source for Later<'_> {
             out.push(Msg::Issue(Issue {
                 code: CODE_OFF.into(),
                 path: self.what.into(),
-                detail: format!("it could not start ({}): {}", super::go_errno(&e), self.without),
+                detail: format!("it couldn't start ({}): {}", super::go_errno(&e), self.without),
                 remedy:
-                    "it is tried again every minute; if it stays away, see what the message names, then: sudo systemctl restart heimdall"
+                    "it's tried again every minute. If it still doesn't start, see what the message says, then: sudo systemctl restart heimdall"
                         .into(),
             }));
         } else if let Ok(s) = (self.start)() {
@@ -111,7 +111,7 @@ mod tests {
         let Some(Msg::Issue(i)) = out.pop() else { panic!("not told") };
         assert_eq!(
             (i.code.as_str(), i.path.as_str(), i.detail.as_str()),
-            (CODE_OFF, "the part", "it could not start (too many open files): nothing of it is seen")
+            (CODE_OFF, "the part", "it couldn't start (too many open files): nothing of it is seen")
         );
         assert_eq!(l.due(), Some(now + AGAIN));
         l.run(now + AGAIN, &mut out);

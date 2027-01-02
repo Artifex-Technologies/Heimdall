@@ -121,11 +121,11 @@ fn set_value(key: &str, val: &str) -> ExitCode {
     match r {
         Some((true, _)) => ExitCode::SUCCESS,
         Some((false, _)) => {
-            eprintln!("heimdall-private-mic: WirePlumber did not take the setting (is the package installed and the session restarted?)");
+            eprintln!("heimdall-private-mic: WirePlumber didn't accept the setting (is the package installed, and have you signed in again since?)");
             ExitCode::from(1)
         }
         None => {
-            eprintln!("heimdall-private-mic: wpctl could not be started");
+            eprintln!("heimdall-private-mic: couldn't start wpctl");
             ExitCode::from(1)
         }
     }
@@ -149,13 +149,13 @@ fn os_setup(root: &Path, remove: bool) -> Result<&'static str, String> {
         return Ok("the LykanOS-only part is on");
     }
     if present {
-        return Err(format!("{} exists and is not ours: left alone", link.display()));
+        return Err(format!("{} exists and isn't ours, so it was left alone", link.display()));
     }
     if let Some(dir) = link.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     std::os::unix::fs::symlink(&target, &link).map_err(|e| format!("{}: {e}", link.display()))?;
-    Ok("switched on the LykanOS-only part (Sarina's real-microphone setting, off)")
+    Ok("turned on the LykanOS-only part (Sarina's real-microphone setting, off)")
 }
 
 const USAGE: &str =
@@ -178,7 +178,7 @@ fn main() -> ExitCode {
             println!(
                 "private microphone: {}{}",
                 if s.enforce { "on (every app records the scrubbed microphone)" } else { "off (apps record the microphone as it is)" },
-                if s.node { "" } else { "; its node is not there yet (install heimdall-private-mic, then log out and in)" }
+                if s.node { "" } else { "; it isn't there yet (install heimdall-private-mic, then log out and sign in again)" }
             );
             if s.lykanos {
                 println!(
@@ -188,9 +188,9 @@ fn main() -> ExitCode {
             }
             if s.disguise {
                 println!(
-                    "voice disguise: on ({}; hides casual recognition only){}",
+                    "voice disguise: on ({}; it only prevents casual recognition){}",
                     s.disguise_preset,
-                    if s.enforce { "" } else { "; while the private microphone is off it reaches only apps that pick it" }
+                    if s.enforce { "" } else { "; while the private microphone is off, only apps that select it get it" }
                 );
             } else {
                 println!("voice disguise: off");
@@ -201,7 +201,7 @@ fn main() -> ExitCode {
         ["sarina-raw", v @ ("on" | "off")] => {
             if !lykanos(Path::new("/")) {
                 eprintln!(
-                    "heimdall-private-mic: this setting exists only on LykanOS; here Sarina records the private microphone like every app"
+                    "heimdall-private-mic: this setting only exists on LykanOS. Here, Sarina records the private microphone like every app"
                 );
                 return ExitCode::from(1);
             }

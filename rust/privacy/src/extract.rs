@@ -542,7 +542,7 @@ pub fn clean_name(raw: &[u8]) -> Result<Vec<String>, Refusal> {
             continue;
         }
         if c == ".." {
-            return no(Why::Escape, "a file inside has \"..\" in its name, to be written outside the folder (a \"zip slip\")");
+            return no(Why::Escape, "a file inside has \"..\" in its name, so it would be written outside the folder (a \"zip slip\")");
         }
         if c.len() > 255 {
             return no(Why::Names, "a name inside is too long");
@@ -578,7 +578,7 @@ impl Names {
     fn note(&mut self, parts: &[String], dir: bool, o: &Options) -> Result<(), Refusal> {
         if o.file.as_deref() == Some(parts) && matches!(self.seen.get(&parts.join("/")), Some(Named::File)) {
             let twice = lookalike::visible(&parts.join("/"));
-            return no(Why::Asked, format!("{twice} is in the archive twice, and which of the two is meant cannot be told"));
+            return no(Why::Asked, format!("{twice} is in the archive twice, and it isn't clear which one you mean"));
         }
         self.add(parts, dir)
     }
@@ -625,7 +625,7 @@ impl Names {
 /// An entry that is never unpacked: noted with the reason, or when it is the one file asked for an error.
 fn leave_out(o: &Options, out: &mut Outcome, name: String, reason: String) -> Result<(), Refusal> {
     if o.file.is_some() {
-        return no(Why::Asked, format!("{name} cannot be taken out: {reason}"));
+        return no(Why::Asked, format!("{name} can't be extracted: {reason}"));
     }
     out.skipped.push(Skipped { name, reason });
     Ok(())
@@ -787,9 +787,9 @@ fn zip_kind(e: &zip::Entry) -> ZipKind {
 
 fn not_made(k: ZipKind) -> &'static str {
     match k {
-        ZipKind::Link => "a link (links are never made: one could point anywhere)",
-        ZipKind::Device => "a device or socket (never made)",
-        _ => "a FIFO (never made)",
+        ZipKind::Link => "a link (it could point anywhere)",
+        ZipKind::Device => "a device or socket",
+        _ => "a FIFO",
     }
 }
 
@@ -802,9 +802,9 @@ fn zip_skips(e: &zip::Entry, parts: &[String], kind: ZipKind, o: &Options) -> Op
     } else if !o.keeps(parts) {
         Some(o.only_words())
     } else if e.encrypted() {
-        Some("encrypted: Heimdall cannot look inside, so it was not extracted".into())
+        Some("encrypted: Heimdall can't look inside, so it wasn't extracted".into())
     } else if e.method != 0 && e.method != 8 {
-        Some(format!("packed with a method Heimdall does not read ({})", e.method))
+        Some(format!("packed with a method Heimdall can't read ({})", e.method))
     } else {
         None
     }
@@ -876,7 +876,7 @@ fn zip_inner(src: &dyn Source, o: &Options, sink: &mut dyn Sink, m: &mut Meter, 
             over: None,
         })?;
         if local != e.name {
-            return no(Why::Trick, "it gives a file inside two different names (a trick to hide what it holds)");
+            return no(Why::Trick, "it gives a file inside two different names (a trick to hide what's in it)");
         }
         if parts.is_empty() {
             continue;
@@ -938,7 +938,7 @@ fn zip_inner(src: &dyn Source, o: &Options, sink: &mut dyn Sink, m: &mut Meter, 
             return no(Why::Damaged, "a file inside is shorter than its header says (damaged or cut short)");
         }
         if crc.sum() != e.crc {
-            return no(Why::Damaged, "a file inside is damaged (its checksum does not match)");
+            return no(Why::Damaged, "a file inside is damaged (its checksum doesn't match)");
         }
         out.files.push(Written { name: shown, path: parts.join("/"), size: n });
     }
@@ -1120,7 +1120,7 @@ fn stream_inner(
             return came_out(o, &Names::default(), out); // an empty tar
         }
         if !compressed {
-            return no(Why::Unsupported, "it is not an archive Heimdall can open");
+            return no(Why::Unsupported, "it isn't an archive Heimdall can open");
         }
         // a single compressed file
         let parts = clean_name(name.as_bytes())?;
@@ -1172,12 +1172,12 @@ fn stream_inner(
                 break; // the end
             }
             if !tar_header_ok(&block) {
-                return no(Why::Damaged, "it is damaged (a header's checksum does not match)");
+                return no(Why::Damaged, "it is damaged (a header's checksum doesn't match)");
             }
         }
         first = false;
         let ty = block[156];
-        let Some(hsize) = octal(&block[124..136]) else { return no(Why::Damaged, "it is damaged (a size cannot be read)") };
+        let Some(hsize) = octal(&block[124..136]) else { return no(Why::Damaged, "it is damaged (a size can't be read)") };
         let size = if matches!(ty, b'x' | b'g' | b'L' | b'K') { hsize } else { pax_size.take().unwrap_or(hsize) };
         let padded = size.checked_add(511).map(|s| s / 512 * 512).ok_or_else(|| Refusal {
             why: Why::Damaged,
@@ -1205,7 +1205,7 @@ fn stream_inner(
                                 b"size" => {
                                     pax_size = std::str::from_utf8(&v).ok().and_then(|s| s.trim().parse().ok());
                                     if pax_size.is_none() {
-                                        return no(Why::Damaged, "it is damaged (a size cannot be read)");
+                                        return no(Why::Damaged, "it is damaged (a size can't be read)");
                                     }
                                 }
                                 _ => {}
@@ -1257,12 +1257,12 @@ fn stream_inner(
                 skip(c, padded)?;
                 continue;
             }
-            b'1' => Some("a hard link (links are never made: one could point anywhere)".to_string()),
-            b'2' => Some("a link (links are never made: one could point anywhere)".to_string()),
-            b'3' | b'4' => Some("a device (never made)".to_string()),
-            b'6' => Some("a FIFO (never made)".to_string()),
-            b'S' => Some("a sparse file (not extracted)".to_string()),
-            t => Some(format!("an entry of a kind Heimdall does not make ({})", (t as char).escape_default())),
+            b'1' => Some("a hard link (it could point anywhere)".to_string()),
+            b'2' => Some("a link (it could point anywhere)".to_string()),
+            b'3' | b'4' => Some("a device".to_string()),
+            b'6' => Some("a FIFO".to_string()),
+            b'S' => Some("a sparse file".to_string()),
+            t => Some(format!("an entry of a kind Heimdall can't extract ({})", (t as char).escape_default())),
         };
         let reason = reason.or_else(|| (!o.keeps(&parts)).then(|| o.only_words()));
         if let Some(reason) = reason {

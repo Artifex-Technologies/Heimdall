@@ -14,5 +14,5 @@ func (d *CrossViewDetector) Inspect(e Event) []Finding {
 		return nil
 	}
 	return []Finding{{DetectorID: d.ID(), Severity: SeverityCritical, Event: e,
-		Summary: e.Text + ": the system answers for it when asked directly but leaves it out of its own list, which is how a rootkit hides what it runs"}}
+		Summary: e.Text + ". Your system is hiding it from the normal list, as a rootkit would"}}
 }

@@ -332,7 +332,7 @@ fn notify_runs() {
     let o = notify_opts();
     let unsafe_ = r#"{"time": "2026-11-11T10:00:00Z", "ssid": "Cafe <free>", "verdict": "unsafe", "reasons": ["well-known sites resolve to addresses outside their own networks: x", "secure connections are being intercepted", "third", "fourth"]}"#;
     let p = notify_case(&rec, "unsafe", Some(unsafe_), None, None, &o);
-    assert!(p.1.read_str("/.fake-argv").contains("[Wi-Fi is not safe: Cafe <free>]"), "{}", p.1.read_str("/.fake-argv"));
+    assert!(p.1.read_str("/.fake-argv").contains("[Wi-Fi isn't safe: Cafe <free>]"), "{}", p.1.read_str("/.fake-argv"));
     // already shown: nothing; then the same network checked again later
     notify_case(&rec, "unsafe-seen", Some(unsafe_), None, Some(r#"{"last": "2026-11-11T10:00:00Z"}"#), &o);
     notify_case(
@@ -575,7 +575,7 @@ fn a_verdict_that_comes_while_one_is_shown_is_shown_too() {
     assert_eq!(out.code, 0, "{out:?}");
     let argv = r.read_str("/.fake-argv");
     assert_eq!(argv.matches("notify-send [").count(), 2, "{argv}");
-    assert!(argv.contains("[Be careful on Cafe]") && argv.contains("[Wi-Fi is not safe: Hotel]"), "{argv}");
+    assert!(argv.contains("[Be careful on Cafe]") && argv.contains("[Wi-Fi isn't safe: Hotel]"), "{argv}");
     assert!(r.read_str(SEEN).contains("\"last\": \"t2\""));
 }
 
@@ -610,14 +610,14 @@ fn a_verdict_on_a_network_the_computer_has_left_is_not_shown() {
     }
     // the next verdict, on the network it is on now, is shown
     notify_root(&r, Some(&verdict.replace("t1", "t2")), None, None);
-    assert!(run().contains("[Wi-Fi is not safe: Cafe]"));
+    assert!(run().contains("[Wi-Fi isn't safe: Cafe]"));
     // the guard keeps no network (it stopped on an error), but NetworkManager says it is connected, or connecting, or nothing:
     // the warning is shown
     for (t, devices) in [("t3", "wifi:connected\n"), ("t4", "wifi:connecting (getting IP configuration)\n"), ("t5", "")] {
         notify_root(&r, Some(&verdict.replace("t1", t)), None, None);
         r.write(state, left);
         r.write("/srv/devices", devices);
-        assert!(run().contains("[Wi-Fi is not safe: Cafe]"), "{devices}");
+        assert!(run().contains("[Wi-Fi isn't safe: Cafe]"), "{devices}");
     }
     r.write("/srv/devices", "wifi:unavailable\n");
     // what happened stays true after the network is gone
@@ -644,8 +644,8 @@ fn how_networking_was_held_off_before_the_sign_in_is_shown_once() {
     };
     // (two starts of a computer without a clock lie within the same second)
     for (time, held, shown) in [
-        ("1766567890.25", "memory", "[-u] [normal] [-i] [dialog-warning] [--] [The disk could not be written before the sign-in]"),
-        ("1766567890.5", "nowhere", "[-u] [critical] [-i] [dialog-warning] [--] [Networks could connect before the sign-in]"),
+        ("1766567890.25", "memory", "[-u] [normal] [-i] [dialog-warning] [--] [Couldn't write to the disk before sign-in]"),
+        ("1766567890.5", "nowhere", "[-u] [critical] [-i] [dialog-warning] [--] [Networks could connect before sign-in]"),
     ] {
         r.write(HELD, format!(r#"{{"time": {time}, "in": "{held}", "why": "w", "message": "{}"}}"#, "m".repeat(400)));
         assert_eq!(run(), format!("notify-send [-a] [Heimdall] {shown} [{}]\n", "m".repeat(300)));
@@ -689,8 +689,7 @@ fn on_a_full_home_disk_each_notice_is_shown_once() {
     assert_eq!((out.code, out.stdout.as_str()), (0, want.as_str()), "{out:?}");
     let shown: Vec<String> =
         r.read_str("/.fake-argv").lines().filter_map(|l| l.split(" [--] [").nth(1)).map(|l| l.split(']').next().unwrap().into()).collect();
-    let once =
-        ["The disk could not be written before the sign-in", "Disconnected from Cafe", "Wi-Fi is not safe: Cafe", "Be careful on Hotel"];
+    let once = ["Couldn't write to the disk before sign-in", "Disconnected from Cafe", "Wi-Fi isn't safe: Cafe", "Be careful on Hotel"];
     assert_eq!(shown, once);
 }
 
@@ -735,7 +734,7 @@ fn notify_trust_button() {
     let r = mk("no-manager", caution, Some(state("untrusted", uuid)), "wpa-psk", "echo 'Failed to connect to bus' >&2; exit 1\n");
     assert_eq!(notifier(&r).code, 0);
     let argv = r.read_str("/.fake-argv");
-    assert!(argv.ends_with("notify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on --help] [open network\nA VPN is a good idea here.]\n"), "{argv}");
+    assert!(argv.ends_with("notify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Be careful on --help] [Open network.\nIt's a good idea to use a VPN here.]\n"), "{argv}");
     // that one cannot be shown either: not noted as shown (HEI-110)
     recorder(&r, "notify-send", "exit 1\n");
     r.write("/run/heimdall-wifi/last.json", caution.replace("t-button", "t-again"));
@@ -787,31 +786,31 @@ fn notify_trust_button() {
         (out, r.read_str("/.fake-argv"))
     };
     let args = ["trust-ask", uuid, stamp.as_str()];
-    let trusted = "echo 'Trusted --help (WPA2-Personal): no more notices that it is untrusted.'; echo 'Protections unchanged.'\nexit 0\n";
+    let trusted = "echo \"--help is trusted now (WPA2-Personal). You won't be told anymore that it's untrusted.\"; echo 'Protections unchanged.'\nexit 0\n";
     let (out, argv) = ask("trust", "trust\\n", trusted, caution, &args);
     assert_eq!(out.code, 0, "{out:?}");
     assert_eq!(
         argv,
         format!(
             "notify-send [-a] [Heimdall] [-p] [-A] [trust=Trust this network] [-u] [normal] [-i] [network-wireless] [--] [Be careful on --help] \
-             [open network\nA VPN is a good idea here.]\n\
+             [Open network.\nIt's a good idea to use a VPN here.]\n\
              pkexec [/usr/bin/heimdall-wifi-guard] [trust] [--uuid] [{uuid}]\n\
              notify-send [-a] [Heimdall] [-u] [low] [-i] [network-wireless] [--] [Wi-Fi trusted: --help] \
-             [Trusted --help (WPA2-Personal): no more notices that it is untrusted.]\n"
+             [--help is trusted now (WPA2-Personal). You won't be told anymore that it's untrusted.]\n"
         )
     );
     // an unsafe network too, the critical notice with the button
     let unsafe_b = r#"{"time": "t-button", "ssid": "Cafe", "verdict": "unsafe", "reasons": ["intercepted"]}"#;
     let (_, argv) = ask("unsafe", "trust\\n", trusted, unsafe_b, &args);
     assert!(
-        argv.starts_with("notify-send [-a] [Heimdall] [-p] [-A] [trust=Trust this network] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Wi-Fi is not safe: Cafe]"),
+        argv.starts_with("notify-send [-a] [Heimdall] [-p] [-A] [trust=Trust this network] [-u] [critical] [-i] [network-wireless-disconnected] [--] [Wi-Fi isn't safe: Cafe]"),
         "{argv}"
     );
     // refused by the guard (no longer the network connected now): what it said
-    let refused = "echo 'the network connected now is not the one asked for: nothing changed' >&2\nexit 1\n";
+    let refused = "echo \"That isn't the network you're connected to now, so nothing was changed.\" >&2\nexit 1\n";
     let (_, argv) = ask("refused", "trust\\n", refused, caution, &args);
     assert!(
-        argv.ends_with("notify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Wi-Fi not trusted: --help] [the network connected now is not the one asked for: nothing changed]\n"),
+        argv.ends_with("notify-send [-a] [Heimdall] [-u] [normal] [-i] [network-wireless] [--] [Wi-Fi not trusted: --help] [That isn't the network you're connected to now, so nothing was changed.]\n"),
         "{argv}"
     );
     // the password dialog closed (126), or the notification closed without the button: nothing more
@@ -965,7 +964,7 @@ fn guard_cases() {
         r.write("/srv/key", "\n");
     });
     t.step(&["up", "wlan0", "0e3f5a1c-2222-4333-8444-955566667777"], &o);
-    assert!(t.r.read_str("/run/heimdall-wifi-guard/last.json").contains("its router is different: treating it as untrusted"));
+    assert!(t.r.read_str("/run/heimdall-wifi-guard/last.json").contains("its router is different, so it's treated as untrusted"));
     // the real hardware address is replaced by one of the network's own, unless one was chosen
     for cloned in ["", "permanent", "preserve", "--", "  permanent  ", "random", "stable", "00:00:5E:00:53:5E"] {
         let mut t = guard_steps(&rec, &format!("cloned-{}", cloned.trim()), &|r| {
@@ -1021,7 +1020,7 @@ fn guard_cases() {
         r.write("/srv/key", "wpa-psk\n");
     });
     t.step(&["up", "wlan0", phone], &o);
-    assert!(t.r.read_str("/run/heimdall-wifi-guard/last.json").contains("not its lock (WPA2-Personal now)"));
+    assert!(t.r.read_str("/run/heimdall-wifi-guard/last.json").contains("not its security (it's WPA2-Personal now)"));
     // home takes the quiet table away
     t.change(|r| {
         r.write(
@@ -1216,7 +1215,7 @@ fn guard_commands() {
         r.write("/srv/neigh", "[]");
     });
     let out = t.step(&["trust", "--home"], &o);
-    assert!(out.stderr.contains("could not be read"), "{}", out.stderr);
+    assert!(out.stderr.contains("couldn't read the router's hardware address"), "{}", out.stderr);
     t.change(|r| {
         r.write("/srv/neigh-later", format!(r#"[{{"dst":"192.0.2.1","lladdr":"{ROUTER}"}}]"#));
     });
@@ -1363,7 +1362,7 @@ fn guard_commands() {
         r.write("/srv/nft-fails", "");
     });
     let out = t.step(&["pre-up", "wlan0", "cafe-uuid"], &o);
-    assert!(out.stderr.starts_with("heimdall-wifi-guard: the lockdown could not be set: Error"), "{}", out.stderr);
+    assert!(out.stderr.starts_with("heimdall-wifi-guard: the lockdown couldn't be set: Error"), "{}", out.stderr);
     t.step(&["up", "wlan0", "cafe-uuid"], &o);
     // not Wi-Fi at all
     let mut t = guard_steps(&rec, "ethernet", &vpn_conf);
@@ -1450,7 +1449,7 @@ fn guard_trust_level_fixes() {
     });
     t.step(&["pre-up", "wlan0", phone], &o);
     t.step(&["up", "wlan0", phone], &o);
-    assert!(t.r.read_str("/run/heimdall-wifi-guard/last.json").contains("its saved password changed"));
+    assert!(t.r.read_str("/run/heimdall-wifi-guard/last.json").contains("its saved password has changed"));
     t.change(|r| {
         std::fs::remove_file(r.host("/srv/psk")).unwrap();
     });
@@ -1483,7 +1482,7 @@ fn guard_trust_level_fixes() {
     t.step(&["up", "wlan0", "cafe-uuid"], &o);
     let out = t.step(&["status"], &o);
     assert!(out.stdout.contains("the firewall lets in (a ufw rule allows them, and they listen here): tcp/22, tcp/8000"), "{}", out.stdout);
-    assert!(out.stdout.contains("devices reaching this computer: not reported: heimdalld is not running"), "{}", out.stdout);
+    assert!(out.stdout.contains("devices reaching your computer: not reported: heimdalld isn't running"), "{}", out.stdout);
     t.change(|r| {
         r.write("/srv/heimdalld-on", "");
     });
@@ -1492,7 +1491,7 @@ fn guard_trust_level_fixes() {
         r.write("/srv/heimdalld-groups", "limbo-heimdall systemd-journal\n");
     });
     let out = t.step(&["status"], &o);
-    assert!(out.stdout.contains("devices reaching this computer: reported"), "{}", out.stdout);
+    assert!(out.stdout.contains("devices reaching your computer: reported"), "{}", out.stdout);
     for conf in [r#"{"firewall": false}"#, r#"{"firewall": 1}"#, "[]", "{"] {
         t.change(|r| {
             r.write("/etc/heimdall/config.json", conf);
@@ -1509,7 +1508,7 @@ fn guard_trust_level_fixes() {
         );
     });
     t.step(&["up", "wlan0", phone], &o);
-    assert!(t.r.read_str("/run/heimdall-wifi-guard/last.json").contains("If it is a phone hotspot"));
+    assert!(t.r.read_str("/run/heimdall-wifi-guard/last.json").contains("If it's a phone hotspot"));
     t.change(|r| {
         std::fs::remove_file(r.host("/run/heimdall-wifi-guard/last.json")).unwrap();
         on_wifi(r, phone, "0a:00:00:00:00:03");
@@ -1525,7 +1524,7 @@ fn guard_trust_level_fixes() {
         r.write("/srv/ssid", "Example-Other\n");
     });
     t.step(&["up", "wlan0", phone], &o);
-    assert!(t.r.read_str("/run/heimdall-wifi-guard/last.json").contains("now names another network (Example-Other)"));
+    assert!(t.r.read_str("/run/heimdall-wifi-guard/last.json").contains("now has another network's name (Example-Other)"));
     // ufw's rules as ufw writes them: a comment (docs/MESH.md's own rule), logging, an application rule, no direction
     let mut t = guard_steps(&rec, "ufw-written", &|r| {
         on_wifi(r, "cafe-uuid", ROUTER);
@@ -1566,7 +1565,7 @@ fn guard_trust_level_fixes() {
     t.step(&["untrust", "Cafe"], &o);
     assert!(t.r.read_str("/etc/heimdall/wifi-trusted.json").contains("\"discoverable\": true"));
     let out = t.step(&["discoverable", "off", "--uuid", "cafe-uuid"], &o); // only a UUID as NetworkManager writes it
-    assert!(out.stderr.contains("is not a connection UUID"), "{}", out.stderr);
+    assert!(out.stderr.contains("isn't a connection UUID"), "{}", out.stderr);
     t.step(&["discoverable", "off"], &o);
     assert!(!t.r.read_str("/srv/quiet-rules").contains("discoverable") && t.r.read("/srv/avahi-on").is_some());
     for args in [
@@ -1582,7 +1581,7 @@ fn guard_trust_level_fixes() {
         r.write("/srv/ssid", "\n"); // not a saved Wi-Fi profile
     });
     let out = t.step(&["discoverable", "on", "--uuid", "0e3f5a1c-2222-4333-8444-955566667777"], &o);
-    assert!(out.stderr.contains("not a saved Wi-Fi network"), "{}", out.stderr);
+    assert!(out.stderr.contains("isn't a saved Wi-Fi network"), "{}", out.stderr);
     assert!(argv_log(&t).contains("[connection] [show] [uuid] [0e3f5a1c-2222-4333-8444-955566667777]"));
     for odd in ["0E3F5A1C-2222-4333-8444-955566667777", "0e3f5a1c-2222-4333-8444-95556666777", "", "0e3f5a1c-2222-4333-8444-9555666677770"]
     {
@@ -1594,7 +1593,7 @@ fn guard_trust_level_fixes() {
     t.step(&["pre-up", "wlan0", "cafe-uuid"], &o);
     t.step(&["up", "wlan0", "cafe-uuid"], &o);
     let out = t.step(&["kind"], &o);
-    assert!(out.code == 1 && out.stderr.contains("is not a trusted network"), "{}", out.stderr);
+    assert!(out.code == 1 && out.stderr.contains("isn't a trusted network"), "{}", out.stderr);
     t.step(&["trust"], &o);
     t.step(&["kind"], &Opts::user());
     t.step(&["kind", "phone-hotspot"], &Opts::user()); // root only
@@ -2253,12 +2252,12 @@ fn check_as_python() {
         "\"level\": \"trusted\"",
         "recognized by its password",
         "not counting the router or hotspot",
-        "DNS is not encrypted",
+        "DNS isn't encrypted",
     ] {
         assert!(h.contains(want), "hotspot: {want} missing in\n{h}");
     }
     assert!(stdout("hotspot-not-covered").contains("Example-Phone: caution"), "{}", stdout("hotspot-not-covered"));
-    assert!(stdout("hotspot-copy-open").contains("but not its lock (open now)"), "{}", stdout("hotspot-copy-open"));
+    assert!(stdout("hotspot-copy-open").contains("but not its security (it's open now)"), "{}", stdout("hotspot-copy-open"));
     assert!(
         stdout("safe-json").contains("\"verdict\": \"safe\"") && stdout("safe-json").contains("\"trusted\": true"),
         "{}",
@@ -2269,8 +2268,8 @@ fn check_as_python() {
     for want in [
         "\"verdict\": \"unsafe\"",
         "ARP spoofing",
-        "invents answers",
-        "github.com -> 192.0.2.50 (a local address), which does not show the site's certificate",
+        "makes up answers",
+        "github.com -> 192.0.2.50 (a local address), which doesn't show the site's certificate",
         "www.google.com (self-signed certificate)",
         "github.com (self-signed certificate in certificate chain)",
         "www.wikipedia.org (Hostname mismatch, certificate is not valid for 'www.wikipedia.org'.)",
@@ -2283,33 +2282,39 @@ fn check_as_python() {
     let c = stdout("owe-twin");
     assert!(c.contains("bad   another network with the same name (Cafe) but different security is nearby"), "{c}");
     let c = stdout("out-of-time");
-    assert!(c.contains("Cafe: caution") && c.contains("warn  the check could not finish within 3 seconds"), "{c}");
-    assert!(find(&out, "out-of-time").rs.1.read_str("/var/lib/heimdall/wifi/results.jsonl").contains("could not finish"));
+    assert!(c.contains("Cafe: caution") && c.contains("warn  the check couldn't finish within 3 seconds"), "{c}");
+    assert!(find(&out, "out-of-time").rs.1.read_str("/var/lib/heimdall/wifi/results.jsonl").contains("couldn't finish"));
     let c = stdout("hotspot-open-port");
-    assert!(c.contains("not in force here: the firewall turning connections away (a rule lets in tcp/22, 5)"), "{c}");
+    assert!(c.contains("Missing here: the firewall blocking connections (a rule lets in tcp/22, 5)"), "{c}");
     let c = stdout("hotspot-password-changed");
     // untrusted by the guard: no exception for the router's new address either
-    assert!(c.contains("\"level\": \"untrusted\"") && c.contains("different from the last time on this network"), "{c}");
+    assert!(c.contains("\"level\": \"untrusted\"") && c.contains("different from last time on this network"), "{c}");
     let c = stdout("hotspot-factory-router");
-    assert!(c.contains("warn  the router's hardware address is different from the last time"), "{c}");
+    assert!(c.contains("warn  the router's hardware address is different from last time"), "{c}");
     let c = stdout("dns-cloud-genuine");
-    assert!(c.contains("ok    well-known sites resolve into their own networks, or to another company's that shows their genuine certificate (github.com -> 100.64.0.20 (US, AS8075 Example Cloud))"), "{c}");
+    assert!(c.contains("ok    well-known sites lead to their own networks, or to another company's that shows their real certificate (github.com -> 100.64.0.20 (US, AS8075 Example Cloud))"), "{c}");
     let c = stdout("dns-cloud-evil");
-    assert!(c.contains("bad   well-known sites resolve to addresses that are not theirs: github.com -> 100.64.0.20 (US, AS8075 Example Cloud), whose certificate this computer does not trust"), "{c}");
+    assert!(c.contains("bad   well-known sites lead to addresses that aren't theirs: github.com -> 100.64.0.20 (US, AS8075 Example Cloud), whose certificate your computer doesn't trust"), "{c}");
     let c = stdout("dns-cloud-silent");
-    assert!(c.contains("warn  could not confirm where well-known sites resolve, outside their own networks: github.com -> 100.64.0.20 (US, AS8075 Example Cloud), which did not answer"), "{c}");
+    assert!(c.contains("warn  couldn't confirm where well-known sites lead, outside their own networks: github.com -> 100.64.0.20 (US, AS8075 Example Cloud), which didn't answer"), "{c}");
     let c = stdout("dns-local");
-    assert!(c.contains("bad   well-known sites resolve to addresses that are not theirs: github.com -> 127.0.0.2 (a local address), this computer itself"), "{c}");
+    assert!(
+        c.contains(
+            "bad   well-known sites lead to addresses that aren't theirs: github.com -> 127.0.0.2 (a local address), your computer itself"
+        ),
+        "{c}"
+    );
     let c = stdout("dns-local-genuine");
-    assert!(c.contains("github.com -> 192.0.2.78 (a local address))") && c.contains("ok    well-known sites resolve into"), "{c}");
+    assert!(
+        c.contains("github.com -> 192.0.2.78 (a local address))")
+            && c.contains("ok    well-known sites lead to their own networks, or to another company"),
+        "{c}"
+    );
     let c = stdout("certs-bad");
     assert!(c.contains("www.google.com (unable to get local issuer certificate), github.com (certificate has expired)"), "{c}");
     let c = stdout("certs-blocked");
-    assert!(
-        c.contains("genuine certificates") && c.contains("ok    could not reach www.google.com, github.com, www.cloudflare.com"),
-        "{c}"
-    );
-    assert!(stdout("certs-none").contains("warn  could not reach www.google.com, github.com, www.wikipedia.org, www.cloudflare.com"));
+    assert!(c.contains("real certificates") && c.contains("ok    couldn't reach www.google.com, github.com, www.cloudflare.com"), "{c}");
+    assert!(stdout("certs-none").contains("warn  couldn't reach www.google.com, github.com, www.wikipedia.org, www.cloudflare.com"));
     assert!(stdout("portal").contains("replaced by a sign-in page"), "{}", stdout("portal"));
     assert!(stdout("redirects-good").contains("plain web pages arrive unchanged"), "{}", stdout("redirects-good"));
     assert!(stdout("wep-backslash").contains("Old\\: unsafe"), "{}", stdout("wep-backslash"));
@@ -2460,7 +2465,7 @@ fn check_odd_input_as_python() {
     let py = |n: &str| find(&out, n).py.0.clone();
     assert!(py("scan-not-utf8").stderr.contains("UnicodeDecodeError"), "{:?}", py("scan-not-utf8"));
     assert!(py("trusted-other-router").stdout.contains("\"trusted\": false"));
-    assert!(py("addr-mine").stdout.contains("no other device heard"), "{:?}", py("addr-mine"));
+    assert!(py("addr-mine").stdout.contains("no other devices heard"), "{:?}", py("addr-mine"));
     assert!(py("addr-info-string").stderr.contains("AttributeError"), "{:?}", py("addr-info-string"));
     report("check_odd_input_as_python", before);
 }

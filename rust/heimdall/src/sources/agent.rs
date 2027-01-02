@@ -342,7 +342,7 @@ impl Watcher {
                 path: self.dir.clone(),
                 detail: go_path_error("stat", &self.dir, &e),
                 remedy: format!(
-                    "check agent_session_dir points at Sarina's .port_sessions and that heimdalld's user can read it (ls -ld {})",
+                    "check that agent_session_dir points at Sarina's .port_sessions and that heimdalld's user can read it (ls -ld {})",
                     self.dir
                 ),
             });
@@ -386,7 +386,7 @@ impl Watcher {
         let raw = match read_session(path) {
             Ok(b) => b,
             Err(ReadError::NotAFile(why)) => {
-                let remedy = format!("nothing but Sarina's session files belongs here; a pipe or a huge file can stall or exhaust a reader, so check who made it (ls -l {path})");
+                let remedy = format!("only Sarina's session files belong here. A pipe or a huge file can make a reader hang or run out of memory, so check who made it (ls -l {path})");
                 self.report(CODE_NOT_A_FILE, path, why, remedy, &mod_time);
                 return Vec::new();
             }
@@ -402,7 +402,7 @@ impl Watcher {
                     CODE_MALFORMED,
                     path,
                     e.to_string(),
-                    "the session file is damaged or not Sarina's format; its contents are NOT being scanned".into(),
+                    "the session file is damaged or isn't in Sarina's format, so its contents are NOT being scanned".into(),
                     &mod_time,
                 );
             } else {
@@ -443,7 +443,7 @@ impl Watcher {
                     self.report(
                         CODE_UNKNOWN_SHAPE,
                         path,
-                        format!("message {i} has a shape Heimdall cannot decode"),
+                        format!("message {i} has a shape Heimdall can't decode"),
                         "Sarina's session format may have changed; check docs/spec/01-agent-core.md section 4.2 against agentsource".into(),
                         &mod_time,
                     );

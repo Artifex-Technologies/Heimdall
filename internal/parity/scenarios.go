@@ -275,8 +275,8 @@ func statefulScenarios() []Scenario {
 		seqs3.Steps = append(seqs3.Steps, step(call("s1", "read_file,grep_search,read_file"), want("agent-baseline")))
 	}
 	seqs3.Steps = append(seqs3.Steps,
-		step(call("s2", "read_file,grep_search,list_dir"), want("agent-baseline", I).has("one step from one it has")),
-		step(call("s3", "web_fetch,read_file,write_file"), want("agent-baseline", W).has("reaches the network")),
+		step(call("s2", "read_file,grep_search,list_dir"), want("agent-baseline", I).has("one step away from a sequence it has used")),
+		step(call("s3", "web_fetch,read_file,write_file"), want("agent-baseline", W).has("uses the network")),
 	)
 	when = ta.Add(20 * time.Minute)
 	seqs3.Steps = append(seqs3.Steps,
@@ -284,7 +284,7 @@ func statefulScenarios() []Scenario {
 		Step{Restart: true},
 		step(call("s4", "web_fetch,read_file,write_file"), want("agent-baseline")),
 		step(call("s5", "grep_search,list_dir,grep_search"), want("agent-baseline", I)),
-		step(call("s6", "read_file,todo_write"), want("agent-baseline", I).has("never used before")),
+		step(call("s6", "read_file,todo_write"), want("agent-baseline", I).has("for the first time")),
 		step(call("s6", "todo_write,list_dir"), want("agent-baseline")),
 	)
 	// inbound (internal/detect/inbound_test.go)
@@ -302,7 +302,7 @@ func statefulScenarios() []Scenario {
 	for p := 0; p < 10; p++ {
 		x := want("inbound")
 		if p == 9 {
-			x = want("inbound", W).has("port scan").lacks("ufw insert")
+			x = want("inbound", W).has("Port scan").lacks("ufw insert")
 		}
 		in.Steps = append(in.Steps, step(knock("firewall_block", "203.0.113.9", string(rune('a'+p)), ti.Add(time.Duration(p)*time.Second)), x))
 	}
@@ -333,7 +333,7 @@ func statefulScenarios() []Scenario {
 		for i := 0; i < 10; i++ {
 			x := want("inbound")
 			if i == 9 {
-				x = want("inbound", W).has("port scan")
+				x = want("inbound", W).has("Port scan")
 			}
 			tv.Steps = append(tv.Steps, step(udp(c.src, fmt.Sprint(c.base+i), c.proto, i), x))
 		}
@@ -459,10 +459,10 @@ func translatorScenarios() []Scenario {
 		step(ev("host-lan", "lan_device_changed", "a known device's name on Home is announced by another device: phone-example", map[string]string{"ssid": "Home", "ip": "192.0.2.41", "mac": "06:00:00:00:00:41", "vendor": "", "name": "phone-example", "private_mac": "true", "change": "name_moved", "was_mac": "06:00:00:00:00:40", "was_name": "phone-example", "other_ip": ""}), want("lan-watch", I).has("most likely the same device").lacks("new device")),
 		step(ev("", "lan_device_changed", "", map[string]string{"ssid": "Caf\u00e9", "ip": "192.0.2.42", "mac": "06:00:00:00:00:42", "name": "Phone", "was_mac": "+2:00:00:00:00:40", "was_name": "Phone\u200b", "change": "name_moved"}), want("lan-watch", W)),
 		step(ev("", "lan_device_changed", "", map[string]string{"ssid": "Home", "ip": "192.0.2.43", "mac": "x", "was_mac": "", "was_name": "", "change": "name_moved"}), want("lan-watch", W)),
-		step(ev("", "lan_device_changed", "", map[string]string{"ssid": "Home", "ip": "192.0.2.78", "mac": "02:00:00:00:00:78", "name": "raspberrypi", "was_mac": "b8:27:eb:00:00:01", "was_name": "raspberrypi", "change": "name_shared"}), want("lan-watch", W).has("two devices answer")),
+		step(ev("", "lan_device_changed", "", map[string]string{"ssid": "Home", "ip": "192.0.2.78", "mac": "02:00:00:00:00:78", "name": "raspberrypi", "was_mac": "b8:27:eb:00:00:01", "was_name": "raspberrypi", "change": "name_shared"}), want("lan-watch", W).has("two devices use the name")),
 		step(ev("", "lan_device_changed", "", map[string]string{"ssid": "Home", "ip": "192.0.2.79", "mac": "06:00:00:00:00:79", "name": "iPhone", "was_mac": "1a:00:00:00:00:02", "was_name": "iPhone", "change": "name_shared"}), want("lan-watch", I).has("default name")),
 		step(ev("", "new_lan_device", "", map[string]string{"ssid": "Home", "name": "TV", "vendor": "Samsung", "ip": "192.168.1.30"}), want("lan-watch", W).has("made by Samsung")),
-		step(ev("", "new_lan_device", "", map[string]string{"ssid": "Home", "private_mac": "true", "ip": "192.168.1.31"}), want("lan-watch", W).has("a device, using a private address")),
+		step(ev("", "new_lan_device", "", map[string]string{"ssid": "Home", "private_mac": "true", "ip": "192.168.1.31"}), want("lan-watch", W).has("unknown name, using a private address")),
 		step(ev("", "new_listener", "", map[string]string{"proto": "tcp", "port": "9091"}), want("lan-watch", W)),
 		// a Limbo guest's sinkhole responder during its run is Limbo's own (HEI-6); the same port elsewhere, a start from
 		// another source, and the responder after its run are listeners like any other
@@ -484,11 +484,11 @@ func translatorScenarios() []Scenario {
 		step(ev("host-wifi", "wifi_inbound", "", map[string]string{"src": "192.0.2.27", "proto": "TCP", "dst_port": "22", "iface": "wlan0", "inbound": "wifi"}), want("lan-watch", I)),
 		// the sixth device within 10 minutes: a sweep, the one warning of the hour; the next is listed again
 		step(ev("host-wifi", "wifi_inbound", "", map[string]string{"src": "192.0.2.28", "src_mac": "0E:00:00:00:00:08", "proto": "TCP", "dst_port": "80", "iface": "wlan0", "inbound": "wifi"}),
-			want("lan-watch", W).has("6 devices on Wi-Fi tried to reach this computer within 10 minutes")),
+			want("lan-watch", W).has("6 devices on Wi-Fi tried to reach your computer within 10 minutes")),
 		step(ev("host-wifi", "wifi_inbound", "", map[string]string{"src": "192.0.2.29", "proto": "TCP", "dst_port": "80", "iface": "wlan0", "inbound": "wifi"}), want("lan-watch", I)),
 		// the network's router: info, once per connection, past the cap too
 		step(ev("host-wifi", "wifi_inbound", "", map[string]string{"src": "192.0.2.1", "proto": "ICMP", "icmp_type": "8", "iface": "wlan0", "inbound": "wifi", "router": "true"}),
-			want("lan-watch", I).has("the router of this Wi-Fi network")),
+			want("lan-watch", I).has("The router of this Wi-Fi network")),
 		step(ev("host-wifi", "wifi_inbound", "", map[string]string{"src": "192.0.2.1", "proto": "TCP", "dst_port": "80", "iface": "wlan0", "inbound": "wifi", "router": "true"}), want("lan-watch")),
 	}}
 	base := map[string]string{"process": "firefox", "remote_addr": "5.0.0.10", "remote_port": "443"}
@@ -508,9 +508,9 @@ func translatorScenarios() []Scenario {
 		step(conn(map[string]string{"process": "sshd", "direction": "in", "local_port": "22", "remote_scope": "public", "remote_origin": "US, Example Net"}),
 			want("connection-watch", I).has("on port 22 from 5.0.0.10 (US, Example Net) (new address for it)")),
 		step(conn(map[string]string{"direction": "in", "local_port": "22", "learning": "1"}), want("connection-watch")),
-		step(conn(map[string]string{"direction": "in", "local_port": "22", "blocked": "1", "app": "x"}), want("connection-watch", C).has("but firefox accepted a connection on port 22 from 5.0.0.10:")),
-		step(conn(map[string]string{"process": "sarina", "direction": "in", "local_port": "8899"}), want("connection-watch", C).has("accepted a connection on port 8899 from 5.0.0.10, off the machine")),
-		step(conn(map[string]string{"process": "ollama", "direction": "in", "local_port": "11434"}), want("connection-watch", W).has("its API is for this computer only")),
+		step(conn(map[string]string{"direction": "in", "local_port": "22", "blocked": "1", "app": "x"}), want("connection-watch", C).has("but firefox accepted a connection on port 22 from 5.0.0.10.")),
+		step(conn(map[string]string{"process": "sarina", "direction": "in", "local_port": "8899"}), want("connection-watch", C).has("accepted a connection on port 8899 from 5.0.0.10, but it should only connect within your computer")),
+		step(conn(map[string]string{"process": "ollama", "direction": "in", "local_port": "11434"}), want("connection-watch", W).has("but only your computer should use it")),
 		// HEI-47: the name the program looked up stays in memory; the alert keeps the address and leaves the name out
 		step(conn(map[string]string{"name": "www.example.com"}), want("connection-watch", I).lacks("example.com").fields(map[string]string{"name": "", "remote_addr": "5.0.0.10"})),
 	}}
@@ -518,7 +518,7 @@ func translatorScenarios() []Scenario {
 		step(ev("", "new_connection", "", map[string]string{"process": "heimdalld", "remote_addr": "100.64.0.2", "remote_port": "8931"}), want("connection-watch", I).has("laptop")),
 		step(ev("", "new_connection", "", map[string]string{"process": "heimdalld", "remote_addr": "203.0.113.7", "remote_port": "8931"}), want("connection-watch", C)),
 		step(ev("", "new_connection", "", map[string]string{"process": "heimdalld", "remote_addr": "100.64.0.2", "remote_port": "40000", "local_port": "8931", "direction": "in"}),
-			want("connection-watch", I).has("the enrolled mesh peer laptop at 100.64.0.2").lacks("40000")),
+			want("connection-watch", I).has("your other computer laptop (a mesh peer) at 100.64.0.2").lacks("40000")),
 	}}
 	listed := map[string]string{"process": "updater", "remote_addr": "198.51.100.9", "remote_port": "443", "remote_listed": "spamhaus-drop", "learning": "1", "remote_scope": "public", "remote_origin": "Netherlands, AS64500 Example"}
 	lst := Scenario{Name: "TestAConnectionToAListedAddressIsCriticalEvenWhileLearning", Steps: []Step{
@@ -533,14 +533,14 @@ func translatorScenarios() []Scenario {
 		return ev("limbo", "net.anomaly", "", map[string]string{"guest": "lab", "reason": reason, "proto": "tcp", "dst": "192.0.2.1", "dport": "22", "count": "3"})
 	}
 	ln := Scenario{Name: "TestLimboNetworkDetector", Steps: []Step{
-		step(anomaly(detect.LimboReasonHostProbe), want("limbo-network", C).has("this computer itself")),
+		step(anomaly(detect.LimboReasonHostProbe), want("limbo-network", C).has("your computer itself")),
 		step(anomaly(detect.LimboReasonLANProbe), want("limbo-network", C).has("home network")),
 		step(anomaly(detect.LimboReasonScan), want("limbo-network", W).has("scan")),
 		step(anomaly(detect.LimboReasonIPv6), want("limbo-network", W).has("IPv6")),
 		step(anomaly("something_new"), want("limbo-network", W).has("something_new")),
 		step(ev("limbo", "net.capped", "", map[string]string{"guest": "lab", "limit": "256"}), want("limbo-network", I).has("256")),
 		// a sealed guest calling home through the sinkhole (HEI-5): each target once a guest, guest data quoted and cut
-		step(ev("limbo", "sinkhole.dns", "", map[string]string{"guest": "sample-1", "proto": "udp", "name": "c2.example.test", "type": "A", "answer": "10.213.7.1"}), want("limbo-network", W).has("c2.example.test").has("calls out")),
+		step(ev("limbo", "sinkhole.dns", "", map[string]string{"guest": "sample-1", "proto": "udp", "name": "c2.example.test", "type": "A", "answer": "10.213.7.1"}), want("limbo-network", W).has("c2.example.test").has("trying to go online")),
 		step(ev("limbo", "sinkhole.dns", "", map[string]string{"guest": "sample-1", "proto": "udp", "name": "c2.example.test", "type": "A"}), want("limbo-network")),
 		step(ev("limbo", "sinkhole.connect", "", map[string]string{"guest": "sample-1", "proto": "tcp", "dst": "203.0.113.9", "dport": "443", "sni": "c2.example.test\x00\"; rm"}), want("limbo-network", W).has("TLS server name")),
 		step(ev("limbo", "sinkhole.connect", "", map[string]string{"guest": "sample-1", "proto": "udp", "dport": "53"}), want("limbo-network", W).has("udp port 53")),
@@ -610,16 +610,16 @@ func translatorScenarios() []Scenario {
 		return kev("the shell "+prog+" (pid "+pid+") takes its input from a network connection ("+conn+")", map[string]string{"provider": prog, "ra_kind": "kernel", "signal": "socket-shell", "program": prog, "pid": pid, "connection": conn})
 	}
 	kern := Scenario{Name: "TestTheKernelsSideOfRemoteAccess", Deps: Deps{Approved: []string{"nfsd", "bash"}}, Steps: []Step{
-		step(kmod("ksmbd", "ksmbd, the kernel's SMB file server", "ksmbd"), want("remote-access", C).has("the kernel itself")),
-		step(kmod("nfsd", "nfsd, the kernel's NFS server", "nfsd"), want("remote-access", I).has("approved by the owner")),
+		step(kmod("ksmbd", "ksmbd, the kernel's SMB file server", "ksmbd"), want("remote-access", C).has("The kernel itself")),
+		step(kmod("nfsd", "nfsd, the kernel's NFS server", "nfsd"), want("remote-access", I).has("which you approved")),
 		step(raw("kworkerd", "20"), want("remote-access", W).has("BPFDoor")),
 		step(raw("kworkerd", "20"), want("remote-access")),
 		step(raw("kworkerd", "21"), want("remote-access", W)),
 		step(shell("bash", "30", "tcp 10.0.0.10:40000 -> 10.0.0.5:4444"), want("remote-access", C).has("reverse shell")),
 		step(shell("sh", "31", "udp [2001:db8::1]:5353 -> [2001:db8::2]:53"), want("remote-access", C)),
 		// HEI-78: an eBPF program on an interface (the Rust source's bpf-attach)
-		step(kev("an eBPF program (id 42) is attached to wlan0's XDP hook", map[string]string{"provider": "bpf:wlan0", "ra_kind": "kernel", "signal": "bpf-attach", "iface": "wlan0", "hook": "xdp", "program_id": "42"}), want("remote-access", W).has("secret one")),
-		step(kev("an eBPF program \"cls_main\" (id 7) is attached to eth0 (tc ingress)", map[string]string{"provider": "bpf:eth0", "ra_kind": "kernel", "signal": "bpf-attach", "iface": "eth0", "hook": "tc ingress", "program_id": "7", "program": "cls_main"}), want("remote-access", W)),
+		step(kev("An eBPF program (id 42) is attached to wlan0's XDP hook", map[string]string{"provider": "bpf:wlan0", "ra_kind": "kernel", "signal": "bpf-attach", "iface": "wlan0", "hook": "xdp", "program_id": "42"}), want("remote-access", W).has("secret one")),
+		step(kev("An eBPF program \"cls_main\" (id 7) is attached to eth0 (tc ingress)", map[string]string{"provider": "bpf:eth0", "ra_kind": "kernel", "signal": "bpf-attach", "iface": "eth0", "hook": "tc ingress", "program_id": "7", "program": "cls_main"}), want("remote-access", W)),
 	}}
 	// HEI-11: footholds (rasource's footholds.go)
 	foot := func(place, file, target, why string, extra map[string]string) *EventJSON {
@@ -637,7 +637,7 @@ func translatorScenarios() []Scenario {
 		step(foot("cron", "/etc/cron.d/clean", "/var/tmp/clean.sh", "temporary", nil), want("remote-access", C)),
 		step(foot("service", "/etc/systemd/user/sync.service", "/home/u/.cache/sync/agent", "hidden", nil), want("remote-access", W).has("hidden folder")),
 		step(foot("preload", "/etc/ld.so.preload", "/usr/lib/libcheck.so", "preload", nil), want("remote-access", W).has("library")),
-		step(foot("service", "/etc/systemd/system/getty@.service.d/override.conf", "/usr/bin/ngrok", "tool", ngrok), want("remote-access", C).has("not approved")),
+		step(foot("service", "/etc/systemd/system/getty@.service.d/override.conf", "/usr/bin/ngrok", "tool", ngrok), want("remote-access", C).has("you haven't approved")),
 		step(foot("autostart", "/etc/xdg/autostart/ts.desktop", "/usr/bin/tailscale", "tool", ts), want("remote-access", I)),
 	}}
 	// HEI-13: Tailscale's posture (the Rust daemon's sources/tailscale.rs); Tailscale approved, its posture still said
@@ -650,7 +650,7 @@ func translatorScenarios() []Scenario {
 	}
 	posture := Scenario{Name: "TestTailscalePosture", Deps: Deps{Approved: []string{"tailscale"}}, Steps: []Step{
 		step(tsp("Tailscale SSH is on", "tailscale-ssh", nil), want("remote-access", W).has("open a shell")),
-		step(tsp("Tailscale Funnel publishes this.example.ts.net:443 to the internet", "tailscale-funnel", map[string]string{"target": "this.example.ts.net:443"}), want("remote-access", W).has("anyone on the internet")),
+		step(tsp("Tailscale Funnel publishes this.example.ts.net:443 to the internet", "tailscale-funnel", map[string]string{"target": "this.example.ts.net:443"}), want("remote-access", W).has("Anyone on the internet")),
 		step(tsp("Tailscale Serve shares port 8080 with the tailnet", "tailscale-serve", map[string]string{"target": "port 8080"}), want("remote-access", I)),
 		step(tsp("Tailscale's web interface is on (port 5252, for the tailnet)", "tailscale-webclient", nil), want("remote-access", W).has("settings page")),
 		step(tsp("A device joined the tailnet: unknown-laptop (windows)", "tailscale-new-peer", map[string]string{"target": "n3", "peer_name": "unknown-laptop", "peer_os": "windows"}), want("remote-access", W).has("admin console")),
@@ -711,7 +711,7 @@ func toolRuleScenarios() []Scenario {
 	}
 	verified := Scenario{Name: "TestAVerifiedToolDoingItsJobIsInfoAndAScannerIsSummarised", ToolRules: tr()}
 	nmap := map[string]string{"process": "nmap", "exe": "/usr/bin/nmap"}
-	verified.Steps = append(verified.Steps, step(conn(nmap), want("connection-watch", I).has("counted, not listed, for 10 minutes")))
+	verified.Steps = append(verified.Steps, step(conn(nmap), want("connection-watch", I).has("for 10 minutes, its new destinations are only counted, not listed")))
 	for i := 0; i < 500; i++ {
 		verified.Steps = append(verified.Steps, step(conn(nmap), want("connection-watch")))
 	}
@@ -722,14 +722,14 @@ func toolRuleScenarios() []Scenario {
 	)
 	tampered := map[string]string{"process": "nmap", "exe": "/usr/bin/tampered-example"}
 	changed := Scenario{Name: "TestAChangedToolIsCriticalAndNothingIsSoftened", ToolRules: tr(), Steps: []Step{
-		step(conn(tampered), want("connection-watch", I), want("tool-rules", C).has("is not what package nmap installed")),
+		step(conn(tampered), want("connection-watch", I), want("tool-rules", C).has("isn't what package nmap installed")),
 		step(conn(tampered), want("connection-watch", I), want("tool-rules")),
 		{AdvanceSeconds: 61 * 60},
 		step(conn(tampered), want("tool-rules", C)),
 	}}
 	agent := Scenario{Name: "TestWhatSarinaRunsAndOfflineToolsConnectingAreShown", ToolRules: tr(), Steps: []Step{
 		step(conn(map[string]string{"process": "nmap", "exe": "/usr/bin/nmap", "agent": "sarina"}), want("connection-watch", W).has("[sarina started Nmap]")),
-		step(conn(map[string]string{"process": "hashcat", "exe": "/usr/bin/hashcat"}), want("connection-watch", W).has("hashcat works offline, yet it made a connection")),
+		step(conn(map[string]string{"process": "hashcat", "exe": "/usr/bin/hashcat"}), want("connection-watch", W).has("hashcat works offline, but it made a connection")),
 	}}
 	other := Scenario{Name: "TestOtherFindingsAreLeftAlone", ToolRules: tr(), Steps: []Step{
 		step(conn(map[string]string{"process": "curl", "exe": "/usr/bin/curl"}), want("connection-watch", I).lacks("verified")),

@@ -1,6 +1,6 @@
 # Why is the Wi-Fi slow?
 
-`heimdalld wifi-health` (and **Settings > Wi-Fi & Network > Wi-Fi checks**) measures the connection for about ten seconds
+`heimdalld wifi-health` (and **Settings > Wi-Fi & network > Wi-Fi checks**) measures the connection for about ten seconds
 and names the likely cause: a weak signal, a crowded channel, other devices using the network, the link to the router, or a
 problem past the router (the internet provider). Nothing is changed. Any user may run it.
 

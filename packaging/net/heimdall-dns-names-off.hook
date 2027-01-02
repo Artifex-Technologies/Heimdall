@@ -6,6 +6,6 @@ Type = Path
 Target = usr/bin/heimdalld
 
 [Action]
-Description = Switching off Heimdall's names beside addresses before Heimdall goes...
+Description = Turning off Heimdall's names beside addresses before Heimdall is removed...
 When = PreTransaction
 Exec = /usr/bin/heimdalld dns-names off

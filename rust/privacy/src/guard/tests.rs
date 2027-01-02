@@ -17,7 +17,7 @@ fn office_remote_template_and_picture_are_found_hyperlinks_are_not() {
     assert!(r.findings.iter().any(|f| f.target.as_deref() == Some(samples::EVIL)));
     assert!(says(&r, "picture"));
     assert!(!r.findings.iter().any(|f| f.target.as_deref() == Some("https://example.org/click")), "a link needs a click");
-    assert_eq!(r.title(), "This file tries to contact a server when opened.");
+    assert_eq!(r.title(), "This file tries to contact a server when you open it");
     // the same document with a local template: nothing
     let r = check("plans.docx", &samples::docx(false));
     assert!(!r.found(), "{r:?}");
@@ -68,8 +68,9 @@ fn pdf_tricks_are_seen_through() {
     assert!(says(&check("a.pdf", &p), "JavaScript"));
     let p = samples::pdf_from(&["<< /Type /Catalog /OpenAction << /S /Launch /F (\\\\\\\\server\\\\share\\\\x.exe) >> >>"], "");
     let r = check("a.pdf", &p);
-    assert!(says(&r, "starts a program"), "{r:?}");
+    assert!(says(&r, "starts an app"), "{r:?}");
     assert!(r.findings[0].sure, "a program on a network share");
+    assert_eq!(r.findings.len(), 1, "the general sentence about such an action doesn't repeat it: {r:?}");
     // an /OpenAction that only shows a page
     let p = samples::pdf_from(
         &[

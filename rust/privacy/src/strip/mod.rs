@@ -249,10 +249,10 @@ fn place(tmp: &Temp, out: &Path, mode: u32) -> Result<(), String> {
     std::fs::set_permissions(&tmp.0, std::os::unix::fs::PermissionsExt::from_mode(mode)).map_err(|e| e.to_string())?;
     match std::fs::hard_link(&tmp.0, out) {
         Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(format!("{} exists; it is not replaced", out.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(format!("{} already exists and wasn't replaced", out.display())),
         Err(_) => {
             if out.symlink_metadata().is_ok() {
-                return Err(format!("{} exists; it is not replaced", out.display()));
+                return Err(format!("{} already exists and wasn't replaced", out.display()));
             }
             std::fs::rename(&tmp.0, out).map_err(|e| e.to_string())
         }
@@ -263,18 +263,20 @@ fn place(tmp: &Temp, out: &Path, mode: u32) -> Result<(), String> {
 pub fn run(input: &Path, out: Option<&Path>, dry: bool) -> Result<Outcome, String> {
     let meta = std::fs::metadata(input).map_err(|e| format!("{}: {e}", input.display()))?;
     if !meta.is_file() {
-        return Err(format!("{} is not a file", input.display()));
+        return Err(format!("{} isn't a file", input.display()));
     }
-    let k = kind_of_path(input).map_err(|e| e.to_string())?.ok_or("this kind of file is not cleaned (or ffmpeg is missing for it)")?;
+    let k = kind_of_path(input)
+        .map_err(|e| e.to_string())?
+        .ok_or("this kind of file can't be cleaned (or ffmpeg, which it needs, is missing)")?;
     let out = out.map(Path::to_path_buf).unwrap_or_else(|| clean_path(input));
     if !dry {
         if out.symlink_metadata().is_ok() {
-            return Err(format!("{} exists; it is not replaced", out.display()));
+            return Err(format!("{} already exists and wasn't replaced", out.display()));
         }
         if std::fs::canonicalize(out.parent().unwrap_or(Path::new("."))).ok().map(|d| d.join(out.file_name().unwrap_or_default()))
             == std::fs::canonicalize(input).ok()
         {
-            return Err("the copy cannot be the original".into());
+            return Err("the copy can't be the original".into());
         }
     }
     let mode = std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o666;
@@ -316,7 +318,7 @@ pub fn run(input: &Path, out: Option<&Path>, dry: bool) -> Result<Outcome, Strin
 fn verify_pdf(d: &[u8]) -> Result<(), String> {
     let doc = crate::pdf::Doc::scan(d);
     if doc.trailer_ref(b"Root").is_none_or(|r| !doc.objs.contains_key(&r)) {
-        return Err("the cleaned PDF did not read back; no copy was made".into());
+        return Err("couldn't read the cleaned PDF back, so no copy was made".into());
     }
     let Some(tool) = std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join("pdfinfo")).find(|p| p.is_file()))
     else {
@@ -339,7 +341,7 @@ fn verify_pdf(d: &[u8]) -> Result<(), String> {
     let _ = std::fs::remove_dir_all(&dir);
     match res {
         Ok(s) if s.success() => Ok(()),
-        Ok(_) => Err("the cleaned PDF did not open in pdfinfo; no copy was made".into()),
+        Ok(_) => Err("couldn't open the cleaned PDF with pdfinfo, so no copy was made".into()),
         Err(_) => Ok(()),
     }
 }

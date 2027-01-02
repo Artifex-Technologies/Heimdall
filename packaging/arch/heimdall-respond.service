@@ -1,5 +1,5 @@
 [Unit]
-Description=Heimdall -- hold a remote-access tool the owner has not approved (when holds are on)
+Description=Heimdall: hold remote access tools you haven't approved (when holds are on)
 Documentation=https://github.com/Artifex-Technologies/Heimdall/blob/main/docs/REMOTE_ACCESS.md
 # every connection of an unapproved tool is a request, and any account can open connections: no start limit (HEI-144). With systemd's
 # own (5 starts in 10 seconds) the sixth of a few quick requests failed this unit and heimdall-respond.path with it, and nothing was

@@ -577,8 +577,8 @@ gzip installed.
   `sort` ordered the block file by the language's rules. Both now run with `LC_ALL=C` and `grep -a`: bytes, the same on
   every computer.
 - `heimdall-dns-blocklist`: a disk that filled while the block file was written could put a block file cut short in place
-  of the good one (a cut last line blocks a different name). The lines are now counted first: `the block file could not
-  be written in full; the last good block file stays`, exit 1.
+  of the good one (a cut last line blocks a different name). The lines are now counted first: `couldn't write the whole
+  block file; the last good block file stays`, exit 1.
 - `heimdall-dns-blocklist allow` rebuilt the list where `set -e` does not hold; a failed `mktemp` left the temporary folder's
   name empty and the steps after it wrote into `/`. It now stops there.
 - `heimdall-intel-update` sets `LC_ALL=C` as well, so the tools' messages in the journal are the same whatever the system's
@@ -685,7 +685,7 @@ Proof:
   stand-in test.
 
 Not 1:1: a key file whose public half does not belong to its seed (only a damaged file) is refused ("the signing key
-cannot be read ... is not a key"); Go would sign with it and write a list that never verifies. A FIFO or a device in the place of a
+can't be read ... is not a key"); Go would sign with it and write a list that never verifies. A FIFO or a device in the place of a
 signed file is not opened, and `verify` says `CHANGED` of it (`a_pipe_in_the_place_of_a_file_is_not_opened`,
 `a_signed_path_that_is_no_file_any_more_is_changed`); Go opens it, and waits at a FIFO for ever. The same for a folder there, which
 Go's `verify` passes over without a word. Links and whatever else is no plain file in a watched folder, which Go passes over without a

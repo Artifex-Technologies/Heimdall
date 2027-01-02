@@ -409,9 +409,9 @@ mod tests {
 
     fn set() -> FlagSet {
         let mut fs = FlagSet::new("scan-files");
-        fs.string("state", "", "remember scanned files here (skips unchanged ones next time)");
+        fs.string("state", "", "remember scanned files here, so unchanged ones are skipped next time");
         fs.int("max-mb", 200, "skip files larger than this many MB (0 = no limit)");
-        fs.list("exclude", "a folder, file or glob that is never scanned (repeatable)");
+        fs.list("exclude", "a folder, file, or glob that's never scanned (repeatable)");
         fs.bool("json", false, "print JSON");
         fs.duration("for", 0, "how long (at most 4h)");
         fs.string("config", "/etc/heimdall/config.json", "config file");
@@ -458,7 +458,7 @@ mod tests {
         // from Go: flag.NewFlagSet("scan-files", ...) with these flags, fs.PrintDefaults()
         assert_eq!(
             set().defaults(),
-            "  -config string\n    \tconfig file (default \"/etc/heimdall/config.json\")\n  -exclude value\n    \ta folder, file or glob that is never scanned (repeatable)\n  -for duration\n    \thow long (at most 4h)\n  -json\n    \tprint JSON\n  -max-mb int\n    \tskip files larger than this many MB (0 = no limit) (default 200)\n  -state string\n    \tremember scanned files here (skips unchanged ones next time)\n"
+            "  -config string\n    \tconfig file (default \"/etc/heimdall/config.json\")\n  -exclude value\n    \ta folder, file, or glob that's never scanned (repeatable)\n  -for duration\n    \thow long (at most 4h)\n  -json\n    \tprint JSON\n  -max-mb int\n    \tskip files larger than this many MB (0 = no limit) (default 200)\n  -state string\n    \tremember scanned files here, so unchanged ones are skipped next time\n"
         );
     }
 }

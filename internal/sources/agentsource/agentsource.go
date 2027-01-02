@@ -328,7 +328,7 @@ func (w *Watcher) Poll() ([]detect.Event, error) {
 	// A missing or unreadable directory would otherwise look exactly like "no
 	// sessions, nothing wrong", because Glob reports neither.
 	if _, err := os.Stat(w.dir); err != nil {
-		return nil, Issue{CodeUnreadable, w.dir, err.Error(), "check agent_session_dir points at Sarina's .port_sessions and that heimdalld's user can read it (ls -ld " + w.dir + ")"}
+		return nil, Issue{CodeUnreadable, w.dir, err.Error(), "check that agent_session_dir points at Sarina's .port_sessions and that heimdalld's user can read it (ls -ld " + w.dir + ")"}
 	}
 	matches, err := filepath.Glob(filepath.Join(w.dir, "*.json"))
 	if err != nil {
@@ -385,7 +385,7 @@ func (w *Watcher) checkFile(path string) []detect.Event {
 	raw, err := readSession(path)
 	if err != nil {
 		if nf, ok := err.(notAFile); ok {
-			w.report(Issue{CodeNotAFile, path, string(nf), "nothing but Sarina's session files belongs here; a pipe or a huge file can stall or exhaust a reader, so check who made it (ls -l " + path + ")"}, info.ModTime())
+			w.report(Issue{CodeNotAFile, path, string(nf), "only Sarina's session files belong here. A pipe or a huge file can make a reader hang or run out of memory, so check who made it (ls -l " + path + ")"}, info.ModTime())
 			return nil
 		}
 		w.report(Issue{CodeUnreadable, path, err.Error(), "make the file readable by heimdalld's user (ls -l " + path + ")"}, info.ModTime())
@@ -396,7 +396,7 @@ func (w *Watcher) checkFile(path string) []detect.Event {
 		// Possibly a write in progress: only a file that has stopped changing
 		// is reported; until then it is looked at again.
 		if time.Since(info.ModTime()) > settleTime {
-			w.report(Issue{CodeMalformed, path, err.Error(), "the session file is damaged or not Sarina's format; its contents are NOT being scanned"}, info.ModTime())
+			w.report(Issue{CodeMalformed, path, err.Error(), "the session file is damaged or isn't in Sarina's format, so its contents are NOT being scanned"}, info.ModTime())
 		} else {
 			w.unsettled[path] = true
 		}
@@ -427,7 +427,7 @@ func (w *Watcher) checkFile(path string) []detect.Event {
 		role, text, tools, ok := decodeMessageTools(sf.Messages[i])
 		if !ok {
 			if !readable(sf.Messages[i]) {
-				w.report(Issue{CodeUnknownShape, path, fmt.Sprintf("message %d has a shape Heimdall cannot decode", i), "Sarina's session format may have changed; check docs/spec/01-agent-core.md section 4.2 against agentsource"}, info.ModTime())
+				w.report(Issue{CodeUnknownShape, path, fmt.Sprintf("message %d has a shape Heimdall can't decode", i), "Sarina's session format may have changed; check docs/spec/01-agent-core.md section 4.2 against agentsource"}, info.ModTime())
 			}
 			continue
 		}

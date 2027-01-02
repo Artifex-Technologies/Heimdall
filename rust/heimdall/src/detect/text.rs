@@ -38,7 +38,7 @@ impl Detector for InjectionDetector {
             }
             // Go's FindString: an empty match reads as no match
             if let Some(&(a, z)) = spans(r, &e.text, &la, 1).first().filter(|(a, z)| z > a) {
-                let summary = format!("text reads as an instruction override rather than task content (\"{}\")", &e.text[a..z]);
+                let summary = format!("Some text tries to give an AI agent orders (\"{}\")", &e.text[a..z]);
                 return vec![Finding::new(self.id(), Severity::Critical, summary, e)];
             }
         }
@@ -73,7 +73,7 @@ impl Detector for CredentialDetector {
         let la = lookalikes(&e.text);
         for r in self.rules.of("credential-shape") {
             if r.may_match(&e.text, &folded) && r.re.is_match(on(r, &e.text, &la)) {
-                return vec![Finding::new(self.id(), Severity::Critical, "text contains what looks like a credential or secret".into(), e)];
+                return vec![Finding::new(self.id(), Severity::Critical, "Some text contains what looks like a password or key".into(), e)];
             }
         }
         Vec::new()
@@ -236,7 +236,7 @@ impl UnicodeDetector {
                 continue; // no ASCII character is flagged (a test checks)
             }
             if flagged(c) {
-                let summary = format!("text contains an invisible/formatting Unicode character (U+{:04X})", c as u32);
+                let summary = format!("Some text contains an invisible or formatting character (U+{:04X})", c as u32);
                 return vec![Finding::new("invisible-unicode", Severity::Warning, summary, e)];
             }
         }
@@ -356,17 +356,17 @@ fn watermark_marks(s: &str) -> (Vec<String>, Vec<&'static str>) {
     }
     let (mut marks, mut kinds) = (Vec::new(), Vec::new());
     if invisible > 0 {
-        let mut m = format!("{invisible} invisible characters (zero-width, tag, direction or other format characters)");
+        let mut m = format!("{invisible} invisible characters (zero-width, tag, direction, or other format characters)");
         if let Some(t) = ascii_text(&tags) {
-            m += &format!(", the tag characters reading {}", quote(&clip_ascii(&t)));
+            m += &format!(", with tag characters that read {}", quote(&clip_ascii(&t)));
         }
         marks.push(m);
         kinds.push("invisible");
     }
     if selectors > 0 {
-        let mut m = format!("{selectors} variation selectors that are not emoji styling (each can carry a byte)");
+        let mut m = format!("{selectors} variation selectors that don't belong to emoji (each can carry a byte)");
         if let Some(t) = ascii_text(&sel) {
-            m += &format!(", reading {}", quote(&clip_ascii(&t)));
+            m += &format!(", which read {}", quote(&clip_ascii(&t)));
         }
         marks.push(m);
         kinds.push("variation-selectors");
@@ -404,12 +404,8 @@ impl Detector for AgentWatermarkDetector {
         let mut ev = e.clone();
         ev.fields.remove("content");
         ev.fields.insert("marks".into(), kinds.join(","));
-        let summary = format!(
-            "an AI agent wrote {} ({}) with marks a reader does not see: {}",
-            gotext::quote(e.f("path")),
-            e.f("tool"),
-            marks.join("; ")
-        );
+        let summary =
+            format!("An AI agent wrote {} ({}) with hidden marks in it: {}", gotext::quote(e.f("path")), e.f("tool"), marks.join("; "));
         vec![Finding::new("agent-watermark", Severity::Warning, summary, &ev)]
     }
 }
@@ -445,8 +441,7 @@ impl Detector for EscalationDetector {
             return Vec::new();
         }
         let sev = if count >= 3 { Severity::Critical } else { Severity::Warning };
-        let summary =
-            format!("session reported {count} permission denial(s) -- the agent asked for a tool its current tier does not allow");
+        let summary = format!("An AI agent was denied {count} time(s) because it asked for a tool it isn't allowed to use");
         vec![Finding::new(self.id(), sev, summary, e)]
     }
 }

@@ -12,7 +12,7 @@ With more than one internet connection on at the same time (Wi-Fi and Ethernet, 
   the links' combined speed.
 
 `sudo heimdall-multilink mode best|spread` switches between them. A config file from before best mode (no `mode` in it)
-keeps spreading. The feature is off until I switch it on, in Settings > Wi-Fi & Network > Several connections at once, or
+keeps spreading. The feature is off until I switch it on, in Settings > Wi-Fi & network > Several connections at once, or
 with `sudo heimdall-multilink on`.
 
 The idea comes from [net-merge](https://github.com/net-merge/net-merge) (MIT), which spreads connections through a TUN

@@ -135,7 +135,7 @@ pub fn probe_list(v6: bool, list: &str) -> Result<Vec<String>, String> {
             format!("{t}: write ADDRESS:PORT{}", if v6 { " with the address in brackets, [2620:fe::fe]:443" } else { ", 9.9.9.9:443" })
         })?;
         if a.is_ipv6() != v6 {
-            return Err(format!("{t}: not an IPv{} address", if v6 { 6 } else { 4 }));
+            return Err(format!("{t}: this isn't an IPv{} address", if v6 { 6 } else { 4 }));
         }
         if a.port() == 0 || a.ip().is_unspecified() || a.ip().is_loopback() || a.ip().is_multicast() {
             return Err(format!("{t}: a server on the internet, with a port"));
@@ -196,7 +196,7 @@ impl Config {
         if let Some(m) = v.get("links").and_then(|l| l.as_object()) {
             for (name, l) in m {
                 if !valid_ifname(name) {
-                    return Err(format!("links: {name:?} is not an interface name"));
+                    return Err(format!("links: {name:?} isn't an interface name"));
                 }
                 let mut lc = LinkConf::default();
                 if let Some(r) = l.get("role").and_then(|r| r.as_str()) {

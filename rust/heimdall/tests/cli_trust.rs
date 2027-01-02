@@ -489,7 +489,7 @@ fn links_and_pipes_in_a_folder_are_said_and_never_signed() {
     let closed = if std::fs::read_dir(at("closed")).is_ok() {
         String::new()
     } else {
-        format!("heimdalld trust: not looked at: what is in {}: permission denied\n", at("closed"))
+        format!("heimdalld trust: not checked: what's in {}: permission denied\n", at("closed"))
     };
     assert_eq!(trust(&["init"]).0, Some(0));
     let left_out =
@@ -533,7 +533,7 @@ fn what_a_package_ships_needs_no_signature() {
         let o = r.run(&rust_bin(), &s.args, &s.opts);
         (o.code, o.stdout, o.stderr)
     };
-    let said = format!("heimdalld trust: needs no signature: {dir}/theirs.json is as its package ships it\n");
+    let said = format!("heimdalld trust: doesn't need a signature: {dir}/theirs.json is as its package shipped it\n");
     assert_eq!(trust(&["sign", "--watched"]), (0, "signed   /etc/sarina/service.env\n".into(), said.clone()));
     let service = "ok       /etc/sarina/service.env\n";
     assert_eq!(trust(&["verify"]), (0, format!("{service}ok       {dir}/theirs.json\n"), String::new()));
@@ -541,7 +541,7 @@ fn what_a_package_ships_needs_no_signature() {
     r.write(&format!("{dir}/theirs.json"), "version 2");
     ship("version 2");
     assert_eq!(trust(&["verify"]).0, 0);
-    assert_eq!(trust(&["restore"]), (0, "every signed file is as approved\n".into(), String::new()));
+    assert_eq!(trust(&["restore"]), (0, "every signed file is as you approved it\n".into(), String::new()));
     // changed by somebody else, and one that no package has
     r.write(&format!("{dir}/theirs.json"), "version X");
     r.write(&format!("{dir}/planted.json"), "mine");

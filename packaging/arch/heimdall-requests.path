@@ -1,5 +1,5 @@
 [Unit]
-Description=Requests to Heimdall (release a held file if it can prove the file was there before)
+Description=Heimdall: requests to release files from quarantine (only if it can prove they were there before)
 
 [Path]
 # heimdalld makes the folder (its own, 0700) with its first request, or root does for it; systemd watches for it until then. No

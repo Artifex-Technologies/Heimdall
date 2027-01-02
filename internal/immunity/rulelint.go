@@ -419,7 +419,7 @@ func lintRule(text string) (string, []string) {
 	masked, lits := lintMask(text)
 	if h := ruleNameRx.FindString(masked); h != "" {
 		if strings.Contains(h, "global") {
-			return "ClamAV does not support global rules", nil
+			return "ClamAV doesn't support global rules", nil
 		}
 		if strings.Contains(h, "private") {
 			return "a private rule never reports a match in ClamAV: drop \"private\"", nil
@@ -444,7 +444,7 @@ func lintRule(text string) (string, []string) {
 	for _, s := range strs {
 		for _, m := range s.mods {
 			if m == "xor" || m == "base64" || m == "base64wide" || m == "private" {
-				return fmt.Sprintf("%s: ClamAV does not support the %s modifier", s.name, m), nil
+				return fmt.Sprintf("%s: ClamAV doesn't support the %s modifier", s.name, m), nil
 			}
 		}
 		switch s.kind {
@@ -454,10 +454,10 @@ func lintRule(text string) (string, []string) {
 			}
 		case 'h':
 			if s.comment {
-				return s.name + ": ClamAV does not accept comments inside a hex string", nil
+				return s.name + ": ClamAV doesn't accept comments inside a hex string", nil
 			}
 			if s.not {
-				return s.name + ": ClamAV does not accept ~ (not) in a hex string", nil
+				return s.name + ": ClamAV doesn't accept ~ (not) in a hex string", nil
 			}
 			if s.longest < 2 || s.partShort {
 				return s.name + ": ClamAV needs 2 fixed bytes in a row in a hex string, and in each part between jumps", nil
@@ -468,14 +468,14 @@ func lintRule(text string) (string, []string) {
 			}
 		}
 		if !lintUsed(cond, s.name) {
-			return s.name + " is not used by the condition (ClamAV refuses the rule)", nil
+			return s.name + " isn't used by the condition (ClamAV refuses the rule)", nil
 		}
 	}
 	if m := lintOpRx.FindStringSubmatch(cond); m != nil {
-		return fmt.Sprintf("ClamAV does not support %q in a condition", m[1]), nil
+		return fmt.Sprintf("ClamAV doesn't support %q in a condition", m[1]), nil
 	}
 	if lintLengthRx.MatchString(cond) {
-		return "ClamAV does not support match lengths (!a) in a condition", nil
+		return "ClamAV doesn't support match lengths (!a) in a condition", nil
 	}
 
 	var warn, wild []string
@@ -526,7 +526,7 @@ func lintRule(text string) (string, []string) {
 			}
 		}
 		if !good {
-			warn = append(warn, "meta: attack is not a list of ATT&CK technique IDs (T1059 or T1059.004, comma-separated)")
+			warn = append(warn, "meta: attack isn't a list of ATT&CK technique IDs (T1059 or T1059.004, comma-separated)")
 		}
 	}
 	return "", warn

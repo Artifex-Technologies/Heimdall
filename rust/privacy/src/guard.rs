@@ -114,9 +114,9 @@ impl Report {
     /// The notice's title.
     pub fn title(&self) -> &'static str {
         if self.findings.iter().any(|f| f.sure) {
-            "This file tries to contact a server when opened."
+            "This file tries to contact a server when you open it"
         } else {
-            "This file has parts that can contact a server."
+            "This file has parts that can contact a server"
         }
     }
 
@@ -401,7 +401,7 @@ fn check_markup(d: &[u8], r: &mut Report) {
                 if let Some(p) = c.to_ascii_lowercase().find("url=") {
                     let u = c[p + 4..].trim().trim_matches(|ch| ch == '\'' || ch == '"');
                     if classify(u) == Addr::Remote {
-                        r.add(true, "It sends you to a web address as soon as it is opened", Some(u.to_string()));
+                        r.add(true, "It sends you to a web address as soon as you open it", Some(u.to_string()));
                     }
                 }
             }
@@ -428,7 +428,7 @@ fn check_markup(d: &[u8], r: &mut Report) {
             let text = String::from_utf8_lossy(&d[p..end]);
             for part in text.split(['"', '\'']).skip(1).step_by(2) {
                 if classify(part) == Addr::Remote && !part.starts_with("http://www.w3.org/") {
-                    r.add(false, "It names an outside definition on a server (some programs fetch it)", Some(part.to_string()));
+                    r.add(false, "It names an outside definition on a server (some apps fetch it)", Some(part.to_string()));
                 }
             }
             i = end.max(p + 1);
@@ -544,11 +544,11 @@ fn check_desktop(d: &[u8], r: &mut Report) {
     if ty == "Link" {
         if let Some(u) = get("URL") {
             if classify(&u) == Addr::Remote {
-                r.add(true, "It is a shortcut that opens a web address", Some(u));
+                r.add(true, "It's a shortcut that opens a web address", Some(u));
             }
         }
     } else if let Some(exec) = get("Exec") {
-        r.add(false, "It is a launcher that runs a command when opened (it can reach anything)", Some(exec));
+        r.add(false, "It's a launcher that runs a command when you open it (it can reach anything)", Some(exec));
     }
     if let Some(icon) = get("Icon").filter(|i| classify(i) == Addr::Remote) {
         r.add(true, "It loads its icon from a server when shown", Some(icon));
@@ -559,7 +559,7 @@ fn check_url_shortcut(d: &[u8], r: &mut Report) {
     for (_, k, v) in ini(d) {
         let key = k.to_ascii_lowercase();
         if key == "url" && classify(&v) == Addr::Remote {
-            r.add(true, "It is a shortcut that opens a web address", Some(v));
+            r.add(true, "It's a shortcut that opens a web address", Some(v));
         } else if (key == "iconfile" || key == "iconlocation") && classify(&v) == Addr::Remote {
             r.add(true, "It loads its icon from a server as soon as its folder is shown", Some(v));
         }
@@ -582,7 +582,7 @@ fn check_webloc(d: &[u8], r: &mut Report) {
         }
     }
     if let Some(u) = found.filter(|u| classify(u) == Addr::Remote) {
-        r.add(true, "It is a shortcut that opens a web address", Some(u));
+        r.add(true, "It's a shortcut that opens a web address", Some(u));
     }
 }
 
@@ -631,7 +631,7 @@ fn check_zip(name: &str, src: &dyn zip::Source, lim: &Limits, members: bool) -> 
                                 }
                             }
                             if !ir.complete {
-                                r.incomplete(format!("{n} was not checked in full"));
+                                r.incomplete(format!("{n} wasn't checked in full"));
                             }
                         }
                         None if w.by_name => {
@@ -639,7 +639,7 @@ fn check_zip(name: &str, src: &dyn zip::Source, lim: &Limits, members: bool) -> 
                                 r.findings.push(Finding { sure: false, what: w.what.to_string(), target: None, inside: Some(n.clone()) });
                             }
                         }
-                        None => r.incomplete(format!("{n} was not checked (too big, encrypted, or over the limit)")),
+                        None => r.incomplete(format!("{n} wasn't checked (too big, encrypted, or over the limit)")),
                     }
                 }
             }
@@ -699,7 +699,7 @@ fn check_office(src: &dyn zip::Source, a: &zip::Archive, lim: &Limits, budget: &
                 break;
             }
             let Ok(x) = zip::content(src, e, lim.part.min(4 << 20), budget) else {
-                r.incomplete(format!("{n} could not be read"));
+                r.incomplete(format!("{n} couldn't be read"));
                 continue;
             };
             for t in markup::tags(&x, 100_000) {
@@ -719,7 +719,7 @@ fn check_office(src: &dyn zip::Source, a: &zip::Archive, lim: &Limits, budget: &
             }
         } else if (lower.starts_with("word/") && lower.ends_with(".xml") && !lower.contains("/media/")) || lower == "xl/connections.xml" {
             let Ok(x) = zip::content(src, e, lim.part, budget) else {
-                r.incomplete(format!("{n} could not be read"));
+                r.incomplete(format!("{n} couldn't be read"));
                 continue;
             };
             if lower == "xl/connections.xml" {
@@ -801,7 +801,7 @@ fn check_odf(src: &dyn zip::Source, a: &zip::Archive, lim: &Limits, budget: &mut
     for part in ["content.xml", "styles.xml", "meta.xml", "settings.xml"] {
         let Some(e) = a.find(part) else { continue };
         let Ok(x) = zip::content(src, e, lim.part, budget) else {
-            r.incomplete(format!("{part} could not be read"));
+            r.incomplete(format!("{part} couldn't be read"));
             continue;
         };
         for t in markup::tags(&x, 1_000_000) {
@@ -827,7 +827,7 @@ fn check_odf(src: &dyn zip::Source, a: &zip::Archive, lim: &Limits, budget: &mut
                 r.add(sure, what, Some(v.clone()));
             }
             if local == "dde-source" || local == "dde-connection-decl" {
-                r.add(false, "It has a DDE link to another program's data (updated when you allow it)", None);
+                r.add(false, "It has a DDE link to another app's data (updated when you allow it)", None);
             }
         }
     }
@@ -844,10 +844,10 @@ pub fn check_pdf(data: &[u8]) -> Report {
     let mut r = Report::new(Kind::Pdf);
     let doc = pdf::Doc::scan(data);
     if !doc.complete {
-        r.incomplete("part of it could not be unpacked");
+        r.incomplete("part of it couldn't be unpacked");
     }
     if doc.trailer_has(b"Encrypt") {
-        r.incomplete("it is encrypted: only its structure was read");
+        r.incomplete("it's encrypted, so only its structure was read");
     }
     let mut js = false;
     let mut launch = false;
@@ -926,8 +926,8 @@ pub fn check_pdf(data: &[u8]) -> Report {
     if js && !r.findings.iter().any(|f| f.what.contains("JavaScript")) {
         r.add(false, "It contains JavaScript (some PDF readers run it, and it can contact servers)", None);
     }
-    if launch && !r.findings.iter().any(|f| f.what.contains("program")) {
-        r.add(false, "It has an action that can start a program or open another file", None);
+    if launch && !r.findings.iter().any(|f| f.what.contains("starts an app")) {
+        r.add(false, "It has an action that can start an app or open another file", None);
     }
     r
 }
@@ -970,7 +970,7 @@ fn pdf_action(r: &mut Report, action: &[u8], target: Option<String>) {
         b"SubmitForm" => r.add(remote || target.is_none(), "It sends its form to an address by itself", target),
         b"ImportData" if remote => r.add(true, "It loads data from a server by itself", target),
         b"GoToR" | b"GoToE" if remote => r.add(true, "It opens another document from a server by itself", target),
-        b"Launch" => r.add(remote, "It starts a program or opens a file by itself when opened", target),
+        b"Launch" => r.add(remote, "It starts an app or opens a file by itself when opened", target),
         b"JavaScript" => {
             r.add(false, "It runs JavaScript by itself when opened (some PDF readers run it, and it can contact servers)", None)
         }
@@ -1009,7 +1009,7 @@ fn on_path(prog: &str) -> Option<std::path::PathBuf> {
 fn list_names(p: &Path) -> Result<Vec<String>, String> {
     use std::process::{Command, Stdio};
     let abs = std::fs::canonicalize(p).map_err(|e| e.to_string())?;
-    let tool = on_path("bsdtar").ok_or("bsdtar is not installed, so the archive was not listed")?;
+    let tool = on_path("bsdtar").ok_or("bsdtar isn't installed, so the archive wasn't listed")?;
     let mut cmd = match on_path("bwrap") {
         Some(bw) => {
             let mut c = Command::new(bw);
@@ -1049,7 +1049,7 @@ fn list_names(p: &Path) -> Result<Vec<String>, String> {
             Ok(())
         });
     }
-    let mut child = cmd.spawn().map_err(|e| format!("bsdtar could not start: {e}"))?;
+    let mut child = cmd.spawn().map_err(|e| format!("bsdtar couldn't start: {e}"))?;
     let mut out = vec![];
     if let Some(o) = child.stdout.take() {
         let _ = o.take(8 << 20).read_to_end(&mut out);
@@ -1070,7 +1070,7 @@ fn list_names(p: &Path) -> Result<Vec<String>, String> {
     match status {
         Some(s) if s.success() => Ok(names),
         _ if !names.is_empty() => Ok(names),
-        _ => Err("the archive could not be listed (damaged, encrypted, or of a kind bsdtar does not read)".into()),
+        _ => Err("the archive couldn't be listed (damaged, encrypted, or of a kind bsdtar doesn't read)".into()),
     }
 }
 

@@ -97,7 +97,7 @@ var (
 	timeRx = regexp.MustCompile(`^\{"time":"[^"]*",`)
 	sockRx = regexp.MustCompile(`unix [^:]*limbo\.sock`)
 	portRx = regexp.MustCompile(`127\.0\.0\.1:[0-9]+`)
-	atRx   = regexp.MustCompile(`raised at [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]+Z`)
+	atRx   = regexp.MustCompile(`backlog from [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]+Z`)
 )
 
 // NormaliseResponse writes what the clock decides (the queue's waits, the alert's own time) and the socket's path as fixed
@@ -106,7 +106,7 @@ func NormaliseResponse(s string) string {
 	s = timeRx.ReplaceAllString(s, `{`)
 	s = sockRx.ReplaceAllString(s, "unix SOCK")
 	s = portRx.ReplaceAllString(s, "127.0.0.1:PORT")
-	s = atRx.ReplaceAllString(s, "raised at T")
+	s = atRx.ReplaceAllString(s, "backlog from T")
 	return waitRx.ReplaceAllStringFunc(s, func(m string) string {
 		switch {
 		case strings.HasPrefix(m, `"queue_wait"`):

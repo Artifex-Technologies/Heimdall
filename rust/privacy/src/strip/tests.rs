@@ -141,7 +141,7 @@ fn office_loses_author_company_template_and_rsids() {
         "Template name",
         "Template path",
         "Editing time",
-        "Editing session ids",
+        "Editing session IDs",
         "Program and version",
     ] {
         assert!(has(&r, w), "{w}: {r:?}");
@@ -426,7 +426,7 @@ fn a_text_file_comes_back_the_way_it_was_written() {
     {
         assert_eq!(k(d), None, "{d:?}");
     }
-    assert!(clean(Kind::Text, b"text, then \xFF\xFE", &mut vec![]).unwrap_err().contains("not UTF-8"));
+    assert!(clean(Kind::Text, b"text, then \xFF\xFE", &mut vec![]).unwrap_err().contains("isn't UTF-8"));
 }
 
 /// A ZIP-based sample with other words in one part.

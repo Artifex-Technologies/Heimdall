@@ -58,62 +58,62 @@ func (d *RemoteAccessDetector) Inspect(e Event) []Finding {
 	switch signal {
 	case "socket-shell":
 		return []Finding{{DetectorID: d.ID(), Severity: SeverityCritical, Event: e, Summary: e.Text +
-			": a shell that reads its commands from a network connection is a reverse shell, someone typing on this computer from elsewhere"}}
+			". That's a reverse shell: someone somewhere else is typing commands on your computer"}}
 	case "raw-listener":
 		return []Finding{{DetectorID: d.ID(), Severity: SeverityWarning, Event: e, Summary: e.Text +
-			": a program reading raw packets can wait for a secret packet with no open port, as backdoors such as BPFDoor do; a packet capture or network tool you started does this too"}}
+			". An app that does this can wait for a secret packet without an open port, as backdoors like BPFDoor do. A packet capture or network tool you started does it too"}}
 	case "bpf-attach":
 		// HEI-78: an eBPF program on an interface (XDP, tc)
 		return []Finding{{DetectorID: d.ID(), Severity: SeverityWarning, Event: e, Summary: e.Text +
-			": a program attached to a network interface sees every packet before the firewall and can wait for a secret one with no open port, as some backdoors do; a firewall, traffic or monitoring tool you installed (XDP or tc) does this too"}}
+			". It sees every packet before the firewall does, and it can wait for a secret one without an open port, as some backdoors do. A firewall, traffic, or monitoring tool you installed (XDP or tc) does this too"}}
 	// HEI-13: Tailscale's posture (the Rust daemon's sources/tailscale.rs), said whether or not Tailscale is approved: an
 	// approved tool can still open more than its owner meant
 	case "tailscale-ssh":
 		return []Finding{{DetectorID: d.ID(), Severity: SeverityWarning, Event: e, Summary: e.Text +
-			": anyone the tailnet's rules allow can open a shell on this computer, and October 2026's Tailscale flaws went through it; sudo tailscale set --ssh=false turns it off"}}
+			". Anyone your tailnet's rules allow can open a shell on your computer, and the Tailscale flaws of October 2026 used it. To turn it off: sudo tailscale set --ssh=false"}}
 	case "tailscale-funnel":
 		return []Finding{{DetectorID: d.ID(), Severity: SeverityWarning, Event: e, Summary: e.Text +
-			": anyone on the internet can reach it, not only your devices; sudo tailscale funnel reset turns it off if you did not mean that"}}
+			". Anyone on the internet can reach it, not just your devices. If you didn't mean to do that, turn it off: sudo tailscale funnel reset"}}
 	case "tailscale-serve":
-		return []Finding{{DetectorID: d.ID(), Severity: SeverityInfo, Event: e, Summary: e.Text + ": the devices of your tailnet can reach it"}}
+		return []Finding{{DetectorID: d.ID(), Severity: SeverityInfo, Event: e, Summary: e.Text + ". The devices on your tailnet can reach it"}}
 	case "tailscale-webclient":
 		return []Finding{{DetectorID: d.ID(), Severity: SeverityWarning, Event: e, Summary: e.Text +
-			": the devices of your tailnet can open Tailscale's settings page here; sudo tailscale set --webclient=false turns it off"}}
+			". The devices on your tailnet can open Tailscale's settings page here. To turn it off: sudo tailscale set --webclient=false"}}
 	case "tailscale-new-peer":
 		return []Finding{{DetectorID: d.ID(), Severity: SeverityWarning, Event: e, Summary: e.Text +
-			": if you did not add it, remove it in Tailscale's admin console and check who can sign in to your tailnet"}}
+			". If you didn't add it, remove it in Tailscale's admin console and check who can sign in to your tailnet"}}
 	case "foothold":
 		// HEI-11: what starts by itself. A catalog tool goes through the approvals below.
 		switch e.Fields["why"] {
 		case "temporary":
 			return []Finding{{DetectorID: d.ID(), Severity: SeverityCritical, Event: e, Summary: e.Text +
-				": something set to start by itself from a temporary folder is how malware stays on a computer; nothing a package installs lives there"}}
+				". Malware uses a temporary folder like this to start automatically and stay on a computer. Installed packages don't put anything there"}}
 		case "hidden":
 			return []Finding{{DetectorID: d.ID(), Severity: SeverityWarning, Event: e, Summary: e.Text +
-				": something set to start by itself from a hidden folder is unusual; malware hides there"}}
+				". It's unusual for something in a hidden folder to start automatically, and malware hides there"}}
 		case "preload":
 			return []Finding{{DetectorID: d.ID(), Severity: SeverityWarning, Event: e, Summary: e.Text +
-				": every program then runs this library's code first; few computers need that"}}
+				". This library's code then runs first in every app. Few computers need that"}}
 		}
 	}
 	if provider == "" {
-		return []Finding{{DetectorID: d.ID(), Severity: SeverityWarning, Summary: e.Text + ": a tunnel no known tool explains", Event: e}}
+		return []Finding{{DetectorID: d.ID(), Severity: SeverityWarning, Summary: e.Text + ". It isn't from any tunnel tool that Heimdall knows", Event: e}}
 	}
 	name := e.Fields["provider_name"]
 	if name == "" {
 		name = provider
 	}
 	if kind != "c2" && d.Approved != nil && d.Approved(provider) {
-		return []Finding{{DetectorID: d.ID(), Severity: SeverityInfo, Summary: e.Text + " (" + name + ", approved by the owner)", Event: e}}
+		return []Finding{{DetectorID: d.ID(), Severity: SeverityInfo, Summary: e.Text + " (" + name + ", which you approved)", Event: e}}
 	}
 	if kind == "c2" {
-		return []Finding{{DetectorID: d.ID(), Severity: SeverityCritical, Summary: e.Text + ": " + name + " is a command-and-control implant", Event: e}}
+		return []Finding{{DetectorID: d.ID(), Severity: SeverityCritical, Summary: e.Text + ". " + name + " is malware that lets an attacker control your computer", Event: e}}
 	}
 	if kind == "kernel" {
-		return []Finding{{DetectorID: d.ID(), Severity: SeverityCritical, Summary: e.Text + ": the kernel itself now serves the network this way; if you did not set it up, find what loaded it (sudo heimdalld remote approve " + provider + " if you did)", Event: e}}
+		return []Finding{{DetectorID: d.ID(), Severity: SeverityCritical, Summary: e.Text + ". The kernel itself now shares something over the network this way. If you set it up, approve it: sudo heimdalld remote approve " + provider + ". If not, find out what loaded it", Event: e}}
 	}
 	if strings.HasSuffix(signal, "gomod-dep") {
-		return []Finding{{DetectorID: d.ID(), Severity: SeverityWarning, Summary: e.Text + ": the program contains code of " + name + " (it may open its own " + kind + ")", Event: e}}
+		return []Finding{{DetectorID: d.ID(), Severity: SeverityWarning, Summary: e.Text + ". The app contains code from " + name + ", so it may open its own " + kind + "", Event: e}}
 	}
-	return []Finding{{DetectorID: d.ID(), Severity: SeverityCritical, Summary: e.Text + ": " + name + " is a remote-access tool the owner has not approved", Event: e}}
+	return []Finding{{DetectorID: d.ID(), Severity: SeverityCritical, Summary: e.Text + ". " + name + " is a remote access tool you haven't approved", Event: e}}
 }
